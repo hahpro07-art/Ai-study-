@@ -1,0 +1,431 @@
+package com.example.data
+
+import com.example.data.local.LocalActivityEntity
+import com.example.data.local.LocalArtifactEntity
+import com.example.data.local.LocalChatMessageEntity
+import com.example.data.local.LocalFlashcardEntity
+import com.example.data.local.LocalQuizResultEntity
+import com.example.data.local.LocalSubjectEntity
+import com.example.data.local.StudyWorkspaceLocalDao
+import com.example.data.local.encodeCitationsToJson
+import com.example.data.local.toDomain
+import com.example.data.remote.QuizResult
+import com.example.data.remote.StudyActivity
+import com.example.data.remote.StudyArtifact
+import com.example.data.remote.StudyCloudRepository
+import com.example.data.remote.StudyFlashcard
+import com.example.data.remote.StudySubject
+import com.example.data.remote.TutorChatMessage
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import java.util.UUID
+
+/**
+ * Unified repository supporting instant Local-First Guest Mode (Room SQLite, zero auth required)
+ * and Optional Google Cloud Sync Mode (Firestore when signed in with Google).
+ *
+ * Strictly enforces zero Firestore queries/listeners/writes whenever unauthenticated.
+ */
+class HybridStudyRepository(
+    private val cloudRepo: StudyCloudRepository,
+    private val localWorkspaceDao: StudyWorkspaceLocalDao,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    private fun activeCloudUid(expectedUserId: String? = null): String? {
+        val current = auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return null
+        if (expectedUserId != null && expectedUserId != current) return null
+        return current
+    }
+
+    // --- SUBJECTS ---
+    fun observeSubjects(signedInUserId: String?): Flow<List<StudySubject>> {
+        val uid = activeCloudUid(signedInUserId)
+        return if (uid != null) {
+            cloudRepo.observeSubjects(uid)
+        } else {
+            localWorkspaceDao.observeSubjects().map { list -> list.map { it.toDomain() } }
+        }
+    }
+
+    suspend fun createSubject(
+        title: String,
+        description: String,
+        colorIndex: Int,
+        iconKey: String
+    ): Result<String> {
+        if (activeCloudUid() != null) {
+            return cloudRepo.createSubject(title, description, colorIndex, iconKey)
+        }
+        val trimmedTitle = title.trim().take(120)
+        val trimmedDesc = description.trim().take(500)
+        if (trimmedTitle.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Subject title cannot be empty."))
+        }
+        return try {
+            val now = System.currentTimeMillis()
+            val newId = "subj_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            localWorkspaceDao.upsertSubject(
+                LocalSubjectEntity(
+                    id = newId,
+                    title = trimmedTitle,
+                    description = trimmedDesc,
+                    colorIndex = colorIndex.coerceIn(0, 7),
+                    iconKey = iconKey.take(40).ifBlank { "science" },
+                    createdAtMillis = now,
+                    updatedAtMillis = now
+                )
+            )
+            Result.success(newId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateSubjectMetadata(
+        subjectId: String,
+        title: String,
+        description: String,
+        colorIndex: Int,
+        iconKey: String
+    ): Result<Unit> {
+        if (activeCloudUid() != null) {
+            return cloudRepo.updateSubjectMetadata(subjectId, title, description, colorIndex, iconKey)
+        }
+        val trimmedTitle = title.trim().take(120)
+        if (trimmedTitle.isEmpty() || subjectId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid subject fields."))
+        }
+        return try {
+            localWorkspaceDao.updateSubjectMetadata(
+                subjectId = subjectId,
+                title = trimmedTitle,
+                description = description.trim().take(500),
+                colorIndex = colorIndex.coerceIn(0, 7),
+                iconKey = iconKey.take(40).ifBlank { "science" },
+                updatedAtMillis = System.currentTimeMillis()
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateSubjectProgress(
+        subjectId: String,
+        fileCount: Int? = null,
+        totalPages: Int? = null,
+        progressPercent: Int? = null,
+        lastFileName: String? = null,
+        lastPageRead: Int? = null,
+        knowledgeSummary: String? = null
+    ): Result<Unit> {
+        if (activeCloudUid() != null) {
+            return cloudRepo.updateSubjectProgress(
+                subjectId = subjectId,
+                fileCount = fileCount,
+                totalPages = totalPages,
+                progressPercent = progressPercent,
+                lastFileName = lastFileName,
+                lastPageRead = lastPageRead,
+                knowledgeSummary = knowledgeSummary
+            )
+        }
+        if (subjectId.isBlank()) return Result.failure(IllegalArgumentException("Blank subjectId"))
+        return try {
+            val existing = localWorkspaceDao.getSubjectById(subjectId) ?: return Result.success(Unit)
+            localWorkspaceDao.upsertSubject(
+                existing.copy(
+                    fileCount = fileCount?.coerceIn(0, 500) ?: existing.fileCount,
+                    totalPages = totalPages?.coerceIn(0, 100000) ?: existing.totalPages,
+                    progressPercent = progressPercent?.coerceIn(0, 100) ?: existing.progressPercent,
+                    lastFileName = lastFileName?.take(240) ?: existing.lastFileName,
+                    lastPageRead = lastPageRead?.coerceIn(0, 100000) ?: existing.lastPageRead,
+                    knowledgeSummary = knowledgeSummary?.take(8000) ?: existing.knowledgeSummary,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSubject(subjectId: String): Result<Unit> {
+        if (activeCloudUid() != null) {
+            return cloudRepo.deleteSubject(subjectId)
+        }
+        return try {
+            localWorkspaceDao.deleteArtifactsBySubject(subjectId)
+            localWorkspaceDao.deleteFlashcardsBySubject(subjectId)
+            localWorkspaceDao.deleteQuizResultsBySubject(subjectId)
+            localWorkspaceDao.deleteChatMessagesBySubject(subjectId)
+            localWorkspaceDao.deleteActivitiesBySubject(subjectId)
+            localWorkspaceDao.deleteSubject(subjectId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // --- ARTIFACTS ---
+    fun observeArtifacts(signedInUserId: String?, subjectId: String): Flow<List<StudyArtifact>> {
+        val uid = activeCloudUid(signedInUserId)
+        return if (uid != null) {
+            cloudRepo.observeArtifacts(uid, subjectId)
+        } else {
+            localWorkspaceDao.observeArtifacts(subjectId).map { list -> list.map { it.toDomain() } }
+        }
+    }
+
+    suspend fun saveArtifact(
+        subjectId: String,
+        mode: String,
+        title: String,
+        content: String,
+        scopeLabel: String,
+        existingArtifactId: String? = null
+    ): Result<String> {
+        if (activeCloudUid() != null) {
+            return cloudRepo.saveArtifact(subjectId, mode, title, content, scopeLabel, existingArtifactId)
+        }
+        val cleanContent = content.trim().take(159_000)
+        if (subjectId.isBlank() || cleanContent.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Artifact content cannot be empty."))
+        }
+        return try {
+            val now = System.currentTimeMillis()
+            val targetId = existingArtifactId?.takeIf { it.isNotBlank() }
+                ?: "art_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val existing = localWorkspaceDao.getArtifactById(targetId)
+            localWorkspaceDao.upsertArtifact(
+                LocalArtifactEntity(
+                    id = targetId,
+                    subjectId = subjectId,
+                    mode = mode,
+                    title = title.trim().take(200).ifBlank { mode },
+                    content = cleanContent,
+                    scopeLabel = scopeLabel.trim().take(240),
+                    createdAtMillis = existing?.createdAtMillis ?: now,
+                    updatedAtMillis = now
+                )
+            )
+            Result.success(targetId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // --- FLASHCARDS ---
+    fun observeFlashcards(signedInUserId: String?, subjectId: String): Flow<List<StudyFlashcard>> {
+        val uid = activeCloudUid(signedInUserId)
+        return if (uid != null) {
+            cloudRepo.observeFlashcards(uid, subjectId)
+        } else {
+            localWorkspaceDao.observeFlashcards(subjectId).map { list -> list.map { it.toDomain() } }
+        }
+    }
+
+    suspend fun addFlashcards(
+        subjectId: String,
+        cards: List<Triple<String, String, String>>
+    ): Result<Unit> {
+        if (activeCloudUid() != null) {
+            return cloudRepo.addFlashcards(subjectId, cards)
+        }
+        return try {
+            val now = System.currentTimeMillis()
+            val entities = cards.mapIndexedNotNull { idx, (front, back, citation) ->
+                val cleanFront = front.trim().take(1000)
+                val cleanBack = back.trim().take(2500)
+                if (cleanFront.isEmpty() || cleanBack.isEmpty()) null
+                else LocalFlashcardEntity(
+                    id = "card_${UUID.randomUUID().toString().replace("-", "").take(16)}",
+                    subjectId = subjectId,
+                    front = cleanFront,
+                    back = cleanBack,
+                    citation = citation.trim().take(240),
+                    mastered = false,
+                    reviewCount = 0,
+                    createdAtMillis = now + idx,
+                    updatedAtMillis = now + idx
+                )
+            }
+            if (entities.isNotEmpty()) {
+                localWorkspaceDao.insertFlashcards(entities)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateFlashcardMastery(
+        cardId: String,
+        mastered: Boolean,
+        reviewCount: Int
+    ): Result<Unit> {
+        if (activeCloudUid() != null) {
+            return cloudRepo.updateFlashcardMastery(cardId, mastered, reviewCount)
+        }
+        return try {
+            localWorkspaceDao.updateFlashcardMastery(
+                cardId = cardId,
+                mastered = mastered,
+                reviewCount = reviewCount.coerceIn(0, 10000),
+                updatedAtMillis = System.currentTimeMillis()
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // --- QUIZ RESULTS ---
+    fun observeQuizResults(signedInUserId: String?, subjectId: String): Flow<List<QuizResult>> {
+        val uid = activeCloudUid(signedInUserId)
+        return if (uid != null) {
+            cloudRepo.observeQuizResults(uid, subjectId)
+        } else {
+            localWorkspaceDao.observeQuizResults(subjectId).map { list -> list.map { it.toDomain() } }
+        }
+    }
+
+    suspend fun recordQuizResult(
+        subjectId: String,
+        quizTitle: String,
+        score: Int,
+        totalQuestions: Int,
+        summaryNote: String
+    ): Result<Unit> {
+        if (activeCloudUid() != null) {
+            return cloudRepo.recordQuizResult(subjectId, quizTitle, score, totalQuestions, summaryNote)
+        }
+        val safeTotal = totalQuestions.coerceIn(1, 200)
+        val safeScore = score.coerceIn(0, safeTotal)
+        val pct = ((safeScore * 100f) / safeTotal).toInt().coerceIn(0, 100)
+        return try {
+            localWorkspaceDao.insertQuizResult(
+                LocalQuizResultEntity(
+                    id = "quiz_${UUID.randomUUID().toString().replace("-", "").take(16)}",
+                    subjectId = subjectId,
+                    quizTitle = quizTitle.trim().take(200).ifBlank { "Quiz" },
+                    score = safeScore,
+                    totalQuestions = safeTotal,
+                    percentage = pct,
+                    summaryNote = summaryNote.trim().take(1500),
+                    createdAtMillis = System.currentTimeMillis()
+                )
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // --- AI TUTOR CHAT MESSAGES ---
+    fun observeChatMessages(signedInUserId: String?, subjectId: String): Flow<List<TutorChatMessage>> {
+        val uid = activeCloudUid(signedInUserId)
+        return if (uid != null) {
+            cloudRepo.observeChatMessages(uid, subjectId)
+        } else {
+            localWorkspaceDao.observeChatMessages(subjectId).map { list -> list.map { it.toDomain() } }
+        }
+    }
+
+    suspend fun addChatMessage(
+        subjectId: String,
+        senderRole: String,
+        content: String,
+        citations: List<String>,
+        scopeFileName: String
+    ): Result<Unit> {
+        if (activeCloudUid() != null) {
+            return cloudRepo.addChatMessage(subjectId, senderRole, content, citations, scopeFileName)
+        }
+        val cleanContent = content.trim().take(39_000)
+        if (cleanContent.isEmpty() || subjectId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Message content cannot be empty."))
+        }
+        return try {
+            localWorkspaceDao.insertChatMessage(
+                LocalChatMessageEntity(
+                    id = "msg_${UUID.randomUUID().toString().replace("-", "").take(16)}",
+                    subjectId = subjectId,
+                    senderRole = if (senderRole == "TUTOR") "TUTOR" else "USER",
+                    content = cleanContent,
+                    citationsJson = encodeCitationsToJson(citations),
+                    scopeFileName = scopeFileName.trim().take(240),
+                    createdAtMillis = System.currentTimeMillis()
+                )
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // --- RECENT ACTIVITIES ---
+    fun observeActivities(signedInUserId: String?): Flow<List<StudyActivity>> {
+        val uid = activeCloudUid(signedInUserId)
+        return if (uid != null) {
+            cloudRepo.observeActivities(uid)
+        } else {
+            localWorkspaceDao.observeActivities().map { list -> list.map { it.toDomain() } }
+        }
+    }
+
+    suspend fun recordActivity(
+        subjectId: String,
+        subjectTitle: String,
+        activityType: String,
+        detail: String
+    ): Result<Unit> {
+        if (activeCloudUid() != null) {
+            return cloudRepo.recordActivity(subjectId, subjectTitle, activityType, detail)
+        }
+        val cleanDetail = detail.trim().take(300)
+        val cleanTitle = subjectTitle.trim().take(120)
+        if (subjectId.isBlank() || cleanDetail.isEmpty() || cleanTitle.isEmpty()) {
+            return Result.success(Unit)
+        }
+        return try {
+            localWorkspaceDao.insertActivity(
+                LocalActivityEntity(
+                    id = "act_${UUID.randomUUID().toString().replace("-", "").take(16)}",
+                    subjectId = subjectId,
+                    subjectTitle = cleanTitle,
+                    activityType = activityType,
+                    detail = cleanDetail,
+                    createdAtMillis = System.currentTimeMillis()
+                )
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+}

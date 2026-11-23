@@ -1,0 +1,199 @@
+package com.example.data.local
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import com.example.data.remote.QuizResult
+import com.example.data.remote.StudyActivity
+import com.example.data.remote.StudyArtifact
+import com.example.data.remote.StudyFlashcard
+import com.example.data.remote.StudySubject
+import com.example.data.remote.TutorChatMessage
+import com.google.firebase.Timestamp
+import org.json.JSONArray
+
+@Entity(tableName = "local_subjects")
+data class LocalSubjectEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val description: String = "",
+    val colorIndex: Int = 0,
+    val iconKey: String = "science",
+    val fileCount: Int = 0,
+    val totalPages: Int = 0,
+    val progressPercent: Int = 0,
+    val lastFileName: String = "",
+    val lastPageRead: Int = 0,
+    val knowledgeSummary: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "local_artifacts",
+    indices = [Index(value = ["subjectId", "mode"])]
+)
+data class LocalArtifactEntity(
+    @PrimaryKey val id: String,
+    val subjectId: String,
+    val mode: String,
+    val title: String,
+    val content: String,
+    val scopeLabel: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "local_flashcards",
+    indices = [Index(value = ["subjectId"])]
+)
+data class LocalFlashcardEntity(
+    @PrimaryKey val id: String,
+    val subjectId: String,
+    val front: String,
+    val back: String,
+    val citation: String = "",
+    val mastered: Boolean = false,
+    val reviewCount: Int = 0,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "local_quiz_results",
+    indices = [Index(value = ["subjectId"])]
+)
+data class LocalQuizResultEntity(
+    @PrimaryKey val id: String,
+    val subjectId: String,
+    val quizTitle: String,
+    val score: Int,
+    val totalQuestions: Int,
+    val percentage: Int,
+    val summaryNote: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "local_chat_messages",
+    indices = [Index(value = ["subjectId", "createdAtMillis"])]
+)
+data class LocalChatMessageEntity(
+    @PrimaryKey val id: String,
+    val subjectId: String,
+    val senderRole: String,
+    val content: String,
+    val citationsJson: String = "[]",
+    val scopeFileName: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "local_activities",
+    indices = [Index(value = ["createdAtMillis"])]
+)
+data class LocalActivityEntity(
+    @PrimaryKey val id: String,
+    val subjectId: String,
+    val subjectTitle: String,
+    val activityType: String,
+    val detail: String,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+private const val LOCAL_GUEST_UID = "local_guest"
+
+private fun Long.toFirebaseTimestamp(): Timestamp =
+    Timestamp(this / 1000L, ((this % 1000L) * 1_000_000L).toInt().coerceAtLeast(0))
+
+fun LocalSubjectEntity.toDomain(): StudySubject = StudySubject(
+    id = id,
+    userId = LOCAL_GUEST_UID,
+    title = title,
+    description = description,
+    colorIndex = colorIndex,
+    iconKey = iconKey,
+    fileCount = fileCount,
+    totalPages = totalPages,
+    progressPercent = progressPercent,
+    lastFileName = lastFileName,
+    lastPageRead = lastPageRead,
+    knowledgeSummary = knowledgeSummary,
+    createdAt = createdAtMillis.toFirebaseTimestamp(),
+    updatedAt = updatedAtMillis.toFirebaseTimestamp()
+)
+
+fun LocalArtifactEntity.toDomain(): StudyArtifact = StudyArtifact(
+    id = id,
+    userId = LOCAL_GUEST_UID,
+    subjectId = subjectId,
+    mode = mode,
+    title = title,
+    content = content,
+    scopeLabel = scopeLabel,
+    createdAt = createdAtMillis.toFirebaseTimestamp(),
+    updatedAt = updatedAtMillis.toFirebaseTimestamp()
+)
+
+fun LocalFlashcardEntity.toDomain(): StudyFlashcard = StudyFlashcard(
+    id = id,
+    userId = LOCAL_GUEST_UID,
+    subjectId = subjectId,
+    front = front,
+    back = back,
+    citation = citation,
+    mastered = mastered,
+    reviewCount = reviewCount,
+    createdAt = createdAtMillis.toFirebaseTimestamp(),
+    updatedAt = updatedAtMillis.toFirebaseTimestamp()
+)
+
+fun LocalQuizResultEntity.toDomain(): QuizResult = QuizResult(
+    id = id,
+    userId = LOCAL_GUEST_UID,
+    subjectId = subjectId,
+    quizTitle = quizTitle,
+    score = score,
+    totalQuestions = totalQuestions,
+    percentage = percentage,
+    summaryNote = summaryNote,
+    createdAt = createdAtMillis.toFirebaseTimestamp()
+)
+
+fun LocalChatMessageEntity.toDomain(): TutorChatMessage {
+    val list = mutableListOf<String>()
+    runCatching {
+        val arr = JSONArray(citationsJson)
+        for (i in 0 until arr.length()) {
+            val item = arr.optString(i).trim()
+            if (item.isNotEmpty()) list.add(item)
+        }
+    }
+    return TutorChatMessage(
+        id = id,
+        userId = LOCAL_GUEST_UID,
+        subjectId = subjectId,
+        senderRole = senderRole,
+        content = content,
+        citations = list,
+        scopeFileName = scopeFileName,
+        createdAt = createdAtMillis.toFirebaseTimestamp()
+    )
+}
+
+fun LocalActivityEntity.toDomain(): StudyActivity = StudyActivity(
+    id = id,
+    userId = LOCAL_GUEST_UID,
+    subjectId = subjectId,
+    subjectTitle = subjectTitle,
+    activityType = activityType,
+    detail = detail,
+    createdAt = createdAtMillis.toFirebaseTimestamp()
+)
+
+fun encodeCitationsToJson(citations: List<String>): String {
+    val arr = JSONArray()
+    citations.take(20).forEach { arr.put(it.take(200)) }
+    return arr.toString()
+}

@@ -29,9 +29,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
@@ -120,7 +121,8 @@ fun HomeDashboardScreen(
     onDeleteSubject: (StudySubject) -> Unit,
     onToggleTheme: () -> Unit,
     onToggleLanguage: () -> Unit,
-    onSignOut: () -> Unit
+    isSignedIn: Boolean,
+    onOpenAccountClick: () -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var subjectToDelete by remember { mutableStateOf<StudySubject?>(null) }
@@ -201,12 +203,13 @@ fun HomeDashboardScreen(
                         )
                     }
                     IconButton(
-                        onClick = onSignOut,
-                        modifier = Modifier.testTag("dashboard_sign_out")
+                        onClick = onOpenAccountClick,
+                        modifier = Modifier.testTag("dashboard_account_button")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Logout,
-                            contentDescription = strings.signOut
+                            imageVector = if (isSignedIn) Icons.Rounded.CloudDone else Icons.Rounded.AccountCircle,
+                            contentDescription = if (isSignedIn) strings.signOut else strings.signInWithGoogle,
+                            tint = if (isSignedIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 },

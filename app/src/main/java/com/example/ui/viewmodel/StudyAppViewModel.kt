@@ -18,6 +18,7 @@ import com.example.data.ai.PdfInlineSource
 import com.example.data.ai.PdfPageSnapshot
 import com.example.data.ai.QuizQuestionType
 import com.example.data.ai.StudyAiService
+import com.example.data.HybridStudyRepository
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
 import com.example.data.local.PdfStorageManager
@@ -25,7 +26,6 @@ import com.example.data.local.StudyLocalDao
 import com.example.data.remote.QuizResult
 import com.example.data.remote.StudyActivity
 import com.example.data.remote.StudyArtifact
-import com.example.data.remote.StudyCloudRepository
 import com.example.data.remote.StudyFlashcard
 import com.example.data.remote.StudyMode
 import com.example.data.remote.StudySubject
@@ -98,7 +98,7 @@ data class WorkspaceUiState(
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class StudyAppViewModel(
-    private val cloudRepo: StudyCloudRepository,
+    private val cloudRepo: HybridStudyRepository,
     private val localDao: StudyLocalDao,
     private val storageManager: PdfStorageManager,
     private val ingestionEngine: PdfIngestionEngine,
@@ -106,7 +106,7 @@ class StudyAppViewModel(
     private val aiService: StudyAiService,
     private val prefsRepo: PreferencesRepository,
     private val networkMonitor: NetworkMonitor,
-    val currentUserId: String
+    val currentUserId: String?
 ) : ViewModel() {
 
     val preferences: StateFlow<AppPreferences> = prefsRepo.preferencesFlow
@@ -1043,7 +1043,7 @@ class StudyAppViewModel(
         if (content.isBlank()) return
         val localArtifact = StudyArtifact(
             id = "local_${subjectId}_$mode",
-            userId = currentUserId,
+            userId = currentUserId ?: "local_guest",
             subjectId = subjectId,
             mode = mode,
             title = title,
