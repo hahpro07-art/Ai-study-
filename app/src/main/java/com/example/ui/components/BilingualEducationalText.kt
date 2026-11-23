@@ -149,7 +149,7 @@ fun BilingualEducationalText(
                 }
 
                 is EducationalBlock.EquationBlock -> {
-                    // Always render mathematical & chemical formulas strictly Left-to-Right (LTR)
+                    // Always render mathematical & chemical formulas strictly Left-to-Right (LTR) with 2D fractions/radicals
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
@@ -170,21 +170,13 @@ fun BilingualEducationalText(
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .horizontalScroll(rememberScrollState())
-                                ) {
-                                    Text(
-                                        text = block.formula,
-                                        style = MaterialTheme.typography.titleSmall.copy(
-                                            fontFamily = MonoFontFamily,
-                                            fontWeight = FontWeight.SemiBold,
-                                            letterSpacing = 0.3.sp
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
+                                MathExpressionText(
+                                    expression = block.formula,
+                                    textColor = MaterialTheme.colorScheme.onSurface,
+                                    accentColor = MaterialTheme.colorScheme.primary,
+                                    fontSize = 16.sp,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                         }
                     }

@@ -60,7 +60,10 @@ import com.example.data.remote.StudySubject
 import com.example.data.remote.TutorChatMessage
 import com.example.domain.pdf.DocumentFormat
 import com.example.domain.pdf.IngestionProgress
+import com.example.domain.pdf.MaterialPipelineStage
+import com.example.domain.pdf.MaterialPipelineState
 import com.example.domain.pdf.MultiFormatDocumentExtractor
+import com.example.domain.pdf.NativePdfTextExtractor
 import com.example.domain.pdf.PdfIngestionEngine
 import com.example.domain.pdf.PdfPageRenderer
 import com.example.domain.rag.PdfCitation
@@ -150,6 +153,7 @@ data class AutonomousTutorUiState(
     val isBuildingSyllabus: Boolean = false,
     val isGeneratingTurn: Boolean = false,
     val isRunningRemainingOcr: Boolean = false,
+    val pipelineState: MaterialPipelineState = MaterialPipelineState(),
     val generatingImageElementIds: Set<String> = emptySet(),
     val imageErrorsByElementId: Map<String, String> = emptyMap(),
     val errorMessage: String? = null
@@ -318,6 +322,9 @@ class StudyAppViewModel(
 
     private var examTimerJob: Job? = null
     private var autonomousObserversJob: Job? = null
+    private var syllabusPipelineJob: Job? = null
+    private var tutorTurnJob: Job? = null
+    private var pdfIngestionJob: Job? = null
 
     // --- PREFERENCES ---
     fun toggleLanguage() {
@@ -1948,93 +1955,406 @@ class StudyAppViewModel(
         }
     }
 
-    fun buildFullCourseSyllabus() {
+    /**
+     * Executes the complete 11-stage Material Processing & Lesson Generation pipeline:
+     *  1. PDF_IMPORT
+     *  2. PDF_VALIDATION
+     *  3. NATIVE_TEXT_EXTRACTION
+     *  4. SELECTIVE_VISION_OCR
+     *  5. TEXT_CLEANING
+     *  6. INTELLIGENT_CHUNKING
+     *  7. RAG_INDEXING
+     *  8. COURSE_STRUCTURE_GENERATION
+     *  9. TOPIC_EXTRACTION
+     * 10. LESSON_GENERATION
+     * 11. PROFESSOR_TEACHING_MODE
+     *
+     * Automatically selects the first curriculum topic after syllabus creation, generates the first
+     * complete interactive lesson (spoken segments + smartboard elements), verifies non-empty output,
+     * and launches Professor Teaching Mode with voice narration.
+     * Supports resuming directly from [resumeFromStage] without re-extracting or re-analyzing PDFs.
+     */
+    fun buildFullCourseSyllabus(resumeFromStage: MaterialPipelineStage? = null) {
         val subjectId = _workspace.value.activeSubjectId ?: return
         val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
-        viewModelScope.launch {
-            _autonomousTutorState.update { it.copy(isBuildingSyllabus = true, errorMessage = null) }
+        val currentSt = _autonomousTutorState.value
+        if (currentSt.isBuildingSyllabus || currentSt.isGeneratingTurn || syllabusPipelineJob?.isActive == true) {
+            return
+        }
+
+        tutorTurnJob?.cancel()
+        syllabusPipelineJob = viewModelScope.launch {
+            val lang = preferences.value.language
+            val isAr = lang == AppLanguage.AR
+            val completed = mutableSetOf<MaterialPipelineStage>()
+
+            fun emitStage(
+                stage: MaterialPipelineStage,
+                fraction: Float,
+                detailAr: String,
+                detailEn: String,
+                buildingSyllabus: Boolean = stage.stepNumber <= MaterialPipelineStage.TOPIC_EXTRACTION.stepNumber,
+                generatingTurn: Boolean = stage.stepNumber >= MaterialPipelineStage.LESSON_GENERATION.stepNumber
+            ) {
+                MaterialPipelineStage.entries
+                    .filter { it.stepNumber < stage.stepNumber }
+                    .forEach { completed.add(it) }
+                _autonomousTutorState.update {
+                    it.copy(
+                        isBuildingSyllabus = buildingSyllabus,
+                        isGeneratingTurn = generatingTurn,
+                        errorMessage = null,
+                        pipelineState = MaterialPipelineState(
+                            currentStage = stage,
+                            completedStages = completed.toSet(),
+                            progressFraction = fraction.coerceIn(0.05f, 1f),
+                            statusDetail = if (isAr) detailAr else detailEn,
+                            isRunning = true,
+                            failedStage = null,
+                            failureReason = null
+                        )
+                    )
+                }
+            }
+
+            var activeStage = MaterialPipelineStage.PDF_IMPORT
             try {
-                refreshExtractionReport(subjectId)
-                val pages = localDao.getPagesForSubject(subjectId)
-                if (pages.isEmpty()) {
+                // Stages 1..7: Verify cached PDF pages & RAG chunks in Room (or re-chunk if chunks were missing)
+                emitStage(
+                    stage = MaterialPipelineStage.PDF_IMPORT,
+                    fraction = 0.09f,
+                    detailAr = "التحقق من ملفات المادة المستوردة...",
+                    detailEn = "Checking imported study files..."
+                )
+                val files = localDao.getPdfFiles(subjectId)
+                var pages = localDao.getPagesForSubject(subjectId)
+                if (files.isEmpty() && pages.isEmpty()) {
+                    val msg = if (isAr) {
+                        "يرجى رفع ملف دراسي واحد على الأقل قبل تحليل المادة وإنشاء الدرس."
+                    } else {
+                        "Please upload at least one study file before analyzing material and generating a lesson."
+                    }
                     _autonomousTutorState.update {
                         it.copy(
                             isBuildingSyllabus = false,
-                            errorMessage = if (preferences.value.language == AppLanguage.AR)
-                                "يرجى رفع ملف دراسي واحد على الأقل قبل بناء خريطة المنهج."
-                            else "Please upload at least one study file before building the curriculum map."
+                            isGeneratingTurn = false,
+                            errorMessage = msg,
+                            pipelineState = MaterialPipelineState(
+                                currentStage = null,
+                                completedStages = emptySet(),
+                                progressFraction = 0f,
+                                isRunning = false,
+                                failedStage = MaterialPipelineStage.PDF_IMPORT,
+                                failureReason = msg
+                            )
                         )
                     }
                     return@launch
                 }
+
+                activeStage = MaterialPipelineStage.PDF_VALIDATION
+                emitStage(
+                    stage = MaterialPipelineStage.PDF_VALIDATION,
+                    fraction = 0.18f,
+                    detailAr = "التحقق من سلامة ${files.size} ملف و${pages.size} صفحة...",
+                    detailEn = "Validating ${files.size} file(s) and ${pages.size} page(s)..."
+                )
+
+                activeStage = MaterialPipelineStage.NATIVE_TEXT_EXTRACTION
+                emitStage(
+                    stage = MaterialPipelineStage.NATIVE_TEXT_EXTRACTION,
+                    fraction = 0.27f,
+                    detailAr = "فحص النصوص المستخرجة محلياً من الصفحات...",
+                    detailEn = "Inspecting natively extracted page text..."
+                )
+
+                // If any file exists on disk whose pages weren't extracted yet, extract them now
+                if (pages.isEmpty() && files.isNotEmpty()) {
+                    for (pdfFile in files) {
+                        val diskFile = File(pdfFile.localPath)
+                        if (diskFile.exists() && pdfFile.docFormat.equals("PDF", ignoreCase = true)) {
+                            val drafts = NativePdfTextExtractor().extractPages(diskFile, pdfFile.pageCount.coerceAtLeast(1))
+                            val entities = drafts.map { d ->
+                                PdfPageEntity(
+                                    subjectId = subjectId,
+                                    pdfFileId = pdfFile.id,
+                                    fileName = pdfFile.displayName,
+                                    pageNumber = d.pageNumber,
+                                    extractedText = d.text,
+                                    headings = d.headings,
+                                    hasDiagramOrImage = d.hasDiagramOrImage,
+                                    ocrProcessed = false
+                                )
+                            }
+                            localDao.insertPages(entities)
+                        }
+                    }
+                    pages = localDao.getPagesForSubject(subjectId)
+                }
+
+                activeStage = MaterialPipelineStage.SELECTIVE_VISION_OCR
+                val readablePagesCount = pages.count { it.extractedText.trim().length >= 25 }
+                if (readablePagesCount == 0 && isOnline.value && files.isNotEmpty()) {
+                    emitStage(
+                        stage = MaterialPipelineStage.SELECTIVE_VISION_OCR,
+                        fraction = 0.36f,
+                        detailAr = "قراءة الصفحات المصوّرة بالرؤية الذكية (Vision OCR)...",
+                        detailEn = "Running selective Vision OCR on scanned pages..."
+                    )
+                    runCatching {
+                        ingestionEngine.runRemainingVisionOcrForSubject(
+                            subjectId = subjectId,
+                            language = lang,
+                            maxPagesPerPass = 3,
+                            onProgress = {}
+                        )
+                    }
+                    pages = localDao.getPagesForSubject(subjectId)
+                }
+
+                activeStage = MaterialPipelineStage.TEXT_CLEANING
+                emitStage(
+                    stage = MaterialPipelineStage.TEXT_CLEANING,
+                    fraction = 0.45f,
+                    detailAr = "تنظيف وتوحيد النص العلمي والرموز...",
+                    detailEn = "Cleaning and normalizing scientific text..."
+                )
+                refreshExtractionReport(subjectId)
+
+                activeStage = MaterialPipelineStage.INTELLIGENT_CHUNKING
+                emitStage(
+                    stage = MaterialPipelineStage.INTELLIGENT_CHUNKING,
+                    fraction = 0.54f,
+                    detailAr = "تقطيع المحتوى إلى مقاطع دلالية مترابطة...",
+                    detailEn = "Segmenting content into semantic chunks..."
+                )
+                var allChunks = localDao.getChunksForSubject(subjectId)
+                if (allChunks.isEmpty() && pages.isNotEmpty()) {
+                    val rebuiltChunks = pages.flatMap { page ->
+                        RagRetriever.chunkPageText(
+                            subjectId = subjectId,
+                            pdfFileId = page.pdfFileId,
+                            fileName = page.fileName,
+                            pageNumber = page.pageNumber,
+                            pageText = page.extractedText
+                        )
+                    }
+                    if (rebuiltChunks.isNotEmpty()) {
+                        localDao.insertChunks(rebuiltChunks)
+                        allChunks = rebuiltChunks
+                    }
+                }
+
+                activeStage = MaterialPipelineStage.RAG_INDEXING
+                emitStage(
+                    stage = MaterialPipelineStage.RAG_INDEXING,
+                    fraction = 0.63f,
+                    detailAr = "فهرسة ${allChunks.size} مقطع في محرك الاسترجاع (RAG)...",
+                    detailEn = "Indexed ${allChunks.size} chunks in RAG engine..."
+                )
+
                 val report = cloudRepo.getExtractionReport(subjectId)
                 val unextractable = parseJsonStringList(report?.unextractablePagesJson ?: "[]")
 
-                val blueprint = aiService.autonomousTutorClient.generateCourseSyllabus(
-                    subjectTitle = subject.title,
-                    pages = pages,
-                    unextractablePages = unextractable,
-                    language = preferences.value.language,
-                    selectedModel = preferences.value.selectedModel
-                )
-                val now = System.currentTimeMillis()
-                val entities = blueprint.topics.mapIndexed { idx, t ->
-                    CourseTopicEntity(
-                        id = "topic_${subjectId.take(10)}_${idx}_${UUID.randomUUID().toString().take(6)}",
-                        subjectId = subjectId,
-                        orderIndex = idx,
-                        chapterTitle = t.chapterTitle,
-                        unitTitle = t.unitTitle,
-                        topicTitle = t.topicTitle,
-                        subConceptsJson = encodeStringList(t.subConcepts),
-                        objectivesJson = encodeStringList(t.learningObjectives),
-                        prerequisitesJson = encodeStringList(t.prerequisites),
-                        sourceFileName = t.sourceFileName,
-                        startPage = t.startPage,
-                        endPage = t.endPage,
-                        coverageStatus = TopicCoverageStatus.NOT_STARTED.key,
-                        objectivesCoveredCount = 0,
-                        objectivesTotalCount = t.learningObjectives.size.coerceAtLeast(1),
-                        understandingScore = 0,
-                        updatedAtMillis = now
-                    )
+                // Stage 8 & 9: Course Structure Generation & Topic Extraction
+                // Skip syllabus regeneration if resuming directly from LESSON_GENERATION and topics already exist!
+                val effectiveResumeStage = resumeFromStage ?: currentSt.pipelineState.failedStage
+                val existingTopics = _autonomousTutorState.value.syllabusTopics.ifEmpty {
+                    cloudRepo.getCourseTopics(subjectId)
                 }
-                cloudRepo.replaceCourseTopics(subjectId, entities)
-                val firstTopicId = entities.firstOrNull()?.id.orEmpty()
+                val skipSyllabusGeneration = (effectiveResumeStage == MaterialPipelineStage.LESSON_GENERATION ||
+                    effectiveResumeStage == MaterialPipelineStage.PROFESSOR_TEACHING_MODE) &&
+                    existingTopics.isNotEmpty()
+
+                val entities: List<CourseTopicEntity> = if (skipSyllabusGeneration) {
+                    existingTopics
+                } else {
+                    activeStage = MaterialPipelineStage.COURSE_STRUCTURE_GENERATION
+                    emitStage(
+                        stage = MaterialPipelineStage.COURSE_STRUCTURE_GENERATION,
+                        fraction = 0.74f,
+                        detailAr = "تحليل المادة عبر Gemini وبناء هيكل المنهج الدراسي...",
+                        detailEn = "Analyzing material with Gemini to build course structure..."
+                    )
+
+                    val blueprint = aiService.autonomousTutorClient.generateCourseSyllabus(
+                        subjectTitle = subject.title,
+                        pages = pages,
+                        unextractablePages = unextractable,
+                        language = lang,
+                        selectedModel = preferences.value.selectedModel
+                    )
+
+                    activeStage = MaterialPipelineStage.TOPIC_EXTRACTION
+                    emitStage(
+                        stage = MaterialPipelineStage.TOPIC_EXTRACTION,
+                        fraction = 0.84f,
+                        detailAr = "استخراج المواضيع والأهداف التعليمية (${blueprint.topics.size} موضوع)...",
+                        detailEn = "Extracting topics and learning objectives (${blueprint.topics.size} topics)..."
+                    )
+
+                    val now = System.currentTimeMillis()
+                    val mapped = blueprint.topics.mapIndexed { idx, t ->
+                        CourseTopicEntity(
+                            id = "topic_${subjectId.take(10)}_${idx}_${UUID.randomUUID().toString().take(6)}",
+                            subjectId = subjectId,
+                            orderIndex = idx,
+                            chapterTitle = t.chapterTitle,
+                            unitTitle = t.unitTitle,
+                            topicTitle = t.topicTitle,
+                            subConceptsJson = encodeStringList(t.subConcepts),
+                            objectivesJson = encodeStringList(t.learningObjectives),
+                            prerequisitesJson = encodeStringList(t.prerequisites),
+                            sourceFileName = t.sourceFileName,
+                            startPage = t.startPage,
+                            endPage = t.endPage,
+                            coverageStatus = TopicCoverageStatus.NOT_STARTED.key,
+                            objectivesCoveredCount = 0,
+                            objectivesTotalCount = t.learningObjectives.size.coerceAtLeast(1),
+                            understandingScore = 0,
+                            updatedAtMillis = now
+                        )
+                    }
+                    if (mapped.isEmpty()) {
+                        throw IllegalStateException(
+                            if (isAr) "لم يتم استخراج أي مواضيع صالحة من الملفات."
+                            else "No valid curriculum topics were extracted from the material."
+                        )
+                    }
+                    cloudRepo.replaceCourseTopics(subjectId, mapped)
+                    mapped
+                }
+
+                val firstTopic = entities.firstOrNull { it.id == _autonomousTutorState.value.activeTopicId }
+                    ?: entities.firstOrNull()
+                    ?: throw IllegalStateException(
+                        if (isAr) "لا يوجد موضوع صالح لبدء الدرس."
+                        else "No valid topic found to start the lesson."
+                    )
+
                 _autonomousTutorState.update {
                     it.copy(
                         syllabusTopics = entities,
-                        activeTopicId = firstTopicId,
+                        activeTopicId = firstTopic.id,
                         boardElements = emptyList(),
                         segments = emptyList(),
                         checkpointQuestion = "",
                         checkpointHint = "",
                         interruptStack = emptyList(),
                         suggestNextTopic = false,
-                        isBuildingSyllabus = false
+                        isBuildingSyllabus = false,
+                        isGeneratingTurn = true
                     )
                 }
                 persistAutonomousSession(subjectId)
+
+                // Stage 10: LESSON_GENERATION — Automatically generate the first interactive lesson turn!
+                activeStage = MaterialPipelineStage.LESSON_GENERATION
+                emitStage(
+                    stage = MaterialPipelineStage.LESSON_GENERATION,
+                    fraction = 0.92f,
+                    detailAr = "توليد الدرس الأول والشرح التفاعلي للموضوع: ${firstTopic.topicTitle}...",
+                    detailEn = "Generating first interactive lesson for: ${firstTopic.topicTitle}...",
+                    buildingSyllabus = false,
+                    generatingTurn = true
+                )
+
+                val topicChunks = selectChunksForTopic(allChunks, firstTopic, null)
+                val firstTurn = aiService.autonomousTutorClient.generateAutonomousTutorTurn(
+                    subjectTitle = subject.title,
+                    activeTopic = firstTopic,
+                    topicChunks = topicChunks,
+                    unextractablePages = unextractable,
+                    currentBoard = emptyList(),
+                    recentSegments = emptyList(),
+                    preferredStyle = _autonomousTutorState.value.preferredStyle,
+                    studentInput = null,
+                    isInterruptQuestion = false,
+                    activeInterruptAnchor = null,
+                    language = lang,
+                    selectedModel = preferences.value.selectedModel
+                )
+
+                if (firstTurn.segments.isEmpty() && firstTurn.boardOperations.isEmpty()) {
+                    throw IllegalStateException(
+                        if (isAr) "أعاد النموذج درساً فارغاً دون فقرات شرح أو عناصر سبورة."
+                        else "AI model returned an empty lesson without spoken segments or board elements."
+                    )
+                }
+
+                // Stage 11: PROFESSOR_TEACHING_MODE — Apply lesson and auto-start voice narration + smartboard
+                activeStage = MaterialPipelineStage.PROFESSOR_TEACHING_MODE
+                completed.addAll(MaterialPipelineStage.entries)
+                applyAutonomousTurnResult(
+                    subjectId = subjectId,
+                    subject = subject,
+                    activeTopic = firstTopic,
+                    turn = firstTurn,
+                    nextInterruptStack = emptyList()
+                )
+                _autonomousTutorState.update {
+                    it.copy(
+                        isBuildingSyllabus = false,
+                        isGeneratingTurn = false,
+                        pipelineState = MaterialPipelineState(
+                            currentStage = MaterialPipelineStage.PROFESSOR_TEACHING_MODE,
+                            completedStages = MaterialPipelineStage.entries.toSet(),
+                            progressFraction = 1f,
+                            statusDetail = if (isAr) "بدأ الأستاذ بشرح الدرس الأول على السبورة الذكية" else "Professor teaching mode active",
+                            isRunning = false,
+                            failedStage = null,
+                            failureReason = null,
+                            targetTopicId = firstTopic.id
+                        )
+                    )
+                }
+
                 cloudRepo.recordActivity(
                     subjectId = subjectId,
                     subjectTitle = subject.title,
                     activityType = "AUTONOMOUS_SYLLABUS",
-                    detail = if (preferences.value.language == AppLanguage.AR)
-                        "تم بناء خريطة المنهج الكاملة (${entities.size} موضوع)"
-                    else "Built full course curriculum map (${entities.size} topics)"
+                    detail = if (isAr)
+                        "تم بناء خريطة المنهج (${entities.size} موضوع) وبدء الدرس الأول: ${firstTopic.topicTitle}"
+                    else "Built curriculum map (${entities.size} topics) and started lesson: ${firstTopic.topicTitle}"
                 )
             } catch (e: CancellationException) {
-                _autonomousTutorState.update { it.copy(isBuildingSyllabus = false) }
-                throw e
-            } catch (e: Exception) {
-                Log.e(VM_TAG, "Course syllabus build failed", e)
                 _autonomousTutorState.update {
                     it.copy(
                         isBuildingSyllabus = false,
-                        errorMessage = formatDetailedError(
-                            e,
-                            fallbackAr = "فشل بناء خريطة المنهج من المادة.",
-                            fallbackEn = "Failed to build full course syllabus."
+                        isGeneratingTurn = false,
+                        pipelineState = it.pipelineState.copy(isRunning = false)
+                    )
+                }
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Material processing pipeline failed at stage $activeStage", e)
+                val formattedErr = formatDetailedError(
+                    e,
+                    fallbackAr = if (activeStage == MaterialPipelineStage.LESSON_GENERATION) {
+                        "تم بناء خريطة المنهج بنجاح، لكن تعذّر توليد الدرس الأول. اضغط إعادة المحاولة لتوليد الدرس فوراً دون إعادة تحليل الملفات."
+                    } else {
+                        "فشل بناء خريطة المنهج من المادة في مرحلة: ${activeStage.labelAr}."
+                    },
+                    fallbackEn = if (activeStage == MaterialPipelineStage.LESSON_GENERATION) {
+                        "Syllabus was built, but initial lesson generation failed. Tap Retry to generate the lesson immediately without re-analyzing PDFs."
+                    } else {
+                        "Material processing failed at stage: ${activeStage.labelEn}."
+                    }
+                )
+                _autonomousTutorState.update {
+                    it.copy(
+                        isBuildingSyllabus = false,
+                        isGeneratingTurn = false,
+                        errorMessage = formattedErr,
+                        pipelineState = MaterialPipelineState(
+                            currentStage = activeStage,
+                            completedStages = completed.toSet(),
+                            progressFraction = (activeStage.stepNumber.toFloat() / MaterialPipelineStage.TOTAL_STAGES).coerceIn(0.1f, 0.95f),
+                            statusDetail = formattedErr,
+                            isRunning = false,
+                            failedStage = activeStage,
+                            failureReason = formattedErr,
+                            targetTopicId = it.activeTopicId
                         )
                     )
                 }
@@ -2042,8 +2362,23 @@ class StudyAppViewModel(
         }
     }
 
-    fun selectAutonomousTopic(topicId: String) {
+    /**
+     * Resumes the Material Processing & Lesson Generation pipeline directly from the stage that failed,
+     * skipping already-completed PDF extraction and syllabus generation when possible.
+     */
+    fun resumePipelineFromFailedStage() {
+        val st = _autonomousTutorState.value
+        val failed = st.pipelineState.failedStage
+        if (failed == MaterialPipelineStage.LESSON_GENERATION && st.syllabusTopics.isNotEmpty()) {
+            requestNextAutonomousTurn(studentInput = null, isInterrupt = false)
+        } else {
+            buildFullCourseSyllabus(resumeFromStage = failed)
+        }
+    }
+
+    fun selectAutonomousTopic(topicId: String, autoStartLesson: Boolean = true) {
         val subjectId = _workspace.value.activeSubjectId ?: return
+        tutorTurnJob?.cancel()
         _autonomousTutorState.update {
             it.copy(
                 activeTopicId = topicId,
@@ -2055,7 +2390,12 @@ class StudyAppViewModel(
                 errorMessage = null
             )
         }
-        viewModelScope.launch { persistAutonomousSession(subjectId) }
+        viewModelScope.launch {
+            persistAutonomousSession(subjectId)
+            if (autoStartLesson) {
+                requestNextAutonomousTurn(studentInput = null, isInterrupt = false)
+            }
+        }
     }
 
     fun updateAutonomousTopicStatus(topicId: String, status: TopicCoverageStatus) {
@@ -2098,10 +2438,29 @@ class StudyAppViewModel(
         val subjectId = _workspace.value.activeSubjectId ?: return
         val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
         val st = _autonomousTutorState.value
+        if (st.isGeneratingTurn || st.isBuildingSyllabus || tutorTurnJob?.isActive == true) {
+            return
+        }
         val activeTopic = st.activeTopic ?: return
+        val lang = preferences.value.language
+        val isAr = lang == AppLanguage.AR
 
-        viewModelScope.launch {
-            _autonomousTutorState.update { it.copy(isGeneratingTurn = true, errorMessage = null) }
+        tutorTurnJob = viewModelScope.launch {
+            _autonomousTutorState.update {
+                it.copy(
+                    isGeneratingTurn = true,
+                    errorMessage = null,
+                    tutorExpression = TutorExpression.THINKING,
+                    pipelineState = it.pipelineState.copy(
+                        currentStage = MaterialPipelineStage.LESSON_GENERATION,
+                        progressFraction = 0.92f,
+                        statusDetail = if (isAr) "جاري تحضير خطوة الشرح والسبورة: ${activeTopic.topicTitle}..." else "Generating lesson turn for ${activeTopic.topicTitle}...",
+                        isRunning = true,
+                        failedStage = null,
+                        failureReason = null
+                    )
+                )
+            }
             try {
                 // Push interrupt anchor BEFORE answering an out-of-flow student interrupt
                 val updatedStack = if (isInterrupt && !studentInput.isNullOrBlank()) {
@@ -2132,9 +2491,16 @@ class StudyAppViewModel(
                     studentInput = studentInput,
                     isInterruptQuestion = isInterrupt,
                     activeInterruptAnchor = null,
-                    language = preferences.value.language,
+                    language = lang,
                     selectedModel = preferences.value.selectedModel
                 )
+
+                if (turn.segments.isEmpty() && turn.boardOperations.isEmpty()) {
+                    throw IllegalStateException(
+                        if (isAr) "أعاد النموذج استجابة فارغة دون شرح أو رسوم سبورة."
+                        else "AI Tutor returned an empty turn without spoken segments or board items."
+                    )
+                }
 
                 applyAutonomousTurnResult(
                     subjectId = subjectId,
@@ -2145,18 +2511,44 @@ class StudyAppViewModel(
                         updatedStack.dropLast(1) + updatedStack.last().copy(resumeNote = turn.resumeAnchorNote)
                     } else updatedStack
                 )
+                _autonomousTutorState.update {
+                    it.copy(
+                        pipelineState = MaterialPipelineState(
+                            currentStage = MaterialPipelineStage.PROFESSOR_TEACHING_MODE,
+                            completedStages = MaterialPipelineStage.entries.toSet(),
+                            progressFraction = 1f,
+                            statusDetail = if (isAr) "الأستاذ يشرح الآن على السبورة الذكية" else "Professor teaching mode active",
+                            isRunning = false,
+                            failedStage = null,
+                            failureReason = null,
+                            targetTopicId = activeTopic.id
+                        )
+                    )
+                }
             } catch (e: CancellationException) {
-                _autonomousTutorState.update { it.copy(isGeneratingTurn = false) }
-                throw e
-            } catch (e: Exception) {
-                Log.e(VM_TAG, "Autonomous tutor turn failed", e)
                 _autonomousTutorState.update {
                     it.copy(
                         isGeneratingTurn = false,
-                        errorMessage = formatDetailedError(
-                            e,
-                            fallbackAr = "تعذّر توليد خطوة الشرح من المدرّس الذكي.",
-                            fallbackEn = "Failed to generate tutor teaching step."
+                        pipelineState = it.pipelineState.copy(isRunning = false)
+                    )
+                }
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Autonomous tutor turn failed", e)
+                val errText = formatDetailedError(
+                    e,
+                    fallbackAr = "تعذّر توليد خطوة الشرح من المدرّس الذكي.",
+                    fallbackEn = "Failed to generate tutor teaching step."
+                )
+                _autonomousTutorState.update {
+                    it.copy(
+                        isGeneratingTurn = false,
+                        errorMessage = errText,
+                        pipelineState = it.pipelineState.copy(
+                            currentStage = MaterialPipelineStage.LESSON_GENERATION,
+                            isRunning = false,
+                            failedStage = MaterialPipelineStage.LESSON_GENERATION,
+                            failureReason = errText
                         )
                     )
                 }

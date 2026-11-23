@@ -186,7 +186,7 @@ object GeminiDirectRestClient {
                 }
             }
         )
-        return (primaryCandidates + eligibleDiscovered).distinct()
+        return (primaryCandidates + eligibleDiscovered).distinct().take(3)
     }
 
     internal fun resolveTtsModelCandidates(
@@ -202,7 +202,7 @@ object GeminiDirectRestClient {
                 !lower.startsWith("gemini-2.") &&
                 !lower.startsWith("gemini-3.1-")
         }
-        return (primaryCandidates + liveTts).distinct()
+        return (primaryCandidates + liveTts).distinct().take(2)
     }
 
     private fun isFallbackableHttpStatus(code: Int): Boolean =
@@ -211,21 +211,24 @@ object GeminiDirectRestClient {
     private fun isTransientOverloadStatus(code: Int): Boolean =
         code == 429 || code == 500 || code == 502 || code == 503 || code == 504
 
+    private fun isHardDailyQuotaZero(errorMessage: String): Boolean =
+        errorMessage.contains("limit: 0", ignoreCase = true) ||
+            errorMessage.contains("per_day", ignoreCase = true) ||
+            errorMessage.contains("per day", ignoreCase = true)
+
     fun candidateRestModels(option: GeminiModelOption): List<String> = when (option) {
         GeminiModelOption.GEMINI_3_8_FLASH -> listOf(
             GeminiModelOption.GEMINI_3_8_FLASH.modelId,
-            GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId,
-            GeminiModelOption.GEMINI_4_ARGON.modelId
+            GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
         )
         GeminiModelOption.GEMINI_3_5_FLASH_LITE -> listOf(
             GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId,
-            GeminiModelOption.GEMINI_3_8_FLASH.modelId,
-            GeminiModelOption.GEMINI_4_ARGON.modelId
+            GeminiModelOption.GEMINI_3_8_FLASH.modelId
         )
         GeminiModelOption.GEMINI_4_ARGON -> listOf(
             GeminiModelOption.GEMINI_4_ARGON.modelId,
-            GeminiModelOption.GEMINI_3_8_FLASH.modelId,
-            GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
+            GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId,
+            GeminiModelOption.GEMINI_3_8_FLASH.modelId
         )
     }.distinct()
 
@@ -320,7 +323,7 @@ object GeminiDirectRestClient {
         inlineParts: List<RestInlinePart>,
         textPrompt: String,
         responseSchemaKey: String? = null,
-        readTimeoutMs: Int = 55_000
+        readTimeoutMs: Int = 26_000
     ): RestGenerateResult = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
         val effectivePrompt = appendJsonContractToPrompt(textPrompt, responseSchemaKey)
@@ -337,11 +340,12 @@ object GeminiDirectRestClient {
             ).toString()
         }
 
-        val resolvedCandidates = resolveTextModelCandidates(cleanKey, modelCandidates)
+        val resolvedCandidates = resolveTextModelCandidates(cleanKey, modelCandidates).take(2)
         var lastError: Throwable? = null
+        val boundedReadTimeout = readTimeoutMs.coerceIn(8_000, 28_000)
 
         for ((index, modelId) in resolvedCandidates.withIndex()) {
-            // Try up to 2 attempts per model when transient HTTP 503 / 500 high demand occurs
+            // Try at most 2 attempts per model only when HTTP 400 (JSON mime fallback) or transient 503 occurs
             for (attempt in 0..1) {
                 var conn: HttpURLConnection? = null
                 try {
@@ -354,8 +358,8 @@ object GeminiDirectRestClient {
                     conn = (url.openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         doOutput = true
-                        connectTimeout = 18_000
-                        readTimeout = readTimeoutMs
+                        connectTimeout = 10_000
+                        readTimeout = boundedReadTimeout
                         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                         setRequestProperty("x-goog-api-key", cleanKey)
                     }
@@ -374,16 +378,18 @@ object GeminiDirectRestClient {
                             Log.w(REST_TAG, "Model $modelId rejected JSON mimeConfig (HTTP 400); retrying plain prompt JSON mode...")
                             continue
                         }
+                        // Never retry the same model if daily quota is 0; cascade immediately to the next model
+                        if (code == 429 && isHardDailyQuotaZero(errMsg)) {
+                            Log.w(REST_TAG, "Model $modelId hit hard daily/free-tier quota 0; cascading immediately to next model...")
+                            break
+                        }
                         if (isTransientOverloadStatus(code) && attempt == 0) {
-                            Log.w(REST_TAG, "Model $modelId returned transient HTTP $code (attempt 1); backing off 1.1s and retrying...")
-                            kotlinx.coroutines.delay(1_100L)
+                            Log.w(REST_TAG, "Model $modelId returned transient HTTP $code (attempt 1); backing off 750ms and retrying...")
+                            kotlinx.coroutines.delay(750L)
                             continue
                         }
                         if (isFallbackableHttpStatus(code)) {
                             Log.w(REST_TAG, "Model $modelId returned HTTP $code; cascading to next candidate (${index + 1}/${resolvedCandidates.size})...")
-                            if (isTransientOverloadStatus(code)) {
-                                kotlinx.coroutines.delay(650L)
-                            }
                             break
                         }
                         throw httpEx
@@ -410,10 +416,6 @@ object GeminiDirectRestClient {
                     break
                 } catch (e: Exception) {
                     lastError = e
-                    if (attempt == 0) {
-                        kotlinx.coroutines.delay(600L)
-                        continue
-                    }
                     break
                 } finally {
                     conn?.disconnect()

@@ -93,7 +93,18 @@ object EducationalTextFormatter {
             if (trimmed == "{" || trimmed == "}" || trimmed == "}," || trimmed == "[" || trimmed == "]") {
                 return@mapNotNull null
             }
-            metaLeadInRegex.replace(line, "")
+            var cleaned = metaLeadInRegex.replace(line, "")
+            // If line contains inline \( ... \) or $ ... $ inside a prose sentence (not a standalone $$ equation),
+            // convert the inline math span to clean Unicode symbols
+            if (!trimmed.startsWith("$$") && !trimmed.startsWith("\\[") && !looksLikeStandaloneEquation(trimmed)) {
+                cleaned = Regex("""\\\((.+?)\\\)""").replace(cleaned) { m ->
+                    com.example.ui.components.MathExpressionParser.toPlainReadableUnicode(m.groupValues[1])
+                }
+                cleaned = Regex("""(?<!\$)\$([^$\n]{1,65})\$(?!\$)""").replace(cleaned) { m ->
+                    com.example.ui.components.MathExpressionParser.toPlainReadableUnicode(m.groupValues[1])
+                }
+            }
+            cleaned
         }
 
         return cleanedLines.joinToString("\n")
@@ -170,7 +181,7 @@ object EducationalTextFormatter {
                     i++
                 }
                 i++ // skip closing fence
-                val formula = SmartboardValidator.formatScientificFormula(eqLines.joinToString(" ").trim())
+                val formula = com.example.ui.components.MathExpressionParser.normalizeForMathAst(eqLines.joinToString("\n").trim())
                 if (formula.isNotBlank()) {
                     blocks.add(EducationalBlock.EquationBlock(formula))
                 }
@@ -181,7 +192,7 @@ object EducationalTextFormatter {
             val displayMathMatch = displayMathFenceRegex.matchEntire(trimmed)
             if (displayMathMatch != null) {
                 flushParagraph()
-                val formula = SmartboardValidator.formatScientificFormula(displayMathMatch.groupValues[1].trim())
+                val formula = com.example.ui.components.MathExpressionParser.normalizeForMathAst(displayMathMatch.groupValues[1].trim())
                 if (formula.isNotBlank()) {
                     blocks.add(EducationalBlock.EquationBlock(formula))
                 }
@@ -219,7 +230,7 @@ object EducationalTextFormatter {
                 flushParagraph()
                 blocks.add(
                     EducationalBlock.EquationBlock(
-                        SmartboardValidator.formatScientificFormula(trimmed)
+                        com.example.ui.components.MathExpressionParser.normalizeForMathAst(trimmed)
                     )
                 )
                 i++
@@ -343,21 +354,27 @@ object EducationalTextFormatter {
 
     internal fun looksLikeStandaloneEquation(line: String): Boolean {
         val trimmed = line.trim()
-        if (trimmed.length !in 4..115) return false
+        if (trimmed.length !in 4..140) return false
         // Exclude normal Arabic sentences with lots of Arabic prose words
         val arabicWords = trimmed.split(Regex("\\s+")).count { arabicCharRegex.containsMatchIn(it) }
         if (arabicWords >= 4) return false
-        val hasMathOp = mathOperatorRegex.containsMatchIn(trimmed) ||
+        val hasLatexCommand = trimmed.contains("\\frac") ||
+            trimmed.contains("\\sqrt") ||
+            trimmed.contains("\\begin{") ||
+            trimmed.contains("\\rightarrow") ||
+            trimmed.contains("\\rightleftharpoons")
+        val hasMathOp = hasLatexCommand ||
+            mathOperatorRegex.containsMatchIn(trimmed) ||
             trimmed.contains("->") ||
             trimmed.contains("<->") ||
             trimmed.contains("<=") ||
-            trimmed.contains(">=")
+            trimmed.contains(">=") ||
+            Regex("""\b(?:equals|plus|minus|times|divided by|squared|cubed)\b""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)
         if (!hasMathOp) return false
         // Must contain at least one variable/number/chemical symbol around the operator
         val hasSymbolOrDigit = trimmed.any { it.isDigit() || it in 'A'..'Z' || it in 'a'..'z' || it in "αβγδεθλμπσωΔΣ" }
         if (!hasSymbolOrDigit) return false
-        // Avoid treating plain English sentences containing "=" like "Note: X = something very long..." as pure equations
         val wordCount = trimmed.split(Regex("\\s+")).size
-        return wordCount <= 14
+        return wordCount <= 15 || hasLatexCommand
     }
 }

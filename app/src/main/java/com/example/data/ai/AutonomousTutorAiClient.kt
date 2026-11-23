@@ -123,35 +123,35 @@ class AutonomousTutorAiClient(
 
         val rawJson = try {
             callJsonTextModel(
-                prompt = buildSyllabusPrompt(maxBudget = 14_000),
+                prompt = buildSyllabusPrompt(maxBudget = 11_000),
                 selectedModel = selectedModel,
                 taskLabel = "Autonomous Syllabus",
-                timeoutMs = 60_000L
+                timeoutMs = 26_000L
             )
         } catch (e: CancellationException) {
             if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
             callJsonTextModel(
-                prompt = buildSyllabusPrompt(maxBudget = 6_000),
+                prompt = buildSyllabusPrompt(maxBudget = 5_000),
                 selectedModel = GeminiModelOption.GEMINI_3_5_FLASH_LITE,
                 taskLabel = "Autonomous Syllabus (Compact)",
-                timeoutMs = 55_000L
+                timeoutMs = 22_000L
             )
         } catch (e: GeminiApiHttpException) {
             if (e.statusCode == 401 || e.statusCode == 403) throw e
             callJsonTextModel(
-                prompt = buildSyllabusPrompt(maxBudget = 6_000),
+                prompt = buildSyllabusPrompt(maxBudget = 5_000),
                 selectedModel = GeminiModelOption.GEMINI_3_5_FLASH_LITE,
                 taskLabel = "Autonomous Syllabus (Compact)",
-                timeoutMs = 55_000L
+                timeoutMs = 22_000L
             )
         } catch (e: Exception) {
             if (StudyErrorFormatter.isAuthOrAppCheckError(e)) throw e
             Log.w(AUTO_AI_TAG, "Full syllabus call failed (${e.message}); retrying with compact digest on Flash-Lite...")
             callJsonTextModel(
-                prompt = buildSyllabusPrompt(maxBudget = 6_000),
+                prompt = buildSyllabusPrompt(maxBudget = 5_000),
                 selectedModel = GeminiModelOption.GEMINI_3_5_FLASH_LITE,
                 taskLabel = "Autonomous Syllabus (Compact)",
-                timeoutMs = 55_000L
+                timeoutMs = 22_000L
             )
         }
         return CourseSyllabusBlueprint.fromJson(rawJson)
@@ -342,7 +342,7 @@ class AutonomousTutorAiClient(
             prompt = prompt,
             selectedModel = selectedModel,
             taskLabel = "Autonomous Tutor Turn",
-            timeoutMs = 60_000L
+            timeoutMs = 28_000L
         )
         return AutonomousTutorTurn.fromJson(rawJson)
             ?: throw IllegalStateException("AI Tutor returned an invalid lesson structure. Please retry.")
@@ -350,7 +350,7 @@ class AutonomousTutorAiClient(
 
     /**
      * Generates a high-clarity educational scientific / anatomical illustration via Gemini Image
-     * (`gemini-nano-banana-2.1`) with realistic 60-second timeout. Fails visibly on error (never mocks).
+     * (`gemini-nano-banana-2.1`) with realistic 35-second timeout. Fails visibly on error (never mocks).
      */
     suspend fun generateScientificIllustration(
         scientificPrompt: String,
@@ -364,13 +364,13 @@ class AutonomousTutorAiClient(
 
         val customKey = customApiKeyProvider().trim()
         if (customKey.isNotEmpty()) {
-            val pair = withTimeout(60_000L) {
+            val pair = withTimeout(35_000L) {
                 GeminiDirectRestClient.generateBinaryModality(
                     apiKey = customKey,
                     modelCandidates = listOf(SCIENTIFIC_IMAGE_MODEL),
                     textPrompt = enhancedPrompt,
                     responseModalities = listOf("IMAGE", "TEXT"),
-                    readTimeoutMs = 58_000
+                    readTimeoutMs = 32_000
                 )
             }
             if (pair != null) {
@@ -389,7 +389,7 @@ class AutonomousTutorAiClient(
                 responseModalities = listOf(ResponseModality.IMAGE)
             }
         )
-        val response = withTimeout(60_000L) {
+        val response = withTimeout(35_000L) {
             imageModel.generateContent(enhancedPrompt)
         }
         val bitmap = response.candidates.firstOrNull()
@@ -437,7 +437,7 @@ class AutonomousTutorAiClient(
         val customKey = customApiKeyProvider().trim()
         if (customKey.isNotEmpty()) {
             val restOutcome = try {
-                withTimeout(28_000L) {
+                withTimeout(22_000L) {
                     GeminiDirectRestClient.generateBinaryModalityDetailed(
                         apiKey = customKey,
                         modelCandidates = CLOUD_TTS_MODELS,
@@ -446,14 +446,14 @@ class AutonomousTutorAiClient(
                         speechVoiceName = CLOUD_TTS_VOICE_NAME,
                         speechLanguageCode = bcp47Lang,
                         speechStyle = deliveryStyle,
-                        readTimeoutMs = 25_000
+                        readTimeoutMs = 20_000
                     )
                 }
             } catch (e: CancellationException) {
                 if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                Log.e(AUTO_AI_TAG, "Gemini REST TTS timed out after 28s", e)
+                Log.e(AUTO_AI_TAG, "Gemini REST TTS timed out after 22s", e)
                 GeminiDirectRestClient.RestBinaryOutcome.Failure(
-                    reason = "Gemini REST TTS timed out after 28s",
+                    reason = "Gemini REST TTS timed out after 22s",
                     httpStatusCode = 408,
                     modelAttempted = CLOUD_TTS_MODEL_PRIMARY
                 )
@@ -486,7 +486,6 @@ class AutonomousTutorAiClient(
                         modelAttempted = restOutcome.modelAttempted,
                         transport = "Gemini REST API"
                     )
-                    // Surface explicit 401/403 key errors immediately; for quota/404/5xx continue to Firebase AI Logic
                     if (restOutcome.httpStatusCode == 401 || restOutcome.httpStatusCode == 403) {
                         return@withContext lastFailure
                     }
@@ -518,7 +517,7 @@ class AutonomousTutorAiClient(
                         )
                     )
                 }
-                val response = withTimeout(28_000L) {
+                val response = withTimeout(22_000L) {
                     ttsModel.generateContent(speechContent)
                 }
                 val parts = response.candidates.firstOrNull()?.content?.parts.orEmpty()
@@ -552,7 +551,7 @@ class AutonomousTutorAiClient(
                 }
             } catch (e: CancellationException) {
                 if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                val timeoutMsg = "Firebase AI Logic ($modelId) TTS timed out after 28s"
+                val timeoutMsg = "Firebase AI Logic ($modelId) TTS timed out after 22s"
                 Log.e(AUTO_AI_TAG, timeoutMsg, e)
                 lastFailure = CloudTtsResult.Failure(
                     reason = timeoutMsg,
@@ -570,8 +569,8 @@ class AutonomousTutorAiClient(
                     modelAttempted = modelId,
                     transport = "Firebase AI Logic"
                 )
-                if (extractedCode == 503 || extractedCode == 429 || extractedCode == 500) {
-                    kotlinx.coroutines.delay(950L)
+                if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
+                    break
                 }
             }
         }
@@ -594,18 +593,19 @@ class AutonomousTutorAiClient(
         taskLabel: String,
         timeoutMs: Long
     ): String {
+        val boundedTimeoutMs = timeoutMs.coerceIn(10_000L, 28_000L)
         val customKey = customApiKeyProvider().trim()
         var customKeyError: Throwable? = null
         if (customKey.isNotEmpty()) {
             try {
-                val res = withTimeout(timeoutMs) {
+                val res = withTimeout(boundedTimeoutMs + 4_000L) {
                     GeminiDirectRestClient.generateContent(
                         apiKey = customKey,
                         modelCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel),
                         inlineParts = emptyList(),
                         textPrompt = prompt,
                         responseSchemaKey = null,
-                        readTimeoutMs = timeoutMs.toInt()
+                        readTimeoutMs = boundedTimeoutMs.toInt()
                     )
                 }
                 onUsageRecorded(
@@ -623,7 +623,6 @@ class AutonomousTutorAiClient(
                 customKeyError = e
                 Log.w(AUTO_AI_TAG, "$taskLabel timed out on custom API key; falling back to Firebase AI Logic...", e)
             } catch (e: GeminiApiHttpException) {
-                // Invalid API key (401/403) should be surfaced clearly; quota/rate/server errors fall back to Firebase AI Logic!
                 if (e.statusCode == 401 || e.statusCode == 403) throw e
                 customKeyError = e
                 Log.w(AUTO_AI_TAG, "$taskLabel hit HTTP ${e.statusCode} on custom key; falling back to Firebase AI Logic...", e)
@@ -633,9 +632,8 @@ class AutonomousTutorAiClient(
             }
         }
 
-        // Resilient Firebase AI Logic cascade using ONLY active Gemini 3.x / 4.x models.
-        // Never include retired gemini-2.x models (which reject new users with ServerException).
-        val firebaseCandidates = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
+        // Resilient Firebase AI Logic cascade using at most 2 active Gemini 3.x / 4.x models.
+        val firebaseCandidates = AiFallbackPolicy.buildCandidateModelIds(selectedModel).take(2)
 
         var lastError: Throwable? = customKeyError
         for (modelId in firebaseCandidates) {
@@ -646,7 +644,7 @@ class AutonomousTutorAiClient(
                         responseMimeType = "application/json"
                     }
                 )
-                val response = withTimeout(timeoutMs) {
+                val response = withTimeout(boundedTimeoutMs) {
                     model.generateContent(prompt)
                 }
                 val text = response.text?.trim()
@@ -671,38 +669,12 @@ class AutonomousTutorAiClient(
             } catch (e: Exception) {
                 lastError = e
                 Log.w(AUTO_AI_TAG, "$taskLabel failed on $modelId (${e.message}); trying next model...")
-                if (StudyErrorFormatter.isTransientOverloadOrRateLimit(e)) {
-                    kotlinx.coroutines.delay(950L)
+                // If App Check / Play Integrity / Auth failed (e.g. non-GMS Huawei device without custom key),
+                // do NOT loop over additional Firebase models because they share the same App Check token.
+                if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
+                    break
                 }
             }
-        }
-        // Final safety net: retry once without responseMimeType constraint on Flash-Lite,
-        // since callers strip markdown fences and extract the JSON object safely.
-        val plainModelId = GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
-        try {
-            val plainModel = Firebase.ai.generativeModel(modelName = plainModelId)
-            val response = withTimeout(timeoutMs) {
-                plainModel.generateContent(prompt)
-            }
-            val text = response.text?.trim()
-            if (!text.isNullOrBlank()) {
-                val meta = response.usageMetadata
-                onUsageRecorded(
-                    AiUsageEvent(
-                        modelId = plainModelId,
-                        taskLabel = taskLabel,
-                        promptTokens = meta?.promptTokenCount ?: 0,
-                        outputTokens = meta?.candidatesTokenCount ?: 0,
-                        totalTokens = meta?.totalTokenCount ?: 0
-                    )
-                )
-                return extractJsonObject(text)
-            }
-        } catch (e: CancellationException) {
-            if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-            lastError = e
-        } catch (e: Exception) {
-            lastError = e
         }
 
         val finalError = if (customKeyError != null && lastError != null && StudyErrorFormatter.isAppCheckError(lastError!!)) {

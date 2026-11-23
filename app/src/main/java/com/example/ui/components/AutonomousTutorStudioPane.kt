@@ -107,16 +107,40 @@ import com.example.data.ai.TutorExpression
 import com.example.data.ai.TutorStageFocus
 import com.example.data.local.CourseTopicEntity
 import com.example.data.local.MaterialExtractionReportEntity
+import com.example.domain.pdf.MaterialPipelineStage
+import com.example.domain.pdf.MaterialPipelineState
 import com.example.domain.voice.AudioEngineBackend
 import com.example.domain.voice.AudioPlaybackState
 import com.example.domain.voice.CloudTtsResult
 import com.example.domain.voice.HybridProfessorAudioEngine
+import com.example.domain.voice.MouthViseme
 import com.example.domain.voice.StudentSpeechInputController
 import com.example.ui.theme.ErrorCoral
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.AutonomousTutorUiState
 import org.json.JSONArray
+
+/**
+ * Unified Classroom Presentation State synchronizing:
+ * - Virtual Professor expression (`IDLE`, `THINKING`, `EXPLAINING`, `LISTENING`, `ANSWERING`, etc.)
+ * - Real-time audio-gated lip-sync (`effectiveViseme` and `effectiveAudioAmplitude` snap to CLOSED/0f when not playing)
+ * - Smartboard active linked elements & progressive drawing progress
+ * - Audio playback state & active segment index
+ */
+data class ClassroomPresentationState(
+    val professorExpression: TutorExpression,
+    val effectiveViseme: MouthViseme,
+    val effectiveAudioAmplitude: Float,
+    val isSpeaking: Boolean,
+    val isListening: Boolean,
+    val isThinking: Boolean,
+    val activeSegmentIndex: Int,
+    val activeSegment: SpokenBoardSegment?,
+    val activeLinkedElementIds: Set<String>,
+    val segmentProgress: Float,
+    val stageFocus: TutorStageFocus
+)
 
 /**
  * Full Autonomous AI Private Tutor Studio:
@@ -233,10 +257,14 @@ fun AutonomousTutorStudioPane(
         }
     }
 
+    var lastSpokenTurnEventId by rememberSaveable { mutableStateOf("") }
+
     // Auto-speak newly generated tutor turn segments seamlessly & let AI lead stage focus
+    // Guarded by lastSpokenTurnEventId so Compose recompositions never re-trigger TTS playback.
     LaunchedEffect(state.latestTurnEventId) {
         val eventId = state.latestTurnEventId
-        if (!eventId.isNullOrBlank() && state.segments.isNotEmpty()) {
+        if (!eventId.isNullOrBlank() && eventId != lastSpokenTurnEventId && state.segments.isNotEmpty()) {
+            lastSpokenTurnEventId = eventId
             showCheckpointHint = false
             userStageOverride = null
             audioEngine.speakSegments(state.segments, language, startIndex = 0)
@@ -244,23 +272,52 @@ fun AutonomousTutorStudioPane(
         }
     }
 
-    val activeLinkedElementIds = remember(activeSegment) {
-        activeSegment?.linkedElementIds?.toSet().orEmpty()
-    }
     val isSpeaking = playbackState == AudioPlaybackState.PLAYING
-    val isTutorThinking = state.isGeneratingTurn || playbackState == AudioPlaybackState.LOADING
+    val isTutorThinking = state.isBuildingSyllabus || state.isGeneratingTurn || playbackState == AudioPlaybackState.LOADING
     val effectiveStageFocus = userStageOverride ?: state.stageFocus
-    val effectiveExpression = remember(
-        isListening, isTutorThinking, isSpeaking, activeSegment, state.checkpointQuestion, state.tutorExpression
+
+    val classroomState = remember(
+        isListening,
+        isTutorThinking,
+        isSpeaking,
+        activeSegmentIndex,
+        activeSegment,
+        activeViseme,
+        audioAmplitude,
+        segmentProgress,
+        effectiveStageFocus,
+        state.checkpointQuestion,
+        state.interruptStack,
+        state.tutorExpression
     ) {
-        when {
+        val resolvedExpression = when {
             isListening -> TutorExpression.LISTENING
             isTutorThinking -> TutorExpression.THINKING
+            isSpeaking && state.interruptStack.isNotEmpty() -> TutorExpression.ANSWERING
             isSpeaking && activeSegment != null -> activeSegment!!.tutorExpression
+            isSpeaking -> TutorExpression.EXPLAINING
             state.checkpointQuestion.isNotBlank() -> TutorExpression.QUESTIONING
-            else -> state.tutorExpression
+            else -> TutorExpression.IDLE
         }
+        ClassroomPresentationState(
+            professorExpression = resolvedExpression,
+            effectiveViseme = if (isSpeaking) activeViseme else MouthViseme.CLOSED,
+            effectiveAudioAmplitude = if (isSpeaking) audioAmplitude else 0f,
+            isSpeaking = isSpeaking,
+            isListening = isListening,
+            isThinking = isTutorThinking,
+            activeSegmentIndex = activeSegmentIndex,
+            activeSegment = activeSegment,
+            activeLinkedElementIds = activeSegment?.linkedElementIds?.toSet().orEmpty(),
+            segmentProgress = segmentProgress,
+            stageFocus = effectiveStageFocus
+        )
     }
+
+    val activeLinkedElementIds = classroomState.activeLinkedElementIds
+    val effectiveExpression = classroomState.professorExpression
+    val effectiveViseme = classroomState.effectiveViseme
+    val effectiveAudioAmplitude = classroomState.effectiveAudioAmplitude
 
     Column(
         modifier = modifier
@@ -438,6 +495,15 @@ fun AutonomousTutorStudioPane(
                             Icon(Icons.Rounded.Replay, contentDescription = if (isAr) "إعادة بناء المنهج" else "Rebuild map", modifier = Modifier.size(18.dp))
                         }
                     }
+                }
+
+                // 11-Stage Material Processing & Lesson Generation Pipeline Progress Tracker
+                if (state.pipelineState.isRunning || state.pipelineState.failedStage != null) {
+                    MaterialPipelineProgressCard(
+                        pipelineState = state.pipelineState,
+                        isAr = isAr,
+                        onRetryFromFailedStage = onBuildSyllabus
+                    )
                 }
             }
         }
@@ -667,8 +733,8 @@ fun AutonomousTutorStudioPane(
                     ) {
                         CompactTutorPipChip(
                             expression = effectiveExpression,
-                            viseme = activeViseme,
-                            audioAmplitude = audioAmplitude,
+                            viseme = effectiveViseme,
+                            audioAmplitude = effectiveAudioAmplitude,
                             studentMicRms = studentMicRms,
                             isSpeaking = isSpeaking,
                             isListening = isListening,
@@ -702,8 +768,8 @@ fun AutonomousTutorStudioPane(
                     ) {
                         AnimatedTutorStudioCard(
                             expression = effectiveExpression,
-                            viseme = activeViseme,
-                            audioAmplitude = audioAmplitude,
+                            viseme = effectiveViseme,
+                            audioAmplitude = effectiveAudioAmplitude,
                             studentMicRms = studentMicRms,
                             isSpeaking = isSpeaking,
                             isListening = isListening,
@@ -744,8 +810,8 @@ fun AutonomousTutorStudioPane(
                     ) {
                         AnimatedTutorStudioCard(
                             expression = effectiveExpression,
-                            viseme = activeViseme,
-                            audioAmplitude = audioAmplitude,
+                            viseme = effectiveViseme,
+                            audioAmplitude = effectiveAudioAmplitude,
                             studentMicRms = studentMicRms,
                             isSpeaking = isSpeaking,
                             isListening = isListening,
@@ -784,8 +850,8 @@ fun AutonomousTutorStudioPane(
                     ) {
                         AnimatedTutorStudioCard(
                             expression = effectiveExpression,
-                            viseme = activeViseme,
-                            audioAmplitude = audioAmplitude,
+                            viseme = effectiveViseme,
+                            audioAmplitude = effectiveAudioAmplitude,
                             studentMicRms = studentMicRms,
                             isSpeaking = isSpeaking,
                             isListening = isListening,
@@ -1596,3 +1662,106 @@ private fun HybridAudioControlBar(
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MaterialPipelineProgressCard(
+    pipelineState: MaterialPipelineState,
+    isAr: Boolean,
+    onRetryFromFailedStage: () -> Unit
+) {
+    val activeOrFailed = pipelineState.currentStage ?: pipelineState.failedStage
+    val isFailed = pipelineState.failedStage != null && !pipelineState.isRunning
+
+    Surface(
+        color = if (isFailed) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+        else MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isFailed) MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+            else MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("material_pipeline_progress_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (pipelineState.isRunning) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else if (isFailed) {
+                        Icon(
+                            Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column {
+                        val stageTitle = activeOrFailed?.let { st ->
+                            val stepLabel = if (isAr) st.labelAr else st.labelEn
+                            "(${st.stepNumber}/${MaterialPipelineStage.TOTAL_STAGES}) $stepLabel"
+                        } ?: ""
+                        if (stageTitle.isNotBlank()) {
+                            Text(
+                                text = stageTitle,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isFailed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (pipelineState.statusDetail.isNotBlank()) {
+                            Text(
+                                text = pipelineState.statusDetail,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                if (isFailed) {
+                    FilledTonalButton(
+                        onClick = onRetryFromFailedStage,
+                        modifier = Modifier.testTag("resume_pipeline_stage_button")
+                    ) {
+                        Icon(Icons.Rounded.Replay, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (isAr) "إعادة المحاولة من هذه المرحلة" else "Retry Stage",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+            }
+
+            if (pipelineState.isRunning) {
+                LinearProgressIndicator(
+                    progress = { pipelineState.progressFraction.coerceIn(0.05f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                )
+            }
+        }
+    }
+}
+

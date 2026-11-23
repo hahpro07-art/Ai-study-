@@ -124,9 +124,11 @@ fun AnimatedTutorStudioCard(
     val auraTargetColor = when {
         isListening -> Color(0xFF26C6DA)
         isThinking -> Color(0xFFB39DDB)
+        expression == TutorExpression.ANSWERING -> Color(0xFF4FC3F7)
         expression == TutorExpression.POINTING_BOARD -> Color(0xFFFFCA28)
         expression == TutorExpression.ENCOURAGING -> Color(0xFF69F0AE)
         expression == TutorExpression.QUESTIONING -> Color(0xFFFFAB40)
+        expression == TutorExpression.IDLE && !isSpeaking -> Color(0xFF607D8B)
         else -> Color(0xFF4DB6AC)
     }
     val auraColor by animateColorAsState(
@@ -149,6 +151,8 @@ fun AnimatedTutorStudioCard(
         when {
             isListening -> if (isAr) "يستمع إليك الآن..." else "Listening to you..."
             isThinking -> if (isAr) "يفكّر ويحضّر الشرح..." else "Planning lesson..."
+            isSpeaking && expression == TutorExpression.ANSWERING ->
+                if (isAr) "يجيب على سؤالك" else "Answering your question"
             isSpeaking && expression == TutorExpression.POINTING_BOARD ->
                 if (isAr) "يشير ويرسم على السبورة" else "Drawing & pointing on board"
             isSpeaking && expression == TutorExpression.QUESTIONING ->
@@ -158,7 +162,7 @@ fun AnimatedTutorStudioCard(
             isSpeaking -> if (isAr) "يشرح بصوت متزامن" else "Speaking & explaining live"
             expression == TutorExpression.QUESTIONING ->
                 if (isAr) "بانتظار إجابتك" else "Awaiting your answer"
-            else -> if (isAr) "المدرّس جاهز للتفاعل" else "Tutor ready"
+            else -> if (isAr) "المدرّس جاهز للتفاعل (وضع السكون)" else "Tutor ready (Idle)"
         }
     }
 
@@ -660,25 +664,27 @@ private fun AnimatedProfessorAvatarCanvas(
         label = "blink"
     )
 
-    // Smooth real-time lip-sync openness driven directly by audio envelope / viseme
+    // Smooth real-time lip-sync openness driven strictly by active audio playback envelope / viseme.
+    // Snaps immediately to 0f when audio stops, pauses, or finishes.
     val targetMouthOpen = when {
-        !isSpeaking -> 0f
-        viseme == MouthViseme.CLOSED -> (audioAmplitude * 0.14f).coerceIn(0f, 0.14f)
-        viseme == MouthViseme.SMALL_ROUND -> (0.25f + audioAmplitude * 0.30f).coerceIn(0.18f, 0.55f)
-        viseme == MouthViseme.WIDE_EE -> (0.34f + audioAmplitude * 0.36f).coerceIn(0.24f, 0.70f)
-        viseme == MouthViseme.ROUND_OO -> (0.42f + audioAmplitude * 0.42f).coerceIn(0.30f, 0.85f)
-        viseme == MouthViseme.OPEN_AH -> (0.55f + audioAmplitude * 0.45f).coerceIn(0.42f, 1.0f)
+        !isSpeaking || audioAmplitude <= 0.008f -> 0f
+        viseme == MouthViseme.CLOSED -> (audioAmplitude * 0.12f).coerceIn(0f, 0.12f)
+        viseme == MouthViseme.SMALL_ROUND -> (0.24f + audioAmplitude * 0.30f).coerceIn(0.18f, 0.55f)
+        viseme == MouthViseme.WIDE_EE -> (0.32f + audioAmplitude * 0.36f).coerceIn(0.24f, 0.70f)
+        viseme == MouthViseme.ROUND_OO -> (0.40f + audioAmplitude * 0.42f).coerceIn(0.28f, 0.85f)
+        viseme == MouthViseme.OPEN_AH -> (0.52f + audioAmplitude * 0.45f).coerceIn(0.40f, 1.0f)
         else -> audioAmplitude.coerceIn(0f, 1f)
     }
     val mouthOpen by animateFloatAsState(
         targetValue = targetMouthOpen,
-        animationSpec = tween(durationMillis = 55, easing = LinearEasing),
+        animationSpec = tween(durationMillis = if (isSpeaking) 55 else 35, easing = LinearEasing),
         label = "mouth_open"
     )
 
     val targetMouthWidth = when {
         !isSpeaking && expression == TutorExpression.ENCOURAGING -> 1.15f
         !isSpeaking && expression == TutorExpression.THINKING -> 0.82f
+        !isSpeaking -> 0.96f
         viseme == MouthViseme.WIDE_EE -> 1.28f
         viseme == MouthViseme.ROUND_OO -> 0.66f
         viseme == MouthViseme.OPEN_AH -> 1.05f
@@ -694,7 +700,8 @@ private fun AnimatedProfessorAvatarCanvas(
     val targetHeadTilt = when {
         isThinking || expression == TutorExpression.THINKING -> -5.5f
         expression == TutorExpression.QUESTIONING -> 6.5f
-        expression == TutorExpression.POINTING_BOARD -> 4.0f
+        expression == TutorExpression.POINTING_BOARD && isSpeaking -> 4.0f
+        expression == TutorExpression.ANSWERING && isSpeaking -> 2.5f
         isListening || expression == TutorExpression.LISTENING -> -3.2f
         else -> 0f
     }
@@ -1153,8 +1160,8 @@ private fun DrawScope.drawProfessorMouth(
 ) {
     val smileCurve = when (expression) {
         TutorExpression.ENCOURAGING -> maxHeight * 0.55f
-        TutorExpression.EXPLAINING, TutorExpression.POINTING_BOARD -> maxHeight * 0.30f
-        TutorExpression.LISTENING -> maxHeight * 0.22f
+        TutorExpression.EXPLAINING, TutorExpression.POINTING_BOARD, TutorExpression.ANSWERING -> maxHeight * 0.30f
+        TutorExpression.LISTENING, TutorExpression.IDLE -> maxHeight * 0.20f
         TutorExpression.THINKING -> -maxHeight * 0.08f
         TutorExpression.QUESTIONING -> maxHeight * 0.10f
     }

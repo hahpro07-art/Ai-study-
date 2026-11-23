@@ -102,9 +102,11 @@ enum class TutorStageFocus(val key: String) {
  * Dynamic facial expression & posture state of the animated AI Tutor character.
  */
 enum class TutorExpression(val key: String) {
-    EXPLAINING("EXPLAINING"),
+    IDLE("IDLE"),
     THINKING("THINKING"),
+    EXPLAINING("EXPLAINING"),
     LISTENING("LISTENING"),
+    ANSWERING("ANSWERING"),
     ENCOURAGING("ENCOURAGING"),
     POINTING_BOARD("POINTING_BOARD"),
     QUESTIONING("QUESTIONING");

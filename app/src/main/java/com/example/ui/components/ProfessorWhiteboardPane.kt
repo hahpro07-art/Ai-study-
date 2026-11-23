@@ -191,8 +191,15 @@ fun ProfessorWhiteboardPane(
         }
     }
 
-    // Automatically start writing & lecturing when opening or switching to a board slide
+    var lastAutoSpokenSlideKey by rememberSaveable { mutableStateOf("") }
+
+    // Automatically start writing & lecturing only when opening or switching to a new board slide
     LaunchedEffect(lesson.lessonTitle, safeIndex) {
+        val slideKey = "${lesson.lessonTitle}::$safeIndex"
+        if (lastAutoSpokenSlideKey == slideKey) {
+            return@LaunchedEffect
+        }
+        lastAutoSpokenSlideKey = slideKey
         revealCharCount = 0
         isWritingActive = true
         val script = buildString {

@@ -81,6 +81,9 @@ import com.example.data.ai.HomeworkSolutionData
 import com.example.data.ai.HomeworkSubjectTag
 import com.example.data.local.HomeworkSolutionEntity
 import com.example.ui.components.AiActionableErrorCard
+import com.example.ui.components.BilingualEducationalText
+import com.example.ui.components.MathExpressionParser
+import com.example.ui.components.MathExpressionText
 import com.example.ui.components.WhiteboardVectorCanvas
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.SuccessGreen
@@ -379,12 +382,13 @@ fun HomeworkSolverScreen(
                 }
             }
 
-            // Active Step-by-Step Solution View
+                // Active Step-by-Step Solution View
             solverState.activeSolution?.let { solution ->
                 item {
                     HomeworkSolutionCard(
                         solution = solution,
                         strings = strings,
+                        language = language,
                         onNewProblem = {
                             problemText = ""
                             attachedImageUri = null
@@ -412,11 +416,19 @@ fun HomeworkSolverScreen(
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(
-                                        text = turn.text,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        modifier = Modifier.padding(12.dp)
-                                    )
+                                    if (turn.isUser) {
+                                        Text(
+                                            text = turn.text,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            modifier = Modifier.padding(12.dp)
+                                        )
+                                    } else {
+                                        BilingualEducationalText(
+                                            rawText = turn.text,
+                                            language = language,
+                                            modifier = Modifier.padding(12.dp)
+                                        )
+                                    }
                                 }
                             }
                             if (!solverState.streamingFollowUp.isNullOrBlank()) {
@@ -425,9 +437,9 @@ fun HomeworkSolverScreen(
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(
-                                        text = solverState.streamingFollowUp,
-                                        style = MaterialTheme.typography.bodyMedium,
+                                    BilingualEducationalText(
+                                        rawText = solverState.streamingFollowUp,
+                                        language = language,
                                         modifier = Modifier.padding(12.dp)
                                     )
                                 }
@@ -542,6 +554,7 @@ fun HomeworkSolverScreen(
 private fun HomeworkSolutionCard(
     solution: HomeworkSolutionData,
     strings: StudyStrings,
+    language: AppLanguage,
     onNewProblem: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -573,11 +586,20 @@ private fun HomeworkSolutionCard(
                         Text(strings.solverNewProblem)
                     }
                 }
-                Text(
-                    text = solution.recognizedProblem,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
+                if (MathExpressionParser.containsStructuredMath(solution.recognizedProblem)) {
+                    MathExpressionText(
+                        expression = solution.recognizedProblem,
+                        textColor = MaterialTheme.colorScheme.onSurface,
+                        fontSize = MaterialTheme.typography.bodyLarge.fontSize,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                } else {
+                    Text(
+                        text = solution.recognizedProblem,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
 
                 if (solution.conceptSummary.isNotBlank() || solution.keyFormula.isNotBlank()) {
                     Surface(
@@ -602,17 +624,17 @@ private fun HomeworkSolutionCard(
                                 )
                             }
                             if (solution.keyFormula.isNotBlank()) {
-                                Text(
-                                    text = solution.keyFormula,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontFamily = MonoFontFamily,
+                                MathExpressionText(
+                                    expression = solution.keyFormula,
+                                    textColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    fontSize = MaterialTheme.typography.titleMedium.fontSize,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                             if (solution.conceptSummary.isNotBlank()) {
-                                Text(
-                                    text = solution.conceptSummary,
-                                    style = MaterialTheme.typography.bodySmall
+                                BilingualEducationalText(
+                                    rawText = solution.conceptSummary,
+                                    language = language
                                 )
                             }
                         }
@@ -680,20 +702,19 @@ private fun HomeworkSolutionCard(
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text(
-                                    text = step.equation,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontFamily = MonoFontFamily,
+                                MathExpressionText(
+                                    expression = step.equation,
+                                    textColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontSize = MaterialTheme.typography.bodyLarge.fontSize,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                                 )
                             }
                         }
                         if (step.reasoning.isNotBlank()) {
-                            Text(
-                                text = step.reasoning,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            BilingualEducationalText(
+                                rawText = step.reasoning,
+                                language = language
                             )
                         }
                     }
@@ -714,16 +735,17 @@ private fun HomeworkSolutionCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(26.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = strings.solverFinalAnswerLabel,
                         style = MaterialTheme.typography.labelLarge,
                         color = SuccessGreen,
                         fontWeight = FontWeight.Bold
                     )
-                    Text(
-                        text = solution.finalAnswer,
-                        style = MaterialTheme.typography.titleMedium,
+                    MathExpressionText(
+                        expression = solution.finalAnswer,
+                        textColor = MaterialTheme.colorScheme.onSurface,
+                        fontSize = MaterialTheme.typography.titleMedium.fontSize,
                         fontWeight = FontWeight.ExtraBold
                     )
                 }
@@ -749,9 +771,9 @@ private fun HomeworkSolutionCard(
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
                         )
-                        Text(
-                            text = solution.alternativeMethod,
-                            style = MaterialTheme.typography.bodySmall
+                        BilingualEducationalText(
+                            rawText = solution.alternativeMethod,
+                            language = language
                         )
                     }
                 }

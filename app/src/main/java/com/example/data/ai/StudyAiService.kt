@@ -32,8 +32,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 private const val AI_TAG = "StudyAiService"
 private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
-private const val PRIMARY_TIMEOUT_MS = 45_000L
-private const val FALLBACK_TIMEOUT_MS = 50_000L
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 22_000L
 private const val MAX_INLINE_PDF_TOTAL_BYTES = 4L * 1024L * 1024L // Fast & reliable inline PDF cap (4 MB)
 private const val MAX_INLINE_PDF_COUNT = 2
 
@@ -658,14 +658,14 @@ class StudyAiService(
             }
         }
 
-        val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
+        val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel).take(2)
         val primaryInput = buildPrimaryContent(pdfSources, pageSnapshots, textPrompt)
         val compactInput by lazy { buildCompactFallbackContent(pageSnapshots, textPrompt) }
         val contractPrompt by lazy { GeminiDirectRestClient.appendJsonContractToPrompt(textPrompt, schemaKey) }
         val schemaFreeCompactInput by lazy { buildCompactFallbackContent(pageSnapshots, contractPrompt) }
         var lastError: Throwable? = customKeyError
 
-        candidateIds.forEachIndexed { idx, modelId ->
+        for ((idx, modelId) in candidateIds.withIndex()) {
             val model = getStructuredModel(modelId, schemaKey, schema)
             val inputPayload = if (idx == 0) primaryInput else compactInput
             val timeout = if (idx == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
@@ -687,13 +687,11 @@ class StudyAiService(
             } catch (e: Exception) {
                 Log.w(AI_TAG, "$taskLabel failed on $modelId (${e.message}); trying schema-free JSON rescue or next model", e)
                 lastError = e
+                // If App Check or Auth failed (e.g. non-GMS Huawei device without custom API key), stop looping immediately!
                 if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
-                    return@forEachIndexed
+                    break
                 }
-                if (StudyErrorFormatter.isTransientOverloadOrRateLimit(e)) {
-                    kotlinx.coroutines.delay(950L)
-                }
-                // Rescue attempt without heavy responseSchema grammar constraint on the same or lite model
+                // Rescue attempt without heavy responseSchema grammar constraint on the same model
                 val rescueResult = runCatching {
                     val generalModel = getGeneralModel(modelId)
                     withTimeout(FALLBACK_TIMEOUT_MS) {
@@ -804,7 +802,7 @@ class StudyAiService(
             return@flow
         }
 
-        val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
+        val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel).take(2)
         val primaryInput = buildPrimaryContent(pdfSources, pageSnapshots, textPrompt)
         val compactInput by lazy { buildCompactFallbackContent(pageSnapshots, textPrompt) }
         val accumulated = StringBuilder()
@@ -844,8 +842,8 @@ class StudyAiService(
                 if (accumulated.isBlank()) {
                     lastError = e
                     Log.w(AI_TAG, "Streaming $taskLabel failed on $modelId (${e.message}); cascading to next active model", e)
-                    if (StudyErrorFormatter.isTransientOverloadOrRateLimit(e)) {
-                        kotlinx.coroutines.delay(900L)
+                    if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
+                        break
                     }
                     // Try unary generateContent fallback on the same model before giving up
                     val unaryRescue = runCatching {
@@ -874,6 +872,7 @@ class StudyAiService(
 
     /**
      * Fast multimodal Vision OCR + Scientific Diagram & Table Extractor for scanned or image-rich PDF pages.
+     * Uses a single fast model attempt bounded strictly by [timeoutMs] so multi-page PDF imports never stall.
      */
     suspend fun ocrAndAnalyzePage(
         bitmap: Bitmap,
@@ -881,7 +880,7 @@ class StudyAiService(
         pageNumber: Int,
         language: AppLanguage,
         selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_5_FLASH_LITE,
-        timeoutMs: Long = FALLBACK_TIMEOUT_MS
+        timeoutMs: Long = 14_000L
     ): Pair<String, Boolean> = withContext(Dispatchers.IO) {
         val langHint = if (language == AppLanguage.AR) "Arabic and English" else "English and Arabic"
         val prompt = """
@@ -901,10 +900,11 @@ class StudyAiService(
                 val res = withTimeout(timeoutMs) {
                     GeminiDirectRestClient.generateContent(
                         apiKey = customApiKey,
-                        modelCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel),
+                        modelCandidates = listOf(selectedModel.modelId),
                         inlineParts = listOf(RestInlinePart(mimeType = "image/jpeg", bytes = jpegBytes)),
                         textPrompt = prompt,
-                        responseSchemaKey = null
+                        responseSchemaKey = null,
+                        readTimeoutMs = timeoutMs.toInt()
                     )
                 }
                 emitUsageValues(res.modelUsed, "VisionOCR", res.usage.promptTokens, res.usage.outputTokens, res.usage.totalTokens)
@@ -919,35 +919,27 @@ class StudyAiService(
             }
         }
 
-        val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
-        var lastError: Throwable? = null
-        for (ocrModelId in candidateIds) {
-            val ocrModel = getGeneralModel(ocrModelId)
-            try {
-                val response = withTimeout(timeoutMs) {
-                    ocrModel.generateContent(
-                        content {
-                            inlineData(jpegBytes, "image/jpeg")
-                            text(prompt)
-                        }
-                    )
-                }
-                emitUsage(ocrModelId, "VisionOCR", response.usageMetadata)
-                val text = response.text.orEmpty().trim()
-                val hasDiagram = text.contains("[DIAGRAM_DETECTED]", ignoreCase = true)
-                return@withContext text.replace("[DIAGRAM_DETECTED]", "📊 ").trim() to hasDiagram
-            } catch (e: TimeoutCancellationException) {
-                Log.w(AI_TAG, "Vision OCR timed out on $ocrModelId for $fileName p.$pageNumber", e)
-                lastError = e
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(AI_TAG, "Vision OCR failed on $ocrModelId for $fileName p.$pageNumber", e)
-                lastError = e
+        val ocrModelId = selectedModel.modelId
+        val ocrModel = getGeneralModel(ocrModelId)
+        try {
+            val response = withTimeout(timeoutMs) {
+                ocrModel.generateContent(
+                    content {
+                        inlineData(jpegBytes, "image/jpeg")
+                        text(prompt)
+                    }
+                )
             }
+            emitUsage(ocrModelId, "VisionOCR", response.usageMetadata)
+            val text = response.text.orEmpty().trim()
+            val hasDiagram = text.contains("[DIAGRAM_DETECTED]", ignoreCase = true)
+            text.replace("[DIAGRAM_DETECTED]", "📊 ").trim() to hasDiagram
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(AI_TAG, "Vision OCR failed on $ocrModelId for $fileName p.$pageNumber", e)
+            throw e
         }
-        Log.e(AI_TAG, "Vision OCR failed across all candidates for $fileName p.$pageNumber", lastError)
-        throw lastError ?: IllegalStateException("Vision OCR failed for $fileName p.$pageNumber.")
     }
 
     suspend fun buildKnowledgeBase(
@@ -1430,15 +1422,16 @@ class StudyAiService(
 
             $typedBlock
 
-            MANDATORY SOLVING RULES:
+            MANDATORY SOLVING & MATHEMATICAL NOTATION RULES:
             1. NEVER return only the final answer! Always teach step by step with crystal-clear reasoning.
-            2. 'recognizedProblem': Accurately transcribe the complete problem (including numbers, symbols, units, and given values).
-            3. 'conceptSummary': Explain the core scientific/mathematical concept behind this problem in 2 concise sentences.
-            4. 'keyFormula': Write the main formula, law, or identity cleanly using readable Unicode math symbols (×, ÷, √, ², ³, π, θ, Δ, →, ≤, ≥).
-            5. 'steps': Provide 3 to 7 numbered, logical solution steps. Each step has a crisp 'title', the clean 'equation' or transformation, and clear 'reasoning' explaining WHY that step is taken.
-            6. 'finalAnswer': State the exact final answer clearly with units.
-            7. 'alternativeMethod': Provide a useful alternative method, shortcut, or verification check.
-            8. 'diagramScene': Whenever helpful (geometry, graphs, physics vectors, circuits, reactions, biology pathways), include 3 to 7 clean normalized [0.10..0.90] vector drawing primitives (AXES, CURVE, ARROW, TRIANGLE, CIRCLE, RECT, LINE, LABEL) illustrating the problem setup! If purely textual with no visual diagram needed, return primitives = [].
+            2. STRICT SYMBOLIC MATH ONLY: Never write equations or formulas using verbal words like "equals", "plus", "minus", "times", "multiplied by", "divided by", "squared", "cubed", or "square root of". ALWAYS use real mathematical symbols (=, +, −, ×, ÷, ², ³, √, ≤, ≥, ≠, ±, →, ⇌) or structured LaTeX (\frac{numerator}{denominator}, \sqrt{expression}, x^{2}, H_{2}SO_{4}, \begin{pmatrix} a & b \\ c & d \end{pmatrix}).
+            3. 'recognizedProblem': Accurately transcribe the complete problem using true mathematical and chemical notation (e.g. "2x + 1 = 0" or "\frac{x^2 + 2x + 1}{x + 1} = x + 1", never verbal words).
+            4. 'conceptSummary': Explain the core scientific/mathematical concept behind this problem in 2 concise sentences.
+            5. 'keyFormula': Write the main formula, law, or chemical equation cleanly using real mathematical notation or LaTeX (\frac{a}{b}, \sqrt{x^2 + y^2}, a^2 + b^2 = c^2, H_2SO_4, Na^+ + Cl^- \rightarrow NaCl).
+            6. 'steps': Provide 3 to 7 numbered, logical solution steps. Each step has a crisp 'title', the clean symbolic 'equation' or transformation (pure math/chemistry symbols or LaTeX, LTR-ready), and clear 'reasoning' explaining WHY that step is taken.
+            7. 'finalAnswer': State the exact final answer clearly with proper mathematical notation and units.
+            8. 'alternativeMethod': Provide a useful alternative method, shortcut, or verification check.
+            9. 'diagramScene': Whenever helpful (geometry, graphs, physics vectors, circuits, reactions, biology pathways), include 3 to 7 clean normalized [0.10..0.90] vector drawing primitives (AXES, CURVE, ARROW, TRIANGLE, CIRCLE, RECT, LINE, LABEL) illustrating the problem setup! If purely textual with no visual diagram needed, return primitives = [].
         """.trimIndent()
 
         val raw = generateWithResilientFallback(
@@ -1486,7 +1479,7 @@ class StudyAiService(
             STUDENT FOLLOW-UP QUESTION:
             $followUpQuestion
 
-            Explain clearly, intuitively, and concisely using clean Unicode math notation. Check understanding gently if helpful.
+            Explain clearly, intuitively, and concisely using real mathematical symbols (=, +, −, ×, ÷, ², ³, √) and LaTeX (\frac{a}{b}, \sqrt{...}) — NEVER write verbal operator words like "equals" or "plus". Check understanding gently if helpful.
         """.trimIndent()
 
         return streamWithResilientFallback(
@@ -1614,7 +1607,7 @@ class StudyAiService(
             - Write in natural, fluent, university-level Modern Standard Arabic (العربية الفصحى الواضحة والسلسة) — like an articulate professor speaking directly to a university student, NEVER like raw AI prompt instructions or robotic bullet dumps.
             - Start by clearly defining the core idea before expanding into details, explain logical transitions between ideas, define any complex term when first introduced, and avoid vague or repetitive filler.
             - Keep established English scientific terms in their accurate spelling inside parentheses beside their accepted Arabic equivalent — e.g. الميتوكوندريا (Mitochondria) — NEVER produce broken literal translations and NEVER mix multiple English words mid-sentence in a way that breaks RTL Arabic reading flow.
-            - Place every mathematical equation, law, or chemical reaction on its own dedicated line wrapped in ${'$'}${'$'} ... ${'$'}${'$'} (e.g., ${'$'}${'$'}F = m \times a${'$'}${'$'}) using clean readable symbols.
+            - Place every mathematical equation, law, or chemical reaction on its own dedicated line wrapped in ${'$'}${'$'} ... ${'$'}${'$'} (e.g., ${'$'}${'$'}F = m \times a${'$'}${'$'} or ${'$'}${'$'}\frac{x^2 + 2x + 1}{x + 1} = x + 1${'$'}${'$'}) using real mathematical symbols and LaTeX — NEVER write equations as verbal words like "x equals 2 plus 3".
             - NEVER display JSON fragments, tool names, or internal instructions in your explanation.
         """.trimIndent()
         AppLanguage.EN -> """
@@ -1622,7 +1615,7 @@ class StudyAiService(
             - Write in natural, clear, cohesive university-level academic English — like an engaging professor explaining to a student, NEVER like internal AI meta-commentary or robotic templates.
             - Start by defining the core concept clearly, build gradually into step-by-step details with explicit transitions, define specialized terminology on first use, use purposeful applied examples, and avoid repetition.
             - Retain any Arabic terms from the source material accurately in parentheses when helpful without awkward literal translations.
-            - Place mathematical equations, physical laws, and chemical reactions on their own dedicated line wrapped in ${'$'}${'$'} ... ${'$'}${'$'}.
+            - Place mathematical equations, physical laws, and chemical reactions on their own dedicated line wrapped in ${'$'}${'$'} ... ${'$'}${'$'} using true mathematical symbols and LaTeX — NEVER write verbal operator words like "equals" or "times" inside equations.
             - NEVER output JSON snippets, tool names, or internal prompt directives in student-facing prose.
         """.trimIndent()
     }

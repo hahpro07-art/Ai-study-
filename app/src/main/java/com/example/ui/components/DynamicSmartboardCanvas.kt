@@ -596,14 +596,11 @@ private fun SmartboardElementCard(
                 }
 
                 BoardElementType.EQUATION -> {
-                    val formatted = remember(element.content) {
-                        SmartboardValidator.formatScientificFormula(element.content)
+                    val normalizedForAst = remember(element.content) {
+                        MathExpressionParser.normalizeForMathAst(element.content)
                     }
-                    val shownChars = if (revealProgress >= 0.99f) formatted.length
-                    else ceil(formatted.length * revealProgress).toInt().coerceIn(1, formatted.length.coerceAtLeast(1))
-                    val displayEquation = remember(formatted, shownChars, isActivelyWriting) {
-                        val slice = formatted.take(shownChars)
-                        if (isActivelyWriting && shownChars < formatted.length) "$slice▍" else slice
+                    val formattedReadable = remember(element.content) {
+                        SmartboardValidator.formatScientificFormula(element.content)
                     }
                     Surface(
                         color = Color(0xFF091714),
@@ -621,16 +618,30 @@ private fun SmartboardElementCard(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = displayEquation,
-                                fontFamily = MonoFontFamily,
-                                fontSize = 18.sp,
-                                lineHeight = 26.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = accentColor,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            if (!isActivelyWriting || revealProgress >= 0.85f) {
+                                MathExpressionText(
+                                    expression = normalizedForAst,
+                                    textColor = accentColor,
+                                    accentColor = accentColor,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            } else {
+                                val shownChars = ceil(formattedReadable.length * revealProgress).toInt()
+                                    .coerceIn(1, formattedReadable.length.coerceAtLeast(1))
+                                val slice = formattedReadable.take(shownChars)
+                                Text(
+                                    text = "$slice▍",
+                                    fontFamily = MonoFontFamily,
+                                    fontSize = 18.sp,
+                                    lineHeight = 26.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = accentColor,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                             // Chalk highlight underline sweeps across beneath active equation
                             Canvas(
                                 modifier = Modifier

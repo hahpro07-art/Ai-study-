@@ -13,6 +13,8 @@ import com.example.data.local.StudyLocalDao
 import com.example.domain.rag.RagRetriever
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import java.io.File
 
@@ -46,7 +48,8 @@ class PdfIngestionEngine(
 ) {
     /**
      * Incrementally ingests one or multiple PDF URIs into a subject without losing
-     * previously analyzed files or artifacts. Supports replacing an existing file ID.
+     * previously analyzed files or artifacts. Supports replacing an existing file ID
+     * and reuses already-extracted Room pages/chunks if the exact same file is uploaded again.
      */
     suspend fun ingestPdfs(
         subjectId: String,
@@ -63,6 +66,7 @@ class PdfIngestionEngine(
         var totalPagesAdded = 0
 
         uris.forEachIndexed { index, uri ->
+            currentCoroutineContext().ensureActive()
             val baseFraction = index.toFloat() / uris.size.coerceAtLeast(1)
             val stepSize = 1f / uris.size.coerceAtLeast(1)
             var displayName = "PDF #${index + 1}"
@@ -81,6 +85,26 @@ class PdfIngestionEngine(
 
                 val copied = storageManager.copyPdfFromUri(uri, existingFileId = replaceFileId)
                 displayName = copied.displayName
+
+                // Fast deduplication: if an identical file (same displayName + fileSizeBytes) is already
+                // extracted and READY in this subject (and we are not explicitly replacing a file), reuse it!
+                if (replaceFileId == null) {
+                    val alreadyIngested = existingFiles.firstOrNull {
+                        it.status == "READY" &&
+                            it.displayName.equals(displayName, ignoreCase = true) &&
+                            it.fileSizeBytes == copied.sizeBytes &&
+                            File(it.localPath).exists()
+                    }
+                    if (alreadyIngested != null) {
+                        val existingChunks = localDao.getChunksForFile(alreadyIngested.id)
+                        if (existingChunks.isNotEmpty()) {
+                            storageManager.deleteLocalPdf(copied.localFile.absolutePath)
+                            succeeded++
+                            totalPagesAdded += alreadyIngested.pageCount
+                            return@forEachIndexed
+                        }
+                    }
+                }
 
                 onProgress(
                     IngestionProgress(
@@ -132,7 +156,7 @@ class PdfIngestionEngine(
                                             fileName = displayName,
                                             pageNumber = 1,
                                             language = language,
-                                            timeoutMs = 30_000L
+                                            timeoutMs = 15_000L
                                         )
                                         if (ocrText.isNotBlank()) {
                                             imgText = ocrText
@@ -247,16 +271,19 @@ class PdfIngestionEngine(
                         val diagramPageNums = mutableListOf<Int>()
                         var anyOcrApplied = false
 
-                        val pagesNeedingOcr = drafts.filter { it.needsVisionOcr }.take(if (isOnline) 12 else 0)
+                        // Only run fast Vision OCR on up to 4 genuinely image-heavy/scanned pages during initial import;
+                        // remaining scanned pages can be processed on-demand or during background OCR pass without blocking import.
+                        val pagesNeedingOcr = drafts.filter { it.needsVisionOcr }.take(if (isOnline) 4 else 0)
                         val ocrSet = pagesNeedingOcr.map { it.pageNumber }.toSet()
-                        var consecutiveOcrTimeouts = 0
+                        var ocrCircuitBroken = false
 
                         for (draft in drafts) {
+                            currentCoroutineContext().ensureActive()
                             var pageText = draft.text
                             var hasDiagram = draft.hasDiagramOrImage
                             var ocrDone = false
 
-                            if (draft.pageNumber in ocrSet && isOnline && consecutiveOcrTimeouts < 2) {
+                            if (draft.pageNumber in ocrSet && isOnline && !ocrCircuitBroken) {
                                 onProgress(
                                     IngestionProgress(
                                         currentFileIndex = index + 1,
@@ -270,7 +297,7 @@ class PdfIngestionEngine(
                                 val bitmap = pageRenderer.renderPageBitmap(
                                     copied.localFile,
                                     draft.pageNumber - 1,
-                                    targetWidthPx = 896
+                                    targetWidthPx = 840
                                 )
                                 if (bitmap != null) {
                                     try {
@@ -279,9 +306,8 @@ class PdfIngestionEngine(
                                             fileName = displayName,
                                             pageNumber = draft.pageNumber,
                                             language = language,
-                                            timeoutMs = 20_000L
+                                            timeoutMs = 12_000L
                                         )
-                                        consecutiveOcrTimeouts = 0
                                         if (ocrText.isNotBlank()) {
                                             pageText = ocrText
                                             ocrDone = true
@@ -289,12 +315,13 @@ class PdfIngestionEngine(
                                         }
                                         if (diagramFound) hasDiagram = true
                                     } catch (e: TimeoutCancellationException) {
-                                        consecutiveOcrTimeouts++
-                                        Log.w(INGEST_TAG, "Auto Vision OCR timed out for $displayName p.${draft.pageNumber}; continuing import.", e)
+                                        ocrCircuitBroken = true
+                                        Log.w(INGEST_TAG, "Auto Vision OCR timed out for $displayName p.${draft.pageNumber}; deferring remaining OCR.", e)
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (e: Exception) {
-                                        Log.w(INGEST_TAG, "Auto Vision OCR skipped for $displayName p.${draft.pageNumber}", e)
+                                        ocrCircuitBroken = true
+                                        Log.w(INGEST_TAG, "Auto Vision OCR skipped for $displayName p.${draft.pageNumber}; deferring remaining OCR.", e)
                                     } finally {
                                         bitmap.recycle()
                                     }

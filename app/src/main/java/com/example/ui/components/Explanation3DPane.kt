@@ -12,7 +12,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -85,14 +86,118 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.rememberUpdatedState
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.ai.Explanation3DScene
 import com.example.data.ai.FidelityLevel
 import com.example.data.ai.Layer3D
 import com.example.data.ai.ModalityRecommendation
+import com.example.data.ai.Node3D
 import kotlin.math.PI
+import kotlin.math.atan2
 import kotlin.math.roundToInt
+
+/**
+ * Interactive 3D Educational Controller managing:
+ * - Camera orbit (`targetYaw`, `targetPitch`), multi-touch pinch zoom (`zoom`), and pan (`panOffset`)
+ * - Direct 3D component selection (`selectedNodeId`) and camera auto-focus on tapped 3D parts
+ * - Layer visibility (`OUTER_SHELL`, `INTERNAL`, `PATHWAY_FIELD`) and individual part isolation
+ * - Cross-section cutaway slicing (`crossSectionRatio` 0..1)
+ * - Guided step-by-step pedagogical walkthrough synchronization
+ */
+@Stable
+class ThreeDInteractionController(
+    private val scene: Explanation3DScene
+) {
+    var targetYaw by mutableFloatStateOf(scene.guidedSteps.firstOrNull()?.cameraYaw ?: -28f)
+    var targetPitch by mutableFloatStateOf(scene.guidedSteps.firstOrNull()?.cameraPitch ?: 22f)
+    var zoom by mutableFloatStateOf(1.0f)
+    var panOffset by mutableStateOf(Offset.Zero)
+    var isPanMode by mutableStateOf(false)
+    var crossSectionRatio by mutableFloatStateOf(scene.guidedSteps.firstOrNull()?.crossSectionTarget ?: 0f)
+    var animateMotion by mutableStateOf(true)
+    var showLabels by mutableStateOf(true)
+    var visibleLayers by mutableStateOf(Layer3D.entries.toSet())
+    var hiddenNodeIds by mutableStateOf(emptySet<String>())
+    var showPartsDrawer by mutableStateOf(false)
+    var activeStepIdx by mutableIntStateOf(0)
+    var selectedNodeId by mutableStateOf(
+        scene.guidedSteps.firstOrNull()?.focusNodeId?.takeIf { id -> scene.nodes.any { it.id == id } }
+            ?: scene.nodes.firstOrNull()?.id.orEmpty()
+    )
+
+    fun onTransformGesture(pan: Offset, zoomChange: Float) {
+        if (zoomChange != 1f && kotlin.math.abs(zoomChange - 1f) > 0.004f) {
+            zoom = (zoom * zoomChange).coerceIn(0.55f, 2.35f)
+        }
+        if (pan != Offset.Zero) {
+            if (isPanMode) {
+                panOffset = Offset(
+                    x = (panOffset.x + pan.x).coerceIn(-200f, 200f),
+                    y = (panOffset.y + pan.y).coerceIn(-160f, 160f)
+                )
+            } else {
+                targetYaw = (targetYaw + pan.x * 0.48f) % 360f
+                targetPitch = (targetPitch - pan.y * 0.36f).coerceIn(-68f, 68f)
+            }
+        }
+    }
+
+    fun selectNode(nodeId: String, focusCamera: Boolean = false) {
+        val node = scene.nodes.firstOrNull { it.id == nodeId } ?: return
+        selectedNodeId = node.id
+        if (focusCamera) {
+            focusCameraOnNode(node)
+        }
+    }
+
+    fun focusCameraOnNode(node: Node3D) {
+        // Compute natural viewing yaw/pitch that brings the selected 3D node toward the front
+        if (kotlin.math.abs(node.x) > 0.05f || kotlin.math.abs(node.z) > 0.05f) {
+            val angleDeg = (-atan2(node.x.toDouble(), node.z.toDouble().coerceAtLeast(0.15)) * 180.0 / PI).toFloat()
+            targetYaw = angleDeg.coerceIn(-160f, 160f)
+        }
+        targetPitch = (node.y * 32f + 18f).coerceIn(-48f, 52f)
+        if (node.layer == Layer3D.INTERNAL && scene.nodes.any { it.layer == Layer3D.OUTER_SHELL }) {
+            crossSectionRatio = crossSectionRatio.coerceAtLeast(0.45f)
+        }
+        zoom = zoom.coerceAtLeast(1.15f)
+    }
+
+    fun toggleLayer(layer: Layer3D) {
+        visibleLayers = if (layer in visibleLayers) visibleLayers - layer else visibleLayers + layer
+    }
+
+    fun togglePartVisibility(nodeId: String) {
+        hiddenNodeIds = if (nodeId in hiddenNodeIds) hiddenNodeIds - nodeId else hiddenNodeIds + nodeId
+    }
+
+    fun applyGuidedStep(stepIdx: Int) {
+        val clamped = stepIdx.coerceIn(0, (scene.guidedSteps.size - 1).coerceAtLeast(0))
+        activeStepIdx = clamped
+        scene.guidedSteps.getOrNull(clamped)?.let { step ->
+            targetYaw = step.cameraYaw
+            targetPitch = step.cameraPitch
+            crossSectionRatio = step.crossSectionTarget
+            if (step.focusNodeId.isNotBlank() && scene.nodes.any { it.id == step.focusNodeId }) {
+                selectedNodeId = step.focusNodeId
+            }
+        }
+    }
+
+    fun resetView() {
+        targetYaw = -28f
+        targetPitch = 22f
+        zoom = 1.0f
+        panOffset = Offset.Zero
+        crossSectionRatio = 0f
+        hiddenNodeIds = emptySet()
+        visibleLayers = Layer3D.entries.toSet()
+    }
+}
 
 /**
  * Adaptive 3D Learning Engine Studio (Section 12).
@@ -123,28 +228,11 @@ fun Explanation3DSceneCard(
         )
     }
 
-    var targetYaw by remember(scene) { mutableFloatStateOf(scene.guidedSteps.firstOrNull()?.cameraYaw ?: -28f) }
-    var targetPitch by remember(scene) { mutableFloatStateOf(scene.guidedSteps.firstOrNull()?.cameraPitch ?: 22f) }
-    var zoom by remember(scene) { mutableFloatStateOf(1.0f) }
-    var panOffset by remember(scene) { mutableStateOf(Offset.Zero) }
-    var isPanMode by remember(scene) { mutableStateOf(false) }
-    var crossSectionRatio by remember(scene) {
-        mutableFloatStateOf(scene.guidedSteps.firstOrNull()?.crossSectionTarget ?: 0f)
-    }
-    var animateMotion by remember(scene) { mutableStateOf(true) }
-    var showLabels by remember(scene) { mutableStateOf(true) }
-    var visibleLayers by remember(scene) { mutableStateOf(Layer3D.entries.toSet()) }
-    var hiddenNodeIds by remember(scene) { mutableStateOf(emptySet<String>()) }
-    var showPartsDrawer by remember(scene) { mutableStateOf(false) }
+    val controller = remember(scene) { ThreeDInteractionController(scene) }
 
-    var activeStepIdx by remember(scene) { mutableIntStateOf(0) }
-    var selectedNodeId by remember(scene) {
-        mutableStateOf(scene.guidedSteps.firstOrNull()?.focusNodeId ?: scene.nodes.firstOrNull()?.id.orEmpty())
-    }
-
-    val smoothYaw by animateFloatAsState(targetValue = targetYaw, animationSpec = tween(420), label = "yaw3d")
-    val smoothPitch by animateFloatAsState(targetValue = targetPitch, animationSpec = tween(420), label = "pitch3d")
-    val smoothCutaway by animateFloatAsState(targetValue = crossSectionRatio, animationSpec = tween(360), label = "cutaway3d")
+    val smoothYaw by animateFloatAsState(targetValue = controller.targetYaw, animationSpec = tween(420), label = "yaw3d")
+    val smoothPitch by animateFloatAsState(targetValue = controller.targetPitch, animationSpec = tween(420), label = "pitch3d")
+    val smoothCutaway by animateFloatAsState(targetValue = controller.crossSectionRatio, animationSpec = tween(360), label = "cutaway3d")
 
     val infiniteTransition = rememberInfiniteTransition(label = "adaptive3dMotion")
     val animPhase by infiniteTransition.animateFloat(
@@ -154,19 +242,14 @@ fun Explanation3DSceneCard(
         label = "animPhase3d"
     )
 
-    val activeStep = scene.guidedSteps.getOrNull(activeStepIdx)
-    val selectedNode = scene.nodes.firstOrNull { it.id == selectedNodeId } ?: scene.nodes.firstOrNull()
+    val activeStep = scene.guidedSteps.getOrNull(controller.activeStepIdx)
+    val selectedNode = scene.nodes.firstOrNull { it.id == controller.selectedNodeId } ?: scene.nodes.firstOrNull()
     val hasOuterShell = remember(scene) { scene.nodes.any { it.layer == Layer3D.OUTER_SHELL } }
 
-    // Sync camera & cross-section cutaway when stepping through guided walkthrough
-    LaunchedEffect(activeStepIdx) {
-        activeStep?.let { step ->
-            targetYaw = step.cameraYaw
-            targetPitch = step.cameraPitch
-            crossSectionRatio = step.crossSectionTarget
-            if (step.focusNodeId.isNotBlank() && scene.nodes.any { it.id == step.focusNodeId }) {
-                selectedNodeId = step.focusNodeId
-            }
+    // Sync initial step on new scene
+    LaunchedEffect(scene) {
+        if (scene.guidedSteps.isNotEmpty()) {
+            controller.applyGuidedStep(0)
         }
     }
 
@@ -360,7 +443,7 @@ fun Explanation3DSceneCard(
                     }
                 }
             } else {
-                // Volumetric 3D Viewport with Rotate, Pan, Zoom, Cutaway & Motion
+                // Volumetric 3D Viewport with Rotate, Pinch-Zoom, Pan, Direct 3D Tap Selection, Cutaway & Motion
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -371,20 +454,6 @@ fun Explanation3DSceneCard(
                                 colors = listOf(Color(0xFF132C3C), Color(0xFF0A1624), Color(0xFF050B14))
                             )
                         )
-                        .pointerInput(isPanMode) {
-                            detectDragGestures { change, dragAmount ->
-                                change.consume()
-                                if (isPanMode) {
-                                    panOffset = Offset(
-                                        x = (panOffset.x + dragAmount.x).coerceIn(-180f, 180f),
-                                        y = (panOffset.y + dragAmount.y).coerceIn(-140f, 140f)
-                                    )
-                                } else {
-                                    targetYaw = (targetYaw + dragAmount.x * 0.48f) % 360f
-                                    targetPitch = (targetPitch - dragAmount.y * 0.36f).coerceIn(-68f, 68f)
-                                }
-                            }
-                        }
                         .testTag("scene_3d_canvas")
                 ) {
                     val density = LocalDensity.current
@@ -392,16 +461,16 @@ fun Explanation3DSceneCard(
                     val heightPx = with(density) { maxHeight.toPx() }
                     val cx = widthPx / 2f
                     val cy = heightPx / 2f
-                    val baseScale = minOf(widthPx, heightPx) * 0.34f * zoom
+                    val baseScale = minOf(widthPx, heightPx) * 0.34f * controller.zoom
                     val yawRad = smoothYaw * PI / 180.0
                     val pitchRad = smoothPitch * PI / 180.0
 
-                    val activeNodes = remember(scene.nodes, visibleLayers, hiddenNodeIds) {
-                        scene.nodes.filter { it.layer in visibleLayers && it.id !in hiddenNodeIds }
+                    val activeNodes = remember(scene.nodes, controller.visibleLayers, controller.hiddenNodeIds) {
+                        scene.nodes.filter { it.layer in controller.visibleLayers && it.id !in controller.hiddenNodeIds }
                     }
 
                     val projectedNodes = activeNodes.map { node ->
-                        val (mx, my, mz) = resolveNodeMotionOffset(node, animPhase, animateMotion)
+                        val (mx, my, mz) = resolveNodeMotionOffset(node, animPhase, controller.animateMotion)
                         val (sx, sy, depth) = projectPoint3D(
                             x = node.x + mx,
                             y = node.y + my,
@@ -411,7 +480,7 @@ fun Explanation3DSceneCard(
                             centerX = cx,
                             centerY = cy,
                             baseScale = baseScale,
-                            panOffset = panOffset
+                            panOffset = controller.panOffset
                         )
                         val cameraDist = 3.55f
                         val persp = cameraDist / (cameraDist - depth).coerceAtLeast(0.85f)
@@ -425,13 +494,54 @@ fun Explanation3DSceneCard(
                         )
                     }.sortedBy { it.depth }
 
+                    val latestProjectedNodes by rememberUpdatedState(projectedNodes)
                     val projectedMap = projectedNodes.associateBy { it.node.id }
 
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        draw3DReferenceGrid(yawRad, pitchRad, cx, cy, baseScale, panOffset)
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(controller) {
+                                detectTapGestures(
+                                    onTap = { tapOffset ->
+                                        val tappedId = findTappedNodeId(tapOffset, latestProjectedNodes)
+                                        if (tappedId != null) {
+                                            controller.selectNode(tappedId, focusCamera = false)
+                                        }
+                                    },
+                                    onDoubleTap = { tapOffset ->
+                                        val tappedId = findTappedNodeId(tapOffset, latestProjectedNodes)
+                                        if (tappedId != null) {
+                                            controller.selectNode(tappedId, focusCamera = true)
+                                        } else {
+                                            controller.resetView()
+                                        }
+                                    }
+                                )
+                            }
+                            .pointerInput(controller) {
+                                detectTransformGestures { _, pan, zoomChange, _ ->
+                                    controller.onTransformGesture(pan, zoomChange)
+                                }
+                            }
+                    ) {
+                        draw3DReferenceGrid(yawRad, pitchRad, cx, cy, baseScale, controller.panOffset)
+
+                        // Ground-plane spatial drop shadows beneath 3D nodes for clear depth perception
+                        projectedNodes.forEach { proj ->
+                            drawNodeGroundShadow(
+                                proj = proj,
+                                yawRad = yawRad,
+                                pitchRad = pitchRad,
+                                cx = cx,
+                                cy = cy,
+                                baseScale = baseScale,
+                                panOffset = controller.panOffset,
+                                isFocused = proj.node.id == controller.selectedNodeId
+                            )
+                        }
 
                         // Draw Connections (chemical bonds, vectors, flows)
-                        if (Layer3D.PATHWAY_FIELD in visibleLayers) {
+                        if (Layer3D.PATHWAY_FIELD in controller.visibleLayers) {
                             scene.connections.forEach { conn ->
                                 val from = projectedMap[conn.fromId] ?: return@forEach
                                 val to = projectedMap[conn.toId] ?: return@forEach
@@ -440,8 +550,8 @@ fun Explanation3DSceneCard(
                                     from = from,
                                     to = to,
                                     animPhase = animPhase,
-                                    animateMotion = animateMotion,
-                                    isHighlighted = conn.fromId == selectedNodeId || conn.toId == selectedNodeId
+                                    animateMotion = controller.animateMotion,
+                                    isHighlighted = conn.fromId == controller.selectedNodeId || conn.toId == controller.selectedNodeId
                                 )
                             }
                         }
@@ -450,19 +560,19 @@ fun Explanation3DSceneCard(
                         projectedNodes.forEach { proj ->
                             drawDomain3DNode(
                                 proj = proj,
-                                isFocused = proj.node.id == selectedNodeId,
+                                isFocused = proj.node.id == controller.selectedNodeId,
                                 crossSectionRatio = smoothCutaway,
                                 animPhase = animPhase,
-                                animateMotion = animateMotion,
+                                animateMotion = controller.animateMotion,
                                 yawRad = yawRad
                             )
                         }
                     }
 
                     // Interactive Node Labels (clickable, toggleable)
-                    if (showLabels) {
+                    if (controller.showLabels) {
                         projectedNodes.forEach { proj ->
-                            val isSelected = proj.node.id == selectedNodeId
+                            val isSelected = proj.node.id == controller.selectedNodeId
                             Surface(
                                 color = if (isSelected) Color(0xFFFBBF24) else Color(0xCC0F172A),
                                 shape = RoundedCornerShape(8.dp),
@@ -478,7 +588,7 @@ fun Explanation3DSceneCard(
                                         )
                                     }
                                     .clip(RoundedCornerShape(8.dp))
-                                    .clickable { selectedNodeId = proj.node.id }
+                                    .clickable { controller.selectNode(proj.node.id) }
                                     .testTag("node_3d_${proj.node.id}")
                             ) {
                                 Text(
@@ -508,16 +618,16 @@ fun Explanation3DSceneCard(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
-                                imageVector = if (isPanMode) Icons.Rounded.OpenWith else Icons.Rounded.ViewInAr,
+                                imageVector = if (controller.isPanMode) Icons.Rounded.OpenWith else Icons.Rounded.ViewInAr,
                                 contentDescription = null,
                                 tint = Color(0xFF7DD3FC),
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = if (isPanMode) {
+                                text = if (controller.isPanMode) {
                                     if (isAr) "وضع التحريك — اسحب لنقل المشهد" else "Pan Mode — Drag to move"
                                 } else {
-                                    if (isAr) "اسحب للتدوير ثلاثي الأبعاد • انقر على أي جزء" else "Drag to rotate 3D • Tap any part"
+                                    if (isAr) "اسحب للتدوير • قرّب بإصبعين • انقر على أي جزء 3D" else "Drag to rotate • Pinch to zoom • Tap any 3D part"
                                 },
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelSmall
@@ -533,44 +643,36 @@ fun Explanation3DSceneCard(
                             .padding(8.dp)
                     ) {
                         Small3DIconButton(
-                            icon = if (isPanMode) Icons.Rounded.OpenWith else Icons.Rounded.Rotate90DegreesCcw,
+                            icon = if (controller.isPanMode) Icons.Rounded.OpenWith else Icons.Rounded.Rotate90DegreesCcw,
                             description = if (isAr) "التبديل بين التدوير والتحريك" else "Toggle Rotate / Pan",
-                            active = isPanMode,
+                            active = controller.isPanMode,
                             testTag = "toggle_pan_3d_button",
-                            onClick = { isPanMode = !isPanMode }
+                            onClick = { controller.isPanMode = !controller.isPanMode }
                         )
                         Small3DIconButton(
-                            icon = if (animateMotion) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            icon = if (controller.animateMotion) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                             description = if (isAr) "تشغيل أو إيقاف الحركة" else "Toggle Motion",
-                            active = animateMotion,
+                            active = controller.animateMotion,
                             testTag = "toggle_motion_3d_button",
-                            onClick = { animateMotion = !animateMotion }
+                            onClick = { controller.animateMotion = !controller.animateMotion }
                         )
                         Small3DIconButton(
                             icon = Icons.Rounded.ZoomIn,
                             description = if (isAr) "تكبير" else "Zoom In",
                             testTag = "zoom_in_3d_button",
-                            onClick = { zoom = (zoom + 0.18f).coerceAtMost(1.85f) }
+                            onClick = { controller.zoom = (controller.zoom + 0.18f).coerceAtMost(2.35f) }
                         )
                         Small3DIconButton(
                             icon = Icons.Rounded.ZoomOut,
                             description = if (isAr) "تصغير" else "Zoom Out",
                             testTag = "zoom_out_3d_button",
-                            onClick = { zoom = (zoom - 0.18f).coerceAtLeast(0.62f) }
+                            onClick = { controller.zoom = (controller.zoom - 0.18f).coerceAtLeast(0.55f) }
                         )
                         Small3DIconButton(
                             icon = Icons.Rounded.Refresh,
                             description = if (isAr) "إعادة ضبط المنظور" else "Reset 3D View",
                             testTag = "reset_3d_view_button",
-                            onClick = {
-                                targetYaw = -28f
-                                targetPitch = 22f
-                                zoom = 1.0f
-                                panOffset = Offset.Zero
-                                crossSectionRatio = 0f
-                                hiddenNodeIds = emptySet()
-                                visibleLayers = Layer3D.entries.toSet()
-                            }
+                            onClick = { controller.resetView() }
                         )
                     }
                 }
@@ -585,7 +687,7 @@ fun Explanation3DSceneCard(
                         modifier = Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (hasOuterShell || crossSectionRatio > 0f) {
+                        if (hasOuterShell || controller.crossSectionRatio > 0f) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -598,16 +700,16 @@ fun Explanation3DSceneCard(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = if (isAr) "مقطع عرضي (كشف الداخل): ${(crossSectionRatio * 100).roundToInt()}%"
-                                    else "Cross-Section Cutaway: ${(crossSectionRatio * 100).roundToInt()}%",
+                                    text = if (isAr) "مقطع عرضي (كشف الداخل): ${(controller.crossSectionRatio * 100).roundToInt()}%"
+                                    else "Cross-Section Cutaway: ${(controller.crossSectionRatio * 100).roundToInt()}%",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
                             Slider(
-                                value = crossSectionRatio,
-                                onValueChange = { crossSectionRatio = it },
+                                value = controller.crossSectionRatio,
+                                onValueChange = { controller.crossSectionRatio = it },
                                 valueRange = 0f..1f,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -630,12 +732,10 @@ fun Explanation3DSceneCard(
                                 modifier = Modifier.size(16.dp)
                             )
                             listOf(Layer3D.OUTER_SHELL, Layer3D.INTERNAL, Layer3D.PATHWAY_FIELD).forEach { layer ->
-                                val isShown = layer in visibleLayers
+                                val isShown = layer in controller.visibleLayers
                                 FilterChip(
                                     selected = isShown,
-                                    onClick = {
-                                        visibleLayers = if (isShown) visibleLayers - layer else visibleLayers + layer
-                                    },
+                                    onClick = { controller.toggleLayer(layer) },
                                     label = {
                                         Text(
                                             text = if (isAr) layer.arLabel else layer.enLabel,
@@ -646,8 +746,8 @@ fun Explanation3DSceneCard(
                                 )
                             }
                             FilterChip(
-                                selected = showLabels,
-                                onClick = { showLabels = !showLabels },
+                                selected = controller.showLabels,
+                                onClick = { controller.showLabels = !controller.showLabels },
                                 label = {
                                     Text(
                                         text = if (isAr) "التسميات" else "Labels",
@@ -657,8 +757,8 @@ fun Explanation3DSceneCard(
                                 modifier = Modifier.testTag("toggle_3d_labels_chip")
                             )
                             FilterChip(
-                                selected = showPartsDrawer,
-                                onClick = { showPartsDrawer = !showPartsDrawer },
+                                selected = controller.showPartsDrawer,
+                                onClick = { controller.showPartsDrawer = !controller.showPartsDrawer },
                                 label = {
                                     Text(
                                         text = if (isAr) "الأجزاء (${scene.nodes.size})" else "Parts (${scene.nodes.size})",
@@ -670,19 +770,17 @@ fun Explanation3DSceneCard(
                         }
 
                         // Individual Part Hide/Show Drawer
-                        AnimatedVisibility(visible = showPartsDrawer) {
+                        AnimatedVisibility(visible = controller.showPartsDrawer) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 scene.nodes.forEach { node ->
-                                    val isHidden = node.id in hiddenNodeIds
+                                    val isHidden = node.id in controller.hiddenNodeIds
                                     FilterChip(
                                         selected = !isHidden,
-                                        onClick = {
-                                            hiddenNodeIds = if (isHidden) hiddenNodeIds - node.id else hiddenNodeIds + node.id
-                                        },
+                                        onClick = { controller.togglePartVisibility(node.id) },
                                         leadingIcon = {
                                             Icon(
                                                 imageVector = if (isHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
@@ -724,16 +822,16 @@ fun Explanation3DSceneCard(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = if (isAr) "الخطوة ${activeStepIdx + 1}/${scene.guidedSteps.size}"
-                                else "Step ${activeStepIdx + 1}/${scene.guidedSteps.size}",
+                                text = if (isAr) "الخطوة ${controller.activeStepIdx + 1}/${scene.guidedSteps.size}"
+                                else "Step ${controller.activeStepIdx + 1}/${scene.guidedSteps.size}",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 OutlinedButton(
-                                    onClick = { if (activeStepIdx > 0) activeStepIdx-- },
-                                    enabled = activeStepIdx > 0,
+                                    onClick = { if (controller.activeStepIdx > 0) controller.applyGuidedStep(controller.activeStepIdx - 1) },
+                                    enabled = controller.activeStepIdx > 0,
                                     modifier = Modifier
                                         .height(48.dp)
                                         .testTag("step_3d_prev")
@@ -741,8 +839,12 @@ fun Explanation3DSceneCard(
                                     Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = if (isAr) "الخطوة السابقة" else "Previous step")
                                 }
                                 FilledTonalButton(
-                                    onClick = { if (activeStepIdx < scene.guidedSteps.lastIndex) activeStepIdx++ },
-                                    enabled = activeStepIdx < scene.guidedSteps.lastIndex,
+                                    onClick = {
+                                        if (controller.activeStepIdx < scene.guidedSteps.lastIndex) {
+                                            controller.applyGuidedStep(controller.activeStepIdx + 1)
+                                        }
+                                    },
+                                    enabled = controller.activeStepIdx < scene.guidedSteps.lastIndex,
                                     modifier = Modifier
                                         .height(48.dp)
                                         .testTag("step_3d_next")
@@ -831,12 +933,31 @@ fun Explanation3DSceneCard(
                                 color = MaterialTheme.colorScheme.secondary
                             )
                         }
-                        if (selectedNode.fileName.isNotBlank()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             AssistChip(
-                                onClick = { onJumpToCitation(selectedNode.fileName, selectedNode.pageNumber) },
-                                leadingIcon = { Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                                label = { Text(strings.jumpToPage(selectedNode.fileName, selectedNode.pageNumber)) }
+                                onClick = { controller.focusCameraOnNode(selectedNode) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.CenterFocusStrong,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(if (isAr) "تركيز الكاميرا على هذا الجزء" else "Focus Camera on Part")
+                                },
+                                modifier = Modifier.testTag("focus_camera_on_node_chip")
                             )
+                            if (selectedNode.fileName.isNotBlank()) {
+                                AssistChip(
+                                    onClick = { onJumpToCitation(selectedNode.fileName, selectedNode.pageNumber) },
+                                    leadingIcon = { Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                    label = { Text(strings.jumpToPage(selectedNode.fileName, selectedNode.pageNumber)) }
+                                )
+                            }
                         }
                     }
                 }

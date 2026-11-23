@@ -1,6 +1,8 @@
 package com.example.domain.pdf
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -30,12 +32,14 @@ class NativePdfTextExtractor {
             val latin = String(bytes, StandardCharsets.ISO_8859_1)
 
             val imageObjectsCount = Regex("/Subtype\\s*/Image\\b").findAll(latin).count()
+            val customFontEncodingCount = Regex("/ToUnicode\\b|/CIDFontType").findAll(latin).count()
             val streamRegex = Regex("stream\\r?\\n([\\s\\S]*?)\\r?\\nendstream")
 
             val textBlocks = mutableListOf<String>()
             val hasImageFlags = mutableListOf<Boolean>()
 
             for (match in streamRegex.findAll(latin)) {
+                currentCoroutineContext().ensureActive()
                 val startIdx = match.range.first
                 val dictLookback = latin.substring((startIdx - 420).coerceAtLeast(0), startIdx)
                 val isImageStream = dictLookback.contains("/Subtype /Image") ||
@@ -54,9 +58,13 @@ class NativePdfTextExtractor {
                     String(rawStreamBytes, StandardCharsets.ISO_8859_1)
                 }
 
-                if (decodedContent.contains("BT") && decodedContent.contains("ET")) {
-                    val extracted = parseTextOperators(decodedContent)
-                    val drawsImage = decodedContent.contains(" Do")
+                val drawsImage = decodedContent.contains(" Do")
+                if ((decodedContent.contains("BT") && decodedContent.contains("ET")) || drawsImage) {
+                    val extracted = if (decodedContent.contains("BT")) {
+                        parseTextOperators(decodedContent)
+                    } else {
+                        ""
+                    }
                     if (extracted.isNotBlank() || drawsImage) {
                         textBlocks.add(extracted)
                         hasImageFlags.add(drawsImage)
@@ -66,6 +74,7 @@ class NativePdfTextExtractor {
 
             // Map extracted stream blocks onto the exact PdfRenderer pageCount
             (1..pageCount).map { pageNum ->
+                currentCoroutineContext().ensureActive()
                 val pageText = when {
                     textBlocks.isEmpty() -> ""
                     textBlocks.size == pageCount -> textBlocks[pageNum - 1]
@@ -80,9 +89,10 @@ class NativePdfTextExtractor {
 
                 val cleanText = cleanExtractedText(pageText)
                 val meaningfulChars = cleanText.count { it.isLetterOrDigit() }
-                val hasDiagram = hasImageFlags.getOrElse(pageNum - 1) { false } ||
-                    (imageObjectsCount > 0 && meaningfulChars < 120)
-                val needsOcr = meaningfulChars < 45
+                val pageDrawsImage = hasImageFlags.getOrElse(pageNum - 1) { false }
+                val hasDiagram = pageDrawsImage || (imageObjectsCount > 0 && meaningfulChars < 120)
+                // Only run Vision OCR when native text is genuinely missing/sparse AND the PDF has images or custom CID fonts
+                val needsOcr = meaningfulChars < 45 && (hasDiagram || imageObjectsCount > 0 || customFontEncodingCount > 0)
 
                 ExtractedPageDraft(
                     pageNumber = pageNum,

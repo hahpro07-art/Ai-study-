@@ -585,7 +585,100 @@ class StudyEngineUnitTest {
         )
         assertEquals(listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"), resolvedTts)
     }
+
+    @Test
+    fun mathExpressionParserConvertsVerbalMathLatexFractionsRadicalsMatricesAndChemistry() {
+        val verbal = com.example.ui.components.MathExpressionParser.normalizeForMathAst("x equals 2 plus 3 times 4")
+        assertEquals("x = 2 + 3 × 4", verbal)
+
+        val quadraticLines = com.example.ui.components.MathExpressionParser.parseEquationLines(
+            "x = \\frac{-b \\pm \\sqrt{b^{2} - 4ac}}{2a}"
+        )
+        assertEquals(1, quadraticLines.size)
+        val hasFraction = quadraticLines[0].any { it is com.example.ui.components.MathAstNode.FractionNode }
+        assertTrue(hasFraction)
+        val fractionNode = quadraticLines[0].filterIsInstance<com.example.ui.components.MathAstNode.FractionNode>().first()
+        assertTrue(fractionNode.numerator.any { it is com.example.ui.components.MathAstNode.RadicalNode })
+
+        val matrixLines = com.example.ui.components.MathExpressionParser.parseEquationLines(
+            "\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}"
+        )
+        assertEquals(1, matrixLines.size)
+        val matrixNode = matrixLines[0].filterIsInstance<com.example.ui.components.MathAstNode.MatrixNode>().first()
+        assertEquals(2, matrixNode.rows.size)
+        assertEquals(2, matrixNode.rows[0].size)
+
+        val chem = com.example.ui.components.MathExpressionParser.toPlainReadableUnicode("H2SO4 + 2NaOH -> Na2SO4 + 2H2O")
+        assertTrue(chem.contains("H₂SO₄"))
+        assertTrue(chem.contains("Na₂SO₄"))
+        assertTrue(chem.contains("→"))
+    }
+
+    @Test
+    fun materialPipelineStagesAnd3DTapHitTestingBehaveDeterministically() {
+        assertEquals(11, com.example.domain.pdf.MaterialPipelineStage.TOTAL_STAGES)
+        assertEquals(1, com.example.domain.pdf.MaterialPipelineStage.PDF_IMPORT.stepNumber)
+        assertEquals(10, com.example.domain.pdf.MaterialPipelineStage.LESSON_GENERATION.stepNumber)
+        assertEquals(11, com.example.domain.pdf.MaterialPipelineStage.PROFESSOR_TEACHING_MODE.stepNumber)
+
+        val failedPipeline = com.example.domain.pdf.MaterialPipelineState(
+            isRunning = false,
+            failedStage = com.example.domain.pdf.MaterialPipelineStage.LESSON_GENERATION,
+            failureReason = "Temporary network error"
+        )
+        assertTrue(failedPipeline.canResumeFromFailedStage)
+
+        assertEquals(com.example.data.ai.TutorExpression.IDLE, com.example.data.ai.TutorExpression.fromKey("IDLE"))
+        assertEquals(com.example.data.ai.TutorExpression.ANSWERING, com.example.data.ai.TutorExpression.fromKey("ANSWERING"))
+
+        val backNode = com.example.ui.components.Projected3DNode(
+            node = com.example.data.ai.Node3D(
+                id = "membrane",
+                label = "Membrane",
+                x = 0f,
+                y = 0f,
+                z = -0.3f,
+                radius = 0.4f,
+                shape = com.example.data.ai.Shape3D.CELL_MEMBRANE,
+                colorRole = "PRIMARY",
+                explanation = "Outer cell membrane",
+                fileName = "bio.pdf",
+                pageNumber = 1
+            ),
+            screenX = 150f,
+            screenY = 150f,
+            depth = -0.3f,
+            screenRadius = 40f,
+            perspectiveScale = 1f
+        )
+        val frontNode = com.example.ui.components.Projected3DNode(
+            node = com.example.data.ai.Node3D(
+                id = "nucleus",
+                label = "Nucleus",
+                x = 0f,
+                y = 0f,
+                z = 0.4f,
+                radius = 0.25f,
+                shape = com.example.data.ai.Shape3D.NUCLEUS,
+                colorRole = "ACCENT",
+                explanation = "Cell nucleus",
+                fileName = "bio.pdf",
+                pageNumber = 1
+            ),
+            screenX = 155f,
+            screenY = 152f,
+            depth = 0.4f,
+            screenRadius = 25f,
+            perspectiveScale = 1.1f
+        )
+        val tapped = com.example.ui.components.findTappedNodeId(
+            tapOffset = androidx.compose.ui.geometry.Offset(154f, 150f),
+            projectedNodes = listOf(backNode, frontNode)
+        )
+        assertEquals("nucleus", tapped)
+    }
 }
+
 
 
 

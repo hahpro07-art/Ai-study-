@@ -60,6 +60,68 @@ internal fun projectPoint3D(
     return Triple(sx, sy, rz.toFloat())
 }
 
+/**
+ * Front-to-back 3D Canvas hit-testing: checks projected nodes from nearest depth to farthest
+ * and returns the ID of the tapped 3D component (with an accessible 14px touch halo).
+ */
+internal fun findTappedNodeId(
+    tapOffset: Offset,
+    projectedNodes: List<Projected3DNode>
+): String? {
+    for (proj in projectedNodes.asReversed()) {
+        val hitRadius = (proj.screenRadius * maxOf(proj.node.scaleX, proj.node.scaleY) + 14f).coerceAtLeast(24f)
+        val dx = tapOffset.x - proj.screenX
+        val dy = tapOffset.y - proj.screenY
+        if (dx * dx + dy * dy <= hitRadius * hitRadius) {
+            return proj.node.id
+        }
+    }
+    return null
+}
+
+/**
+ * Projects a soft ground-plane drop shadow on the reference floor (y = -0.92f) directly beneath each 3D node
+ * to give clear spatial height and depth cues.
+ */
+internal fun DrawScope.drawNodeGroundShadow(
+    proj: Projected3DNode,
+    yawRad: Double,
+    pitchRad: Double,
+    cx: Float,
+    cy: Float,
+    baseScale: Float,
+    panOffset: Offset,
+    isFocused: Boolean
+) {
+    val node = proj.node
+    val (gx, gy, _) = projectPoint3D(
+        x = node.x,
+        y = -0.92f,
+        z = node.z,
+        yawRad = yawRad,
+        pitchRad = pitchRad,
+        centerX = cx,
+        centerY = cy,
+        baseScale = baseScale,
+        panOffset = panOffset
+    )
+    val shadowRx = (proj.screenRadius * node.scaleX * 0.85f).coerceIn(10f, 80f)
+    val shadowRy = (shadowRx * 0.36f).coerceIn(4f, 32f)
+    val shadowAlpha = if (isFocused) 0.34f else 0.18f
+    drawOval(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                if (isFocused) Color(0xFFFBBF24).copy(alpha = shadowAlpha) else Color.Black.copy(alpha = shadowAlpha),
+                Color.Transparent
+            ),
+            center = Offset(gx, gy),
+            radius = shadowRx * 1.2f
+        ),
+        topLeft = Offset(gx - shadowRx, gy - shadowRy),
+        size = Size(shadowRx * 2f, shadowRy * 2f)
+    )
+}
+
 internal fun resolveNodeMotionOffset(
     node: Node3D,
     animPhase: Float,
@@ -227,12 +289,14 @@ internal fun DrawScope.drawDomain3DNode(
         )
     }
 
+    // Depth cueing: foreground nodes (higher depth) get slightly brighter lighting contrast
+    val depthShadeFactor = ((proj.depth + 1.2f) / 2.4f).coerceIn(0f, 1f)
     val lightOrigin = Offset(center.x - rx * 0.34f, center.y - ry * 0.34f)
     val sphereBrush = Brush.radialGradient(
         colors = listOf(
-            Color.White.copy(alpha = 0.9f * effectiveAlpha),
+            Color.White.copy(alpha = (0.82f + 0.14f * depthShadeFactor) * effectiveAlpha),
             baseColor.copy(alpha = effectiveAlpha),
-            baseColor.copy(alpha = 0.55f * effectiveAlpha).darken(0.45f)
+            baseColor.copy(alpha = (0.52f + 0.18f * depthShadeFactor) * effectiveAlpha).darken(0.50f - 0.12f * depthShadeFactor)
         ),
         center = lightOrigin,
         radius = maxOf(rx, ry) * 1.45f
