@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Language
@@ -59,12 +61,13 @@ import com.example.core.StudyStrings
 import com.example.data.remote.attemptAutoSignIn
 import com.example.data.remote.onGoogleSignInClicked
 import com.example.ui.theme.MidnightNavy
+import com.google.firebase.auth.FirebaseUser
 
 @Composable
 fun AuthScreen(
     strings: StudyStrings,
     onToggleLanguage: () -> Unit,
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: (FirebaseUser?) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -75,13 +78,18 @@ fun AuthScreen(
     LaunchedEffect(Unit) {
         withFrameNanos { }
         delay(400L)
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = {},
-            scope = scope
-        )
+        if (!isLoading) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = { user ->
+                    isLoading = false
+                    onAuthSuccess(user)
+                },
+                onUnauthenticated = {},
+                scope = scope
+            )
+        }
     }
 
     Surface(
@@ -159,9 +167,9 @@ fun AuthScreen(
                                 onGoogleSignInClicked(
                                     context = context,
                                     credentialManager = credentialManager,
-                                    onAuthSuccess = {
+                                    onAuthSuccess = { user ->
                                         isLoading = false
-                                        onAuthSuccess()
+                                        onAuthSuccess(user)
                                     },
                                     onAuthError = { msg ->
                                         isLoading = false
@@ -235,9 +243,9 @@ fun AuthScreen(
                                 onGoogleSignInClicked(
                                     context = context,
                                     credentialManager = credentialManager,
-                                    onAuthSuccess = {
+                                    onAuthSuccess = { user ->
                                         isLoading = false
-                                        onAuthSuccess()
+                                        onAuthSuccess(user)
                                     },
                                     onAuthError = { msg ->
                                         isLoading = false
@@ -264,7 +272,9 @@ private fun AuthFormContent(
     onSignInClick: () -> Unit
 ) {
     Column(
-        modifier = Modifier.widthIn(max = 460.dp),
+        modifier = Modifier
+            .widthIn(max = 460.dp)
+            .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         Row(

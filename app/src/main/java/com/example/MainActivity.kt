@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -38,7 +39,6 @@ import com.example.data.local.PdfStorageManager
 import com.example.data.local.StudyLocalDatabase
 import com.example.data.remote.StudyCloudRepository
 import com.example.data.remote.StudySubject
-import com.example.data.remote.authStateFlow
 import com.example.data.remote.signOutUser
 import com.example.domain.pdf.NativePdfTextExtractor
 import com.example.domain.pdf.PdfIngestionEngine
@@ -53,6 +53,7 @@ import com.example.ui.theme.StudyCompanionTheme
 import com.example.ui.viewmodel.DataUiState
 import com.example.ui.viewmodel.StudyAppViewModel
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CoroutineScope
@@ -97,8 +98,14 @@ private fun StudyCompanionRoot() {
     val strings = remember(prefs.language) { stringsFor(prefs.language) }
 
     val auth = remember { Firebase.auth }
-    val authFlow = remember(auth) { auth.authStateFlow() }
-    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    var currentUser by remember { mutableStateOf(auth.currentUser) }
+    DisposableEffect(auth) {
+        val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+            currentUser = firebaseAuth.currentUser
+        }
+        auth.addAuthStateListener(listener)
+        onDispose { auth.removeAuthStateListener(listener) }
+    }
 
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
         StudyCompanionTheme(darkTheme = isDark) {
@@ -112,13 +119,16 @@ private fun StudyCompanionRoot() {
                             prefsRepo.setLanguage(next)
                         }
                     },
-                    onAuthSuccess = {}
+                    onAuthSuccess = { signedInUser ->
+                        currentUser = signedInUser ?: auth.currentUser
+                    }
                 )
             } else {
                 key(user.uid) {
                     AuthenticatedStudyShell(
                         currentUserId = user.uid,
-                        isDarkTheme = isDark
+                        isDarkTheme = isDark,
+                        onSignedOut = { currentUser = null }
                     )
                 }
             }
@@ -129,7 +139,8 @@ private fun StudyCompanionRoot() {
 @Composable
 private fun AuthenticatedStudyShell(
     currentUserId: String,
-    isDarkTheme: Boolean
+    isDarkTheme: Boolean,
+    onSignedOut: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -306,7 +317,11 @@ private fun AuthenticatedStudyShell(
             onToggleTheme = { viewModel.toggleTheme(isDarkTheme) },
             onToggleLanguage = { viewModel.toggleLanguage() },
             onSignOut = {
-                signOutUser(credentialManager = credentialManager, scope = scope)
+                signOutUser(
+                    credentialManager = credentialManager,
+                    scope = scope,
+                    onSignOutComplete = onSignedOut
+                )
             }
         )
     }
