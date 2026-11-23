@@ -137,6 +137,55 @@ data class TopicMasteryEntity(
         get() = if (totalCount <= 0) 0 else ((correctCount * 100) / totalCount).coerceIn(0, 100)
 }
 
+@Entity(
+    tableName = "course_topics",
+    indices = [Index(value = ["subjectId", "orderIndex"])]
+)
+data class CourseTopicEntity(
+    @PrimaryKey val id: String,
+    val subjectId: String,
+    val orderIndex: Int,
+    val chapterTitle: String = "",
+    val unitTitle: String = "",
+    val topicTitle: String,
+    val subConceptsJson: String = "[]",
+    val objectivesJson: String = "[]",
+    val prerequisitesJson: String = "[]",
+    val sourceFileName: String = "",
+    val startPage: Int = 1,
+    val endPage: Int = 1,
+    val coverageStatus: String = "NOT_STARTED",
+    val objectivesCoveredCount: Int = 0,
+    val objectivesTotalCount: Int = 1,
+    val understandingScore: Int = 0,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "material_extraction_reports")
+data class MaterialExtractionReportEntity(
+    @PrimaryKey val subjectId: String,
+    val totalFiles: Int = 0,
+    val totalPages: Int = 0,
+    val extractedTextPages: Int = 0,
+    val ocrCompletedPages: Int = 0,
+    val unextractablePagesJson: String = "[]",
+    val coveragePercent: Int = 0,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "autonomous_tutor_sessions")
+data class AutonomousTutorSessionEntity(
+    @PrimaryKey val subjectId: String,
+    val activeTopicId: String = "",
+    val preferredStyleKey: String = "SIMPLE_FROM_ZERO",
+    val turnCount: Int = 0,
+    val boardElementsJson: String = "[]",
+    val segmentsHistoryJson: String = "[]",
+    val interruptStackJson: String = "[]",
+    val lastSegmentIndex: Int = 0,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
 private const val LOCAL_GUEST_UID = "local_guest"
 
 private fun Long.toFirebaseTimestamp(): Timestamp =

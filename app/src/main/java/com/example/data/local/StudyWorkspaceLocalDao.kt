@@ -149,4 +149,47 @@ interface StudyWorkspaceLocalDao {
 
     @Query("DELETE FROM topic_mastery WHERE subjectId = :subjectId")
     suspend fun deleteTopicMasteryBySubject(subjectId: String)
+
+    // --- FULL MATERIAL INTELLIGENCE: COURSE CURRICULUM TOPICS ---
+    @Query("SELECT * FROM course_topics WHERE subjectId = :subjectId ORDER BY orderIndex ASC")
+    fun observeCourseTopics(subjectId: String): Flow<List<CourseTopicEntity>>
+
+    @Query("SELECT * FROM course_topics WHERE subjectId = :subjectId ORDER BY orderIndex ASC")
+    suspend fun getCourseTopics(subjectId: String): List<CourseTopicEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCourseTopics(topics: List<CourseTopicEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCourseTopic(topic: CourseTopicEntity)
+
+    @Query("DELETE FROM course_topics WHERE subjectId = :subjectId")
+    suspend fun deleteCourseTopicsBySubject(subjectId: String)
+
+    // --- MATERIAL EXTRACTION REPORT ---
+    @Query("SELECT * FROM material_extraction_reports WHERE subjectId = :subjectId LIMIT 1")
+    fun observeExtractionReport(subjectId: String): Flow<MaterialExtractionReportEntity?>
+
+    @Query("SELECT * FROM material_extraction_reports WHERE subjectId = :subjectId LIMIT 1")
+    suspend fun getExtractionReport(subjectId: String): MaterialExtractionReportEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertExtractionReport(report: MaterialExtractionReportEntity)
+
+    @Query("DELETE FROM material_extraction_reports WHERE subjectId = :subjectId")
+    suspend fun deleteExtractionReport(subjectId: String)
+
+    // --- AUTONOMOUS TUTOR PERSISTENT SESSION ---
+    @Query("SELECT * FROM autonomous_tutor_sessions WHERE subjectId = :subjectId LIMIT 1")
+    fun observeAutonomousSession(subjectId: String): Flow<AutonomousTutorSessionEntity?>
+
+    @Query("SELECT * FROM autonomous_tutor_sessions WHERE subjectId = :subjectId LIMIT 1")
+    suspend fun getAutonomousSession(subjectId: String): AutonomousTutorSessionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAutonomousSession(session: AutonomousTutorSessionEntity)
+
+    @Query("DELETE FROM autonomous_tutor_sessions WHERE subjectId = :subjectId")
+    suspend fun deleteAutonomousSession(subjectId: String)
 }
+

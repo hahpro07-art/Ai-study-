@@ -190,6 +190,100 @@ object GeminiDirectRestClient {
         throw lastError ?: IllegalStateException("All Gemini REST model candidates failed.")
     }
 
+    /**
+     * Calls Gemini REST API requesting a binary response modality (e.g. AUDIO for Cloud TTS
+     * or IMAGE for scientific illustration) and extracts the returned inlineData bytes + mimeType.
+     */
+    suspend fun generateBinaryModality(
+        apiKey: String,
+        modelCandidates: List<String>,
+        textPrompt: String,
+        responseModalities: List<String>,
+        speechVoiceName: String? = null,
+        readTimeoutMs: Int = 55_000
+    ): Pair<ByteArray, String>? = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) return@withContext null
+
+        val genCfg = JSONObject().apply {
+            val modArr = JSONArray()
+            responseModalities.forEach { modArr.put(it) }
+            put("responseModalities", modArr)
+            if (!speechVoiceName.isNullOrBlank()) {
+                put(
+                    "speechConfig",
+                    JSONObject().put(
+                        "voiceConfig",
+                        JSONObject().put(
+                            "prebuiltVoiceConfig",
+                            JSONObject().put("voiceName", speechVoiceName)
+                        )
+                    )
+                )
+            }
+        }
+        val requestBody = JSONObject().apply {
+            put(
+                "contents",
+                JSONArray().put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("parts", JSONArray().put(JSONObject().put("text", textPrompt)))
+                )
+            )
+            put("generationConfig", genCfg)
+        }.toString()
+
+        for (modelId in modelCandidates) {
+            var conn: HttpURLConnection? = null
+            try {
+                val url = URL("$GEMINI_BASE_URL/models/$modelId:generateContent")
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 20_000
+                    readTimeout = readTimeoutMs
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    setRequestProperty("x-goog-api-key", cleanKey)
+                }
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                    writer.write(requestBody)
+                    writer.flush()
+                }
+                val code = conn.responseCode
+                val body = readStreamText(if (code in 200..299) conn.inputStream else conn.errorStream)
+                if (code !in 200..299) {
+                    if (code == 404) continue
+                    Log.w(REST_TAG, "Binary modality $modelId failed HTTP $code: ${parseErrorMessage(body, code)}")
+                    return@withContext null
+                }
+                val root = JSONObject(body)
+                val candidates = root.optJSONArray("candidates") ?: continue
+                for (c in 0 until candidates.length()) {
+                    val parts = candidates.optJSONObject(c)
+                        ?.optJSONObject("content")
+                        ?.optJSONArray("parts") ?: continue
+                    for (p in 0 until parts.length()) {
+                        val inline = parts.optJSONObject(p)?.optJSONObject("inlineData") ?: continue
+                        val b64 = inline.optString("data").trim()
+                        val mime = inline.optString("mimeType").trim()
+                        if (b64.isNotEmpty()) {
+                            val bytes = Base64.decode(b64, Base64.DEFAULT)
+                            return@withContext bytes to mime
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(REST_TAG, "Binary modality $modelId error", e)
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        null
+    }
+
     fun streamGenerateContent(
         apiKey: String,
         modelCandidates: List<String>,

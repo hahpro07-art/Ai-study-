@@ -1,5 +1,7 @@
 package com.example.data
 
+import com.example.data.local.AutonomousTutorSessionEntity
+import com.example.data.local.CourseTopicEntity
 import com.example.data.local.HomeworkSolutionEntity
 import com.example.data.local.LocalActivityEntity
 import com.example.data.local.LocalArtifactEntity
@@ -7,6 +9,7 @@ import com.example.data.local.LocalChatMessageEntity
 import com.example.data.local.LocalFlashcardEntity
 import com.example.data.local.LocalQuizResultEntity
 import com.example.data.local.LocalSubjectEntity
+import com.example.data.local.MaterialExtractionReportEntity
 import com.example.data.local.StudyWorkspaceLocalDao
 import com.example.data.local.TopicMasteryEntity
 import com.example.data.local.encodeCitationsToJson
@@ -532,4 +535,48 @@ class HybridStudyRepository(
             localWorkspaceDao.upsertTopicMastery(entity)
         }
     }
+
+    // --- FULL MATERIAL INTELLIGENCE: COURSE CURRICULUM & EXTRACTION REPORT ---
+    fun observeCourseTopics(subjectId: String): Flow<List<CourseTopicEntity>> =
+        localWorkspaceDao.observeCourseTopics(subjectId)
+
+    suspend fun getCourseTopics(subjectId: String): List<CourseTopicEntity> =
+        localWorkspaceDao.getCourseTopics(subjectId)
+
+    suspend fun replaceCourseTopics(subjectId: String, topics: List<CourseTopicEntity>) {
+        localWorkspaceDao.deleteCourseTopicsBySubject(subjectId)
+        if (topics.isNotEmpty()) {
+            localWorkspaceDao.upsertCourseTopics(topics)
+        }
+    }
+
+    suspend fun upsertCourseTopic(topic: CourseTopicEntity) {
+        localWorkspaceDao.upsertCourseTopic(topic)
+    }
+
+    fun observeExtractionReport(subjectId: String): Flow<MaterialExtractionReportEntity?> =
+        localWorkspaceDao.observeExtractionReport(subjectId)
+
+    suspend fun getExtractionReport(subjectId: String): MaterialExtractionReportEntity? =
+        localWorkspaceDao.getExtractionReport(subjectId)
+
+    suspend fun saveExtractionReport(report: MaterialExtractionReportEntity) {
+        localWorkspaceDao.upsertExtractionReport(report)
+    }
+
+    // --- AUTONOMOUS TUTOR PERSISTENT SESSION ---
+    fun observeAutonomousSession(subjectId: String): Flow<AutonomousTutorSessionEntity?> =
+        localWorkspaceDao.observeAutonomousSession(subjectId)
+
+    suspend fun getAutonomousSession(subjectId: String): AutonomousTutorSessionEntity? =
+        localWorkspaceDao.getAutonomousSession(subjectId)
+
+    suspend fun saveAutonomousSession(session: AutonomousTutorSessionEntity) {
+        localWorkspaceDao.upsertAutonomousSession(session)
+    }
+
+    suspend fun clearAutonomousSession(subjectId: String) {
+        localWorkspaceDao.deleteAutonomousSession(subjectId)
+    }
 }
+

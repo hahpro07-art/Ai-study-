@@ -1,0 +1,1348 @@
+package com.example.ui.components
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.NavigateNext
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.QuestionAnswer
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.AppLanguage
+import com.example.data.ai.AutonomousTeachingStyle
+import com.example.data.ai.SpokenBoardSegment
+import com.example.data.ai.TopicCoverageStatus
+import com.example.data.local.CourseTopicEntity
+import com.example.data.local.MaterialExtractionReportEntity
+import com.example.domain.voice.AudioEngineBackend
+import com.example.domain.voice.AudioPlaybackState
+import com.example.domain.voice.CloudAudioPayload
+import com.example.domain.voice.HybridProfessorAudioEngine
+import com.example.domain.voice.StudentSpeechInputController
+import com.example.ui.theme.ErrorCoral
+import com.example.ui.theme.SuccessGreen
+import com.example.ui.viewmodel.AutonomousTutorUiState
+import org.json.JSONArray
+
+/**
+ * Full Autonomous AI Private Tutor Studio:
+ *  - Material Extraction Completeness Banner (truthful page extraction & OCR progress)
+ *  - Collapsible Full-Course Curriculum & Real Coverage Map (Chapters -> Units -> Topics)
+ *  - 6 Autonomous Teaching Style Chips
+ *  - Dynamic Hybrid Smartboard (SVG, vectors, equations, tables, flowcharts, source pages, AI images)
+ *  - Real-Device Hardened Hybrid Audio Engine Controls + Built-in Live Audio Self-Test & Diagnostics
+ *  - Synchronized Spoken Segments (tap any caption to play & highlight linked board elements)
+ *  - Live Student Interrupt -> Answer -> Auto-Resume Stack + Voice & Text Interaction Bar
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AutonomousTutorStudioPane(
+    state: AutonomousTutorUiState,
+    hasFiles: Boolean,
+    isOnline: Boolean,
+    language: AppLanguage,
+    onBuildSyllabus: () -> Unit,
+    onRunRemainingOcr: () -> Unit,
+    onSelectTopic: (topicId: String) -> Unit,
+    onUpdateTopicStatus: (topicId: String, status: TopicCoverageStatus) -> Unit,
+    onSelectTeachingStyle: (AutonomousTeachingStyle) -> Unit,
+    onRequestNextTurn: (studentInput: String?, isInterrupt: Boolean) -> Unit,
+    onResumeFromInterrupt: () -> Unit,
+    onConsumeTurnEvent: () -> Unit,
+    onRetryScientificImage: (elementId: String) -> Unit,
+    onClearSmartboard: () -> Unit,
+    onLoadSourcePageBitmap: suspend (fileName: String, pageNumber: Int) -> Bitmap?,
+    onSynthesizeCloudSpeech: suspend (text: String, language: AppLanguage) -> CloudAudioPayload?,
+    onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isAr = language == AppLanguage.AR
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    val audioEngine = remember(context) {
+        HybridProfessorAudioEngine(
+            context = context,
+            isOnlineProvider = { isOnline },
+            cloudTtsProvider = { text, lang -> onSynthesizeCloudSpeech(text, lang) }
+        )
+    }
+    val speechController = remember(context) { StudentSpeechInputController(context) }
+
+    // Lifecycle-aware pause/resume so audio never breaks on screen switch or backgrounding
+    DisposableEffect(lifecycleOwner, audioEngine, speechController) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> audioEngine.onLifecyclePause()
+                Lifecycle.Event.ON_RESUME -> audioEngine.onLifecycleResume()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            audioEngine.release()
+            speechController.release()
+        }
+    }
+
+    val diagnostics by audioEngine.diagnostics.collectAsStateWithLifecycle()
+    val playbackState by audioEngine.playbackState.collectAsStateWithLifecycle()
+    val isMuted by audioEngine.isMuted.collectAsStateWithLifecycle()
+    val speechRate by audioEngine.speechRate.collectAsStateWithLifecycle()
+    val activeSegmentIndex by audioEngine.activeSegmentIndex.collectAsStateWithLifecycle()
+    val activeSegment by audioEngine.activeSegment.collectAsStateWithLifecycle()
+    val segmentProgress by audioEngine.segmentProgress.collectAsStateWithLifecycle()
+
+    val isListening by speechController.isListening.collectAsStateWithLifecycle()
+    val partialSpeech by speechController.partialTranscript.collectAsStateWithLifecycle()
+    val speechError by speechController.errorMessage.collectAsStateWithLifecycle()
+
+    var showCurriculumMap by rememberSaveable { mutableStateOf(false) }
+    var showAudioDiagnostics by rememberSaveable { mutableStateOf(false) }
+    var showCheckpointHint by rememberSaveable { mutableStateOf(false) }
+    var studentInputText by rememberSaveable { mutableStateOf("") }
+    var micPermissionError by remember { mutableStateOf<String?>(null) }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            micPermissionError = null
+            audioEngine.pause()
+            speechController.startListening(language) { finalText ->
+                studentInputText = finalText
+            }
+        } else {
+            micPermissionError = if (isAr) {
+                "يرجى السماح بصلاحية الميكروفون للتحدث مع المدرّس بالصوت."
+            } else {
+                "Please grant microphone permission to speak with your AI Tutor."
+            }
+        }
+    }
+
+    // Live preview of partial recognized voice text inside the student input box
+    LaunchedEffect(partialSpeech) {
+        if (partialSpeech.isNotBlank()) {
+            studentInputText = partialSpeech
+        }
+    }
+
+    // Auto-speak newly generated tutor turn segments seamlessly
+    LaunchedEffect(state.latestTurnEventId) {
+        val eventId = state.latestTurnEventId
+        if (!eventId.isNullOrBlank() && state.segments.isNotEmpty()) {
+            showCheckpointHint = false
+            audioEngine.speakSegments(state.segments, language, startIndex = 0)
+            onConsumeTurnEvent()
+        }
+    }
+
+    val activeLinkedElementIds = remember(activeSegment) {
+        activeSegment?.linkedElementIds?.toSet().orEmpty()
+    }
+    val isSpeaking = playbackState == AudioPlaybackState.PLAYING
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("autonomous_tutor_studio_pane"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 1. Hero Header + Real Course Coverage Progress Bar
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.RecordVoiceOver,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = if (isAr) "المدرّس الخصوصي الذكي المستقل" else "Autonomous AI Private Tutor",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (state.syllabusTopics.isNotEmpty()) {
+                                    if (isAr) "التغطية الفعلية: ${state.masteredTopicsCount}/${state.syllabusTopics.size} موضوع (${state.realCoveragePercent}%)"
+                                    else "Real Coverage: ${state.masteredTopicsCount}/${state.syllabusTopics.size} topics (${state.realCoveragePercent}%)"
+                                } else {
+                                    if (isAr) "يقرأ المادة كاملة، يبني خريطة المنهج، ويشرح بالصوت والسبورة التفاعلية"
+                                    else "Reads full material, maps full curriculum, and teaches live with voice & smartboard"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    if (state.syllabusTopics.isNotEmpty()) {
+                        FilledTonalButton(
+                            onClick = { showCurriculumMap = !showCurriculumMap },
+                            modifier = Modifier.testTag("toggle_curriculum_map_button")
+                        ) {
+                            Icon(Icons.Rounded.AccountTree, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (isAr) "خريطة المنهج" else "Curriculum",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            Icon(
+                                imageVector = if (showCurriculumMap) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (state.syllabusTopics.isNotEmpty()) {
+                    LinearProgressIndicator(
+                        progress = { (state.realCoveragePercent / 100f).coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                    )
+                }
+
+                // Material Extraction Completeness Truthful Banner
+                state.extractionReport?.let { report ->
+                    ExtractionCompletenessStrip(
+                        report = report,
+                        isRunningOcr = state.isRunningRemainingOcr,
+                        isAr = isAr,
+                        onRunRemainingOcr = onRunRemainingOcr
+                    )
+                }
+
+                // Primary Action: Build Full Course Syllabus OR Start/Continue Teaching
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (state.syllabusTopics.isEmpty()) {
+                        Button(
+                            onClick = onBuildSyllabus,
+                            enabled = hasFiles && !state.isBuildingSyllabus,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("build_course_syllabus_button")
+                        ) {
+                            if (state.isBuildingSyllabus) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (state.isBuildingSyllabus) {
+                                    if (isAr) "جارٍ قراءة المادة وبناء خريطة المنهج..." else "Analyzing full material & mapping course..."
+                                } else {
+                                    if (isAr) "تحليل المادة بالكامل وبناء خطة التدريس" else "Analyze Full Material & Build Course Plan"
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else {
+                        Button(
+                            onClick = { onRequestNextTurn(null, false) },
+                            enabled = !state.isGeneratingTurn && !state.isBuildingSyllabus,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("autonomous_next_step_button")
+                        ) {
+                            if (state.isGeneratingTurn) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = when {
+                                    state.isGeneratingTurn -> if (isAr) "المدرّس يجهّز الشرح والرسم..." else "Tutor preparing step & board..."
+                                    state.segments.isEmpty() -> if (isAr) "ابدأ شرح هذا الموضوع" else "Start Teaching Topic"
+                                    else -> if (isAr) "واصل الشرح (الخطوة التالية)" else "Continue Lesson (Next Step)"
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = onBuildSyllabus,
+                            enabled = hasFiles && !state.isBuildingSyllabus && !state.isGeneratingTurn,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("rebuild_syllabus_button")
+                        ) {
+                            Icon(Icons.Rounded.Replay, contentDescription = if (isAr) "إعادة بناء المنهج" else "Rebuild map", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Collapsible Full Course Curriculum & Prerequisite Map
+        AnimatedVisibility(visible = showCurriculumMap && state.syllabusTopics.isNotEmpty()) {
+            CourseCurriculumMapCard(
+                topics = state.syllabusTopics,
+                activeTopicId = state.activeTopic?.id.orEmpty(),
+                isAr = isAr,
+                onSelectTopic = { topicId ->
+                    audioEngine.stop()
+                    onSelectTopic(topicId)
+                    showCurriculumMap = false
+                },
+                onUpdateStatus = onUpdateTopicStatus,
+                onJumpToCitation = onJumpToCitation
+            )
+        }
+
+        // 3. Active Topic Banner + 6 Pedagogical Teaching Style Chips
+        state.activeTopic?.let { topic ->
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(14.dp),
+                tonalElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            if (topic.chapterTitle.isNotBlank() || topic.unitTitle.isNotBlank()) {
+                                Text(
+                                    text = listOf(topic.chapterTitle, topic.unitTitle).filter { it.isNotBlank() }.joinToString(" • "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = topic.topicTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (isAr)
+                                    "الأهداف المغطاة: ${topic.objectivesCoveredCount}/${topic.objectivesTotalCount} • المصدر: ${topic.sourceFileName} (ص ${topic.startPage}–${topic.endPage})"
+                                else
+                                    "Objectives: ${topic.objectivesCoveredCount}/${topic.objectivesTotalCount} • Source: ${topic.sourceFileName} (p.${topic.startPage}–${topic.endPage})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        if (topic.sourceFileName.isNotBlank()) {
+                            IconButton(
+                                onClick = { onJumpToCitation(topic.sourceFileName, topic.startPage) },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("open_active_topic_source")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Bookmark,
+                                    contentDescription = if (isAr) "فتح صفحة المصدر" else "Open source page",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+
+                    // 6 Adaptive Teaching Style Selector Chips
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AutonomousTeachingStyle.entries.forEach { style ->
+                            FilterChip(
+                                selected = state.preferredStyle == style,
+                                onClick = { onSelectTeachingStyle(style) },
+                                label = {
+                                    Text(
+                                        text = if (isAr) style.arLabel else style.enLabel,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                modifier = Modifier.testTag("teaching_style_${style.key.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Visible Error Banner (never silent)
+        if (!state.errorMessage.isNullOrBlank()) {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
+                    Text(
+                        text = state.errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        // 4. Active Interrupt Auto-Resume Banner
+        val activeInterrupt = state.interruptStack.lastOrNull()
+        if (activeInterrupt != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("interrupt_resume_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Rounded.QuestionAnswer, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isAr) "أجبتُ عن مقاطعتك — جاهز للعودة إلى الدرس" else "Interrupt answered — ready to resume lesson",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                        Text(
+                            text = activeInterrupt.resumeNote.ifBlank { activeInterrupt.topicTitle },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onResumeFromInterrupt,
+                        enabled = !state.isGeneratingTurn,
+                        modifier = Modifier.testTag("resume_after_interrupt_button")
+                    ) {
+                        Text(if (isAr) "استئناف الدرس" else "Resume")
+                    }
+                }
+            }
+        }
+
+        // 5. Real-Device Hybrid Audio Control & Live Diagnostics Bar
+        HybridAudioControlBar(
+            playbackState = playbackState,
+            isMuted = isMuted,
+            speechRate = speechRate,
+            segmentProgress = segmentProgress,
+            hasSegments = state.segments.isNotEmpty(),
+            diagnostics = diagnostics,
+            showDiagnostics = showAudioDiagnostics,
+            isAr = isAr,
+            onTogglePlayPause = {
+                when (playbackState) {
+                    AudioPlaybackState.PLAYING, AudioPlaybackState.LOADING -> audioEngine.pause()
+                    AudioPlaybackState.PAUSED -> audioEngine.resume()
+                    else -> {
+                        if (state.segments.isNotEmpty()) {
+                            val startIdx = activeSegmentIndex.coerceIn(0, state.segments.lastIndex)
+                            audioEngine.speakSegments(state.segments, language, startIndex = startIdx)
+                        }
+                    }
+                }
+            },
+            onReplaySegment = { audioEngine.replayCurrentSegment() },
+            onStop = { audioEngine.stop() },
+            onToggleMute = { audioEngine.toggleMute() },
+            onSelectSpeed = { audioEngine.setSpeechRate(it) },
+            onToggleDiagnostics = { showAudioDiagnostics = !showAudioDiagnostics },
+            onRunSelfTest = { audioEngine.runLiveAudioSelfTest(language) },
+            onInstallTtsData = {
+                runCatching { context.startActivity(HybridProfessorAudioEngine.createInstallTtsDataIntent()) }
+            }
+        )
+
+        // 6. Dynamic Hybrid Smartboard (Zoomable/Pannable, SVG + Equations + Tables + Flowcharts + Source Pages + AI Scientific Images)
+        DynamicSmartboardCanvas(
+            elements = state.boardElements,
+            activeLinkedElementIds = activeLinkedElementIds,
+            isProfessorSpeaking = isSpeaking,
+            generatingImageElementIds = state.generatingImageElementIds,
+            imageErrorsByElementId = state.imageErrorsByElementId,
+            language = language,
+            onLoadSourcePageBitmap = onLoadSourcePageBitmap,
+            onJumpToCitation = onJumpToCitation,
+            onRetryScientificImage = onRetryScientificImage,
+            onClearBoard = onClearSmartboard
+        )
+
+        // 7. Synchronized Spoken Segments / Transcript List (tap any segment to speak & highlight board!)
+        if (state.segments.isNotEmpty()) {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (state.currentHeadline.isNotBlank()) {
+                        Text(
+                            text = state.currentHeadline,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    state.segments.forEachIndexed { idx, seg ->
+                        val isSegActive = idx == activeSegmentIndex
+                        Surface(
+                            color = if (isSegActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = if (isSegActive) BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary) else null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    audioEngine.speakSegments(state.segments, language, startIndex = idx)
+                                }
+                                .testTag("spoken_segment_$idx")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isSegActive && isSpeaking) Icons.Rounded.GraphicEq else Icons.AutoMirrored.Rounded.VolumeUp,
+                                    contentDescription = null,
+                                    tint = if (isSegActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .size(18.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = seg.displayCaption,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isSegActive) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (seg.isFromSource) {
+                                                seg.sourceCitation.ifBlank { if (isAr) "من المادة" else "From Material" }
+                                            } else {
+                                                if (isAr) "تشبيه / توضيح إضافي" else "Analogy / Supplemental"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (seg.isFromSource) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 8. Comprehension Checkpoint Card (when professor asks a question)
+        if (state.checkpointQuestion.isNotBlank()) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("checkpoint_question_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Rounded.HelpOutline, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                        Text(
+                            text = if (isAr) "سؤال التحقق من الفهم" else "Understanding Check",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                    Text(
+                        text = state.checkpointQuestion,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (state.checkpointHint.isNotBlank()) {
+                        TextButton(
+                            onClick = { showCheckpointHint = !showCheckpointHint },
+                            modifier = Modifier.testTag("toggle_checkpoint_hint")
+                        ) {
+                            Icon(Icons.Rounded.Lightbulb, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (showCheckpointHint) (if (isAr) "إخفاء التلميح" else "Hide Hint") else (if (isAr) "إظهار تلميح" else "Show Hint"))
+                        }
+                        AnimatedVisibility(visible = showCheckpointHint) {
+                            Text(
+                                text = state.checkpointHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Suggest moving to next topic once objectives are mastered
+        if (state.suggestNextTopic && state.syllabusTopics.size > 1) {
+            val activeIdx = state.syllabusTopics.indexOfFirst { it.id == state.activeTopic?.id }
+            val nextTopic = state.syllabusTopics.getOrNull(activeIdx + 1)
+            if (nextTopic != null) {
+                FilledTonalButton(
+                    onClick = {
+                        audioEngine.stop()
+                        onSelectTopic(nextTopic.id)
+                        onRequestNextTurn(null, false)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("advance_next_topic_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (isAr) "الانتقال للموضوع التالي: ${nextTopic.topicTitle}" else "Next Topic: ${nextTopic.topicTitle}",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // 9. Interactive Student Voice + Text Input Bar (Answer Checkpoint OR Interrupt with Any Question)
+        if (state.syllabusTopics.isNotEmpty()) {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = if (isAr) "تفاعل مع المدرّس أو قاطعه بأي سؤال (نصاً أو صوتاً)" else "Respond or Interrupt Tutor with Any Question (Text or Voice)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = studentInputText,
+                            onValueChange = { studentInputText = it },
+                            placeholder = {
+                                Text(
+                                    if (isAr) "اكتب إجابتك، اشرح بأسلوبك، أو اسأل سؤالاً..."
+                                    else "Type your answer, explain in your own words, or ask..."
+                                )
+                            },
+                            maxLines = 3,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("autonomous_student_input")
+                        )
+
+                        FilledTonalIconButton(
+                            onClick = {
+                                if (isListening) {
+                                    speechController.stopListening()
+                                } else {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        micPermissionError = null
+                                        audioEngine.pause()
+                                        speechController.startListening(language) { finalText ->
+                                            studentInputText = finalText
+                                        }
+                                    } else {
+                                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("autonomous_voice_mic_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                                contentDescription = if (isAr) "تحدث بالميكروفون" else "Speak with microphone",
+                                tint = if (isListening) ErrorCoral else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
+                    if (!micPermissionError.isNullOrBlank() || !speechError.isNullOrBlank()) {
+                        Text(
+                            text = micPermissionError ?: speechError.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Button(
+                            onClick = {
+                                val text = studentInputText.trim()
+                                if (text.isNotEmpty()) {
+                                    studentInputText = ""
+                                    audioEngine.pause()
+                                    onRequestNextTurn(text, false)
+                                }
+                            },
+                            enabled = studentInputText.isNotBlank() && !state.isGeneratingTurn,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("autonomous_send_answer_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isAr) "إرسال الإجابة" else "Submit Answer")
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                val text = studentInputText.trim()
+                                if (text.isNotEmpty()) {
+                                    studentInputText = ""
+                                    audioEngine.pause()
+                                    onRequestNextTurn(text, true)
+                                }
+                            },
+                            enabled = studentInputText.isNotBlank() && !state.isGeneratingTurn,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("autonomous_interrupt_question_button")
+                        ) {
+                            Icon(Icons.Rounded.QuestionAnswer, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isAr) "مقاطعة بسؤال" else "Interrupt & Ask")
+                        }
+
+                        AssistChip(
+                            onClick = {
+                                audioEngine.pause()
+                                onRequestNextTurn(
+                                    if (isAr) "لم أفهم هذه النقطة جيداً، اشرحها لي بأسلوب مختلف مع مثال مبسّط ورسم أوضح."
+                                    else "I didn't fully understand that. Please reteach it using a simpler style, concrete example, and clearer visual.",
+                                    false
+                                )
+                            },
+                            enabled = !state.isGeneratingTurn,
+                            label = { Text(if (isAr) "أعد الشرح بطريقة أبسط" else "Reteach Simpler") },
+                            modifier = Modifier.testTag("autonomous_reteach_simpler_chip")
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExtractionCompletenessStrip(
+    report: MaterialExtractionReportEntity,
+    isRunningOcr: Boolean,
+    isAr: Boolean,
+    onRunRemainingOcr: () -> Unit
+) {
+    val unextractable = remember(report.unextractablePagesJson) {
+        runCatching {
+            val arr = JSONArray(report.unextractablePagesJson)
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+        }.getOrDefault(emptyList())
+    }
+    val hasPending = unextractable.isNotEmpty()
+    val tint = if (hasPending) MaterialTheme.colorScheme.secondary else SuccessGreen
+
+    Surface(
+        color = tint.copy(alpha = 0.12f),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = if (hasPending) Icons.Rounded.WarningAmber else Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = tint,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (isAr)
+                            "استيعاب المادة: ${report.extractedTextPages}/${report.totalPages} صفحة (${report.coveragePercent}%) • OCR: ${report.ocrCompletedPages}"
+                        else
+                            "Material Read: ${report.extractedTextPages}/${report.totalPages} pages (${report.coveragePercent}%) • OCR: ${report.ocrCompletedPages}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                if (hasPending) {
+                    TextButton(
+                        onClick = onRunRemainingOcr,
+                        enabled = !isRunningOcr,
+                        modifier = Modifier.testTag("run_remaining_ocr_button")
+                    ) {
+                        if (isRunningOcr) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(15.dp))
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (isAr) "إكمال OCR (${unextractable.size})" else "Run OCR (${unextractable.size})",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+            }
+
+            if (hasPending) {
+                Text(
+                    text = if (isAr)
+                        "صفحات لم يُستخرج نصها بعد (لن يخمّن المدرّس محتواها): ${unextractable.take(5).joinToString("، ")}"
+                    else
+                        "Unextracted pages (tutor will never fabricate these): ${unextractable.take(5).joinToString(", ")}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CourseCurriculumMapCard(
+    topics: List<CourseTopicEntity>,
+    activeTopicId: String,
+    isAr: Boolean,
+    onSelectTopic: (String) -> Unit,
+    onUpdateStatus: (String, TopicCoverageStatus) -> Unit,
+    onJumpToCitation: (String, Int) -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("course_curriculum_map_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = if (isAr) "خريطة المنهج الكاملة (اضغط على أي موضوع للبدء أو التخطي)" else "Full Course Knowledge Map (Tap any topic to study or skip)",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            topics.forEach { topic ->
+                val status = TopicCoverageStatus.fromKey(topic.coverageStatus)
+                val isSelected = topic.id == activeTopicId
+                val statusColor = when (status) {
+                    TopicCoverageStatus.MASTERED -> SuccessGreen
+                    TopicCoverageStatus.IN_PROGRESS -> MaterialTheme.colorScheme.primary
+                    TopicCoverageStatus.SKIPPED -> MaterialTheme.colorScheme.outline
+                    TopicCoverageStatus.NOT_STARTED -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Surface(
+                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = if (isSelected) BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary) else null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { onSelectTopic(topic.id) }
+                        .testTag("curriculum_topic_${topic.id}")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = when (status) {
+                                TopicCoverageStatus.MASTERED -> Icons.Rounded.CheckCircle
+                                TopicCoverageStatus.SKIPPED -> Icons.Rounded.SkipNext
+                                else -> Icons.Rounded.RadioButtonUnchecked
+                            },
+                            contentDescription = status.key,
+                            tint = statusColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${topic.orderIndex + 1}. ${topic.topicTitle}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${topic.chapterTitle.ifBlank { topic.unitTitle }} • ${topic.sourceFileName} (p.${topic.startPage}–${topic.endPage})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val next = if (status == TopicCoverageStatus.MASTERED) TopicCoverageStatus.NOT_STARTED else TopicCoverageStatus.MASTERED
+                                onUpdateStatus(topic.id, next)
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.CheckCircle,
+                                contentDescription = if (isAr) "تحديد كمُتقَن" else "Toggle mastered",
+                                tint = if (status == TopicCoverageStatus.MASTERED) SuccessGreen else MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        if (topic.sourceFileName.isNotBlank()) {
+                            IconButton(
+                                onClick = { onJumpToCitation(topic.sourceFileName, topic.startPage) },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Bookmark,
+                                    contentDescription = if (isAr) "فتح المصدر" else "Open source",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HybridAudioControlBar(
+    playbackState: AudioPlaybackState,
+    isMuted: Boolean,
+    speechRate: Float,
+    segmentProgress: Float,
+    hasSegments: Boolean,
+    diagnostics: com.example.domain.voice.AudioDiagnostics,
+    showDiagnostics: Boolean,
+    isAr: Boolean,
+    onTogglePlayPause: () -> Unit,
+    onReplaySegment: () -> Unit,
+    onStop: () -> Unit,
+    onToggleMute: () -> Unit,
+    onSelectSpeed: (Float) -> Unit,
+    onToggleDiagnostics: () -> Unit,
+    onRunSelfTest: () -> Unit,
+    onInstallTtsData: () -> Unit
+) {
+    val backendBadgeText = when (diagnostics.activeBackend) {
+        AudioEngineBackend.LOCAL_ANDROID_TTS -> if (isAr) "صوت Android محلي" else "Local Android TTS"
+        AudioEngineBackend.CLOUD_GEMINI_TTS -> if (isAr) "صوت Gemini السحابي" else "Gemini Cloud TTS"
+        AudioEngineBackend.INITIALIZING -> if (isAr) "تهيئة محرك الصوت..." else "Initializing Audio..."
+        AudioEngineBackend.UNAVAILABLE -> if (isAr) "الصوت غير متاح" else "Audio Unavailable"
+    }
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(16.dp),
+        tonalElevation = 2.dp,
+        border = BorderStroke(
+            1.dp,
+            if (playbackState == AudioPlaybackState.ERROR) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("hybrid_audio_control_bar")
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilledIconButton(
+                        onClick = onTogglePlayPause,
+                        enabled = hasSegments,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("audio_play_pause_button")
+                    ) {
+                        when (playbackState) {
+                            AudioPlaybackState.LOADING -> CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 2.dp
+                            )
+                            AudioPlaybackState.PLAYING -> Icon(
+                                Icons.Rounded.Pause,
+                                contentDescription = if (isAr) "إيقاف مؤقت" else "Pause"
+                            )
+                            else -> Icon(
+                                Icons.Rounded.PlayArrow,
+                                contentDescription = if (isAr) "تشغيل الصوت" else "Play"
+                            )
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onReplaySegment,
+                        enabled = hasSegments,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("audio_replay_segment_button")
+                    ) {
+                        Icon(Icons.Rounded.Replay, contentDescription = if (isAr) "إعادة الفقرة" else "Replay segment")
+                    }
+
+                    IconButton(
+                        onClick = onStop,
+                        enabled = playbackState == AudioPlaybackState.PLAYING || playbackState == AudioPlaybackState.PAUSED,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("audio_stop_button")
+                    ) {
+                        Icon(Icons.Rounded.Stop, contentDescription = if (isAr) "إيقاف" else "Stop")
+                    }
+
+                    IconButton(
+                        onClick = onToggleMute,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("audio_mute_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                            contentDescription = if (isAr) "كتم الصوت" else "Toggle mute",
+                            tint = if (isMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                // Engine status pill (tappable to expand Audio Self-Test & Diagnostics)
+                AssistChip(
+                    onClick = onToggleDiagnostics,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (diagnostics.activeBackend == AudioEngineBackend.CLOUD_GEMINI_TTS)
+                                Icons.Rounded.CloudDone else Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = backendBadgeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    modifier = Modifier.testTag("audio_diagnostics_toggle_chip")
+                )
+            }
+
+            // Speed pills + Live Audio Self-Test button
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(0.75f, 1.0f, 1.25f, 1.5f).forEach { speed ->
+                    FilterChip(
+                        selected = kotlin.math.abs(speechRate - speed) < 0.05f,
+                        onClick = { onSelectSpeed(speed) },
+                        label = { Text("${speed}x", style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.testTag("audio_speed_${(speed * 100).toInt()}")
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                OutlinedButton(
+                    onClick = onRunSelfTest,
+                    modifier = Modifier
+                        .height(36.dp)
+                        .testTag("audio_self_test_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (isAr) "اختبار الصوت الآن" else "Test Audio Now",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
+
+            if (playbackState == AudioPlaybackState.PLAYING) {
+                LinearProgressIndicator(
+                    progress = { segmentProgress.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                )
+            }
+
+            // Visible Audio Self-Test Result or Error + Install Arabic Voice Data Shortcut
+            if (showDiagnostics || !diagnostics.lastError.isNullOrBlank() || diagnostics.lastTestStatus.isNotBlank()) {
+                Surface(
+                    color = if (!diagnostics.lastError.isNullOrBlank())
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)
+                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = if (isAr)
+                                "محرك الجهاز: ${diagnostics.localEnginePackage.ifBlank { "افتراضي" }} • العربية محلياً: ${if (diagnostics.localArabicSupported) "مدعومة" else "غير مثبتة (سيتم استخدام بديل Gemini السحابي تلقائياً)"}"
+                            else
+                                "Device Engine: ${diagnostics.localEnginePackage.ifBlank { "Default" }} • Local Arabic: ${if (diagnostics.localArabicSupported) "Ready" else "Missing (auto-switches to Gemini Cloud TTS)"}",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        if (diagnostics.lastTestStatus.isNotBlank()) {
+                            Text(
+                                text = "✓ ${diagnostics.lastTestStatus}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SuccessGreen,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (!diagnostics.lastError.isNullOrBlank()) {
+                            Text(
+                                text = diagnostics.lastError,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        if (!diagnostics.localArabicSupported) {
+                            TextButton(
+                                onClick = onInstallTtsData,
+                                modifier = Modifier.testTag("install_tts_voice_data_button")
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (isAr) "تثبيت حزمة الصوت العربي من إعدادات Android" else "Install Android TTS Voice Data",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

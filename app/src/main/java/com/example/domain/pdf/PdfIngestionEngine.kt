@@ -4,6 +4,7 @@ import android.net.Uri
 import android.util.Log
 import com.example.core.AppLanguage
 import com.example.data.ai.StudyAiService
+import com.example.data.local.MaterialExtractionReportEntity
 import com.example.data.local.PdfChunkEntity
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
@@ -12,6 +13,7 @@ import com.example.data.local.StudyLocalDao
 import com.example.domain.rag.RagRetriever
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import org.json.JSONArray
 import java.io.File
 
 private const val INGEST_TAG = "PdfIngestionEngine"
@@ -245,7 +247,7 @@ class PdfIngestionEngine(
                         val diagramPageNums = mutableListOf<Int>()
                         var anyOcrApplied = false
 
-                        val pagesNeedingOcr = drafts.filter { it.needsVisionOcr }.take(if (isOnline) 2 else 0)
+                        val pagesNeedingOcr = drafts.filter { it.needsVisionOcr }.take(if (isOnline) 12 else 0)
                         val ocrSet = pagesNeedingOcr.map { it.pageNumber }.toSet()
                         var consecutiveOcrTimeouts = 0
 
@@ -254,7 +256,7 @@ class PdfIngestionEngine(
                             var hasDiagram = draft.hasDiagramOrImage
                             var ocrDone = false
 
-                            if (draft.pageNumber in ocrSet && isOnline && consecutiveOcrTimeouts < 1) {
+                            if (draft.pageNumber in ocrSet && isOnline && consecutiveOcrTimeouts < 2) {
                                 onProgress(
                                     IngestionProgress(
                                         currentFileIndex = index + 1,
@@ -451,4 +453,98 @@ class PdfIngestionEngine(
             bitmap.recycle()
         }
     }
+
+    /**
+     * Runs resumable Vision OCR across ALL remaining scanned / low-text pages in a subject
+     * so long scanned textbooks achieve full material intelligence without silently skipping pages.
+     */
+    suspend fun runRemainingVisionOcrForSubject(
+        subjectId: String,
+        language: AppLanguage,
+        maxPagesPerPass: Int = 25,
+        onProgress: (IngestionProgress) -> Unit
+    ): Int {
+        val files = localDao.getPdfFiles(subjectId)
+        val filesById = files.associateBy { it.id }
+        val pages = localDao.getPagesForSubject(subjectId)
+        val pendingPages = pages.filter { p ->
+            !p.ocrProcessed && p.extractedText.trim().length < 40 && filesById.containsKey(p.pdfFileId)
+        }.take(maxPagesPerPass)
+
+        if (pendingPages.isEmpty()) return 0
+
+        var processedCount = 0
+        var consecutiveErrors = 0
+        pendingPages.forEachIndexed { idx, page ->
+            if (consecutiveErrors >= 3) return@forEachIndexed
+            val pdfFile = filesById[page.pdfFileId] ?: return@forEachIndexed
+            onProgress(
+                IngestionProgress(
+                    currentFileIndex = idx + 1,
+                    totalFiles = pendingPages.size,
+                    currentFileName = "${pdfFile.displayName} (p.${page.pageNumber})",
+                    stage = IngestionStage.VISION_OCR,
+                    fraction = ((idx + 1).toFloat() / pendingPages.size.coerceAtLeast(1)).coerceIn(0.05f, 0.99f)
+                )
+            )
+            try {
+                runVisionOcrForSinglePage(pdfFile, page.pageNumber, language)
+                processedCount++
+                consecutiveErrors = 0
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                consecutiveErrors++
+                Log.w(INGEST_TAG, "Remaining OCR failed for ${pdfFile.displayName} p.${page.pageNumber}", e)
+            }
+        }
+        onProgress(
+            IngestionProgress(
+                currentFileIndex = pendingPages.size,
+                totalFiles = pendingPages.size,
+                currentFileName = "",
+                stage = IngestionStage.COMPLETE,
+                fraction = 1f
+            )
+        )
+        return processedCount
+    }
+
+    /**
+     * Computes a truthful extraction completeness report across all files and pages of a subject,
+     * explicitly listing any pages that could not be extracted so the AI Tutor never hallucinates them.
+     */
+    suspend fun computeExtractionReport(subjectId: String): MaterialExtractionReportEntity {
+        val files = localDao.getPdfFiles(subjectId)
+        val pages = localDao.getPagesForSubject(subjectId)
+        val totalPages = pages.size
+        var extractedTextPages = 0
+        var ocrPages = 0
+        val unextractableArr = JSONArray()
+
+        for (page in pages) {
+            val cleanLen = page.extractedText.trim().length
+            if (page.ocrProcessed) {
+                ocrPages++
+            }
+            if (cleanLen >= 25) {
+                extractedTextPages++
+            } else {
+                unextractableArr.put("${page.fileName} - p.${page.pageNumber}")
+            }
+        }
+
+        val coverage = if (totalPages <= 0) 0 else ((extractedTextPages * 100) / totalPages).coerceIn(0, 100)
+        return MaterialExtractionReportEntity(
+            subjectId = subjectId,
+            totalFiles = files.size,
+            totalPages = totalPages,
+            extractedTextPages = extractedTextPages,
+            ocrCompletedPages = ocrPages,
+            unextractablePagesJson = unextractableArr.toString(),
+            coveragePercent = coverage,
+            updatedAtMillis = System.currentTimeMillis()
+        )
+    }
 }
+

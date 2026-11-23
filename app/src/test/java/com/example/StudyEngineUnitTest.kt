@@ -185,5 +185,127 @@ class StudyEngineUnitTest {
             tempTxt.delete()
         }
     }
+
+    @Test
+    fun scientificSpeechNormalizerFormatsEquationsAndSplitsSafeChunks() {
+        val arSpoken = com.example.domain.voice.ScientificSpeechNormalizer.normalizeForSpeech(
+            raw = "**معادلة التفاعل**: 2H₂O → 2H₂ + O₂ و x² >= 0",
+            language = com.example.core.AppLanguage.AR
+        )
+        assertFalse(arSpoken.contains("**"))
+        assertTrue(arSpoken.contains("يؤدي إلى"))
+        assertTrue(arSpoken.contains("تربيع"))
+        assertTrue(arSpoken.contains("أكبر من أو يساوي"))
+
+        val enSpoken = com.example.domain.voice.ScientificSpeechNormalizer.normalizeForSpeech(
+            raw = "CO2 + H2O <=> H2CO3, where x^2 != 0",
+            language = com.example.core.AppLanguage.EN
+        )
+        assertTrue(enSpoken.contains("in reversible equilibrium with"))
+        assertTrue(enSpoken.contains("squared"))
+        assertTrue(enSpoken.contains("not equal to"))
+
+        val longParagraph = (1..40).joinToString(". ") { "هذه جملة علمية طويلة رقم $it تشرح آلية التفاعل الخلوي بوضوح" }
+        val chunks = com.example.domain.voice.ScientificSpeechNormalizer.splitIntoSafeSpeechChunks(longParagraph, maxChunkChars = 260)
+        assertTrue(chunks.size >= 4)
+        assertTrue(chunks.all { it.length <= 260 && it.isNotBlank() })
+
+        assertEquals(
+            com.example.core.AppLanguage.AR,
+            com.example.domain.voice.ScientificSpeechNormalizer.detectPrimaryLocaleLanguage("الميتوكوندريا تنتج ATP داخل الخلية", com.example.core.AppLanguage.EN)
+        )
+        assertEquals(
+            com.example.core.AppLanguage.EN,
+            com.example.domain.voice.ScientificSpeechNormalizer.detectPrimaryLocaleLanguage("Mitochondria produce ATP via oxidative phosphorylation", com.example.core.AppLanguage.AR)
+        )
+    }
+
+    @Test
+    fun smartboardValidatorSanitizesSvgAndAppliesCumulativeOperations() {
+        assertTrue(com.example.domain.tutor.SmartboardValidator.isValidSvgPath("M 100 200 Q 400 50 700 200 L 700 420 Z"))
+        assertFalse(com.example.domain.tutor.SmartboardValidator.isValidSvgPath("DROP TABLE; <script>alert(1)</script>"))
+        assertFalse(com.example.domain.tutor.SmartboardValidator.isValidSvgPath("L 10 20"))
+
+        val ops = com.example.domain.tutor.SmartboardValidator.parseSvgPathOps("M 10 20 L 100 20 Q 150 60 100 100 Z")
+        assertEquals(4, ops.size)
+
+        val formula = com.example.domain.tutor.SmartboardValidator.formatScientificFormula("6CO2 + 6H2O -> C6H12O6 + 6O2 and x^2 >= 0")
+        assertTrue(formula.contains("CO₂"))
+        assertTrue(formula.contains("H₂O"))
+        assertTrue(formula.contains("→"))
+        assertTrue(formula.contains("x²"))
+        assertTrue(formula.contains("≥"))
+
+        val validSvg = com.example.data.ai.SmartboardElement(
+            id = "el_cell",
+            type = com.example.data.ai.BoardElementType.SVG_PATH,
+            title = "Cell Membrane",
+            svgStrokes = listOf(com.example.data.ai.SvgPathStroke(d = "M 100 100 L 500 100 L 500 400 Z"))
+        )
+        val invalidSvg = com.example.data.ai.SmartboardElement(
+            id = "el_bad",
+            type = com.example.data.ai.BoardElementType.SVG_PATH,
+            title = "Broken",
+            svgStrokes = listOf(com.example.data.ai.SvgPathStroke(d = "INVALID"))
+        )
+        val eqElem = com.example.data.ai.SmartboardElement(
+            id = "el_eq",
+            type = com.example.data.ai.BoardElementType.EQUATION,
+            title = "Ohm Law",
+            content = "V = I * R"
+        )
+
+        val board1 = com.example.domain.tutor.SmartboardValidator.applyOperations(
+            currentBoard = emptyList(),
+            operations = listOf(
+                com.example.data.ai.SmartboardOperation(com.example.data.ai.BoardOpType.ADD, "el_cell", validSvg),
+                com.example.data.ai.SmartboardOperation(com.example.data.ai.BoardOpType.ADD, "el_bad", invalidSvg),
+                com.example.data.ai.SmartboardOperation(com.example.data.ai.BoardOpType.ADD, "el_eq", eqElem)
+            )
+        )
+        assertEquals(2, board1.size)
+        assertTrue(board1.none { it.id == "el_bad" })
+
+        val board2 = com.example.domain.tutor.SmartboardValidator.applyOperations(
+            currentBoard = board1,
+            operations = listOf(
+                com.example.data.ai.SmartboardOperation(com.example.data.ai.BoardOpType.ERASE, "el_eq"),
+                com.example.data.ai.SmartboardOperation(com.example.data.ai.BoardOpType.HIGHLIGHT, "el_cell")
+            )
+        )
+        assertEquals(1, board2.size)
+        assertTrue(board2.first().highlighted)
+    }
+
+    @Test
+    fun autonomousRealCoverageReflectsMasteredAndDoesNotInflateSkipped() {
+        val topics = listOf(
+            com.example.data.local.CourseTopicEntity(
+                id = "t1", subjectId = "s1", orderIndex = 0, topicTitle = "Intro",
+                coverageStatus = com.example.data.ai.TopicCoverageStatus.MASTERED.key,
+                objectivesCoveredCount = 3, objectivesTotalCount = 3
+            ),
+            com.example.data.local.CourseTopicEntity(
+                id = "t2", subjectId = "s1", orderIndex = 1, topicTitle = "Skipped",
+                coverageStatus = com.example.data.ai.TopicCoverageStatus.SKIPPED.key,
+                objectivesCoveredCount = 0, objectivesTotalCount = 3
+            ),
+            com.example.data.local.CourseTopicEntity(
+                id = "t3", subjectId = "s1", orderIndex = 2, topicTitle = "InProgress",
+                coverageStatus = com.example.data.ai.TopicCoverageStatus.IN_PROGRESS.key,
+                objectivesCoveredCount = 2, objectivesTotalCount = 4
+            ),
+            com.example.data.local.CourseTopicEntity(
+                id = "t4", subjectId = "s1", orderIndex = 3, topicTitle = "NotStarted",
+                coverageStatus = com.example.data.ai.TopicCoverageStatus.NOT_STARTED.key,
+                objectivesCoveredCount = 0, objectivesTotalCount = 4
+            )
+        )
+        val state = com.example.ui.viewmodel.AutonomousTutorUiState(syllabusTopics = topics)
+        assertEquals(1, state.masteredTopicsCount)
+        // t1=100, t2=0, t3=42 (0.5*85), t4=0 => 142 / 400 = 35%
+        assertEquals(35, state.realCoveragePercent)
+    }
 }
+
 

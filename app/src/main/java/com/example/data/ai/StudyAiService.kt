@@ -60,6 +60,11 @@ class StudyAiService(
 
     private val modelCache = ConcurrentHashMap<String, GenerativeModel>()
 
+    val autonomousTutorClient: AutonomousTutorAiClient = AutonomousTutorAiClient(
+        customApiKeyProvider = customApiKeyProvider,
+        onUsageRecorded = onUsageRecorded
+    )
+
     suspend fun testCustomApiKey(apiKey: String): Result<List<String>> =
         GeminiDirectRestClient.testApiKey(apiKey)
 

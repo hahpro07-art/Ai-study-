@@ -78,6 +78,24 @@ class PdfStorageManager(private val context: Context) {
         }
     }
 
+    suspend fun saveSmartboardImage(
+        subjectId: String,
+        elementId: String,
+        bitmap: android.graphics.Bitmap
+    ): File = withContext(Dispatchers.IO) {
+        val dir = File(context.applicationContext.filesDir, "smartboard_images").apply {
+            if (!exists()) mkdirs()
+        }
+        val safeSubject = subjectId.replace(Regex("[^a-zA-Z0-9_-]"), "").take(24)
+        val safeElement = elementId.replace(Regex("[^a-zA-Z0-9_-]"), "").take(24)
+        val target = File(dir, "${safeSubject}_${safeElement}_${System.currentTimeMillis()}.png")
+        FileOutputStream(target).use { out ->
+            bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 92, out)
+            out.flush()
+        }
+        target
+    }
+
     private fun resolveRawDisplayName(uri: Uri): String {
         val queried = runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)

@@ -262,6 +262,7 @@ private fun StudyAppShell(
     val homeworkHistory by viewModel.homeworkHistory.collectAsStateWithLifecycle()
     val solverState by viewModel.solverState.collectAsStateWithLifecycle()
     val examLabState by viewModel.examLabState.collectAsStateWithLifecycle()
+    val autonomousTutorState by viewModel.autonomousTutorState.collectAsStateWithLifecycle()
 
     var activeNavTab by rememberSaveable { mutableStateOf(AppNavTab.HOME) }
     var showCreateSubjectDialog by remember { mutableStateOf(false) }
@@ -330,6 +331,7 @@ private fun StudyAppShell(
             strings = strings,
             language = prefs.language,
             workspace = workspace,
+            autonomousTutorState = autonomousTutorState,
             pdfFiles = subjectPdfFiles,
             artifacts = mergedArtifacts,
             flashcards = subjectFlashcards,
@@ -363,6 +365,18 @@ private fun StudyAppShell(
                 viewModel.submitWhiteboardStudentTurn(idx, slide, input, isQ)
             },
             onConsumeLatestProfessorReplyEvent = { viewModel.consumeLatestProfessorReplyEvent() },
+            onBuildAutonomousSyllabus = { viewModel.buildFullCourseSyllabus() },
+            onRunRemainingOcr = { viewModel.runRemainingOcrForActiveSubject() },
+            onSelectAutonomousTopic = { viewModel.selectAutonomousTopic(it) },
+            onUpdateAutonomousTopicStatus = { id, status -> viewModel.updateAutonomousTopicStatus(id, status) },
+            onSelectAutonomousTeachingStyle = { viewModel.setAutonomousTeachingStyle(it) },
+            onRequestNextAutonomousTurn = { input, isInt -> viewModel.requestNextAutonomousTurn(input, isInt) },
+            onResumeFromInterrupt = { viewModel.resumeFromInterrupt() },
+            onConsumeAutonomousTurnEvent = { viewModel.consumeAutonomousTurnEvent() },
+            onRetryScientificImage = { viewModel.retryScientificImage(it) },
+            onClearSmartboard = { viewModel.clearAutonomousSmartboard() },
+            onLoadSourcePageBitmap = { file, page -> viewModel.renderSourcePageSnapshot(file, page) },
+            onSynthesizeCloudSpeech = { text, lang -> viewModel.synthesizeProfessorCloudSpeech(text, lang) },
             onSelectQuizAnswer = { qid, ans -> viewModel.setQuizAnswer(qid, ans) },
             onSubmitQuiz = { viewModel.submitActiveQuiz() },
             onResetQuiz = { viewModel.resetQuiz() },

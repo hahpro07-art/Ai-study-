@@ -19,3 +19,15 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Preserve Android TextToSpeech, SpeechRecognizer, and AudioFocus callbacks in Release APKs
+-keep class android.speech.tts.** { *; }
+-keep class android.speech.** { *; }
+-keep class com.example.domain.voice.** { *; }
+
+# Preserve AI structured models and Room entities for serialization and Firebase AI Logic
+-keep class com.example.data.ai.** { *; }
+-keep class com.example.data.local.** { *; }
+-keep class com.example.data.remote.** { *; }
+-keepattributes Signature, InnerClasses, EnclosingMethod
+

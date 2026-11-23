@@ -70,11 +70,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.graphics.Bitmap
 import com.example.core.StudyStrings
 import com.example.data.ai.AiUsageStats
 import com.example.core.AppLanguage
+import com.example.data.ai.AutonomousTeachingStyle
 import com.example.data.ai.GeminiModelOption
 import com.example.data.ai.KnowledgeBaseData
+import com.example.data.ai.TopicCoverageStatus
 import com.example.data.ai.TutorTeachingStyle
 import com.example.data.ai.WhiteboardSlide
 import com.example.data.local.PdfFileEntity
@@ -84,6 +87,7 @@ import com.example.data.remote.StudyFlashcard
 import com.example.data.remote.StudyMode
 import com.example.data.remote.StudySubject
 import com.example.data.remote.TutorChatMessage
+import com.example.domain.voice.CloudAudioPayload
 import com.example.ui.components.AiTutorPane
 import com.example.ui.components.GeminiModelUsageChip
 import com.example.ui.components.IngestionProgressCard
@@ -92,6 +96,7 @@ import com.example.ui.components.PdfViewerPane
 import com.example.ui.components.RenamePdfDialog
 import com.example.ui.components.StudyModesPane
 import com.example.ui.theme.SubjectAccentColors
+import com.example.ui.viewmodel.AutonomousTutorUiState
 import com.example.ui.viewmodel.WorkspaceUiState
 
 private enum class WorkspaceRightTab { STUDY, TUTOR, KNOWLEDGE }
@@ -104,6 +109,7 @@ fun SubjectWorkspaceScreen(
     strings: StudyStrings,
     language: AppLanguage = AppLanguage.AR,
     workspace: WorkspaceUiState,
+    autonomousTutorState: AutonomousTutorUiState = AutonomousTutorUiState(),
     pdfFiles: List<PdfFileEntity>,
     artifacts: List<StudyArtifact>,
     flashcards: List<StudyFlashcard>,
@@ -129,6 +135,18 @@ fun SubjectWorkspaceScreen(
     onGenerateStudyMode: (String, Int) -> Unit,
     onSubmitWhiteboardTurn: (Int, WhiteboardSlide, String, Boolean) -> Unit = { _, _, _, _ -> },
     onConsumeLatestProfessorReplyEvent: () -> Unit = {},
+    onBuildAutonomousSyllabus: () -> Unit = {},
+    onRunRemainingOcr: () -> Unit = {},
+    onSelectAutonomousTopic: (String) -> Unit = {},
+    onUpdateAutonomousTopicStatus: (String, TopicCoverageStatus) -> Unit = { _, _ -> },
+    onSelectAutonomousTeachingStyle: (AutonomousTeachingStyle) -> Unit = {},
+    onRequestNextAutonomousTurn: (studentInput: String?, isInterrupt: Boolean) -> Unit = { _, _ -> },
+    onResumeFromInterrupt: () -> Unit = {},
+    onConsumeAutonomousTurnEvent: () -> Unit = {},
+    onRetryScientificImage: (String) -> Unit = {},
+    onClearSmartboard: () -> Unit = {},
+    onLoadSourcePageBitmap: suspend (String, Int) -> Bitmap? = { _, _ -> null },
+    onSynthesizeCloudSpeech: suspend (String, AppLanguage) -> CloudAudioPayload? = { _, _ -> null },
     onSelectQuizAnswer: (Int, String) -> Unit,
     onSubmitQuiz: () -> Unit,
     onResetQuiz: () -> Unit,
@@ -384,6 +402,7 @@ fun SubjectWorkspaceScreen(
                                         WorkspaceRightTab.STUDY -> StudyModesPane(
                                             strings = strings,
                                             language = language,
+                                            isOnline = isOnline,
                                             activeMode = workspace.activeStudyMode,
                                             selectedModel = selectedModel,
                                             pdfFiles = pdfFiles,
@@ -396,6 +415,7 @@ fun SubjectWorkspaceScreen(
                                             isProfessorEvaluating = workspace.isProfessorEvaluating,
                                             whiteboardFeedbackError = workspace.whiteboardFeedbackError,
                                             latestProfessorReplyEventId = workspace.latestProfessorReplyEventId,
+                                            autonomousTutorState = autonomousTutorState,
                                             streamingText = workspace.streamingStudyText,
                                             isGenerating = workspace.isGeneratingStudy,
                                             errorMessage = workspace.studyError,
@@ -405,6 +425,18 @@ fun SubjectWorkspaceScreen(
                                             onGenerateMode = onGenerateStudyMode,
                                             onSubmitWhiteboardTurn = onSubmitWhiteboardTurn,
                                             onConsumeLatestProfessorReplyEvent = onConsumeLatestProfessorReplyEvent,
+                                            onBuildAutonomousSyllabus = onBuildAutonomousSyllabus,
+                                            onRunRemainingOcr = onRunRemainingOcr,
+                                            onSelectAutonomousTopic = onSelectAutonomousTopic,
+                                            onUpdateAutonomousTopicStatus = onUpdateAutonomousTopicStatus,
+                                            onSelectAutonomousTeachingStyle = onSelectAutonomousTeachingStyle,
+                                            onRequestNextAutonomousTurn = onRequestNextAutonomousTurn,
+                                            onResumeFromInterrupt = onResumeFromInterrupt,
+                                            onConsumeAutonomousTurnEvent = onConsumeAutonomousTurnEvent,
+                                            onRetryScientificImage = onRetryScientificImage,
+                                            onClearSmartboard = onClearSmartboard,
+                                            onLoadSourcePageBitmap = onLoadSourcePageBitmap,
+                                            onSynthesizeCloudSpeech = onSynthesizeCloudSpeech,
                                             onSelectQuizAnswer = onSelectQuizAnswer,
                                             onSubmitQuiz = onSubmitQuiz,
                                             onResetQuiz = onResetQuiz,
@@ -494,6 +526,7 @@ fun SubjectWorkspaceScreen(
                             PhoneTab.STUDY -> StudyModesPane(
                                 strings = strings,
                                 language = language,
+                                isOnline = isOnline,
                                 activeMode = workspace.activeStudyMode,
                                 selectedModel = selectedModel,
                                 pdfFiles = pdfFiles,
@@ -506,6 +539,7 @@ fun SubjectWorkspaceScreen(
                                 isProfessorEvaluating = workspace.isProfessorEvaluating,
                                 whiteboardFeedbackError = workspace.whiteboardFeedbackError,
                                 latestProfessorReplyEventId = workspace.latestProfessorReplyEventId,
+                                autonomousTutorState = autonomousTutorState,
                                 streamingText = workspace.streamingStudyText,
                                 isGenerating = workspace.isGeneratingStudy,
                                 errorMessage = workspace.studyError,
@@ -515,6 +549,18 @@ fun SubjectWorkspaceScreen(
                                 onGenerateMode = onGenerateStudyMode,
                                 onSubmitWhiteboardTurn = onSubmitWhiteboardTurn,
                                 onConsumeLatestProfessorReplyEvent = onConsumeLatestProfessorReplyEvent,
+                                onBuildAutonomousSyllabus = onBuildAutonomousSyllabus,
+                                onRunRemainingOcr = onRunRemainingOcr,
+                                onSelectAutonomousTopic = onSelectAutonomousTopic,
+                                onUpdateAutonomousTopicStatus = onUpdateAutonomousTopicStatus,
+                                onSelectAutonomousTeachingStyle = onSelectAutonomousTeachingStyle,
+                                onRequestNextAutonomousTurn = onRequestNextAutonomousTurn,
+                                onResumeFromInterrupt = onResumeFromInterrupt,
+                                onConsumeAutonomousTurnEvent = onConsumeAutonomousTurnEvent,
+                                onRetryScientificImage = onRetryScientificImage,
+                                onClearSmartboard = onClearSmartboard,
+                                onLoadSourcePageBitmap = onLoadSourcePageBitmap,
+                                onSynthesizeCloudSpeech = onSynthesizeCloudSpeech,
                                 onSelectQuizAnswer = onSelectQuizAnswer,
                                 onSubmitQuiz = onSubmitQuiz,
                                 onResetQuiz = onResetQuiz,

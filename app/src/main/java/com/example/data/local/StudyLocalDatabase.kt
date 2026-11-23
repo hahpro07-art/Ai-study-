@@ -19,9 +19,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LocalChatMessageEntity::class,
         LocalActivityEntity::class,
         HomeworkSolutionEntity::class,
-        TopicMasteryEntity::class
+        TopicMasteryEntity::class,
+        CourseTopicEntity::class,
+        MaterialExtractionReportEntity::class,
+        AutonomousTutorSessionEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class StudyLocalDatabase : RoomDatabase() {
@@ -175,13 +178,74 @@ abstract class StudyLocalDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `course_topics` (
+                        `id` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        `orderIndex` INTEGER NOT NULL,
+                        `chapterTitle` TEXT NOT NULL,
+                        `unitTitle` TEXT NOT NULL,
+                        `topicTitle` TEXT NOT NULL,
+                        `subConceptsJson` TEXT NOT NULL,
+                        `objectivesJson` TEXT NOT NULL,
+                        `prerequisitesJson` TEXT NOT NULL,
+                        `sourceFileName` TEXT NOT NULL,
+                        `startPage` INTEGER NOT NULL,
+                        `endPage` INTEGER NOT NULL,
+                        `coverageStatus` TEXT NOT NULL,
+                        `objectivesCoveredCount` INTEGER NOT NULL,
+                        `objectivesTotalCount` INTEGER NOT NULL,
+                        `understandingScore` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_course_topics_subjectId_orderIndex` ON `course_topics` (`subjectId`, `orderIndex`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `material_extraction_reports` (
+                        `subjectId` TEXT NOT NULL,
+                        `totalFiles` INTEGER NOT NULL,
+                        `totalPages` INTEGER NOT NULL,
+                        `extractedTextPages` INTEGER NOT NULL,
+                        `ocrCompletedPages` INTEGER NOT NULL,
+                        `unextractablePagesJson` TEXT NOT NULL,
+                        `coveragePercent` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`subjectId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `autonomous_tutor_sessions` (
+                        `subjectId` TEXT NOT NULL,
+                        `activeTopicId` TEXT NOT NULL,
+                        `preferredStyleKey` TEXT NOT NULL,
+                        `turnCount` INTEGER NOT NULL,
+                        `boardElementsJson` TEXT NOT NULL,
+                        `segmentsHistoryJson` TEXT NOT NULL,
+                        `interruptStackJson` TEXT NOT NULL,
+                        `lastSegmentIndex` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`subjectId`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): StudyLocalDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     StudyLocalDatabase::class.java,
                     "study_companion_local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

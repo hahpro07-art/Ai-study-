@@ -12,6 +12,8 @@ import com.example.core.NetworkMonitor
 import com.example.core.PreferencesRepository
 import com.example.core.ThemePreference
 import com.example.data.ai.AiUsageStats
+import com.example.data.ai.AutonomousTeachingStyle
+import com.example.data.ai.BoardElementType
 import com.example.data.ai.ExamDifficulty
 import com.example.data.ai.ExamFeedbackMode
 import com.example.data.ai.GeminiModelOption
@@ -19,19 +21,27 @@ import com.example.data.ai.GeneratedQuiz
 import com.example.data.ai.HomeworkFollowUpTurn
 import com.example.data.ai.HomeworkSolutionData
 import com.example.data.ai.HomeworkSubjectTag
+import com.example.data.ai.InterruptAnchor
 import com.example.data.ai.KnowledgeBaseData
 import com.example.data.ai.PdfInlineSource
 import com.example.data.ai.PdfPageSnapshot
 import com.example.data.ai.QuizQuestion
 import com.example.data.ai.QuizQuestionType
+import com.example.data.ai.SmartboardElement
+import com.example.data.ai.SpokenBoardSegment
 import com.example.data.ai.StudyAiService
+import com.example.data.ai.TopicCoverageStatus
+import com.example.data.ai.TutorPedagogicalAction
 import com.example.data.ai.TutorTeachingStyle
 import com.example.data.ai.WhiteboardInteractionEntry
 import com.example.data.ai.WhiteboardSlide
 import com.example.data.HybridStudyRepository
+import com.example.data.local.AutonomousTutorSessionEntity
+import com.example.data.local.CourseTopicEntity
 import com.example.data.local.HomeworkSolutionEntity
 import com.example.data.local.LocalFlashcardEntity
 import com.example.data.local.LocalQuizResultEntity
+import com.example.data.local.MaterialExtractionReportEntity
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
 import com.example.data.local.PdfStorageManager
@@ -52,6 +62,8 @@ import com.example.domain.pdf.PdfPageRenderer
 import com.example.domain.rag.PdfCitation
 import com.example.domain.rag.RagRetriever
 import com.example.domain.study.RecallQuality
+import com.example.domain.tutor.SmartboardValidator
+import com.example.domain.voice.CloudAudioPayload
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +77,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -72,8 +85,10 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.UUID
 
 private const val VM_TAG = "StudyAppVM"
 
@@ -110,6 +125,52 @@ data class HomeworkSolverUiState(
     val streamingFollowUp: String? = null,
     val isFollowUpResponding: Boolean = false
 )
+
+data class AutonomousTutorUiState(
+    val syllabusTopics: List<CourseTopicEntity> = emptyList(),
+    val extractionReport: MaterialExtractionReportEntity? = null,
+    val activeTopicId: String = "",
+    val preferredStyle: AutonomousTeachingStyle = AutonomousTeachingStyle.SIMPLE_FROM_ZERO,
+    val turnCount: Int = 0,
+    val currentHeadline: String = "",
+    val boardElements: List<SmartboardElement> = emptyList(),
+    val segments: List<SpokenBoardSegment> = emptyList(),
+    val latestTurnEventId: String? = null,
+    val checkpointQuestion: String = "",
+    val checkpointHint: String = "",
+    val interruptStack: List<InterruptAnchor> = emptyList(),
+    val suggestNextTopic: Boolean = false,
+    val isBuildingSyllabus: Boolean = false,
+    val isGeneratingTurn: Boolean = false,
+    val isRunningRemainingOcr: Boolean = false,
+    val generatingImageElementIds: Set<String> = emptySet(),
+    val imageErrorsByElementId: Map<String, String> = emptyMap(),
+    val errorMessage: String? = null
+) {
+    val activeTopic: CourseTopicEntity?
+        get() = syllabusTopics.firstOrNull { it.id == activeTopicId } ?: syllabusTopics.firstOrNull()
+
+    val masteredTopicsCount: Int
+        get() = syllabusTopics.count { it.coverageStatus == TopicCoverageStatus.MASTERED.key }
+
+    val realCoveragePercent: Int
+        get() {
+            if (syllabusTopics.isEmpty()) return 0
+            val totalWeight = syllabusTopics.size * 100
+            val earned = syllabusTopics.sumOf { topic ->
+                when (TopicCoverageStatus.fromKey(topic.coverageStatus)) {
+                    TopicCoverageStatus.MASTERED -> 100
+                    TopicCoverageStatus.IN_PROGRESS -> {
+                        val ratio = topic.objectivesCoveredCount.toFloat() /
+                            topic.objectivesTotalCount.coerceAtLeast(1).toFloat()
+                        (ratio * 85f).toInt().coerceIn(15, 85)
+                    }
+                    TopicCoverageStatus.SKIPPED, TopicCoverageStatus.NOT_STARTED -> 0
+                }
+            }
+            return ((earned * 100) / totalWeight).coerceIn(0, 100)
+        }
+}
 
 data class WorkspaceUiState(
     val activeSubjectId: String? = null,
@@ -245,7 +306,11 @@ class StudyAppViewModel(
     private val _examLabState = MutableStateFlow(ActiveQuizUiState())
     val examLabState: StateFlow<ActiveQuizUiState> = _examLabState.asStateFlow()
 
+    private val _autonomousTutorState = MutableStateFlow(AutonomousTutorUiState())
+    val autonomousTutorState: StateFlow<AutonomousTutorUiState> = _autonomousTutorState.asStateFlow()
+
     private var examTimerJob: Job? = null
+    private var autonomousObserversJob: Job? = null
 
     // --- PREFERENCES ---
     fun toggleLanguage() {
@@ -292,7 +357,10 @@ class StudyAppViewModel(
         _workspace.update {
             WorkspaceUiState(activeSubjectId = subjectId)
         }
+        _autonomousTutorState.value = AutonomousTutorUiState()
+        attachAutonomousObservers(subjectId)
         viewModelScope.launch {
+            refreshExtractionReport(subjectId)
             val files = localDao.getPdfFiles(subjectId)
             val first = files.firstOrNull()
             if (first != null) {
@@ -302,6 +370,9 @@ class StudyAppViewModel(
     }
 
     fun closeSubject() {
+        autonomousObserversJob?.cancel()
+        autonomousObserversJob = null
+        _autonomousTutorState.value = AutonomousTutorUiState()
         _workspace.update { WorkspaceUiState() }
     }
 
@@ -416,6 +487,7 @@ class StudyAppViewModel(
                     }
                 } else null
 
+                refreshExtractionReport(subjectId)
                 _workspace.update {
                     it.copy(
                         ingestionProgress = null,
@@ -564,6 +636,7 @@ class StudyAppViewModel(
                     language = preferences.value.language
                 )
                 val updatedPage = localDao.getPage(fileId, pageNum)
+                refreshExtractionReport(pdfFile.subjectId)
                 _workspace.update {
                     it.copy(isRunningPageOcr = false, currentPageEntity = updatedPage)
                 }
@@ -1784,6 +1857,573 @@ class StudyAppViewModel(
                 started = SharingStarted.WhileSubscribed(5000L),
                 initialValue = DataUiState.Loading
             )
+
+    // --- AUTONOMOUS AI PRIVATE TUTOR ENGINE ---
+    private fun attachAutonomousObservers(subjectId: String) {
+        autonomousObserversJob?.cancel()
+        autonomousObserversJob = viewModelScope.launch {
+            launch {
+                cloudRepo.observeCourseTopics(subjectId).collectLatest { topics ->
+                    _autonomousTutorState.update { st ->
+                        val activeId = st.activeTopicId.takeIf { id -> topics.any { it.id == id } }
+                            ?: topics.firstOrNull { it.coverageStatus != TopicCoverageStatus.MASTERED.key }?.id
+                            ?: topics.firstOrNull()?.id.orEmpty()
+                        st.copy(syllabusTopics = topics, activeTopicId = activeId)
+                    }
+                }
+            }
+            launch {
+                cloudRepo.observeExtractionReport(subjectId).collectLatest { report ->
+                    _autonomousTutorState.update { it.copy(extractionReport = report) }
+                }
+            }
+            launch {
+                val savedSession = cloudRepo.getAutonomousSession(subjectId)
+                if (savedSession != null) {
+                    _autonomousTutorState.update { st ->
+                        st.copy(
+                            activeTopicId = savedSession.activeTopicId.ifBlank { st.activeTopicId },
+                            preferredStyle = AutonomousTeachingStyle.fromKey(savedSession.preferredStyleKey),
+                            turnCount = savedSession.turnCount,
+                            boardElements = SmartboardElement.listFromJson(savedSession.boardElementsJson),
+                            segments = SpokenBoardSegment.listFromJson(savedSession.segmentsHistoryJson),
+                            interruptStack = InterruptAnchor.listFromJson(savedSession.interruptStackJson)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun refreshExtractionReport(subjectId: String) {
+        runCatching {
+            val report = ingestionEngine.computeExtractionReport(subjectId)
+            cloudRepo.saveExtractionReport(report)
+        }.onFailure { err ->
+            Log.w(VM_TAG, "Failed computing extraction report", err)
+        }
+    }
+
+    fun runRemainingOcrForActiveSubject() {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        if (_autonomousTutorState.value.isRunningRemainingOcr) return
+        viewModelScope.launch {
+            _autonomousTutorState.update { it.copy(isRunningRemainingOcr = true, errorMessage = null) }
+            try {
+                ingestionEngine.runRemainingVisionOcrForSubject(
+                    subjectId = subjectId,
+                    language = preferences.value.language,
+                    maxPagesPerPass = 25,
+                    onProgress = { prog -> _workspace.update { it.copy(ingestionProgress = prog) } }
+                )
+                refreshExtractionReport(subjectId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _autonomousTutorState.update {
+                    it.copy(
+                        errorMessage = formatDetailedError(
+                            e,
+                            fallbackAr = "تعذّر إكمال التحليل البصري OCR لبعض الصفحات.",
+                            fallbackEn = "Could not finish remaining Vision OCR."
+                        )
+                    )
+                }
+            } finally {
+                _workspace.update { it.copy(ingestionProgress = null) }
+                _autonomousTutorState.update { it.copy(isRunningRemainingOcr = false) }
+            }
+        }
+    }
+
+    fun buildFullCourseSyllabus() {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        viewModelScope.launch {
+            _autonomousTutorState.update { it.copy(isBuildingSyllabus = true, errorMessage = null) }
+            try {
+                refreshExtractionReport(subjectId)
+                val pages = localDao.getPagesForSubject(subjectId)
+                if (pages.isEmpty()) {
+                    _autonomousTutorState.update {
+                        it.copy(
+                            isBuildingSyllabus = false,
+                            errorMessage = if (preferences.value.language == AppLanguage.AR)
+                                "يرجى رفع ملف دراسي واحد على الأقل قبل بناء خريطة المنهج."
+                            else "Please upload at least one study file before building the curriculum map."
+                        )
+                    }
+                    return@launch
+                }
+                val report = cloudRepo.getExtractionReport(subjectId)
+                val unextractable = parseJsonStringList(report?.unextractablePagesJson ?: "[]")
+
+                val blueprint = aiService.autonomousTutorClient.generateCourseSyllabus(
+                    subjectTitle = subject.title,
+                    pages = pages,
+                    unextractablePages = unextractable,
+                    language = preferences.value.language,
+                    selectedModel = preferences.value.selectedModel
+                )
+                val now = System.currentTimeMillis()
+                val entities = blueprint.topics.mapIndexed { idx, t ->
+                    CourseTopicEntity(
+                        id = "topic_${subjectId.take(10)}_${idx}_${UUID.randomUUID().toString().take(6)}",
+                        subjectId = subjectId,
+                        orderIndex = idx,
+                        chapterTitle = t.chapterTitle,
+                        unitTitle = t.unitTitle,
+                        topicTitle = t.topicTitle,
+                        subConceptsJson = encodeStringList(t.subConcepts),
+                        objectivesJson = encodeStringList(t.learningObjectives),
+                        prerequisitesJson = encodeStringList(t.prerequisites),
+                        sourceFileName = t.sourceFileName,
+                        startPage = t.startPage,
+                        endPage = t.endPage,
+                        coverageStatus = TopicCoverageStatus.NOT_STARTED.key,
+                        objectivesCoveredCount = 0,
+                        objectivesTotalCount = t.learningObjectives.size.coerceAtLeast(1),
+                        understandingScore = 0,
+                        updatedAtMillis = now
+                    )
+                }
+                cloudRepo.replaceCourseTopics(subjectId, entities)
+                val firstTopicId = entities.firstOrNull()?.id.orEmpty()
+                _autonomousTutorState.update {
+                    it.copy(
+                        syllabusTopics = entities,
+                        activeTopicId = firstTopicId,
+                        boardElements = emptyList(),
+                        segments = emptyList(),
+                        checkpointQuestion = "",
+                        checkpointHint = "",
+                        interruptStack = emptyList(),
+                        suggestNextTopic = false,
+                        isBuildingSyllabus = false
+                    )
+                }
+                persistAutonomousSession(subjectId)
+                cloudRepo.recordActivity(
+                    subjectId = subjectId,
+                    subjectTitle = subject.title,
+                    activityType = "AUTONOMOUS_SYLLABUS",
+                    detail = if (preferences.value.language == AppLanguage.AR)
+                        "تم بناء خريطة المنهج الكاملة (${entities.size} موضوع)"
+                    else "Built full course curriculum map (${entities.size} topics)"
+                )
+            } catch (e: CancellationException) {
+                _autonomousTutorState.update { it.copy(isBuildingSyllabus = false) }
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Course syllabus build failed", e)
+                _autonomousTutorState.update {
+                    it.copy(
+                        isBuildingSyllabus = false,
+                        errorMessage = formatDetailedError(
+                            e,
+                            fallbackAr = "فشل بناء خريطة المنهج من المادة.",
+                            fallbackEn = "Failed to build full course syllabus."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectAutonomousTopic(topicId: String) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        _autonomousTutorState.update {
+            it.copy(
+                activeTopicId = topicId,
+                boardElements = emptyList(),
+                segments = emptyList(),
+                checkpointQuestion = "",
+                checkpointHint = "",
+                suggestNextTopic = false,
+                errorMessage = null
+            )
+        }
+        viewModelScope.launch { persistAutonomousSession(subjectId) }
+    }
+
+    fun updateAutonomousTopicStatus(topicId: String, status: TopicCoverageStatus) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val topic = _autonomousTutorState.value.syllabusTopics.firstOrNull { it.id == topicId } ?: return
+        viewModelScope.launch {
+            val updated = topic.copy(
+                coverageStatus = status.key,
+                objectivesCoveredCount = if (status == TopicCoverageStatus.MASTERED) topic.objectivesTotalCount else topic.objectivesCoveredCount,
+                understandingScore = if (status == TopicCoverageStatus.MASTERED) 100 else topic.understandingScore,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+            cloudRepo.upsertCourseTopic(updated)
+            val updatedTopics = _autonomousTutorState.value.syllabusTopics.map { if (it.id == topicId) updated else it }
+            val newPct = computeAutonomousCoveragePercent(updatedTopics)
+            cloudRepo.updateSubjectProgress(subjectId = subjectId, progressPercent = newPct)
+        }
+    }
+
+    fun setAutonomousTeachingStyle(style: AutonomousTeachingStyle) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        _autonomousTutorState.update { it.copy(preferredStyle = style) }
+        viewModelScope.launch { persistAutonomousSession(subjectId) }
+    }
+
+    fun consumeAutonomousTurnEvent() {
+        _autonomousTutorState.update { it.copy(latestTurnEventId = null) }
+    }
+
+    fun clearAutonomousSmartboard() {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        _autonomousTutorState.update { it.copy(boardElements = emptyList()) }
+        viewModelScope.launch { persistAutonomousSession(subjectId) }
+    }
+
+    fun requestNextAutonomousTurn(
+        studentInput: String? = null,
+        isInterrupt: Boolean = false
+    ) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val st = _autonomousTutorState.value
+        val activeTopic = st.activeTopic ?: return
+
+        viewModelScope.launch {
+            _autonomousTutorState.update { it.copy(isGeneratingTurn = true, errorMessage = null) }
+            try {
+                // Push interrupt anchor BEFORE answering an out-of-flow student interrupt
+                val updatedStack = if (isInterrupt && !studentInput.isNullOrBlank()) {
+                    val anchor = InterruptAnchor(
+                        topicId = activeTopic.id,
+                        topicTitle = activeTopic.topicTitle,
+                        turnNumber = st.turnCount,
+                        resumeNote = st.currentHeadline.ifBlank { activeTopic.topicTitle },
+                        savedBoardJson = SmartboardElement.listToJson(st.boardElements)
+                    )
+                    (st.interruptStack + anchor).takeLast(4)
+                } else {
+                    st.interruptStack
+                }
+
+                val allChunks = localDao.getChunksForSubject(subjectId)
+                val topicChunks = selectChunksForTopic(allChunks, activeTopic, studentInput)
+                val unextractable = parseJsonStringList(st.extractionReport?.unextractablePagesJson ?: "[]")
+
+                val turn = aiService.autonomousTutorClient.generateAutonomousTutorTurn(
+                    subjectTitle = subject.title,
+                    activeTopic = activeTopic,
+                    topicChunks = topicChunks,
+                    unextractablePages = unextractable,
+                    currentBoard = st.boardElements,
+                    recentSegments = st.segments,
+                    preferredStyle = st.preferredStyle,
+                    studentInput = studentInput,
+                    isInterruptQuestion = isInterrupt,
+                    activeInterruptAnchor = null,
+                    language = preferences.value.language,
+                    selectedModel = preferences.value.selectedModel
+                )
+
+                applyAutonomousTurnResult(
+                    subjectId = subjectId,
+                    subject = subject,
+                    activeTopic = activeTopic,
+                    turn = turn,
+                    nextInterruptStack = if (isInterrupt && turn.resumeAnchorNote.isNotBlank() && updatedStack.isNotEmpty()) {
+                        updatedStack.dropLast(1) + updatedStack.last().copy(resumeNote = turn.resumeAnchorNote)
+                    } else updatedStack
+                )
+            } catch (e: CancellationException) {
+                _autonomousTutorState.update { it.copy(isGeneratingTurn = false) }
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Autonomous tutor turn failed", e)
+                _autonomousTutorState.update {
+                    it.copy(
+                        isGeneratingTurn = false,
+                        errorMessage = formatDetailedError(
+                            e,
+                            fallbackAr = "تعذّر توليد خطوة الشرح من المدرّس الذكي.",
+                            fallbackEn = "Failed to generate tutor teaching step."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun resumeFromInterrupt() {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val st = _autonomousTutorState.value
+        val anchor = st.interruptStack.lastOrNull() ?: return
+        val remainingStack = st.interruptStack.dropLast(1)
+        val restoredBoard = SmartboardElement.listFromJson(anchor.savedBoardJson)
+        val targetTopic = st.syllabusTopics.firstOrNull { it.id == anchor.topicId } ?: st.activeTopic ?: return
+
+        viewModelScope.launch {
+            _autonomousTutorState.update {
+                it.copy(
+                    isGeneratingTurn = true,
+                    activeTopicId = targetTopic.id,
+                    boardElements = restoredBoard,
+                    interruptStack = remainingStack,
+                    errorMessage = null
+                )
+            }
+            try {
+                val allChunks = localDao.getChunksForSubject(subjectId)
+                val topicChunks = selectChunksForTopic(allChunks, targetTopic, null)
+                val unextractable = parseJsonStringList(st.extractionReport?.unextractablePagesJson ?: "[]")
+
+                val turn = aiService.autonomousTutorClient.generateAutonomousTutorTurn(
+                    subjectTitle = subject.title,
+                    activeTopic = targetTopic,
+                    topicChunks = topicChunks,
+                    unextractablePages = unextractable,
+                    currentBoard = restoredBoard,
+                    recentSegments = st.segments,
+                    preferredStyle = st.preferredStyle,
+                    studentInput = null,
+                    isInterruptQuestion = false,
+                    activeInterruptAnchor = anchor,
+                    language = preferences.value.language,
+                    selectedModel = preferences.value.selectedModel
+                )
+                applyAutonomousTurnResult(
+                    subjectId = subjectId,
+                    subject = subject,
+                    activeTopic = targetTopic,
+                    turn = turn,
+                    nextInterruptStack = remainingStack
+                )
+            } catch (e: CancellationException) {
+                _autonomousTutorState.update { it.copy(isGeneratingTurn = false) }
+                throw e
+            } catch (e: Exception) {
+                _autonomousTutorState.update {
+                    it.copy(
+                        isGeneratingTurn = false,
+                        errorMessage = formatDetailedError(
+                            e,
+                            fallbackAr = "تعذّر استئناف الدرس بعد المقاطعة.",
+                            fallbackEn = "Failed to resume lesson after interrupt."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun applyAutonomousTurnResult(
+        subjectId: String,
+        subject: StudySubject,
+        activeTopic: CourseTopicEntity,
+        turn: com.example.data.ai.AutonomousTutorTurn,
+        nextInterruptStack: List<InterruptAnchor>
+    ) {
+        val currentBoard = _autonomousTutorState.value.boardElements
+        val nextBoard = SmartboardValidator.applyOperations(currentBoard, turn.boardOperations)
+
+        // Update topic real coverage progress & weak-concept mastery tracking
+        val coveredIncrement = turn.coveredObjectives.size
+        val nextCoveredCount = (activeTopic.objectivesCoveredCount + coveredIncrement)
+            .coerceIn(0, activeTopic.objectivesTotalCount.coerceAtLeast(1))
+        val isCompleted = turn.action == TutorPedagogicalAction.COMPLETE_TOPIC ||
+            turn.suggestNextTopic ||
+            nextCoveredCount >= activeTopic.objectivesTotalCount.coerceAtLeast(1)
+
+        val updatedTopic = activeTopic.copy(
+            coverageStatus = when {
+                isCompleted -> TopicCoverageStatus.MASTERED.key
+                else -> TopicCoverageStatus.IN_PROGRESS.key
+            },
+            objectivesCoveredCount = nextCoveredCount,
+            understandingScore = if (turn.weakConceptDetected.isNotBlank()) {
+                (activeTopic.understandingScore - 15).coerceIn(25, 100)
+            } else {
+                ((nextCoveredCount * 100) / activeTopic.objectivesTotalCount.coerceAtLeast(1)).coerceIn(30, 100)
+            },
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        cloudRepo.upsertCourseTopic(updatedTopic)
+
+        if (turn.weakConceptDetected.isNotBlank()) {
+            cloudRepo.recordTopicMasteryBatch(subjectId, mapOf(turn.weakConceptDetected to (0 to 1)))
+        } else if (coveredIncrement > 0) {
+            cloudRepo.recordTopicMasteryBatch(subjectId, mapOf(activeTopic.topicTitle to (1 to 1)))
+        }
+
+        val eventId = "turn_${System.currentTimeMillis()}"
+        _autonomousTutorState.update { st ->
+            st.copy(
+                preferredStyle = turn.chosenStyle,
+                turnCount = st.turnCount + 1,
+                currentHeadline = turn.turnHeadline,
+                boardElements = nextBoard,
+                segments = turn.segments,
+                latestTurnEventId = eventId,
+                checkpointQuestion = turn.checkpointQuestion,
+                checkpointHint = turn.checkpointHint,
+                interruptStack = nextInterruptStack,
+                suggestNextTopic = turn.suggestNextTopic || isCompleted,
+                isGeneratingTurn = false,
+                errorMessage = null
+            )
+        }
+        persistAutonomousSession(subjectId)
+
+        val refreshedTopics = cloudRepo.getCourseTopics(subjectId)
+        val realPct = computeAutonomousCoveragePercent(refreshedTopics)
+        if (realPct > subject.progressPercent) {
+            cloudRepo.updateSubjectProgress(subjectId = subjectId, progressPercent = realPct)
+        }
+
+        // Trigger async Gemini scientific image generation for any new AI_SCIENTIFIC_IMAGE element lacking cache
+        nextBoard.filter {
+            it.type == BoardElementType.AI_SCIENTIFIC_IMAGE &&
+                it.imageCachePath.isBlank() &&
+                it.imagePrompt.isNotBlank()
+        }.forEach { elem ->
+            generateScientificImageForElement(subjectId, elem.id, elem.imagePrompt)
+        }
+    }
+
+    fun retryScientificImage(elementId: String) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val elem = _autonomousTutorState.value.boardElements.firstOrNull { it.id == elementId } ?: return
+        if (elem.imagePrompt.isBlank()) return
+        generateScientificImageForElement(subjectId, elementId, elem.imagePrompt)
+    }
+
+    private fun generateScientificImageForElement(
+        subjectId: String,
+        elementId: String,
+        imagePrompt: String
+    ) {
+        viewModelScope.launch {
+            _autonomousTutorState.update { st ->
+                st.copy(
+                    generatingImageElementIds = st.generatingImageElementIds + elementId,
+                    imageErrorsByElementId = st.imageErrorsByElementId - elementId
+                )
+            }
+            try {
+                val bitmap = aiService.autonomousTutorClient.generateScientificIllustration(
+                    scientificPrompt = imagePrompt,
+                    language = preferences.value.language
+                )
+                val cachedFile = storageManager.saveSmartboardImage(subjectId, elementId, bitmap)
+                bitmap.recycle()
+                _autonomousTutorState.update { st ->
+                    st.copy(
+                        boardElements = st.boardElements.map { el ->
+                            if (el.id == elementId) el.copy(imageCachePath = cachedFile.absolutePath) else el
+                        },
+                        generatingImageElementIds = st.generatingImageElementIds - elementId
+                    )
+                }
+                persistAutonomousSession(subjectId)
+            } catch (e: CancellationException) {
+                _autonomousTutorState.update { st ->
+                    st.copy(generatingImageElementIds = st.generatingImageElementIds - elementId)
+                }
+                throw e
+            } catch (e: Exception) {
+                Log.w(VM_TAG, "Scientific image generation failed for $elementId", e)
+                _autonomousTutorState.update { st ->
+                    st.copy(
+                        generatingImageElementIds = st.generatingImageElementIds - elementId,
+                        imageErrorsByElementId = st.imageErrorsByElementId + (
+                            elementId to formatDetailedError(
+                                e,
+                                fallbackAr = "فشل توليد الصورة العلمية عبر Gemini.",
+                                fallbackEn = "Failed to generate scientific illustration."
+                            )
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun renderSourcePageSnapshot(fileName: String, pageNumber: Int): Bitmap? = withContext(Dispatchers.IO) {
+        val files = subjectPdfFiles.value
+        val matched = files.firstOrNull {
+            it.displayName.equals(fileName, ignoreCase = true) ||
+                it.displayName.contains(fileName.removeSuffix(".pdf"), ignoreCase = true)
+        } ?: files.firstOrNull() ?: return@withContext null
+        val file = File(matched.localPath)
+        if (!file.exists()) return@withContext null
+        when (DocumentFormat.fromStored(matched.docFormat)) {
+            DocumentFormat.PDF -> pageRenderer.renderPageBitmap(file, (pageNumber - 1).coerceAtLeast(0), targetWidthPx = 960)
+            DocumentFormat.IMAGE -> MultiFormatDocumentExtractor.decodeSampledImageBitmap(file, maxDimensionPx = 960)
+            else -> null
+        }
+    }
+
+    suspend fun synthesizeProfessorCloudSpeech(text: String, language: AppLanguage): CloudAudioPayload? {
+        return aiService.autonomousTutorClient.synthesizeCloudSpeech(text, language)
+    }
+
+    private suspend fun persistAutonomousSession(subjectId: String) {
+        val st = _autonomousTutorState.value
+        runCatching {
+            cloudRepo.saveAutonomousSession(
+                AutonomousTutorSessionEntity(
+                    subjectId = subjectId,
+                    activeTopicId = st.activeTopicId,
+                    preferredStyleKey = st.preferredStyle.key,
+                    turnCount = st.turnCount,
+                    boardElementsJson = SmartboardElement.listToJson(st.boardElements),
+                    segmentsHistoryJson = SpokenBoardSegment.listToJson(st.segments),
+                    interruptStackJson = InterruptAnchor.listToJson(st.interruptStack),
+                    lastSegmentIndex = 0,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    private fun selectChunksForTopic(
+        allChunks: List<com.example.data.local.PdfChunkEntity>,
+        topic: CourseTopicEntity,
+        studentInput: String?
+    ): List<com.example.data.local.PdfChunkEntity> {
+        val pageFiltered = allChunks.filter { c ->
+            val fileMatch = topic.sourceFileName.isBlank() ||
+                c.fileName.equals(topic.sourceFileName, ignoreCase = true) ||
+                c.fileName.contains(topic.sourceFileName.removeSuffix(".pdf"), ignoreCase = true)
+            fileMatch && c.pageNumber in topic.startPage..topic.endPage
+        }
+        val query = listOfNotNull(topic.topicTitle, studentInput).joinToString(" ")
+        val semantic = RagRetriever.retrieveRelevantChunks(allChunks, query, scopeFileId = null, topK = 10)
+        return (pageFiltered + semantic).distinctBy { "${it.pdfFileId}_${it.pageNumber}_${it.chunkIndex}" }.take(14)
+    }
+
+    private fun computeAutonomousCoveragePercent(topics: List<CourseTopicEntity>): Int {
+        if (topics.isEmpty()) return 0
+        val total = topics.size * 100
+        val earned = topics.sumOf { t ->
+            when (TopicCoverageStatus.fromKey(t.coverageStatus)) {
+                TopicCoverageStatus.MASTERED -> 100
+                TopicCoverageStatus.IN_PROGRESS -> ((t.objectivesCoveredCount.toFloat() / t.objectivesTotalCount.coerceAtLeast(1)) * 85f).toInt().coerceIn(15, 85)
+                else -> 0
+            }
+        }
+        return ((earned * 100) / total).coerceIn(0, 100)
+    }
+
+    private fun encodeStringList(items: List<String>): String {
+        val arr = JSONArray()
+        items.forEach { arr.put(it) }
+        return arr.toString()
+    }
+
+    private fun parseJsonStringList(raw: String): List<String> = runCatching {
+        val arr = JSONArray(raw)
+        (0 until arr.length()).mapNotNull { arr.optString(it).trim().takeIf { s -> s.isNotEmpty() } }
+    }.getOrDefault(emptyList())
 
     private fun unwrapOrRethrow(error: Throwable): Throwable {
         val firestoreError = generateSequence(error) { it.cause }

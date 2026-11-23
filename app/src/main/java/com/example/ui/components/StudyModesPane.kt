@@ -68,13 +68,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import android.graphics.Bitmap
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
+import com.example.data.ai.AutonomousTeachingStyle
 import com.example.data.ai.ComparisonTableData
 import com.example.data.ai.Explanation3DScene
 import com.example.data.ai.GeminiModelOption
 import com.example.data.ai.QaItem
 import com.example.data.ai.QuizQuestionType
+import com.example.data.ai.TopicCoverageStatus
 import com.example.data.ai.WhiteboardInteractionEntry
 import com.example.data.ai.WhiteboardLesson
 import com.example.data.ai.WhiteboardSlide
@@ -85,15 +88,18 @@ import com.example.data.remote.StudyFlashcard
 import com.example.data.remote.StudyMode
 import com.example.domain.rag.PdfCitation
 import com.example.domain.rag.RagRetriever
+import com.example.domain.voice.CloudAudioPayload
 import com.example.ui.theme.ErrorCoral
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.viewmodel.ActiveQuizUiState
+import com.example.ui.viewmodel.AutonomousTutorUiState
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StudyModesPane(
     strings: StudyStrings,
     language: AppLanguage = AppLanguage.AR,
+    isOnline: Boolean = true,
     activeMode: StudyMode,
     selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
     pdfFiles: List<PdfFileEntity>,
@@ -106,6 +112,7 @@ fun StudyModesPane(
     isProfessorEvaluating: Boolean = false,
     whiteboardFeedbackError: String? = null,
     latestProfessorReplyEventId: String? = null,
+    autonomousTutorState: AutonomousTutorUiState = AutonomousTutorUiState(),
     streamingText: String?,
     isGenerating: Boolean,
     errorMessage: String?,
@@ -115,6 +122,18 @@ fun StudyModesPane(
     onGenerateMode: (comparisonFocus: String, quizCount: Int) -> Unit,
     onSubmitWhiteboardTurn: (slideIndex: Int, slide: WhiteboardSlide, input: String, isStudentQuestion: Boolean) -> Unit = { _, _, _, _ -> },
     onConsumeLatestProfessorReplyEvent: () -> Unit = {},
+    onBuildAutonomousSyllabus: () -> Unit = {},
+    onRunRemainingOcr: () -> Unit = {},
+    onSelectAutonomousTopic: (String) -> Unit = {},
+    onUpdateAutonomousTopicStatus: (String, TopicCoverageStatus) -> Unit = { _, _ -> },
+    onSelectAutonomousTeachingStyle: (AutonomousTeachingStyle) -> Unit = {},
+    onRequestNextAutonomousTurn: (studentInput: String?, isInterrupt: Boolean) -> Unit = { _, _ -> },
+    onResumeFromInterrupt: () -> Unit = {},
+    onConsumeAutonomousTurnEvent: () -> Unit = {},
+    onRetryScientificImage: (String) -> Unit = {},
+    onClearSmartboard: () -> Unit = {},
+    onLoadSourcePageBitmap: suspend (String, Int) -> Bitmap? = { _, _ -> null },
+    onSynthesizeCloudSpeech: suspend (String, AppLanguage) -> CloudAudioPayload? = { _, _ -> null },
     onSelectQuizAnswer: (Int, String) -> Unit,
     onSubmitQuiz: () -> Unit,
     onResetQuiz: () -> Unit,
@@ -219,109 +238,103 @@ fun StudyModesPane(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.weight(1f)
         ) {
-            // Mode Header & Generate CTA
-            item {
-                val activeLabel = modeLabels.first { it.first == activeMode }.second
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = activeLabel,
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "${strings.geminiEngineBadge} • ${selectedModel.displayName}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable(onClick = onOpenAiEngineClick)
-                                    .padding(vertical = 2.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Button(
-                            onClick = { onGenerateMode(focusTopic, quizCount) },
-                            enabled = !isGenerating && hasFiles,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("generate_study_mode_button")
+            // Mode Header & Generate CTA (Autonomous Private Tutor has its own dedicated studio controls)
+            if (activeMode != StudyMode.WHITEBOARD) {
+                item {
+                    val activeLabel = modeLabels.first { it.first == activeMode }.second
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            if (isGenerating) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    strokeWidth = 2.dp
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = activeLabel,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
                                 )
-                            } else {
-                                Icon(
-                                    imageVector = when (activeMode) {
-                                        StudyMode.WHITEBOARD -> Icons.Rounded.RecordVoiceOver
-                                        StudyMode.EXPLAIN_3D -> Icons.Rounded.ViewInAr
-                                        else -> Icons.Rounded.AutoAwesome
-                                    },
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
+                                Text(
+                                    text = "${strings.geminiEngineBadge} • ${selectedModel.displayName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable(onClick = onOpenAiEngineClick)
+                                        .padding(vertical = 2.dp)
                                 )
                             }
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                when (activeMode) {
-                                    StudyMode.WHITEBOARD -> if (savedArtifact != null) strings.regenerate else strings.whiteboardStartLecture
-                                    StudyMode.QUIZ -> strings.generateQuiz
-                                    StudyMode.FLASHCARDS -> strings.generateFlashcards
-                                    else -> if (savedArtifact != null) strings.regenerate else strings.generateNow
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = { onGenerateMode(focusTopic, quizCount) },
+                                enabled = !isGenerating && hasFiles,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("generate_study_mode_button")
+                            ) {
+                                if (isGenerating) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = when (activeMode) {
+                                            StudyMode.EXPLAIN_3D -> Icons.Rounded.ViewInAr
+                                            else -> Icons.Rounded.AutoAwesome
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
-                            )
-                        }
-                    }
-
-                    if (activeMode == StudyMode.COMPARISON || activeMode == StudyMode.EXPLAIN_3D || activeMode == StudyMode.WHITEBOARD) {
-                        OutlinedTextField(
-                            value = focusTopic,
-                            onValueChange = { focusTopic = it },
-                            placeholder = {
+                                Spacer(Modifier.width(6.dp))
                                 Text(
                                     when (activeMode) {
-                                        StudyMode.WHITEBOARD -> strings.whiteboardFocusHint
-                                        StudyMode.EXPLAIN_3D -> strings.explain3DFocusHint
-                                        else -> strings.comparisonFocusHint
+                                        StudyMode.QUIZ -> strings.generateQuiz
+                                        StudyMode.FLASHCARDS -> strings.generateFlashcards
+                                        else -> if (savedArtifact != null) strings.regenerate else strings.generateNow
                                     }
                                 )
-                            },
-                            singleLine = true,
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = when (activeMode) {
-                                        StudyMode.WHITEBOARD -> Icons.Rounded.RecordVoiceOver
-                                        StudyMode.EXPLAIN_3D -> Icons.Rounded.ViewInAr
-                                        else -> Icons.Rounded.CompareArrows
-                                    },
-                                    contentDescription = null
-                                )
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("study_mode_focus_input")
-                        )
-                    }
+                            }
+                        }
 
-                    if (activeMode == StudyMode.QUIZ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(strings.quizQuestionCount, style = MaterialTheme.typography.labelLarge)
-                            listOf(5, 8, 12).forEach { count ->
-                                FilterChip(
-                                    selected = quizCount == count,
-                                    onClick = { quizCount = count },
-                                    label = { Text("$count") }
-                                )
+                        if (activeMode == StudyMode.COMPARISON || activeMode == StudyMode.EXPLAIN_3D) {
+                            OutlinedTextField(
+                                value = focusTopic,
+                                onValueChange = { focusTopic = it },
+                                placeholder = {
+                                    Text(
+                                        if (activeMode == StudyMode.EXPLAIN_3D) strings.explain3DFocusHint
+                                        else strings.comparisonFocusHint
+                                    )
+                                },
+                                singleLine = true,
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (activeMode == StudyMode.EXPLAIN_3D) Icons.Rounded.ViewInAr
+                                        else Icons.Rounded.CompareArrows,
+                                        contentDescription = null
+                                    )
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("study_mode_focus_input")
+                            )
+                        }
+
+                        if (activeMode == StudyMode.QUIZ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(strings.quizQuestionCount, style = MaterialTheme.typography.labelLarge)
+                                listOf(5, 8, 12).forEach { count ->
+                                    FilterChip(
+                                        selected = quizCount == count,
+                                        onClick = { quizCount = count },
+                                        label = { Text("$count") }
+                                    )
+                                }
                             }
                         }
                     }
@@ -367,24 +380,26 @@ fun StudyModesPane(
             // Mode-specific renderer
             when (activeMode) {
                 StudyMode.WHITEBOARD -> {
-                    val lesson = whiteboardLesson
-                    if (lesson != null && lesson.slides.isNotEmpty()) {
-                        item {
-                            ProfessorWhiteboardPane(
-                                lesson = lesson,
-                                language = language,
-                                strings = strings,
-                                turnsBySlide = whiteboardTurns,
-                                isProfessorEvaluating = isProfessorEvaluating,
-                                feedbackError = whiteboardFeedbackError,
-                                latestProfessorReplyEventId = latestProfessorReplyEventId,
-                                onConsumeLatestReplyEvent = onConsumeLatestProfessorReplyEvent,
-                                onSubmitStudentTurn = onSubmitWhiteboardTurn,
-                                onJumpToCitation = onJumpToCitation
-                            )
-                        }
-                    } else if (!isGenerating) {
-                        item { ModeEmptyHintCard(strings, hasFiles) }
+                    item {
+                        AutonomousTutorStudioPane(
+                            state = autonomousTutorState,
+                            hasFiles = hasFiles,
+                            isOnline = isOnline,
+                            language = language,
+                            onBuildSyllabus = onBuildAutonomousSyllabus,
+                            onRunRemainingOcr = onRunRemainingOcr,
+                            onSelectTopic = onSelectAutonomousTopic,
+                            onUpdateTopicStatus = onUpdateAutonomousTopicStatus,
+                            onSelectTeachingStyle = onSelectAutonomousTeachingStyle,
+                            onRequestNextTurn = onRequestNextAutonomousTurn,
+                            onResumeFromInterrupt = onResumeFromInterrupt,
+                            onConsumeTurnEvent = onConsumeAutonomousTurnEvent,
+                            onRetryScientificImage = onRetryScientificImage,
+                            onClearSmartboard = onClearSmartboard,
+                            onLoadSourcePageBitmap = onLoadSourcePageBitmap,
+                            onSynthesizeCloudSpeech = onSynthesizeCloudSpeech,
+                            onJumpToCitation = onJumpToCitation
+                        )
                     }
                 }
 
