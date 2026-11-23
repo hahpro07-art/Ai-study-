@@ -79,26 +79,45 @@ jobs:
       - name: Check Gradle version
         run: ./gradlew --version
 
+      # Restore the same debug signing key between builds.
+      - name: Restore Debug Keystore
+        if: env.BUILD_TYPE == 'debug'
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: android-debug-keystore-v1
+
+      # Generate the key only if it does not already exist.
       - name: Prepare Debug Keystore
         if: env.BUILD_TYPE == 'debug'
         run: |
           if [ ! -f "./debug.keystore" ]; then
-            if [ -f "./debug.keystore.base64" ]; then
-              echo "Decoding debug keystore..."
-              base64 --decode ./debug.keystore.base64 > ./debug.keystore
-            else
-              echo "Generating debug keystore..."
-              keytool -genkeypair -v \
-                -keystore ./debug.keystore \
-                -storepass android \
-                -alias androiddebugkey \
-                -keypass android \
-                -keyalg RSA \
-                -keysize 2048 \
-                -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
-            fi
+            echo "Generating debug keystore..."
+
+            keytool -genkeypair -v \
+              -keystore ./debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          else
+            echo "Restored existing debug keystore."
           fi
+
+          echo "=== SHA-1 ==="
+          keytool -list -v \
+            -keystore ./debug.keystore \
+            -alias androiddebugkey \
+            -storepass android | grep -E 'SHA1:|SHA256:'
+
+          echo "=== SHA-256 ==="
+          keytool -list -v \
+            -keystore ./debug.keystore \
+            -alias androiddebugkey \
+            -storepass android | grep -E 'SHA1:|SHA256:'
 
       - name: Prepare Release Keystore
         if: env.BUILD_TYPE == 'release'
