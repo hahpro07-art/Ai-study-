@@ -1,0 +1,1011 @@
+package com.example.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
+import androidx.compose.material.icons.automirrored.rounded.NavigateNext
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CompareArrows
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Flip
+import androidx.compose.material.icons.rounded.Quiz
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.Summarize
+import androidx.compose.material.icons.rounded.ViewInAr
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.core.StudyStrings
+import com.example.data.ai.ComparisonTableData
+import com.example.data.ai.Explanation3DScene
+import com.example.data.ai.GeminiModelOption
+import com.example.data.ai.QaItem
+import com.example.data.ai.QuizQuestionType
+import com.example.data.local.PdfFileEntity
+import com.example.data.remote.QuizResult
+import com.example.data.remote.StudyArtifact
+import com.example.data.remote.StudyFlashcard
+import com.example.data.remote.StudyMode
+import com.example.domain.rag.PdfCitation
+import com.example.domain.rag.RagRetriever
+import com.example.ui.theme.ErrorCoral
+import com.example.ui.theme.SuccessGreen
+import com.example.ui.viewmodel.ActiveQuizUiState
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun StudyModesPane(
+    strings: StudyStrings,
+    activeMode: StudyMode,
+    selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+    pdfFiles: List<PdfFileEntity>,
+    scopeFileId: String?,
+    artifacts: List<StudyArtifact>,
+    flashcards: List<StudyFlashcard>,
+    quizResults: List<QuizResult>,
+    activeQuiz: ActiveQuizUiState,
+    streamingText: String?,
+    isGenerating: Boolean,
+    errorMessage: String?,
+    onOpenAiEngineClick: () -> Unit = {},
+    onSelectMode: (StudyMode) -> Unit,
+    onSelectScopeFile: (String?) -> Unit,
+    onGenerateMode: (comparisonFocus: String, quizCount: Int) -> Unit,
+    onSelectQuizAnswer: (Int, String) -> Unit,
+    onSubmitQuiz: () -> Unit,
+    onResetQuiz: () -> Unit,
+    onToggleFlashcardMastery: (StudyFlashcard, Boolean) -> Unit,
+    onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val modeLabels = listOf(
+        StudyMode.EXPLAIN to strings.modeExplain,
+        StudyMode.EXPLAIN_3D to strings.modeExplain3D,
+        StudyMode.SUMMARY to strings.modeSummary,
+        StudyMode.SIMPLIFIED to strings.modeSimplified,
+        StudyMode.DETAILED to strings.modeDetailed,
+        StudyMode.QA to strings.modeQa,
+        StudyMode.QUIZ to strings.modeQuiz,
+        StudyMode.FLASHCARDS to strings.modeFlashcards,
+        StudyMode.COMPARISON to strings.modeComparison,
+        StudyMode.EXAM_REVIEW to strings.modeExamReview
+    )
+
+    var focusTopic by remember { mutableStateOf("") }
+    var quizCount by remember { mutableIntStateOf(8) }
+    val savedArtifact = remember(artifacts, activeMode) {
+        artifacts.firstOrNull { it.mode == activeMode.key }
+    }
+    val qaItems = remember(savedArtifact?.content, activeMode) {
+        if (activeMode == StudyMode.QA) savedArtifact?.content?.let { QaItem.listFromJson(it) }.orEmpty()
+        else emptyList()
+    }
+    val comparisonTable = remember(savedArtifact?.content, activeMode) {
+        if (activeMode == StudyMode.COMPARISON) savedArtifact?.content?.let { ComparisonTableData.fromJson(it) }
+        else null
+    }
+    val scene3D = remember(savedArtifact?.content, activeMode) {
+        if (activeMode == StudyMode.EXPLAIN_3D) savedArtifact?.content?.let { Explanation3DScene.fromJson(it) }
+        else null
+    }
+    val hasFiles = pdfFiles.isNotEmpty()
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // 10 Study Modes Horizontal Selector (including Interactive 3D Explanation)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            modeLabels.forEach { (mode, label) ->
+                FilterChip(
+                    selected = activeMode == mode,
+                    onClick = { onSelectMode(mode) },
+                    leadingIcon = if (mode == StudyMode.EXPLAIN_3D) {
+                        { Icon(Icons.Rounded.ViewInAr, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    } else null,
+                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                    modifier = Modifier.testTag("study_mode_${mode.key.lowercase()}")
+                )
+            }
+        }
+
+        // Scope filter (All Files vs single PDF)
+        if (pdfFiles.size > 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = scopeFileId == null,
+                    onClick = { onSelectScopeFile(null) },
+                    label = { Text(strings.allFilesUnified, style = MaterialTheme.typography.labelSmall) }
+                )
+                pdfFiles.forEach { file ->
+                    FilterChip(
+                        selected = scopeFileId == file.id,
+                        onClick = { onSelectScopeFile(file.id) },
+                        label = { Text(file.displayName.take(24), style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+        }
+
+        HorizontalDivider(modifier = Modifier.padding(top = 6.dp))
+
+        // Main Mode Content
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            // Mode Header & Generate CTA
+            item {
+                val activeLabel = modeLabels.first { it.first == activeMode }.second
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = activeLabel,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${strings.geminiEngineBadge} • ${selectedModel.displayName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable(onClick = onOpenAiEngineClick)
+                                    .padding(vertical = 2.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = { onGenerateMode(focusTopic, quizCount) },
+                            enabled = !isGenerating && hasFiles,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("generate_study_mode_button")
+                        ) {
+                            if (isGenerating) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (activeMode == StudyMode.EXPLAIN_3D) Icons.Rounded.ViewInAr else Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                when (activeMode) {
+                                    StudyMode.QUIZ -> strings.generateQuiz
+                                    StudyMode.FLASHCARDS -> strings.generateFlashcards
+                                    else -> if (savedArtifact != null) strings.regenerate else strings.generateNow
+                                }
+                            )
+                        }
+                    }
+
+                    if (activeMode == StudyMode.COMPARISON || activeMode == StudyMode.EXPLAIN_3D) {
+                        OutlinedTextField(
+                            value = focusTopic,
+                            onValueChange = { focusTopic = it },
+                            placeholder = {
+                                Text(
+                                    if (activeMode == StudyMode.EXPLAIN_3D) strings.explain3DFocusHint
+                                    else strings.comparisonFocusHint
+                                )
+                            },
+                            singleLine = true,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (activeMode == StudyMode.EXPLAIN_3D) Icons.Rounded.ViewInAr else Icons.Rounded.CompareArrows,
+                                    contentDescription = null
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("study_mode_focus_input")
+                        )
+                    }
+
+                    if (activeMode == StudyMode.QUIZ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(strings.quizQuestionCount, style = MaterialTheme.typography.labelLarge)
+                            listOf(5, 8, 12).forEach { count ->
+                                FilterChip(
+                                    selected = quizCount == count,
+                                    onClick = { quizCount = count },
+                                    label = { Text("$count") }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!errorMessage.isNullOrBlank()) {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = errorMessage,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                }
+            }
+
+            if (isGenerating && streamingText == null) {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(18.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp))
+                            Text(strings.generatingWithAi, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+
+            // Mode-specific renderer
+            when (activeMode) {
+                StudyMode.EXPLAIN_3D -> {
+                    val scene = scene3D
+                    if (scene != null && scene.nodes.isNotEmpty()) {
+                        item {
+                            Explanation3DSceneCard(
+                                scene = scene,
+                                strings = strings,
+                                onJumpToCitation = onJumpToCitation
+                            )
+                        }
+                    } else if (!isGenerating) {
+                        item { ModeEmptyHintCard(strings, hasFiles) }
+                    }
+                }
+
+                StudyMode.EXPLAIN, StudyMode.SUMMARY, StudyMode.SIMPLIFIED,
+                StudyMode.DETAILED, StudyMode.EXAM_REVIEW -> {
+                    val textToDisplay = streamingText ?: savedArtifact?.content
+                    if (!textToDisplay.isNullOrBlank()) {
+                        item {
+                            ProseStudyCard(
+                                strings = strings,
+                                content = textToDisplay,
+                                isSavedOffline = streamingText == null,
+                                knownFiles = pdfFiles.map { it.displayName },
+                                onJumpToCitation = onJumpToCitation
+                            )
+                        }
+                    } else if (!isGenerating) {
+                        item { ModeEmptyHintCard(strings, hasFiles) }
+                    }
+                }
+
+                StudyMode.QA -> {
+                    if (qaItems.isEmpty() && !isGenerating) {
+                        item { ModeEmptyHintCard(strings, hasFiles) }
+                    } else {
+                        items(qaItems) { qa ->
+                            ExpandableQaCard(
+                                qa = qa,
+                                strings = strings,
+                                onJumpToCitation = onJumpToCitation
+                            )
+                        }
+                    }
+                }
+
+                StudyMode.COMPARISON -> {
+                    val table = comparisonTable
+                    if (table == null && !isGenerating) {
+                        item { ModeEmptyHintCard(strings, hasFiles) }
+                    } else if (table != null) {
+                        item {
+                            ComparisonTableCard(
+                                table = table,
+                                strings = strings,
+                                onJumpToCitation = onJumpToCitation
+                            )
+                        }
+                    }
+                }
+
+                StudyMode.QUIZ -> {
+                    val quiz = activeQuiz.quiz
+                    if (quiz != null) {
+                        if (activeQuiz.submitted) {
+                            item {
+                                val total = quiz.questions.size.coerceAtLeast(1)
+                                val pct = (activeQuiz.score * 100) / total
+                                Surface(
+                                    color = if (pct >= 70) SuccessGreen.copy(alpha = 0.16f)
+                                    else MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = strings.quizScoreTitle(activeQuiz.score, total, pct),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        OutlinedButton(onClick = onResetQuiz) {
+                                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(strings.retakeQuiz)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        items(quiz.questions, key = { it.id }) { q ->
+                            QuizQuestionCard(
+                                question = q,
+                                selectedAnswer = activeQuiz.selectedAnswers[q.id].orEmpty(),
+                                submitted = activeQuiz.submitted,
+                                strings = strings,
+                                onAnswerChange = { onSelectQuizAnswer(q.id, it) },
+                                onJumpToCitation = onJumpToCitation
+                            )
+                        }
+
+                        if (!activeQuiz.submitted) {
+                            item {
+                                Button(
+                                    onClick = onSubmitQuiz,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("submit_quiz_button")
+                                ) {
+                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(strings.submitQuiz)
+                                }
+                            }
+                        }
+                    } else if (!isGenerating) {
+                        item { ModeEmptyHintCard(strings, hasFiles) }
+                    }
+
+                    // Past Quiz Results History
+                    if (quizResults.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = strings.quizHistory,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(top = 8.dp)
+                            )
+                        }
+                        items(quizResults, key = { it.id }) { res ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 1.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(res.quizTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            res.summaryNote,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Text(
+                                        text = "${res.percentage}%",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = if (res.percentage >= 70) SuccessGreen else MaterialTheme.colorScheme.secondary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                StudyMode.FLASHCARDS -> {
+                    if (flashcards.isEmpty() && !isGenerating) {
+                        item { ModeEmptyHintCard(strings, hasFiles) }
+                    } else if (flashcards.isNotEmpty()) {
+                        item {
+                            InteractiveFlashcardDeck(
+                                cards = flashcards,
+                                strings = strings,
+                                onToggleMastery = onToggleFlashcardMastery,
+                                onJumpToCitation = onJumpToCitation
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProseStudyCard(
+    strings: StudyStrings,
+    content: String,
+    isSavedOffline: Boolean,
+    knownFiles: List<String>,
+    onJumpToCitation: (String, Int) -> Unit
+) {
+    val citations = remember(content, knownFiles) {
+        RagRetriever.extractCitationsFromText(content, knownFiles)
+    }
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (isSavedOffline) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = strings.savedOfflineBadge,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+            Text(
+                text = content,
+                style = MaterialTheme.typography.bodyLarge
+            )
+            if (citations.isNotEmpty()) {
+                HorizontalDivider()
+                Text(
+                    text = strings.citationsLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    citations.forEach { cit ->
+                        AssistChip(
+                            onClick = { onJumpToCitation(cit.fileName, cit.pageNumber) },
+                            leadingIcon = { Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                            label = { Text(strings.jumpToPage(cit.fileName, cit.pageNumber), style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpandableQaCard(
+    qa: QaItem,
+    strings: StudyStrings,
+    onJumpToCitation: (String, Int) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Card(
+        onClick = { expanded = !expanded },
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = qa.question,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HorizontalDivider()
+                    Text(text = qa.answer, style = MaterialTheme.typography.bodyMedium)
+                    if (qa.fileName.isNotBlank()) {
+                        AssistChip(
+                            onClick = { onJumpToCitation(qa.fileName, qa.pageNumber) },
+                            label = { Text(strings.jumpToPage(qa.fileName, qa.pageNumber)) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ComparisonTableCard(
+    table: ComparisonTableData,
+    strings: StudyStrings,
+    onJumpToCitation: (String, Int) -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(table.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+
+            // Horizontally scrollable crisp academic table
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+            ) {
+                // Header row
+                Row(
+                    modifier = Modifier.background(MaterialTheme.colorScheme.primaryContainer)
+                ) {
+                    table.columns.forEach { col ->
+                        Text(
+                            text = col,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .width(170.dp)
+                                .padding(10.dp)
+                        )
+                    }
+                }
+                table.rows.forEachIndexed { rIdx, rowCells ->
+                    Row(
+                        modifier = Modifier.background(
+                            if (rIdx % 2 == 0) MaterialTheme.colorScheme.surface
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                        )
+                    ) {
+                        rowCells.forEachIndexed { cIdx, cell ->
+                            Text(
+                                text = cell,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = if (cIdx == 0) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier
+                                    .width(170.dp)
+                                    .padding(10.dp)
+                            )
+                        }
+                    }
+                    HorizontalDivider()
+                }
+            }
+
+            if (table.takeaway.isNotBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = table.takeaway,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
+            val parsed = table.citations.mapNotNull { PdfCitation.fromStorageString(it) }
+            if (parsed.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    parsed.forEach { cit ->
+                        AssistChip(
+                            onClick = { onJumpToCitation(cit.fileName, cit.pageNumber) },
+                            label = { Text(strings.jumpToPage(cit.fileName, cit.pageNumber)) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuizQuestionCard(
+    question: com.example.data.ai.QuizQuestion,
+    selectedAnswer: String,
+    submitted: Boolean,
+    strings: StudyStrings,
+    onAnswerChange: (String) -> Unit,
+    onJumpToCitation: (String, Int) -> Unit
+) {
+    val isRight = submitted && when (question.type) {
+        QuizQuestionType.MCQ, QuizQuestionType.TRUE_FALSE ->
+            selectedAnswer.trim().equals(question.correctAnswer.trim(), ignoreCase = true)
+        QuizQuestionType.SHORT_ANSWER -> {
+            val u = RagRetriever.normalizeForSearch(selectedAnswer)
+            val e = RagRetriever.normalizeForSearch(question.correctAnswer)
+            val tokens = e.split(" ").filter { it.length >= 3 }.distinct()
+            u.isNotBlank() && (if (tokens.isEmpty()) u.contains(e) else tokens.count { u.contains(it) } >= (tokens.size * 0.4).toInt().coerceAtLeast(1))
+        }
+    }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = if (submitted) BorderStroke(1.5.dp, if (isRight) SuccessGreen else ErrorCoral) else null,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Q${question.id} • ${question.type.name}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (submitted) {
+                    Text(
+                        text = if (isRight) strings.quizCorrect else strings.quizIncorrect,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (isRight) SuccessGreen else ErrorCoral,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            Text(
+                text = question.question,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            if (question.type == QuizQuestionType.SHORT_ANSWER) {
+                OutlinedTextField(
+                    value = selectedAnswer,
+                    onValueChange = onAnswerChange,
+                    enabled = !submitted,
+                    placeholder = { Text(strings.quizShortAnswerHint) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                question.options.forEach { option ->
+                    val chosen = selectedAnswer == option
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (chosen) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !submitted) { onAnswerChange(option) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = chosen,
+                                onClick = if (!submitted) ({ onAnswerChange(option) }) else null
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(option, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+
+            if (submitted) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "${strings.quizModelAnswer} ${question.correctAnswer}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(text = question.explanation, style = MaterialTheme.typography.bodySmall)
+                        if (question.fileName.isNotBlank()) {
+                            AssistChip(
+                                onClick = { onJumpToCitation(question.fileName, question.pageNumber) },
+                                label = { Text(strings.jumpToPage(question.fileName, question.pageNumber)) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InteractiveFlashcardDeck(
+    cards: List<StudyFlashcard>,
+    strings: StudyStrings,
+    onToggleMastery: (StudyFlashcard, Boolean) -> Unit,
+    onJumpToCitation: (String, Int) -> Unit
+) {
+    var currentIndex by remember(cards.size) { mutableIntStateOf(0) }
+    var flipped by remember { mutableStateOf(false) }
+
+    val safeIndex = currentIndex.coerceIn(0, cards.lastIndex)
+    val card = cards[safeIndex]
+    val masteredTotal = cards.count { it.mastered }
+    val citation = remember(card.citation) { PdfCitation.fromStorageString(card.citation) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Mastery progress bar
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = strings.masteredCount(masteredTotal, cards.size),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = strings.cardProgress(safeIndex + 1, cards.size),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            LinearProgressIndicator(
+                progress = { masteredTotal.toFloat() / cards.size.coerceAtLeast(1) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(7.dp)
+                    .clip(RoundedCornerShape(4.dp))
+            )
+        }
+
+        // Flippable Flashcard
+        Card(
+            onClick = { flipped = !flipped },
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = if (flipped) MaterialTheme.colorScheme.primaryContainer
+                else MaterialTheme.colorScheme.surface
+            ),
+            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(240.dp)
+                .testTag("flashcard_flip_surface")
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(22.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = if (flipped) card.back else card.front,
+                        style = if (flipped) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleLarge,
+                        fontWeight = if (flipped) FontWeight.Normal else FontWeight.Bold
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Flip,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = strings.tapToFlip,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
+        if (citation != null) {
+            AssistChip(
+                onClick = { onJumpToCitation(citation.fileName, citation.pageNumber) },
+                leadingIcon = { Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                label = { Text(strings.jumpToPage(citation.fileName, citation.pageNumber)) }
+            )
+        }
+
+        // Mastery & Navigation Controls
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedButton(
+                onClick = {
+                    onToggleMastery(card, false)
+                    flipped = false
+                    if (safeIndex < cards.lastIndex) currentIndex++
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+            ) {
+                Text(strings.needsReview)
+            }
+            Button(
+                onClick = {
+                    onToggleMastery(card, true)
+                    flipped = false
+                    if (safeIndex < cards.lastIndex) currentIndex++
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp)
+            ) {
+                Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(strings.markMastered)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            FilledTonalButton(
+                onClick = { flipped = false; currentIndex = (safeIndex - 1).coerceAtLeast(0) },
+                enabled = safeIndex > 0
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = null)
+            }
+            FilledTonalButton(
+                onClick = { flipped = false; currentIndex = (safeIndex + 1).coerceAtMost(cards.lastIndex) },
+                enabled = safeIndex < cards.lastIndex
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = null)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModeEmptyHintCard(strings: StudyStrings, hasFiles: Boolean) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                Icons.Rounded.Summarize,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(40.dp)
+            )
+            Text(
+                text = if (hasFiles) strings.generateNow else strings.noPdfsHint,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}

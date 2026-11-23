@@ -1,0 +1,87 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface StudyLocalDao {
+    @Query("SELECT * FROM pdf_files WHERE subjectId = :subjectId ORDER BY sortOrder ASC, addedAtMillis ASC")
+    fun observePdfFiles(subjectId: String): Flow<List<PdfFileEntity>>
+
+    @Query("SELECT * FROM pdf_files WHERE subjectId = :subjectId ORDER BY sortOrder ASC, addedAtMillis ASC")
+    suspend fun getPdfFiles(subjectId: String): List<PdfFileEntity>
+
+    @Query("SELECT * FROM pdf_files WHERE id = :pdfFileId LIMIT 1")
+    suspend fun getPdfFileById(pdfFileId: String): PdfFileEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPdfFile(file: PdfFileEntity)
+
+    @Query("UPDATE pdf_files SET displayName = :newName WHERE id = :pdfFileId")
+    suspend fun renamePdfFile(pdfFileId: String, newName: String)
+
+    @Query("UPDATE pdf_pages SET fileName = :newName WHERE pdfFileId = :pdfFileId")
+    suspend fun updatePagesFileName(pdfFileId: String, newName: String)
+
+    @Query("UPDATE pdf_chunks SET fileName = :newName WHERE pdfFileId = :pdfFileId")
+    suspend fun updateChunksFileName(pdfFileId: String, newName: String)
+
+    @Query("UPDATE pdf_files SET sortOrder = :order WHERE id = :pdfFileId")
+    suspend fun updatePdfSortOrder(pdfFileId: String, order: Int)
+
+    @Query("UPDATE pdf_files SET lastReadPage = :page WHERE id = :pdfFileId")
+    suspend fun updateLastReadPage(pdfFileId: String, page: Int)
+
+    @Query("DELETE FROM pdf_files WHERE id = :pdfFileId")
+    suspend fun deletePdfFile(pdfFileId: String)
+
+    @Query("DELETE FROM pdf_files WHERE subjectId = :subjectId")
+    suspend fun deletePdfFilesBySubject(subjectId: String)
+
+    // Pages
+    @Query("SELECT * FROM pdf_pages WHERE pdfFileId = :pdfFileId ORDER BY pageNumber ASC")
+    fun observePagesForFile(pdfFileId: String): Flow<List<PdfPageEntity>>
+
+    @Query("SELECT * FROM pdf_pages WHERE pdfFileId = :pdfFileId AND pageNumber = :pageNumber LIMIT 1")
+    suspend fun getPage(pdfFileId: String, pageNumber: Int): PdfPageEntity?
+
+    @Query("SELECT * FROM pdf_pages WHERE subjectId = :subjectId ORDER BY pdfFileId ASC, pageNumber ASC")
+    suspend fun getPagesForSubject(subjectId: String): List<PdfPageEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPages(pages: List<PdfPageEntity>)
+
+    @Query("DELETE FROM pdf_pages WHERE pdfFileId = :pdfFileId")
+    suspend fun deletePagesForFile(pdfFileId: String)
+
+    @Query(
+        "UPDATE pdf_pages SET extractedText = :text, ocrProcessed = :ocrProcessed, hasDiagramOrImage = :hasDiagram " +
+            "WHERE pdfFileId = :pdfFileId AND pageNumber = :pageNumber"
+    )
+    suspend fun updatePageText(
+        pdfFileId: String,
+        pageNumber: Int,
+        text: String,
+        ocrProcessed: Boolean,
+        hasDiagram: Boolean
+    )
+
+    // Chunks
+    @Query("SELECT * FROM pdf_chunks WHERE subjectId = :subjectId")
+    suspend fun getChunksForSubject(subjectId: String): List<PdfChunkEntity>
+
+    @Query("SELECT * FROM pdf_chunks WHERE pdfFileId = :pdfFileId")
+    suspend fun getChunksForFile(pdfFileId: String): List<PdfChunkEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertChunks(chunks: List<PdfChunkEntity>)
+
+    @Query("DELETE FROM pdf_chunks WHERE pdfFileId = :pdfFileId")
+    suspend fun deleteChunksForFile(pdfFileId: String)
+
+    @Query("DELETE FROM pdf_chunks WHERE pdfFileId = :pdfFileId AND pageNumber = :pageNumber")
+    suspend fun deleteChunksForPage(pdfFileId: String, pageNumber: Int)
+}

@@ -1,0 +1,379 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.core.StudyStrings
+import com.example.data.local.PdfFileEntity
+import com.example.data.remote.TutorChatMessage
+import com.example.domain.rag.PdfCitation
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AiTutorPane(
+    strings: StudyStrings,
+    pdfFiles: List<PdfFileEntity>,
+    scopeFileId: String?,
+    selectedSnippet: String,
+    messages: List<TutorChatMessage>,
+    streamingReply: String?,
+    isResponding: Boolean,
+    errorMessage: String?,
+    onSelectScopeFile: (String?) -> Unit,
+    onClearSnippet: () -> Unit,
+    onSendQuestion: (String) -> Unit,
+    onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var inputText by remember { mutableStateOf("") }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(messages.size, streamingReply) {
+        val target = (messages.size + if (streamingReply != null) 1 else 0).coerceAtLeast(0)
+        if (target > 0) {
+            runCatching { listState.animateScrollToItem(target) }
+        }
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // Scope Selector Row (Unified All Files vs Specific PDF)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                selected = scopeFileId == null,
+                onClick = { onSelectScopeFile(null) },
+                label = { Text(strings.allFilesUnified, style = MaterialTheme.typography.labelMedium) }
+            )
+            pdfFiles.forEach { file ->
+                FilterChip(
+                    selected = scopeFileId == file.id,
+                    onClick = { onSelectScopeFile(file.id) },
+                    label = {
+                        Text(
+                            text = file.displayName,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                )
+            }
+        }
+
+        // Chat Stream
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            if (messages.isEmpty() && streamingReply == null) {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = strings.aiTutor,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Text(
+                                text = strings.tutorWelcome,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            }
+
+            items(messages, key = { it.id.ifBlank { "${it.createdAt}_${it.content.hashCode()}" } }) { msg ->
+                TutorMessageBubble(
+                    message = msg,
+                    strings = strings,
+                    onJumpToCitation = onJumpToCitation
+                )
+            }
+
+            if (streamingReply != null) {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(16.dp),
+                        tonalElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Text(
+                                    text = strings.aiTutor,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            Text(
+                                text = streamingReply.ifBlank { strings.generatingWithAi },
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!errorMessage.isNullOrBlank()) {
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = errorMessage,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Quick Prompt Chips
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf(
+                strings.quickPromptSimplify,
+                strings.quickPromptExample,
+                strings.quickPromptCompare,
+                strings.quickPromptKeyPoints
+            ).forEach { prompt ->
+                AssistChip(
+                    onClick = { if (!isResponding) onSendQuestion(prompt) },
+                    label = { Text(prompt, style = MaterialTheme.typography.labelSmall) }
+                )
+            }
+        }
+
+        // Selected PDF Snippet Banner
+        if (selectedSnippet.isNotBlank()) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = strings.selectedSnippetLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = selectedSnippet,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = onClearSnippet) {
+                        Icon(Icons.Rounded.Close, contentDescription = strings.clearSnippet)
+                    }
+                }
+            }
+        }
+
+        // Input Composer
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = inputText,
+                onValueChange = { inputText = it },
+                placeholder = { Text(strings.tutorInputHint) },
+                maxLines = 3,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("tutor_question_input")
+            )
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (inputText.isNotBlank() && !isResponding) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                IconButton(
+                    onClick = {
+                        val q = inputText.trim()
+                        if (q.isNotEmpty() && !isResponding) {
+                            inputText = ""
+                            onSendQuestion(q)
+                        }
+                    },
+                    enabled = inputText.isNotBlank() && !isResponding,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("tutor_send_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.Send,
+                        contentDescription = strings.send,
+                        tint = if (inputText.isNotBlank() && !isResponding) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TutorMessageBubble(
+    message: TutorChatMessage,
+    strings: StudyStrings,
+    onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit
+) {
+    val isUser = message.senderRole == "USER"
+    val parsedCitations = remember(message.citations) {
+        message.citations.mapNotNull { PdfCitation.fromStorageString(it) }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+    ) {
+        Surface(
+            color = if (isUser) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(16.dp),
+            tonalElevation = if (isUser) 0.dp else 2.dp,
+            modifier = Modifier.fillMaxWidth(if (isUser) 0.88f else 0.96f)
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = message.content,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isUser) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurface
+                )
+
+                if (!isUser && parsedCitations.isNotEmpty()) {
+                    Text(
+                        text = strings.citationsLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        parsedCitations.forEach { cit ->
+                            AssistChip(
+                                onClick = { onJumpToCitation(cit.fileName, cit.pageNumber) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.Bookmark,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = strings.jumpToPage(cit.fileName, cit.pageNumber),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

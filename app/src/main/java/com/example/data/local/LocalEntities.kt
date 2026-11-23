@@ -1,0 +1,84 @@
+package com.example.data.local
+
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+@Entity(
+    tableName = "pdf_files",
+    indices = [Index(value = ["subjectId", "sortOrder"])]
+)
+data class PdfFileEntity(
+    @PrimaryKey val id: String,
+    val subjectId: String,
+    val displayName: String,
+    val localPath: String,
+    val pageCount: Int,
+    val fileSizeBytes: Long,
+    val sortOrder: Int,
+    val lastReadPage: Int = 1,
+    val diagramPageNumbersCsv: String = "",
+    val ocrApplied: Boolean = false,
+    val status: String = "READY", // READY, PROCESSING, ERROR
+    val errorMessage: String = "",
+    val addedAtMillis: Long = System.currentTimeMillis()
+) {
+    fun diagramPages(): Set<Int> =
+        diagramPageNumbersCsv.split(",")
+            .mapNotNull { it.trim().toIntOrNull() }
+            .toSet()
+}
+
+@Entity(
+    tableName = "pdf_pages",
+    foreignKeys = [
+        ForeignKey(
+            entity = PdfFileEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["pdfFileId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["pdfFileId", "pageNumber"], unique = true),
+        Index(value = ["subjectId"])
+    ]
+)
+data class PdfPageEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val subjectId: String,
+    val pdfFileId: String,
+    val fileName: String,
+    val pageNumber: Int, // 1-based
+    val extractedText: String,
+    val headings: String = "",
+    val hasDiagramOrImage: Boolean = false,
+    val ocrProcessed: Boolean = false
+)
+
+@Entity(
+    tableName = "pdf_chunks",
+    foreignKeys = [
+        ForeignKey(
+            entity = PdfFileEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["pdfFileId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["subjectId"]),
+        Index(value = ["pdfFileId"])
+    ]
+)
+data class PdfChunkEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val subjectId: String,
+    val pdfFileId: String,
+    val fileName: String,
+    val pageNumber: Int, // 1-based
+    val chunkIndex: Int,
+    val text: String,
+    val normalizedText: String
+)

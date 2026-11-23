@@ -1,0 +1,215 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- ENTITY VALIDATION HELPERS ---
+    function isValidSubject(data, userId) {
+      return data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.description is string && data.description.size() <= 500 &&
+             data.colorIndex is int && data.colorIndex >= 0 && data.colorIndex <= 7 &&
+             data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 40 &&
+             data.fileCount is int && data.fileCount >= 0 && data.fileCount <= 500 &&
+             data.totalPages is int && data.totalPages >= 0 && data.totalPages <= 100000 &&
+             data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+             data.lastFileName is string && data.lastFileName.size() <= 240 &&
+             data.lastPageRead is int && data.lastPageRead >= 0 && data.lastPageRead <= 100000 &&
+             data.knowledgeSummary is string && data.knowledgeSummary.size() <= 8000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidArtifact(data, userId) {
+      return data.userId == userId &&
+             isValidId(data.subjectId) &&
+             data.mode in ['KNOWLEDGE_BASE', 'EXPLAIN', 'EXPLAIN_3D', 'SUMMARY', 'SIMPLIFIED', 'DETAILED', 'QA', 'COMPARISON', 'EXAM_REVIEW'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 160000 &&
+             data.scopeLabel is string && data.scopeLabel.size() <= 240 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFlashcard(data, userId) {
+      return data.userId == userId &&
+             isValidId(data.subjectId) &&
+             data.front is string && data.front.size() >= 1 && data.front.size() <= 1000 &&
+             data.back is string && data.back.size() >= 1 && data.back.size() <= 2500 &&
+             data.citation is string && data.citation.size() <= 240 &&
+             data.mastered is bool &&
+             data.reviewCount is int && data.reviewCount >= 0 && data.reviewCount <= 10000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidQuizResult(data, userId) {
+      return data.userId == userId &&
+             isValidId(data.subjectId) &&
+             data.quizTitle is string && data.quizTitle.size() >= 1 && data.quizTitle.size() <= 200 &&
+             data.score is int && data.score >= 0 && data.score <= 200 &&
+             data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 200 &&
+             data.score <= data.totalQuestions &&
+             data.percentage is int && data.percentage >= 0 && data.percentage <= 100 &&
+             data.summaryNote is string && data.summaryNote.size() <= 1500 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidChatMessage(data, userId) {
+      return data.userId == userId &&
+             isValidId(data.subjectId) &&
+             data.senderRole in ['USER', 'TUTOR'] &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 40000 &&
+             data.citations is list && data.citations.size() <= 20 &&
+             (data.citations.size() == 0 || data.citations[0] is string) &&
+             data.scopeFileName is string && data.scopeFileName.size() <= 240 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidActivity(data, userId) {
+      return data.userId == userId &&
+             isValidId(data.subjectId) &&
+             data.subjectTitle is string && data.subjectTitle.size() >= 1 && data.subjectTitle.size() <= 120 &&
+             data.activityType in ['UPLOAD', 'ANALYZE', 'STUDY_MODE', 'QUIZ', 'FLASHCARD', 'TUTOR', 'READ'] &&
+             data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 300 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // --- USER-SCOPED COLLECTIONS ---
+    match /users/{userId} {
+
+      // 1. Study Subjects
+      match /subjects/{subjectId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(subjectId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(subjectId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'description', 'colorIndex', 'iconKey', 'fileCount', 'totalPages', 'progressPercent', 'lastFileName', 'lastPageRead', 'knowledgeSummary', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'title', 'description', 'colorIndex', 'iconKey', 'fileCount', 'totalPages', 'progressPercent', 'lastFileName', 'lastPageRead', 'knowledgeSummary', 'createdAt', 'updatedAt']) &&
+                         isValidSubject(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(subjectId) &&
+                         isValidSubject(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Action: Edit subject metadata
+                           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'colorIndex', 'iconKey', 'updatedAt']) ||
+                           // Action: Update study progress / files / knowledge summary
+                           incoming().diff(existing()).affectedKeys().hasOnly(['fileCount', 'totalPages', 'progressPercent', 'lastFileName', 'lastPageRead', 'knowledgeSummary', 'updatedAt'])
+                         );
+      }
+
+      // 2. Study Artifacts (Knowledge Base & 9 Study Modes)
+      match /artifacts/{artifactId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(artifactId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(artifactId) &&
+                         incoming().keys().hasAll(['userId', 'subjectId', 'mode', 'title', 'content', 'scopeLabel', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'subjectId', 'mode', 'title', 'content', 'scopeLabel', 'createdAt', 'updatedAt']) &&
+                         isValidArtifact(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(artifactId) &&
+                         isValidArtifact(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().subjectId == existing().subjectId &&
+                         incoming().mode == existing().mode &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'content', 'scopeLabel', 'updatedAt']);
+      }
+
+      // 3. Flashcards
+      match /flashcards/{cardId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(cardId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(cardId) &&
+                         incoming().keys().hasAll(['userId', 'subjectId', 'front', 'back', 'citation', 'mastered', 'reviewCount', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'subjectId', 'front', 'back', 'citation', 'mastered', 'reviewCount', 'createdAt', 'updatedAt']) &&
+                         isValidFlashcard(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(cardId) &&
+                         isValidFlashcard(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().subjectId == existing().subjectId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['mastered', 'reviewCount', 'updatedAt']);
+      }
+
+      // 4. Quiz Results (Immutable once recorded)
+      match /quizResults/{resultId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(resultId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(resultId) &&
+                         incoming().keys().hasAll(['userId', 'subjectId', 'quizTitle', 'score', 'totalQuestions', 'percentage', 'summaryNote', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'subjectId', 'quizTitle', 'score', 'totalQuestions', 'percentage', 'summaryNote', 'createdAt']) &&
+                         isValidQuizResult(incoming(), userId);
+
+        allow update: if false;
+      }
+
+      // 5. AI Tutor Chat Messages (Immutable once sent)
+      match /chatMessages/{messageId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(messageId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(messageId) &&
+                         incoming().keys().hasAll(['userId', 'subjectId', 'senderRole', 'content', 'citations', 'scopeFileName', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'subjectId', 'senderRole', 'content', 'citations', 'scopeFileName', 'createdAt']) &&
+                         isValidChatMessage(incoming(), userId);
+
+        allow update: if false;
+      }
+
+      // 6. Recent Study Activity Log (Immutable log entries)
+      match /activities/{activityId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(activityId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(activityId) &&
+                         incoming().keys().hasAll(['userId', 'subjectId', 'subjectTitle', 'activityType', 'detail', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'subjectId', 'subjectTitle', 'activityType', 'detail', 'createdAt']) &&
+                         isValidActivity(incoming(), userId);
+
+        allow update: if false;
+      }
+    }
+  }
+}

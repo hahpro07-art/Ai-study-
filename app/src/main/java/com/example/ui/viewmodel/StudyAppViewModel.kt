@@ -1,0 +1,1179 @@
+package com.example.ui.viewmodel
+
+import android.graphics.Bitmap
+import android.net.Uri
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.core.AppLanguage
+import com.example.core.AppPreferences
+import com.example.core.NetworkMonitor
+import com.example.core.PreferencesRepository
+import com.example.core.ThemePreference
+import com.example.data.ai.AiUsageStats
+import com.example.data.ai.GeminiModelOption
+import com.example.data.ai.GeneratedQuiz
+import com.example.data.ai.KnowledgeBaseData
+import com.example.data.ai.PdfInlineSource
+import com.example.data.ai.PdfPageSnapshot
+import com.example.data.ai.QuizQuestionType
+import com.example.data.ai.StudyAiService
+import com.example.data.local.PdfFileEntity
+import com.example.data.local.PdfPageEntity
+import com.example.data.local.PdfStorageManager
+import com.example.data.local.StudyLocalDao
+import com.example.data.remote.QuizResult
+import com.example.data.remote.StudyActivity
+import com.example.data.remote.StudyArtifact
+import com.example.data.remote.StudyCloudRepository
+import com.example.data.remote.StudyFlashcard
+import com.example.data.remote.StudyMode
+import com.example.data.remote.StudySubject
+import com.example.data.remote.TutorChatMessage
+import com.example.domain.pdf.IngestionProgress
+import com.example.domain.pdf.PdfIngestionEngine
+import com.example.domain.pdf.PdfPageRenderer
+import com.example.domain.rag.PdfCitation
+import com.example.domain.rag.RagRetriever
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+
+private const val VM_TAG = "StudyAppVM"
+
+sealed interface DataUiState<out T> {
+    data object Loading : DataUiState<Nothing>
+    data class Success<T>(val data: T) : DataUiState<T>
+    data class Error(val message: String) : DataUiState<Nothing>
+}
+
+data class ActiveQuizUiState(
+    val quiz: GeneratedQuiz? = null,
+    val selectedAnswers: Map<Int, String> = emptyMap(),
+    val submitted: Boolean = false,
+    val score: Int = 0
+)
+
+data class WorkspaceUiState(
+    val activeSubjectId: String? = null,
+    val selectedPdfFileId: String? = null,
+    val currentPageNumber: Int = 1,
+    val renderedBitmap: Bitmap? = null,
+    val isRenderingPage: Boolean = false,
+    val currentPageEntity: PdfPageEntity? = null,
+    val scopeFileId: String? = null, // null = Unified All Files, non-null = specific PDF
+    val selectedSnippet: String = "",
+    val activeStudyMode: StudyMode = StudyMode.EXPLAIN,
+    val streamingStudyText: String? = null,
+    val isGeneratingStudy: Boolean = false,
+    val studyError: String? = null,
+    val isBuildingKnowledgeBase: Boolean = false,
+    val knowledgeBaseError: String? = null,
+    val isRunningPageOcr: Boolean = false,
+    val streamingTutorReply: String? = null,
+    val isTutorResponding: Boolean = false,
+    val tutorError: String? = null,
+    val ingestionProgress: IngestionProgress? = null,
+    val activeQuiz: ActiveQuizUiState = ActiveQuizUiState(),
+    val localArtifactsCache: Map<String, StudyArtifact> = emptyMap(),
+    val statusBannerMessage: String? = null
+)
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class StudyAppViewModel(
+    private val cloudRepo: StudyCloudRepository,
+    private val localDao: StudyLocalDao,
+    private val storageManager: PdfStorageManager,
+    private val ingestionEngine: PdfIngestionEngine,
+    private val pageRenderer: PdfPageRenderer,
+    private val aiService: StudyAiService,
+    private val prefsRepo: PreferencesRepository,
+    private val networkMonitor: NetworkMonitor,
+    val currentUserId: String
+) : ViewModel() {
+
+    val preferences: StateFlow<AppPreferences> = prefsRepo.preferencesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppPreferences())
+
+    val aiUsageStats: StateFlow<AiUsageStats> = prefsRepo.usageStatsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AiUsageStats())
+
+    val isOnline: StateFlow<Boolean> = networkMonitor.isOnlineFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), networkMonitor.isCurrentlyOnline())
+
+    val subjectsState: StateFlow<DataUiState<List<StudySubject>>> =
+        cloudRepo.observeSubjects(currentUserId)
+            .asSafeUiState("Failed to load subjects")
+
+    val activitiesState: StateFlow<DataUiState<List<StudyActivity>>> =
+        cloudRepo.observeActivities(currentUserId)
+            .asSafeUiState("Failed to load recent activity")
+
+    private val _workspace = MutableStateFlow(WorkspaceUiState())
+    val workspace: StateFlow<WorkspaceUiState> = _workspace.asStateFlow()
+
+    private val activeSubjectIdFlow: Flow<String?> = _workspace.map { it.activeSubjectId }
+
+    val subjectPdfFiles: StateFlow<List<PdfFileEntity>> = activeSubjectIdFlow
+        .flatMapLatest { sid ->
+            if (sid.isNullOrBlank()) flowOf(emptyList()) else localDao.observePdfFiles(sid)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val subjectArtifacts: StateFlow<List<StudyArtifact>> = activeSubjectIdFlow
+        .flatMapLatest { sid ->
+            if (sid.isNullOrBlank()) flowOf(emptyList())
+            else cloudRepo.observeArtifacts(currentUserId, sid)
+                .catch { error ->
+                    unwrapOrRethrow(error)
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val subjectFlashcards: StateFlow<List<StudyFlashcard>> = activeSubjectIdFlow
+        .flatMapLatest { sid ->
+            if (sid.isNullOrBlank()) flowOf(emptyList())
+            else cloudRepo.observeFlashcards(currentUserId, sid)
+                .catch { error ->
+                    unwrapOrRethrow(error)
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val subjectQuizResults: StateFlow<List<QuizResult>> = activeSubjectIdFlow
+        .flatMapLatest { sid ->
+            if (sid.isNullOrBlank()) flowOf(emptyList())
+            else cloudRepo.observeQuizResults(currentUserId, sid)
+                .catch { error ->
+                    unwrapOrRethrow(error)
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val subjectChatMessages: StateFlow<List<TutorChatMessage>> = activeSubjectIdFlow
+        .flatMapLatest { sid ->
+            if (sid.isNullOrBlank()) flowOf(emptyList())
+            else cloudRepo.observeChatMessages(currentUserId, sid)
+                .catch { error ->
+                    unwrapOrRethrow(error)
+                    emit(emptyList())
+                }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    // --- PREFERENCES ---
+    fun toggleLanguage() {
+        viewModelScope.launch {
+            val next = if (preferences.value.language == AppLanguage.AR) AppLanguage.EN else AppLanguage.AR
+            prefsRepo.setLanguage(next)
+        }
+    }
+
+    fun toggleTheme(currentlyDark: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setTheme(if (currentlyDark) ThemePreference.LIGHT else ThemePreference.DARK)
+        }
+    }
+
+    fun selectGeminiModel(model: GeminiModelOption) {
+        viewModelScope.launch {
+            prefsRepo.setSelectedModel(model)
+        }
+    }
+
+    fun resetAiUsageStats() {
+        viewModelScope.launch {
+            prefsRepo.resetAiUsage()
+        }
+    }
+
+    fun dismissBanner() {
+        _workspace.update { it.copy(statusBannerMessage = null) }
+    }
+
+    // --- SUBJECT NAVIGATION & CRUD ---
+    fun openSubject(subjectId: String) {
+        _workspace.update {
+            WorkspaceUiState(activeSubjectId = subjectId)
+        }
+        viewModelScope.launch {
+            val files = localDao.getPdfFiles(subjectId)
+            val first = files.firstOrNull()
+            if (first != null) {
+                selectPdfFile(first.id, first.lastReadPage.coerceIn(1, first.pageCount.coerceAtLeast(1)))
+            }
+        }
+    }
+
+    fun closeSubject() {
+        _workspace.update { WorkspaceUiState() }
+    }
+
+    fun createSubject(
+        title: String,
+        description: String,
+        colorIndex: Int,
+        iconKey: String,
+        onCreated: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val result = cloudRepo.createSubject(title, description, colorIndex, iconKey)
+            result.onSuccess { newId ->
+                onCreated(newId)
+            }.onFailure { err ->
+                _workspace.update { it.copy(statusBannerMessage = err.localizedMessage) }
+            }
+        }
+    }
+
+    fun updateSubjectMetadata(
+        subjectId: String,
+        title: String,
+        description: String,
+        colorIndex: Int,
+        iconKey: String
+    ) {
+        viewModelScope.launch {
+            val res = cloudRepo.updateSubjectMetadata(subjectId, title, description, colorIndex, iconKey)
+            res.onFailure { err ->
+                _workspace.update { it.copy(statusBannerMessage = err.localizedMessage) }
+            }
+        }
+    }
+
+    fun deleteSubject(subjectId: String) {
+        viewModelScope.launch {
+            val localFiles = localDao.getPdfFiles(subjectId)
+            localFiles.forEach { storageManager.deleteLocalPdf(it.localPath) }
+            localDao.deletePdfFilesBySubject(subjectId)
+            cloudRepo.deleteSubject(subjectId)
+            if (_workspace.value.activeSubjectId == subjectId) {
+                closeSubject()
+            }
+        }
+    }
+
+    // --- PDF FILE MANAGEMENT ---
+    fun ingestPdfsForSubject(
+        subjectId: String,
+        uris: List<Uri>,
+        replaceFileId: String? = null
+    ) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            try {
+                val lang = preferences.value.language
+                val online = isOnline.value
+                val summary = ingestionEngine.ingestPdfs(
+                    subjectId = subjectId,
+                    uris = uris,
+                    isOnline = online,
+                    language = lang,
+                    replaceFileId = replaceFileId,
+                    onProgress = { progress ->
+                        _workspace.update { it.copy(ingestionProgress = progress) }
+                    }
+                )
+
+                val allFiles = localDao.getPdfFiles(subjectId)
+                val totalPages = allFiles.sumOf { it.pageCount }
+                val currentSubject = currentSubjectsList().firstOrNull { it.id == subjectId }
+                val progressPct = computeSubjectProgress(
+                    files = allFiles,
+                    existingPct = currentSubject?.progressPercent ?: 0
+                )
+                cloudRepo.updateSubjectProgress(
+                    subjectId = subjectId,
+                    fileCount = allFiles.size,
+                    totalPages = totalPages,
+                    progressPercent = progressPct
+                )
+                if (summary.succeededCount > 0 && currentSubject != null) {
+                    val detail = if (lang == AppLanguage.AR) {
+                        "تم رفع ومعالجة ${summary.succeededCount} ملف PDF (${summary.totalPagesAdded} صفحة)"
+                    } else {
+                        "Uploaded & indexed ${summary.succeededCount} PDF(s) (${summary.totalPagesAdded} pages)"
+                    }
+                    cloudRepo.recordActivity(subjectId, currentSubject.title, "UPLOAD", detail)
+                }
+
+                if (_workspace.value.activeSubjectId == subjectId) {
+                    val targetFile = if (replaceFileId != null) {
+                        allFiles.firstOrNull { it.id == replaceFileId }
+                    } else {
+                        allFiles.lastOrNull()
+                    }
+                    if (targetFile != null) {
+                        selectPdfFile(targetFile.id, 1)
+                    }
+                }
+
+                val failNotice = if (summary.failedFiles.isNotEmpty()) {
+                    summary.failedFiles.joinToString("\n") { (name, reason) ->
+                        val readable = when {
+                            reason.contains("PASSWORD_PROTECTED") ->
+                                if (lang == AppLanguage.AR) "محمي بكلمة مرور" else "Password-protected"
+                            else ->
+                                if (lang == AppLanguage.AR) "ملف تالف أو غير صالح" else "Corrupted or unreadable"
+                        }
+                        "$name: $readable"
+                    }
+                } else null
+
+                _workspace.update {
+                    it.copy(
+                        ingestionProgress = null,
+                        statusBannerMessage = failNotice
+                    )
+                }
+            } finally {
+                _workspace.update { it.copy(ingestionProgress = null) }
+            }
+        }
+    }
+
+    fun renamePdfFile(pdfFileId: String, newName: String) {
+        val clean = newName.trim()
+        if (clean.isEmpty()) return
+        val normalized = if (clean.endsWith(".pdf", ignoreCase = true)) clean else "$clean.pdf"
+        viewModelScope.launch {
+            localDao.renamePdfFile(pdfFileId, normalized)
+            localDao.updatePagesFileName(pdfFileId, normalized)
+            localDao.updateChunksFileName(pdfFileId, normalized)
+        }
+    }
+
+    fun reorderPdfFile(subjectId: String, pdfFileId: String, moveUp: Boolean) {
+        viewModelScope.launch {
+            val list = localDao.getPdfFiles(subjectId).toMutableList()
+            val idx = list.indexOfFirst { it.id == pdfFileId }
+            if (idx < 0) return@launch
+            val targetIdx = if (moveUp) idx - 1 else idx + 1
+            if (targetIdx !in list.indices) return@launch
+            val item = list.removeAt(idx)
+            list.add(targetIdx, item)
+            list.forEachIndexed { order, entity ->
+                localDao.updatePdfSortOrder(entity.id, order)
+            }
+        }
+    }
+
+    fun deletePdfFile(subjectId: String, pdfFile: PdfFileEntity) {
+        viewModelScope.launch {
+            storageManager.deleteLocalPdf(pdfFile.localPath)
+            localDao.deletePdfFile(pdfFile.id)
+            val remaining = localDao.getPdfFiles(subjectId)
+            cloudRepo.updateSubjectProgress(
+                subjectId = subjectId,
+                fileCount = remaining.size,
+                totalPages = remaining.sumOf { it.pageCount }
+            )
+            if (_workspace.value.selectedPdfFileId == pdfFile.id) {
+                val next = remaining.firstOrNull()
+                if (next != null) {
+                    selectPdfFile(next.id, next.lastReadPage.coerceAtLeast(1))
+                } else {
+                    _workspace.update {
+                        it.copy(
+                            selectedPdfFileId = null,
+                            renderedBitmap = null,
+                            currentPageEntity = null
+                        )
+                    }
+                }
+            }
+            if (_workspace.value.scopeFileId == pdfFile.id) {
+                _workspace.update { it.copy(scopeFileId = null) }
+            }
+        }
+    }
+
+    // --- PDF VIEWER & PAGE RENDERING ---
+    fun selectPdfFile(pdfFileId: String, pageNumber: Int = 1) {
+        viewModelScope.launch {
+            val file = localDao.getPdfFileById(pdfFileId) ?: return@launch
+            val clampedPage = pageNumber.coerceIn(1, file.pageCount.coerceAtLeast(1))
+            _workspace.update {
+                it.copy(
+                    selectedPdfFileId = pdfFileId,
+                    currentPageNumber = clampedPage,
+                    isRenderingPage = true
+                )
+            }
+            localDao.updateLastReadPage(pdfFileId, clampedPage)
+            val pageEntity = localDao.getPage(pdfFileId, clampedPage)
+            val bitmap = pageRenderer.renderPageBitmap(File(file.localPath), clampedPage - 1)
+            _workspace.update {
+                it.copy(
+                    renderedBitmap = bitmap,
+                    isRenderingPage = false,
+                    currentPageEntity = pageEntity
+                )
+            }
+
+            // Persist last read file & page + reading progress
+            val sid = file.subjectId
+            val allFiles = localDao.getPdfFiles(sid)
+            val currentSubject = currentSubjectsList().firstOrNull { it.id == sid }
+            val updatedPct = computeSubjectProgress(allFiles, currentSubject?.progressPercent ?: 0)
+            cloudRepo.updateSubjectProgress(
+                subjectId = sid,
+                lastFileName = file.displayName,
+                lastPageRead = clampedPage,
+                progressPercent = updatedPct
+            )
+        }
+    }
+
+    fun goToPage(pageNumber: Int) {
+        val currentFileId = _workspace.value.selectedPdfFileId ?: return
+        selectPdfFile(currentFileId, pageNumber)
+    }
+
+    fun jumpToCitation(fileName: String, pageNumber: Int) {
+        val files = subjectPdfFiles.value
+        val matched = files.firstOrNull {
+            it.displayName.equals(fileName, ignoreCase = true) ||
+                it.displayName.contains(fileName.removeSuffix(".pdf"), ignoreCase = true) ||
+                fileName.contains(it.displayName.removeSuffix(".pdf"), ignoreCase = true)
+        } ?: files.firstOrNull() ?: return
+        selectPdfFile(matched.id, pageNumber)
+    }
+
+    fun setScopeFileId(fileId: String?) {
+        _workspace.update { it.copy(scopeFileId = fileId) }
+    }
+
+    fun setSelectedSnippet(snippet: String) {
+        _workspace.update { it.copy(selectedSnippet = snippet.trim()) }
+    }
+
+    fun runOcrOnCurrentPage() {
+        val fileId = _workspace.value.selectedPdfFileId ?: return
+        val pageNum = _workspace.value.currentPageNumber
+        viewModelScope.launch {
+            val pdfFile = localDao.getPdfFileById(fileId) ?: return@launch
+            _workspace.update { it.copy(isRunningPageOcr = true) }
+            try {
+                ingestionEngine.runVisionOcrForSinglePage(
+                    pdfFile = pdfFile,
+                    pageNumber = pageNum,
+                    language = preferences.value.language
+                )
+                val updatedPage = localDao.getPage(fileId, pageNum)
+                _workspace.update {
+                    it.copy(isRunningPageOcr = false, currentPageEntity = updatedPage)
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(VM_TAG, "Single page OCR timed out", e)
+                _workspace.update {
+                    it.copy(
+                        isRunningPageOcr = false,
+                        statusBannerMessage = if (preferences.value.language == AppLanguage.AR)
+                            "انتهت مهلة التحليل البصري OCR للصفحة. يرجى المحاولة مرة أخرى."
+                        else "Vision OCR timed out for this page. Please try again."
+                    )
+                }
+            } catch (e: CancellationException) {
+                _workspace.update { it.copy(isRunningPageOcr = false) }
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Single page OCR failed", e)
+                _workspace.update {
+                    it.copy(
+                        isRunningPageOcr = false,
+                        statusBannerMessage = formatDetailedError(
+                            e,
+                            fallbackAr = "تعذّر إجراء التحليل البصري OCR للصفحة.",
+                            fallbackEn = "Vision OCR failed for this page."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    // --- KNOWLEDGE BASE ENGINE ---
+    fun buildSubjectKnowledgeBase() {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+
+        viewModelScope.launch {
+            _workspace.update { it.copy(isBuildingKnowledgeBase = true, knowledgeBaseError = null) }
+            try {
+                val allChunks = localDao.getChunksForSubject(subjectId)
+                val pdfSources = resolvePdfSources(subjectId, scopeFileId = null)
+                if (allChunks.isEmpty() && pdfSources.isEmpty()) {
+                    _workspace.update {
+                        it.copy(
+                            isBuildingKnowledgeBase = false,
+                            knowledgeBaseError = if (preferences.value.language == AppLanguage.AR)
+                                "يرجى رفع ملف PDF واحد على الأقل أولاً."
+                            else "Please upload at least one PDF file first."
+                        )
+                    }
+                    return@launch
+                }
+                val selectedChunks = RagRetriever.selectRepresentativeChunks(allChunks, maxTotalChars = 16_000)
+                val pageSnapshots = renderCompactPageSnapshots(subjectId, scopeFileId = null, maxPages = 4)
+                val kb = aiService.buildKnowledgeBase(
+                    subjectTitle = subject.title,
+                    pdfSources = pdfSources,
+                    pageSnapshots = pageSnapshots,
+                    chunks = selectedChunks,
+                    language = preferences.value.language,
+                    selectedModel = preferences.value.selectedModel
+                )
+                val kbJson = kb.toJsonString()
+                cacheLocalArtifact(
+                    subjectId = subjectId,
+                    mode = "KNOWLEDGE_BASE",
+                    title = subject.title,
+                    content = kbJson,
+                    scopeLabel = "Unified"
+                )
+                val existingKbId = subjectArtifacts.value.firstOrNull { it.mode == "KNOWLEDGE_BASE" }?.id
+                cloudRepo.saveArtifact(
+                    subjectId = subjectId,
+                    mode = "KNOWLEDGE_BASE",
+                    title = subject.title,
+                    content = kbJson,
+                    scopeLabel = "Unified",
+                    existingArtifactId = existingKbId
+                )
+                val nextPct = (subject.progressPercent + 15).coerceAtMost(100)
+                cloudRepo.updateSubjectProgress(
+                    subjectId = subjectId,
+                    knowledgeSummary = kb.overview.take(8000),
+                    progressPercent = nextPct
+                )
+                cloudRepo.recordActivity(
+                    subjectId = subjectId,
+                    subjectTitle = subject.title,
+                    activityType = "ANALYZE",
+                    detail = if (preferences.value.language == AppLanguage.AR)
+                        "تم بناء قاعدة المعرفة (${kb.units.size} وحدة، ${kb.concepts.size} مفهوم)"
+                    else "Built Knowledge Base (${kb.units.size} units, ${kb.concepts.size} concepts)"
+                )
+                _workspace.update { it.copy(isBuildingKnowledgeBase = false) }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(VM_TAG, "Knowledge Base timed out", e)
+                _workspace.update {
+                    it.copy(
+                        isBuildingKnowledgeBase = false,
+                        knowledgeBaseError = if (preferences.value.language == AppLanguage.AR)
+                            "انتهت مهلة التحليل بالذكاء الاصطناعي. يرجى المحاولة مرة أخرى."
+                        else "Analysis timed out. Please try again."
+                    )
+                }
+            } catch (e: CancellationException) {
+                _workspace.update { it.copy(isBuildingKnowledgeBase = false) }
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Knowledge Base generation failed", e)
+                _workspace.update {
+                    it.copy(
+                        isBuildingKnowledgeBase = false,
+                        knowledgeBaseError = formatDetailedError(
+                            e,
+                            fallbackAr = "فشل بناء قاعدة المعرفة عبر جيميناي.",
+                            fallbackEn = "Failed to build Knowledge Base with Gemini."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    // --- 9 STUDY MODES ---
+    fun selectStudyMode(mode: StudyMode) {
+        _workspace.update {
+            it.copy(
+                activeStudyMode = mode,
+                studyError = null,
+                streamingStudyText = null
+            )
+        }
+    }
+
+    fun generateActiveStudyMode(
+        comparisonFocus: String = "",
+        quizQuestionCount: Int = 8
+    ) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val mode = _workspace.value.activeStudyMode
+        val scopeId = _workspace.value.scopeFileId
+        val scopeLabel = subjectPdfFiles.value.firstOrNull { it.id == scopeId }?.displayName
+            ?: if (preferences.value.language == AppLanguage.AR) "جميع الملفات" else "All Files"
+
+        viewModelScope.launch {
+            _workspace.update {
+                it.copy(
+                    isGeneratingStudy = true,
+                    studyError = null,
+                    streamingStudyText = null
+                )
+            }
+            try {
+                val allChunks = localDao.getChunksForSubject(subjectId)
+                val pdfSources = resolvePdfSources(subjectId, scopeFileId = scopeId)
+                if (allChunks.isEmpty() && pdfSources.isEmpty()) {
+                    _workspace.update {
+                        it.copy(
+                            isGeneratingStudy = false,
+                            studyError = if (preferences.value.language == AppLanguage.AR)
+                                "يرجى رفع ملف PDF للمادة أولاً ليتمكن جيميناي من الشرح."
+                            else "Please upload a PDF file first so Gemini can explain it."
+                        )
+                    }
+                    return@launch
+                }
+
+                val selectedChunks = if (comparisonFocus.isNotBlank() && (mode == StudyMode.COMPARISON || mode == StudyMode.EXPLAIN_3D)) {
+                    RagRetriever.retrieveRelevantChunks(allChunks, comparisonFocus, scopeId, topK = 10)
+                } else {
+                    RagRetriever.selectRepresentativeChunks(allChunks, scopeId, maxTotalChars = 14_000)
+                }
+                val pageSnapshots = renderCompactPageSnapshots(subjectId, scopeFileId = scopeId, maxPages = 4)
+                val lang = preferences.value.language
+                val activeModel = preferences.value.selectedModel
+
+                when (mode) {
+                    StudyMode.EXPLAIN, StudyMode.SUMMARY, StudyMode.SIMPLIFIED,
+                    StudyMode.DETAILED, StudyMode.EXAM_REVIEW -> {
+                        var finalContent = ""
+                        aiService.streamProseStudyMode(
+                            mode = mode,
+                            subjectTitle = subject.title,
+                            scopeLabel = scopeLabel,
+                            pdfSources = pdfSources,
+                            pageSnapshots = pageSnapshots,
+                            chunks = selectedChunks,
+                            language = lang,
+                            selectedModel = activeModel
+                        ).collect { partial ->
+                            finalContent = partial
+                            _workspace.update { it.copy(streamingStudyText = partial) }
+                        }
+
+                        val title = "${mode.key} - $scopeLabel"
+                        cacheLocalArtifact(
+                            subjectId = subjectId,
+                            mode = mode.key,
+                            title = title,
+                            content = finalContent,
+                            scopeLabel = scopeLabel
+                        )
+                        val existingId = subjectArtifacts.value.firstOrNull { it.mode == mode.key }?.id
+                        cloudRepo.saveArtifact(
+                            subjectId = subjectId,
+                            mode = mode.key,
+                            title = title,
+                            content = finalContent,
+                            scopeLabel = scopeLabel,
+                            existingArtifactId = existingId
+                        )
+                        recordStudyProgress(subject, "STUDY_MODE", mode.key)
+                    }
+
+                    StudyMode.EXPLAIN_3D -> {
+                        val sceneJson = aiService.generate3DExplanationJson(
+                            subjectTitle = subject.title,
+                            pdfSources = pdfSources,
+                            pageSnapshots = pageSnapshots,
+                            chunks = selectedChunks,
+                            focusTopic = comparisonFocus,
+                            language = lang,
+                            selectedModel = activeModel
+                        )
+                        val title = comparisonFocus.ifBlank { "3D - $scopeLabel" }
+                        cacheLocalArtifact(
+                            subjectId = subjectId,
+                            mode = mode.key,
+                            title = title,
+                            content = sceneJson,
+                            scopeLabel = scopeLabel
+                        )
+                        val existingId = subjectArtifacts.value.firstOrNull { it.mode == mode.key }?.id
+                        cloudRepo.saveArtifact(
+                            subjectId = subjectId,
+                            mode = mode.key,
+                            title = title,
+                            content = sceneJson,
+                            scopeLabel = scopeLabel,
+                            existingArtifactId = existingId
+                        )
+                        recordStudyProgress(subject, "STUDY_MODE", "3D Explanation")
+                    }
+
+                    StudyMode.QA -> {
+                        val qaJson = aiService.generateQaBankJson(
+                            subjectTitle = subject.title,
+                            pdfSources = pdfSources,
+                            pageSnapshots = pageSnapshots,
+                            chunks = selectedChunks,
+                            language = lang,
+                            selectedModel = activeModel
+                        )
+                        val title = "Q&A - $scopeLabel"
+                        cacheLocalArtifact(
+                            subjectId = subjectId,
+                            mode = mode.key,
+                            title = title,
+                            content = qaJson,
+                            scopeLabel = scopeLabel
+                        )
+                        val existingId = subjectArtifacts.value.firstOrNull { it.mode == mode.key }?.id
+                        cloudRepo.saveArtifact(
+                            subjectId = subjectId,
+                            mode = mode.key,
+                            title = title,
+                            content = qaJson,
+                            scopeLabel = scopeLabel,
+                            existingArtifactId = existingId
+                        )
+                        recordStudyProgress(subject, "STUDY_MODE", "Q&A")
+                    }
+
+                    StudyMode.COMPARISON -> {
+                        val compJson = aiService.generateComparisonJson(
+                            subjectTitle = subject.title,
+                            pdfSources = pdfSources,
+                            pageSnapshots = pageSnapshots,
+                            chunks = selectedChunks,
+                            focusTopic = comparisonFocus,
+                            language = lang,
+                            selectedModel = activeModel
+                        )
+                        val title = comparisonFocus.ifBlank { "Comparison - $scopeLabel" }
+                        cacheLocalArtifact(
+                            subjectId = subjectId,
+                            mode = mode.key,
+                            title = title,
+                            content = compJson,
+                            scopeLabel = scopeLabel
+                        )
+                        val existingId = subjectArtifacts.value.firstOrNull { it.mode == mode.key }?.id
+                        cloudRepo.saveArtifact(
+                            subjectId = subjectId,
+                            mode = mode.key,
+                            title = title,
+                            content = compJson,
+                            scopeLabel = scopeLabel,
+                            existingArtifactId = existingId
+                        )
+                        recordStudyProgress(subject, "STUDY_MODE", "Comparison")
+                    }
+
+                    StudyMode.QUIZ -> {
+                        val quiz = aiService.generateQuiz(
+                            subjectTitle = subject.title,
+                            pdfSources = pdfSources,
+                            pageSnapshots = pageSnapshots,
+                            chunks = selectedChunks,
+                            questionCount = quizQuestionCount,
+                            language = lang,
+                            selectedModel = activeModel
+                        )
+                        _workspace.update {
+                            it.copy(
+                                activeQuiz = ActiveQuizUiState(
+                                    quiz = quiz,
+                                    selectedAnswers = emptyMap(),
+                                    submitted = false,
+                                    score = 0
+                                )
+                            )
+                        }
+                    }
+
+                    StudyMode.FLASHCARDS -> {
+                        val cards = aiService.generateFlashcards(
+                            subjectTitle = subject.title,
+                            pdfSources = pdfSources,
+                            pageSnapshots = pageSnapshots,
+                            chunks = selectedChunks,
+                            count = 10,
+                            language = lang,
+                            selectedModel = activeModel
+                        )
+                        cloudRepo.addFlashcards(subjectId, cards)
+                        recordStudyProgress(subject, "FLASHCARD", "${cards.size} cards")
+                    }
+                }
+
+                _workspace.update {
+                    it.copy(isGeneratingStudy = false, streamingStudyText = null)
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(VM_TAG, "Study generation timed out", e)
+                _workspace.update {
+                    it.copy(
+                        isGeneratingStudy = false,
+                        studyError = if (preferences.value.language == AppLanguage.AR)
+                            "انتهت مهلة طلب الذكاء الاصطناعي. يرجى المحاولة مرة أخرى."
+                        else "AI request timed out. Please retry."
+                    )
+                }
+            } catch (e: CancellationException) {
+                _workspace.update { it.copy(isGeneratingStudy = false) }
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Study generation failed", e)
+                _workspace.update {
+                    it.copy(
+                        isGeneratingStudy = false,
+                        studyError = formatDetailedError(
+                            e,
+                            fallbackAr = "فشل التوليد عبر جيميناي.",
+                            fallbackEn = "Failed to generate study content with Gemini."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    // --- INTERACTIVE QUIZ ---
+    fun setQuizAnswer(questionId: Int, answer: String) {
+        _workspace.update { state ->
+            if (state.activeQuiz.submitted) return@update state
+            state.copy(
+                activeQuiz = state.activeQuiz.copy(
+                    selectedAnswers = state.activeQuiz.selectedAnswers + (questionId to answer)
+                )
+            )
+        }
+    }
+
+    fun submitActiveQuiz() {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val quizState = _workspace.value.activeQuiz
+        val quiz = quizState.quiz ?: return
+        if (quizState.submitted) return
+
+        var correct = 0
+        for (q in quiz.questions) {
+            val userAns = quizState.selectedAnswers[q.id].orEmpty().trim()
+            val expected = q.correctAnswer.trim()
+            val isRight = when (q.type) {
+                QuizQuestionType.MCQ, QuizQuestionType.TRUE_FALSE ->
+                    userAns.equals(expected, ignoreCase = true)
+                QuizQuestionType.SHORT_ANSWER -> {
+                    val normUser = RagRetriever.normalizeForSearch(userAns)
+                    val normExp = RagRetriever.normalizeForSearch(expected)
+                    if (normUser.isBlank()) false
+                    else {
+                        val expTokens = normExp.split(" ").filter { it.length >= 3 }.distinct()
+                        if (expTokens.isEmpty()) normUser.contains(normExp)
+                        else expTokens.count { normUser.contains(it) } >= (expTokens.size * 0.4).toInt().coerceAtLeast(1)
+                    }
+                }
+            }
+            if (isRight) correct++
+        }
+
+        _workspace.update {
+            it.copy(activeQuiz = it.activeQuiz.copy(submitted = true, score = correct))
+        }
+
+        viewModelScope.launch {
+            val total = quiz.questions.size.coerceAtLeast(1)
+            val pct = (correct * 100) / total
+            val summary = if (preferences.value.language == AppLanguage.AR)
+                "أجاب على $correct من $total بشكل صحيح"
+            else "Scored $correct/$total ($pct%)"
+            cloudRepo.recordQuizResult(subjectId, quiz.quizTitle, correct, total, summary)
+            recordStudyProgress(subject, "QUIZ", "${quiz.quizTitle} ($pct%)")
+        }
+    }
+
+    fun resetQuiz() {
+        _workspace.update { it.copy(activeQuiz = ActiveQuizUiState()) }
+    }
+
+    // --- FLASHCARDS ---
+    fun toggleFlashcardMastery(card: StudyFlashcard, mastered: Boolean) {
+        viewModelScope.launch {
+            cloudRepo.updateFlashcardMastery(card.id, mastered, card.reviewCount + 1)
+        }
+    }
+
+    // --- AI TUTOR ---
+    fun sendTutorQuestion(questionText: String) {
+        val cleanQuestion = questionText.trim()
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        if (cleanQuestion.isEmpty()) return
+
+        val scopeId = _workspace.value.scopeFileId
+        val scopeName = subjectPdfFiles.value.firstOrNull { it.id == scopeId }?.displayName.orEmpty()
+        val snippet = _workspace.value.selectedSnippet.takeIf { it.isNotBlank() }
+
+        viewModelScope.launch {
+            _workspace.update {
+                it.copy(
+                    isTutorResponding = true,
+                    tutorError = null,
+                    streamingTutorReply = "",
+                    selectedSnippet = ""
+                )
+            }
+
+            val userMsgBody = if (snippet != null) {
+                "$cleanQuestion\n\n> \"${snippet.take(400)}\""
+            } else cleanQuestion
+
+            cloudRepo.addChatMessage(
+                subjectId = subjectId,
+                senderRole = "USER",
+                content = userMsgBody,
+                citations = emptyList(),
+                scopeFileName = scopeName
+            )
+
+            try {
+                val allChunks = localDao.getChunksForSubject(subjectId)
+                val pdfSources = resolvePdfSources(subjectId, scopeFileId = scopeId)
+                val pageSnapshots = renderCompactPageSnapshots(subjectId, scopeFileId = scopeId, maxPages = 3)
+                val queryForRag = if (snippet != null) "$cleanQuestion $snippet" else cleanQuestion
+                val relevantChunks = RagRetriever.retrieveRelevantChunks(
+                    allChunks = allChunks,
+                    query = queryForRag,
+                    scopeFileId = scopeId,
+                    topK = 10
+                )
+
+                var fullReply = ""
+                aiService.streamTutorReply(
+                    subjectTitle = subject.title,
+                    question = cleanQuestion,
+                    selectedSnippet = snippet,
+                    scopeFileName = scopeName.ifBlank { null },
+                    pdfSources = pdfSources,
+                    pageSnapshots = pageSnapshots,
+                    retrievedChunks = relevantChunks,
+                    recentHistory = subjectChatMessages.value,
+                    language = preferences.value.language,
+                    selectedModel = preferences.value.selectedModel
+                ).collect { partial ->
+                    fullReply = partial
+                    _workspace.update { it.copy(streamingTutorReply = partial) }
+                }
+
+                val knownFiles = subjectPdfFiles.value.map { it.displayName }
+                val parsedCitations = RagRetriever.extractCitationsFromText(fullReply, knownFiles)
+                val fallbackCitations = if (parsedCitations.isEmpty()) {
+                    relevantChunks.take(3).map { PdfCitation(it.fileName, it.pageNumber) }.distinct()
+                } else parsedCitations
+
+                cloudRepo.addChatMessage(
+                    subjectId = subjectId,
+                    senderRole = "TUTOR",
+                    content = fullReply,
+                    citations = fallbackCitations.map { it.toStorageString() },
+                    scopeFileName = scopeName
+                )
+                recordStudyProgress(subject, "TUTOR", cleanQuestion.take(80))
+
+                _workspace.update {
+                    it.copy(isTutorResponding = false, streamingTutorReply = null)
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(VM_TAG, "AI Tutor timed out", e)
+                _workspace.update {
+                    it.copy(
+                        isTutorResponding = false,
+                        streamingTutorReply = null,
+                        tutorError = if (preferences.value.language == AppLanguage.AR)
+                            "انتهت مهلة رد المدرّس الذكي. يرجى المحاولة مرة أخرى."
+                        else "AI Tutor timed out. Please try again."
+                    )
+                }
+            } catch (e: CancellationException) {
+                _workspace.update { it.copy(isTutorResponding = false, streamingTutorReply = null) }
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "AI Tutor failed", e)
+                _workspace.update {
+                    it.copy(
+                        isTutorResponding = false,
+                        streamingTutorReply = null,
+                        tutorError = formatDetailedError(
+                            e,
+                            fallbackAr = "تعذّر الحصول على رد من المدرّس الذكي جيميناي.",
+                            fallbackEn = "AI Tutor failed to respond via Gemini."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    // --- HELPERS ---
+    private fun cacheLocalArtifact(
+        subjectId: String,
+        mode: String,
+        title: String,
+        content: String,
+        scopeLabel: String
+    ) {
+        if (content.isBlank()) return
+        val localArtifact = StudyArtifact(
+            id = "local_${subjectId}_$mode",
+            userId = currentUserId,
+            subjectId = subjectId,
+            mode = mode,
+            title = title,
+            content = content,
+            scopeLabel = scopeLabel
+        )
+        _workspace.update { state ->
+            state.copy(localArtifactsCache = state.localArtifactsCache + (mode to localArtifact))
+        }
+    }
+
+    private suspend fun resolvePdfSources(subjectId: String, scopeFileId: String?): List<PdfInlineSource> {
+        val allFiles = localDao.getPdfFiles(subjectId)
+        val filtered = if (!scopeFileId.isNullOrBlank()) {
+            allFiles.filter { it.id == scopeFileId }
+        } else {
+            val activeId = _workspace.value.selectedPdfFileId
+            allFiles.sortedByDescending { it.id == activeId }
+        }
+        return filtered.mapNotNull { entity ->
+            val f = File(entity.localPath)
+            if (f.exists() && f.length() > 0L) PdfInlineSource(entity.displayName, f) else null
+        }
+    }
+
+    private suspend fun renderCompactPageSnapshots(
+        subjectId: String,
+        scopeFileId: String?,
+        maxPages: Int = 4
+    ): List<PdfPageSnapshot> = withContext(Dispatchers.IO) {
+        val allFiles = localDao.getPdfFiles(subjectId)
+        val activeId = _workspace.value.selectedPdfFileId
+        val activePage = _workspace.value.currentPageNumber
+        val orderedFiles = if (!scopeFileId.isNullOrBlank()) {
+            allFiles.filter { it.id == scopeFileId }
+        } else {
+            allFiles.sortedByDescending { it.id == activeId }
+        }
+        if (orderedFiles.isEmpty()) return@withContext emptyList()
+
+        val snapshots = mutableListOf<PdfPageSnapshot>()
+        for (pdf in orderedFiles) {
+            if (snapshots.size >= maxPages) break
+            val file = File(pdf.localPath)
+            if (!file.exists() || pdf.pageCount <= 0) continue
+
+            val remaining = maxPages - snapshots.size
+            val candidatePages = LinkedHashSet<Int>()
+            if (pdf.id == activeId && activePage in 1..pdf.pageCount) {
+                candidatePages.add(activePage)
+            }
+            candidatePages.add(1)
+            if (pdf.pageCount >= 2) {
+                val step = (pdf.pageCount - 1).coerceAtLeast(1) / remaining.coerceAtLeast(1)
+                var p = 1 + step.coerceAtLeast(1)
+                while (p <= pdf.pageCount && candidatePages.size < remaining) {
+                    candidatePages.add(p)
+                    p += step.coerceAtLeast(1)
+                }
+                if (candidatePages.size < remaining) {
+                    candidatePages.add(pdf.pageCount)
+                }
+            }
+
+            for (pageNum in candidatePages.take(remaining)) {
+                val bmp = pageRenderer.renderPageBitmap(file, pageNum - 1, targetWidthPx = 768) ?: continue
+                try {
+                    val bytes = ByteArrayOutputStream().use { out ->
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 70, out)
+                        out.toByteArray()
+                    }
+                    if (bytes.isNotEmpty()) {
+                        snapshots.add(PdfPageSnapshot(pdf.displayName, pageNum, bytes))
+                    }
+                } finally {
+                    bmp.recycle()
+                }
+            }
+        }
+        snapshots
+    }
+
+    private fun formatDetailedError(e: Throwable, fallbackAr: String, fallbackEn: String): String {
+        val base = if (preferences.value.language == AppLanguage.AR) fallbackAr else fallbackEn
+        val primary = e.localizedMessage?.trim().orEmpty()
+        val causeMsg = e.cause?.localizedMessage?.trim().orEmpty()
+        val detail = when {
+            primary.isNotBlank() && causeMsg.isNotBlank() && !primary.contains(causeMsg) -> "$primary ($causeMsg)"
+            primary.isNotBlank() -> primary
+            causeMsg.isNotBlank() -> causeMsg
+            else -> ""
+        }
+        return if (detail.isNotBlank()) "$base\n$detail" else base
+    }
+
+    private suspend fun recordStudyProgress(subject: StudySubject, type: String, detail: String) {
+        val nextPct = (subject.progressPercent + 6).coerceAtMost(100)
+        cloudRepo.updateSubjectProgress(subjectId = subject.id, progressPercent = nextPct)
+        cloudRepo.recordActivity(subject.id, subject.title, type, detail)
+    }
+
+    private fun computeSubjectProgress(files: List<PdfFileEntity>, existingPct: Int): Int {
+        if (files.isEmpty()) return existingPct
+        val totalPages = files.sumOf { it.pageCount }.coerceAtLeast(1)
+        val readPages = files.sumOf { it.lastReadPage.coerceAtMost(it.pageCount) }
+        val readPct = ((readPages.toFloat() / totalPages.toFloat()) * 60f).toInt()
+        return maxOf(existingPct, readPct).coerceIn(0, 100)
+    }
+
+    private fun currentSubjectsList(): List<StudySubject> =
+        (subjectsState.value as? DataUiState.Success)?.data ?: emptyList()
+
+    private fun <T> Flow<T>.asSafeUiState(fallbackMsg: String): StateFlow<DataUiState<T>> =
+        this.map<T, DataUiState<T>> { DataUiState.Success(it) }
+            .catch { error ->
+                val root = unwrapOrRethrow(error)
+                Log.w(VM_TAG, fallbackMsg, root)
+                emit(DataUiState.Error(root.message ?: fallbackMsg))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = DataUiState.Loading
+            )
+
+    private fun unwrapOrRethrow(error: Throwable): Throwable {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        return firestoreError ?: error
+    }
+}

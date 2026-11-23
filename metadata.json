@@ -1,0 +1,6 @@
+{
+  "name": "AI Study Companion",
+  "description": "An AI-powered, tablet-first Android study companion that turns multi-PDF lecture collections into structured knowledge bases, study modes, quizzes, flashcards, and a cited AI Tutor with full Arabic RTL and English LTR support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

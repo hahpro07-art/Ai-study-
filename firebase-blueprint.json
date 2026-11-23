@@ -1,0 +1,135 @@
+{
+  "entities": {
+    "StudySubject": {
+      "title": "StudySubject",
+      "description": "A student's academic subject grouping multiple PDF files, study progress, and knowledge summary.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "title": { "type": "string", "description": "Subject title (1-120 chars)" },
+        "description": { "type": "string", "description": "Optional subject description (0-500 chars)" },
+        "colorIndex": { "type": "integer", "description": "Palette accent index (0-7)" },
+        "iconKey": { "type": "string", "description": "Icon identifier key" },
+        "fileCount": { "type": "integer", "description": "Number of PDF files in this subject" },
+        "totalPages": { "type": "integer", "description": "Total pages across all PDFs" },
+        "progressPercent": { "type": "integer", "description": "Overall study completion 0-100" },
+        "lastFileName": { "type": "string", "description": "Most recently studied PDF filename" },
+        "lastPageRead": { "type": "integer", "description": "1-based last page number read" },
+        "knowledgeSummary": { "type": "string", "description": "High-level AI knowledge summary" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update (FieldValue.serverTimestamp())" }
+      },
+      "required": ["userId", "title", "description", "colorIndex", "iconKey", "fileCount", "totalPages", "progressPercent", "lastFileName", "lastPageRead", "knowledgeSummary", "createdAt", "updatedAt"]
+    },
+    "StudyArtifact": {
+      "title": "StudyArtifact",
+      "description": "AI-generated study material (knowledge base, explanation, summary, Q&A, comparison, exam review) persisted for offline and cross-device study.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "subjectId": { "type": "string", "description": "Parent subject document ID" },
+        "mode": {
+          "type": "string",
+          "enum": ["KNOWLEDGE_BASE", "EXPLAIN", "EXPLAIN_3D", "SUMMARY", "SIMPLIFIED", "DETAILED", "QA", "COMPARISON", "EXAM_REVIEW"]
+        },
+        "title": { "type": "string", "description": "Artifact display title" },
+        "content": { "type": "string", "description": "Generated study text or structured content" },
+        "scopeLabel": { "type": "string", "description": "Scope label such as All Files or a specific PDF filename" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": ["userId", "subjectId", "mode", "title", "content", "scopeLabel", "createdAt", "updatedAt"]
+    },
+    "StudyFlashcard": {
+      "title": "StudyFlashcard",
+      "description": "AI-generated or user-reviewed flashcard for memorization with citation and mastery status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "subjectId": { "type": "string", "description": "Parent subject document ID" },
+        "front": { "type": "string", "description": "Question or scientific term" },
+        "back": { "type": "string", "description": "Answer or definition" },
+        "citation": { "type": "string", "description": "Source PDF name and page reference" },
+        "mastered": { "type": "boolean", "description": "Whether the student mastered this card" },
+        "reviewCount": { "type": "integer", "description": "Number of times reviewed" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": ["userId", "subjectId", "front", "back", "citation", "mastered", "reviewCount", "createdAt", "updatedAt"]
+    },
+    "QuizResult": {
+      "title": "QuizResult",
+      "description": "Completed interactive quiz score and feedback summary for a subject.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "subjectId": { "type": "string", "description": "Parent subject document ID" },
+        "quizTitle": { "type": "string", "description": "Title of the quiz session" },
+        "score": { "type": "integer", "description": "Correct answers count" },
+        "totalQuestions": { "type": "integer", "description": "Total questions count" },
+        "percentage": { "type": "integer", "description": "Percentage score 0-100" },
+        "summaryNote": { "type": "string", "description": "Weak points or review feedback" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": ["userId", "subjectId", "quizTitle", "score", "totalQuestions", "percentage", "summaryNote", "createdAt"]
+    },
+    "TutorChatMessage": {
+      "title": "TutorChatMessage",
+      "description": "Single message in a subject-scoped AI Tutor conversation with grounded citations.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "subjectId": { "type": "string", "description": "Parent subject document ID" },
+        "senderRole": { "type": "string", "enum": ["USER", "TUTOR"] },
+        "content": { "type": "string", "description": "Message body text" },
+        "citations": { "type": "array", "description": "List of citations formatted as fileName|pageNumber" },
+        "scopeFileName": { "type": "string", "description": "Optional specific file filter" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": ["userId", "subjectId", "senderRole", "content", "citations", "scopeFileName", "createdAt"]
+    },
+    "StudyActivity": {
+      "title": "StudyActivity",
+      "description": "Recent student activity entry shown on the Home dashboard.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "subjectId": { "type": "string", "description": "Related subject ID" },
+        "subjectTitle": { "type": "string", "description": "Related subject display title" },
+        "activityType": {
+          "type": "string",
+          "enum": ["UPLOAD", "ANALYZE", "STUDY_MODE", "QUIZ", "FLASHCARD", "TUTOR", "READ"]
+        },
+        "detail": { "type": "string", "description": "Short activity summary" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": ["userId", "subjectId", "subjectTitle", "activityType", "detail", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/StudySubject" },
+      "description": "Per-user academic study subjects"
+    },
+    "/users/{userId}/artifacts/{artifactId}": {
+      "schema": { "$ref": "#/entities/StudyArtifact" },
+      "description": "Per-user AI-generated study mode artifacts and knowledge bases"
+    },
+    "/users/{userId}/flashcards/{cardId}": {
+      "schema": { "$ref": "#/entities/StudyFlashcard" },
+      "description": "Per-user flashcards scoped by subjectId"
+    },
+    "/users/{userId}/quizResults/{resultId}": {
+      "schema": { "$ref": "#/entities/QuizResult" },
+      "description": "Per-user completed quiz scores scoped by subjectId"
+    },
+    "/users/{userId}/chatMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/TutorChatMessage" },
+      "description": "Per-user AI Tutor chat history scoped by subjectId"
+    },
+    "/users/{userId}/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/StudyActivity" },
+      "description": "Per-user recent study activity log"
+    }
+  }
+}
