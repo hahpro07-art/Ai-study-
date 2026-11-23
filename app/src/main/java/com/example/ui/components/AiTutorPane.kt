@@ -186,6 +186,7 @@ fun AiTutorPane(
             items(messages, key = { it.id.ifBlank { "${it.createdAt}_${it.content.hashCode()}" } }) { msg ->
                 TutorMessageBubble(
                     message = msg,
+                    language = language,
                     strings = strings,
                     onJumpToCitation = onJumpToCitation
                 )
@@ -214,9 +215,10 @@ fun AiTutorPane(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            Text(
-                                text = streamingReply.ifBlank { strings.generatingWithAi },
-                                style = MaterialTheme.typography.bodyMedium
+                            BilingualEducationalText(
+                                rawText = streamingReply.ifBlank { strings.generatingWithAi },
+                                language = language,
+                                bodyStyle = MaterialTheme.typography.bodyMedium
                             )
                         }
                     }
@@ -347,6 +349,7 @@ fun AiTutorPane(
 @Composable
 private fun TutorMessageBubble(
     message: TutorChatMessage,
+    language: AppLanguage,
     strings: StudyStrings,
     onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit
 ) {
@@ -370,12 +373,20 @@ private fun TutorMessageBubble(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(
-                    text = message.content,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (isUser) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurface
-                )
+                if (isUser) {
+                    Text(
+                        text = message.content,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                } else {
+                    BilingualEducationalText(
+                        rawText = message.content,
+                        language = language,
+                        bodyStyle = MaterialTheme.typography.bodyMedium,
+                        textColor = MaterialTheme.colorScheme.onSurface
+                    )
+                }
 
                 if (!isUser && parsedCitations.isNotEmpty()) {
                     Text(

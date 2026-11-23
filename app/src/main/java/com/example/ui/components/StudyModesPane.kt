@@ -405,11 +405,12 @@ fun StudyModesPane(
 
                 StudyMode.EXPLAIN_3D -> {
                     val scene = scene3D
-                    if (scene != null && scene.nodes.isNotEmpty()) {
+                    if (scene != null && (scene.nodes.isNotEmpty() || scene.fallback2DStrokes.isNotEmpty())) {
                         item {
                             Explanation3DSceneCard(
                                 scene = scene,
                                 strings = strings,
+                                language = language,
                                 onJumpToCitation = onJumpToCitation
                             )
                         }
@@ -425,6 +426,7 @@ fun StudyModesPane(
                         item {
                             ProseStudyCard(
                                 strings = strings,
+                                language = language,
                                 content = textToDisplay,
                                 isSavedOffline = streamingText == null,
                                 knownFiles = pdfFiles.map { it.displayName },
@@ -444,6 +446,7 @@ fun StudyModesPane(
                             ExpandableQaCard(
                                 qa = qa,
                                 strings = strings,
+                                language = language,
                                 onJumpToCitation = onJumpToCitation
                             )
                         }
@@ -594,6 +597,7 @@ fun StudyModesPane(
 @Composable
 private fun ProseStudyCard(
     strings: StudyStrings,
+    language: AppLanguage,
     content: String,
     isSavedOffline: Boolean,
     knownFiles: List<String>,
@@ -624,9 +628,10 @@ private fun ProseStudyCard(
                     )
                 }
             }
-            Text(
-                text = content,
-                style = MaterialTheme.typography.bodyLarge
+            BilingualEducationalText(
+                rawText = content,
+                language = language,
+                bodyStyle = MaterialTheme.typography.bodyLarge
             )
             if (citations.isNotEmpty()) {
                 HorizontalDivider()
@@ -656,6 +661,7 @@ private fun ProseStudyCard(
 private fun ExpandableQaCard(
     qa: QaItem,
     strings: StudyStrings,
+    language: AppLanguage,
     onJumpToCitation: (String, Int) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -667,8 +673,9 @@ private fun ExpandableQaCard(
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = qa.question,
+                BilingualInlineText(
+                    rawText = qa.question,
+                    language = language,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
@@ -681,7 +688,11 @@ private fun ExpandableQaCard(
             AnimatedVisibility(visible = expanded) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     HorizontalDivider()
-                    Text(text = qa.answer, style = MaterialTheme.typography.bodyMedium)
+                    BilingualEducationalText(
+                        rawText = qa.answer,
+                        language = language,
+                        bodyStyle = MaterialTheme.typography.bodyMedium
+                    )
                     if (qa.fileName.isNotBlank()) {
                         AssistChip(
                             onClick = { onJumpToCitation(qa.fileName, qa.pageNumber) },

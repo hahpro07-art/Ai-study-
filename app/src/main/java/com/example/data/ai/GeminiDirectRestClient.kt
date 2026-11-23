@@ -108,22 +108,22 @@ object GeminiDirectRestClient {
      * Tries the exact selected ID first, then falls back cleanly to standard public AI Studio model IDs
      * if the selected ID returns 404 Not Found on the user's API key.
      */
+    private fun isFallbackableHttpStatus(code: Int): Boolean =
+        code == 404 || code == 429 || code == 500 || code == 503
+
     fun candidateRestModels(option: GeminiModelOption): List<String> = when (option) {
         GeminiModelOption.GEMINI_3_8_FLASH -> listOf(
-            option.modelId,
-            "gemini-2.5-flash",
-            "gemini-2.0-flash"
+            GeminiModelOption.GEMINI_3_8_FLASH.modelId,
+            GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
         )
         GeminiModelOption.GEMINI_3_5_FLASH_LITE -> listOf(
-            option.modelId,
-            "gemini-2.5-flash-lite",
-            "gemini-2.5-flash",
-            "gemini-2.0-flash-lite"
+            GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId,
+            GeminiModelOption.GEMINI_3_8_FLASH.modelId
         )
         GeminiModelOption.GEMINI_4_ARGON -> listOf(
-            option.modelId,
-            "gemini-2.5-pro",
-            "gemini-2.5-flash"
+            GeminiModelOption.GEMINI_4_ARGON.modelId,
+            GeminiModelOption.GEMINI_3_8_FLASH.modelId,
+            GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
         )
     }.distinct()
 
@@ -161,8 +161,8 @@ object GeminiDirectRestClient {
                     val errMsg = parseErrorMessage(body, code)
                     val httpEx = GeminiApiHttpException(code, errMsg)
                     lastError = httpEx
-                    if (code == 404) {
-                        Log.w(REST_TAG, "Model $modelId not found on direct API key; trying next candidate...")
+                    if (isFallbackableHttpStatus(code)) {
+                        Log.w(REST_TAG, "Model $modelId returned HTTP $code on direct API key; falling back to next candidate...")
                         continue
                     }
                     throw httpEx
@@ -171,7 +171,8 @@ object GeminiDirectRestClient {
                 val root = JSONObject(body)
                 val text = extractTextFromResponse(root)
                 if (text.isBlank()) {
-                    throw IllegalStateException("Gemini API returned an empty response for $modelId.")
+                    lastError = IllegalStateException("Gemini API returned an empty response for $modelId.")
+                    continue
                 }
                 val usage = parseUsageMetadata(root.optJSONObject("usageMetadata"))
                 return@withContext RestGenerateResult(text = text, modelUsed = modelId, usage = usage)
@@ -179,7 +180,7 @@ object GeminiDirectRestClient {
                 throw e
             } catch (e: GeminiApiHttpException) {
                 lastError = e
-                if (e.statusCode != 404) throw e
+                if (!isFallbackableHttpStatus(e.statusCode)) throw e
             } catch (e: Exception) {
                 lastError = e
                 throw e
@@ -253,7 +254,7 @@ object GeminiDirectRestClient {
                 val code = conn.responseCode
                 val body = readStreamText(if (code in 200..299) conn.inputStream else conn.errorStream)
                 if (code !in 200..299) {
-                    if (code == 404) continue
+                    if (isFallbackableHttpStatus(code)) continue
                     Log.w(REST_TAG, "Binary modality $modelId failed HTTP $code: ${parseErrorMessage(body, code)}")
                     return@withContext null
                 }
@@ -323,8 +324,8 @@ object GeminiDirectRestClient {
                     val errMsg = parseErrorMessage(errBody, code)
                     val httpEx = GeminiApiHttpException(code, errMsg)
                     lastError = httpEx
-                    if (code == 404) {
-                        Log.w(REST_TAG, "Streaming model $modelId returned 404; trying next candidate...")
+                    if (isFallbackableHttpStatus(code)) {
+                        Log.w(REST_TAG, "Streaming model $modelId returned HTTP $code; trying next candidate...")
                         continue
                     }
                     throw httpEx
@@ -360,7 +361,7 @@ object GeminiDirectRestClient {
                 throw e
             } catch (e: GeminiApiHttpException) {
                 lastError = e
-                if (e.statusCode != 404 || accumulated.isNotBlank()) throw e
+                if (!isFallbackableHttpStatus(e.statusCode) || accumulated.isNotBlank()) throw e
             } catch (e: Exception) {
                 lastError = e
                 throw e
@@ -530,6 +531,12 @@ object GeminiDirectRestClient {
             mapOf(
                 "sceneTitle" to jsonStr(),
                 "overview" to jsonStr(),
+                "domain" to jsonEnum(listOf("BIOLOGY", "ANATOMY", "CHEMISTRY", "PHYSICS", "ENGINEERING_GEOMETRY", "CONCEPTUAL")),
+                "recommendedModality" to jsonEnum(listOf("MODEL_3D", "DIAGRAM_2D", "TEXT_EQUATION")),
+                "modalityRationale" to jsonStr(),
+                "educationalObjective" to jsonStr(),
+                "fidelityLevel" to jsonEnum(listOf("SCIENTIFIC_STRUCTURAL", "SCHEMATIC_APPROXIMATION")),
+                "fidelityDisclaimer" to jsonStr(),
                 "nodes" to jsonArrSchema(
                     jsonObjSchema(
                         mapOf(
@@ -539,7 +546,22 @@ object GeminiDirectRestClient {
                             "y" to jsonNum(),
                             "z" to jsonNum(),
                             "radius" to jsonNum(),
-                            "shape" to jsonEnum(listOf("SPHERE", "CYLINDER", "BOX", "RING")),
+                            "shape" to jsonEnum(
+                                listOf(
+                                    "CELL_MEMBRANE", "NUCLEUS", "MITOCHONDRION", "HELIX",
+                                    "ORGAN_CHAMBER", "VESSEL_TUBE", "TISSUE_LAYER",
+                                    "ATOM_SPHERE", "ORBITAL_LOBE",
+                                    "VECTOR_ARROW", "FIELD_LINES", "WAVE_SURFACE", "SPRING_COIL",
+                                    "SPHERE", "ELLIPSOID", "CUBOID", "CYLINDER", "CONE", "PYRAMID", "PRISM", "TORUS"
+                                )
+                            ),
+                            "layer" to jsonEnum(listOf("OUTER_SHELL", "INTERNAL", "PATHWAY_FIELD", "ANNOTATION")),
+                            "scaleX" to jsonNum(),
+                            "scaleY" to jsonNum(),
+                            "scaleZ" to jsonNum(),
+                            "opacity" to jsonNum(),
+                            "internalDetail" to jsonStr(),
+                            "motionType" to jsonEnum(listOf("NONE", "PULSE", "ROTATE", "OSCILLATE", "FLOW", "ORBIT")),
                             "colorRole" to jsonEnum(listOf("PRIMARY", "SECONDARY", "ACCENT", "ALERT", "NEUTRAL")),
                             "explanation" to jsonStr(),
                             "fileName" to jsonStr(),
@@ -553,7 +575,9 @@ object GeminiDirectRestClient {
                             "fromId" to jsonStr(),
                             "toId" to jsonStr(),
                             "label" to jsonStr(),
-                            "animatedFlow" to jsonBool()
+                            "animatedFlow" to jsonBool(),
+                            "bondOrder" to jsonInt(),
+                            "style" to jsonEnum(listOf("FLOW", "CHEMICAL_BOND", "FORCE_VECTOR", "STRUCTURAL"))
                         )
                     )
                 ),
@@ -565,8 +589,24 @@ object GeminiDirectRestClient {
                             "focusNodeId" to jsonStr(),
                             "cameraYaw" to jsonNum(),
                             "cameraPitch" to jsonNum(),
+                            "crossSectionTarget" to jsonNum(),
+                            "motionDescription" to jsonStr(),
                             "fileName" to jsonStr(),
                             "pageNumber" to jsonInt()
+                        )
+                    )
+                ),
+                "fallback2DStrokes" to jsonArrSchema(
+                    jsonObjSchema(
+                        mapOf(
+                            "d" to jsonStr(),
+                            "colorRole" to jsonEnum(listOf("CHALK_WHITE", "CHALK_YELLOW", "CHALK_CYAN", "CHALK_GREEN", "CHALK_CORAL")),
+                            "strokeWidth" to jsonNum(),
+                            "filled" to jsonBool(),
+                            "dashed" to jsonBool(),
+                            "label" to jsonStr(),
+                            "labelX" to jsonNum(),
+                            "labelY" to jsonNum()
                         )
                     )
                 )

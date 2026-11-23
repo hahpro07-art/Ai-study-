@@ -183,20 +183,41 @@ class StudyAiService(
     private val explain3DSchema by lazy {
         Schema.obj(
             properties = mapOf(
-                "sceneTitle" to Schema.string(description = "Clear scientific title of the 3D visual model"),
-                "overview" to Schema.string(description = "Concise explanation of the 3D system or mechanism"),
+                "sceneTitle" to Schema.string(description = "Clear scientific title of the visual model"),
+                "overview" to Schema.string(description = "Clear university-level human explanation of the system or mechanism"),
+                "domain" to Schema.enumeration(listOf("BIOLOGY", "ANATOMY", "CHEMISTRY", "PHYSICS", "ENGINEERING_GEOMETRY", "CONCEPTUAL")),
+                "recommendedModality" to Schema.enumeration(listOf("MODEL_3D", "DIAGRAM_2D", "TEXT_EQUATION")),
+                "modalityRationale" to Schema.string(description = "Honest 1-sentence pedagogical reason why 3D or 2D/Text is the best medium for this topic"),
+                "educationalObjective" to Schema.string(description = "Exact spatial or conceptual learning outcome the student should gain from inspecting this model"),
+                "fidelityLevel" to Schema.enumeration(listOf("SCIENTIFIC_STRUCTURAL", "SCHEMATIC_APPROXIMATION")),
+                "fidelityDisclaimer" to Schema.string(description = "Honest note clarifying whether proportions/shapes are structurally accurate or simplified pedagogically"),
                 "nodes" to Schema.array(
                     items = Schema.obj(
                         properties = mapOf(
-                            "id" to Schema.string(description = "Short unique slug id e.g. node_1"),
-                            "label" to Schema.string(description = "Short bilingual label shown on the 3D model"),
+                            "id" to Schema.string(description = "Short unique slug id e.g. nucleus_1"),
+                            "label" to Schema.string(description = "Clean bilingual scientific label shown on the 3D model"),
                             "x" to Schema.double(description = "3D X coordinate from -1.0 (left) to 1.0 (right)"),
                             "y" to Schema.double(description = "3D Y coordinate from -0.9 (bottom) to 0.9 (top)"),
                             "z" to Schema.double(description = "3D Z coordinate from -0.9 (back) to 0.9 (front)"),
-                            "radius" to Schema.double(description = "Node size from 0.14 to 0.30"),
-                            "shape" to Schema.enumeration(listOf("SPHERE", "CYLINDER", "BOX", "RING")),
+                            "radius" to Schema.double(description = "Node size from 0.14 to 0.52"),
+                            "shape" to Schema.enumeration(
+                                listOf(
+                                    "CELL_MEMBRANE", "NUCLEUS", "MITOCHONDRION", "HELIX",
+                                    "ORGAN_CHAMBER", "VESSEL_TUBE", "TISSUE_LAYER",
+                                    "ATOM_SPHERE", "ORBITAL_LOBE",
+                                    "VECTOR_ARROW", "FIELD_LINES", "WAVE_SURFACE", "SPRING_COIL",
+                                    "SPHERE", "ELLIPSOID", "CUBOID", "CYLINDER", "CONE", "PYRAMID", "PRISM", "TORUS"
+                                )
+                            ),
+                            "layer" to Schema.enumeration(listOf("OUTER_SHELL", "INTERNAL", "PATHWAY_FIELD", "ANNOTATION")),
+                            "scaleX" to Schema.double(description = "Width scale factor 0.5 to 2.0"),
+                            "scaleY" to Schema.double(description = "Height scale factor 0.5 to 2.0"),
+                            "scaleZ" to Schema.double(description = "Depth scale factor 0.5 to 2.0"),
+                            "opacity" to Schema.double(description = "0.25 for translucent outer membranes/shells, 1.0 for solid internal parts"),
+                            "internalDetail" to Schema.string(description = "Short label describing internal sub-structure revealed on cutaway"),
+                            "motionType" to Schema.enumeration(listOf("NONE", "PULSE", "ROTATE", "OSCILLATE", "FLOW", "ORBIT")),
                             "colorRole" to Schema.enumeration(listOf("PRIMARY", "SECONDARY", "ACCENT", "ALERT", "NEUTRAL")),
-                            "explanation" to Schema.string(description = "Detailed academic explanation of this 3D component grounded in the PDF"),
+                            "explanation" to Schema.string(description = "Natural, clear academic explanation of this component's role grounded in the study material"),
                             "fileName" to Schema.string(),
                             "pageNumber" to Schema.integer()
                         )
@@ -208,7 +229,9 @@ class StudyAiService(
                             "fromId" to Schema.string(),
                             "toId" to Schema.string(),
                             "label" to Schema.string(),
-                            "animatedFlow" to Schema.boolean()
+                            "animatedFlow" to Schema.boolean(),
+                            "bondOrder" to Schema.integer(description = "1, 2, or 3 for single/double/triple chemical bonds or standard flow"),
+                            "style" to Schema.enumeration(listOf("FLOW", "CHEMICAL_BOND", "FORCE_VECTOR", "STRUCTURAL"))
                         )
                     )
                 ),
@@ -216,12 +239,28 @@ class StudyAiService(
                     items = Schema.obj(
                         properties = mapOf(
                             "stepTitle" to Schema.string(),
-                            "narration" to Schema.string(description = "Step-by-step teacher explanation of what happens at this stage"),
+                            "narration" to Schema.string(description = "Natural human professor explanation of what happens at this stage"),
                             "focusNodeId" to Schema.string(description = "ID of the node in nodes[] to highlight"),
                             "cameraYaw" to Schema.double(description = "Horizontal orbit angle in degrees from -180 to 180"),
                             "cameraPitch" to Schema.double(description = "Vertical elevation angle in degrees from -35 to 45"),
+                            "crossSectionTarget" to Schema.double(description = "0.0 for exterior view up to 0.85 to slice open outer layers"),
+                            "motionDescription" to Schema.string(description = "Educational note tying any visual motion or cutaway change to the scientific concept"),
                             "fileName" to Schema.string(),
                             "pageNumber" to Schema.integer()
+                        )
+                    )
+                ),
+                "fallback2DStrokes" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "d" to Schema.string(description = "SVG path d command (M, L, Q, C, Z) in 0..1000 x 0..600 space when 2D diagram is recommended"),
+                            "colorRole" to Schema.enumeration(listOf("CHALK_WHITE", "CHALK_YELLOW", "CHALK_CYAN", "CHALK_GREEN", "CHALK_CORAL")),
+                            "strokeWidth" to Schema.double(),
+                            "filled" to Schema.boolean(),
+                            "dashed" to Schema.boolean(),
+                            "label" to Schema.string(),
+                            "labelX" to Schema.double(),
+                            "labelY" to Schema.double()
                         )
                     )
                 )
@@ -555,7 +594,7 @@ class StudyAiService(
         if (customApiKey.isNotEmpty()) {
             val primaryParts = buildPrimaryRestParts(pdfSources, pageSnapshots)
             val candidates = GeminiDirectRestClient.candidateRestModels(selectedModel)
-            return@withContext try {
+            try {
                 val res = withTimeout(PRIMARY_TIMEOUT_MS) {
                     GeminiDirectRestClient.generateContent(
                         apiKey = customApiKey,
@@ -566,37 +605,46 @@ class StudyAiService(
                     )
                 }
                 emitUsageValues(res.modelUsed, taskLabel, res.usage.promptTokens, res.usage.outputTokens, res.usage.totalTokens)
-                res.text.trim()
+                return@withContext res.text.trim()
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
                 Log.w(AI_TAG, "$taskLabel timed out via custom API key; retrying compact payload", e)
-                val compact = buildCompactRestParts(pageSnapshots)
-                val res = withTimeout(FALLBACK_TIMEOUT_MS) {
-                    GeminiDirectRestClient.generateContent(
-                        apiKey = customApiKey,
-                        modelCandidates = GeminiDirectRestClient.candidateRestModels(GeminiModelOption.GEMINI_3_5_FLASH_LITE),
-                        inlineParts = compact,
-                        textPrompt = textPrompt,
-                        responseSchemaKey = schemaKey
-                    )
+                val compactRes = runCatching {
+                    val compact = buildCompactRestParts(pageSnapshots)
+                    withTimeout(FALLBACK_TIMEOUT_MS) {
+                        GeminiDirectRestClient.generateContent(
+                            apiKey = customApiKey,
+                            modelCandidates = GeminiDirectRestClient.candidateRestModels(GeminiModelOption.GEMINI_3_5_FLASH_LITE),
+                            inlineParts = compact,
+                            textPrompt = textPrompt,
+                            responseSchemaKey = schemaKey
+                        )
+                    }
+                }.getOrNull()
+                if (compactRes != null) {
+                    emitUsageValues(compactRes.modelUsed, taskLabel, compactRes.usage.promptTokens, compactRes.usage.outputTokens, compactRes.usage.totalTokens)
+                    return@withContext compactRes.text.trim()
                 }
-                emitUsageValues(res.modelUsed, taskLabel, res.usage.promptTokens, res.usage.outputTokens, res.usage.totalTokens)
-                res.text.trim()
             } catch (e: GeminiApiHttpException) {
                 if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 403) throw e
                 Log.w(AI_TAG, "$taskLabel REST error (${e.message}); retrying compact payload", e)
-                val compact = buildCompactRestParts(pageSnapshots)
-                val res = withTimeout(FALLBACK_TIMEOUT_MS) {
-                    GeminiDirectRestClient.generateContent(
-                        apiKey = customApiKey,
-                        modelCandidates = GeminiDirectRestClient.candidateRestModels(GeminiModelOption.GEMINI_3_5_FLASH_LITE),
-                        inlineParts = compact,
-                        textPrompt = textPrompt,
-                        responseSchemaKey = schemaKey
-                    )
+                val compactRes = runCatching {
+                    val compact = buildCompactRestParts(pageSnapshots)
+                    withTimeout(FALLBACK_TIMEOUT_MS) {
+                        GeminiDirectRestClient.generateContent(
+                            apiKey = customApiKey,
+                            modelCandidates = GeminiDirectRestClient.candidateRestModels(GeminiModelOption.GEMINI_3_5_FLASH_LITE),
+                            inlineParts = compact,
+                            textPrompt = textPrompt,
+                            responseSchemaKey = schemaKey
+                        )
+                    }
+                }.getOrNull()
+                if (compactRes != null) {
+                    emitUsageValues(compactRes.modelUsed, taskLabel, compactRes.usage.promptTokens, compactRes.usage.outputTokens, compactRes.usage.totalTokens)
+                    return@withContext compactRes.text.trim()
                 }
-                emitUsageValues(res.modelUsed, taskLabel, res.usage.promptTokens, res.usage.outputTokens, res.usage.totalTokens)
-                res.text.trim()
+                Log.w(AI_TAG, "$taskLabel custom key exhausted all REST candidates; rescuing via Firebase AI Logic")
             }
         }
 
@@ -944,24 +992,36 @@ class StudyAiService(
     ): String {
         val sources = formatOptionalSources(chunks, pdfSources)
         val focusClause = if (focusTopic.isNotBlank()) {
-            "Build the interactive 3D scientific model specifically explaining: $focusTopic."
+            "Analyze and visually model specifically: \"$focusTopic\"."
         } else {
-            "Select the single most central anatomical, physiological, physical, chemical, or conceptual mechanism in the PDFs and construct an interactive 3D spatial model of it."
+            "Select the single most spatial, structural, or mechanistic concept in the material (e.g., cell/organelle architecture, anatomical organ/pathway, 3D molecular geometry, electromagnetic/force field, or 3D geometric solid) and design an adaptive visual model."
         }
 
         val prompt = """
-            You are an expert 3D scientific visualization educator powered by Google Gemini teaching "$subjectTitle".
+            You are a senior scientific 3D visualization architect and university professor teaching "$subjectTitle".
             ${languagePrompt(language)}
             $focusClause
 
-            DESIGN RULES FOR THE 3D MODEL:
-            1. Create 6 to 10 spatially well-distributed 3D nodes representing the real structures, organs, molecules, ions, layers, or stages from the PDF.
-            2. Spread coordinates cleanly in 3D space (x in [-0.95, 0.95], y in [-0.75, 0.85], z in [-0.85, 0.85]) so nodes do NOT overlap and form a recognizable 3D structure!
-            3. Use varied shapes meaningfully: SPHERE, CYLINDER, BOX, RING.
-            4. Use colorRole meaningfully: PRIMARY, SECONDARY, ACCENT, ALERT, NEUTRAL.
-            5. Define 5 to 10 directed connections (fromId -> toId) showing real signal/ion/causal flow with concise labels and animatedFlow=true.
-            6. Provide 4 to 6 sequential guidedSteps walking the student step by step, each focusing a valid node id from nodes[] with distinct cameraYaw (-120 to 120) and cameraPitch (10 to 38).
-            7. Cite exact fileName and 1-based pageNumber for every node and step.
+            ADAPTIVE 3D PEDAGOGICAL RULES (MANDATORY):
+            1. DECIDE IF 3D TRULY ADDS VALUE FIRST:
+               - Choose `recommendedModality = "MODEL_3D"` ONLY when depth, spatial arrangement, internal cross-section layers, 3D molecular angles, anatomical chambers, or 3D fields genuinely help the student understand better than a 2D sketch.
+               - If the requested topic is purely a 2D graph, table, timeline, abstract definition, or algebraic derivation where 3D adds no value: set `recommendedModality = "DIAGRAM_2D"`, explain honestly in `modalityRationale`, populate `fallback2DStrokes` with 4 to 9 crisp SVG paths (0..1000 x 0..600 using M/L/Q/C/Z), and still include 3 to 5 clear conceptual nodes.
+            2. NEVER REPEAT GENERIC CYLINDERS/BOXES FOR DIFFERENT CONCEPTS:
+               Select domain-authentic shapes matching the real scientific domain:
+               - BIOLOGY: `CELL_MEMBRANE` (translucent outer bilayer shell, layer=OUTER_SHELL, opacity=0.35), `NUCLEUS`, `MITOCHONDRION` (with cristae), `HELIX` (double helix DNA/RNA), `VESSEL_TUBE`, `ELLIPSOID`.
+               - ANATOMY: `ORGAN_CHAMBER` (cutaway chambers, layer=OUTER_SHELL), `VESSEL_TUBE` (arteries/veins/airways/axons), `TISSUE_LAYER` (stacked layers), `NUCLEUS`, `SPHERE`.
+               - CHEMISTRY: `ATOM_SPHERE` (arranged in real tetrahedral/planar/linear 3D bond geometry!), `ORBITAL_LOBE`, with connections using `style = "CHEMICAL_BOND"` and accurate `bondOrder` (1, 2, or 3).
+               - PHYSICS: `VECTOR_ARROW` (force/velocity/field vectors), `FIELD_LINES` (magnetic/electric flux loops), `WAVE_SURFACE` (transverse wave), `SPRING_COIL`, with `style = "FORCE_VECTOR"`.
+               - ENGINEERING_GEOMETRY: `PRISM`, `PYRAMID`, `CONE`, `TORUS`, `CUBOID`, `CYLINDER`, `SPHERE`.
+            3. HONEST SCIENTIFIC FIDELITY:
+               - Set `fidelityLevel = "SCIENTIFIC_STRUCTURAL"` only when spatial topology/geometry reflects real structure (e.g., tetrahedral CH4, DNA helix, cell cross-section, 3D force vectors, geometric solid).
+               - Otherwise set `fidelityLevel = "SCHEMATIC_APPROXIMATION"` and write a clear, honest 1-sentence `fidelityDisclaimer` so a simplified teaching approximation is NEVER presented as exact anatomical or physical reality.
+            4. LAYERS, CUTAWAY & PURPOSEFUL MOTION:
+               - Place enclosing membranes/organs/outer casings on `layer = "OUTER_SHELL"` (radius 0.42..0.52, opacity 0.30..0.42) and internal structures on `layer = "INTERNAL"` positioned cleanly inside/around so the student's Cross-Section Cutaway slider reveals the interior smoothly!
+               - Assign `motionType` (`PULSE`, `OSCILLATE`, `ORBIT`, `FLOW`, `ROTATE`) ONLY where motion teaches a real mechanism (e.g., heartbeat contraction, ion/blood flow, wave oscillation, electron orbit), and explain it in `motionDescription`.
+            5. EDUCATIONAL WRITING QUALITY:
+               - Write `overview`, `educationalObjective`, node `explanation`, and step `narration` in natural, clear university professor prose — NEVER output JSON keys, tool names, or internal instructions.
+               - Cite exact `fileName` and 1-based `pageNumber` grounded in the uploaded material.
 
             $sources
         """.trimIndent()
@@ -993,26 +1053,31 @@ class StudyAiService(
 
         val modeDirective = when (mode) {
             StudyMode.EXPLAIN -> """
-                Deliver a progressive, start-to-finish guided explanation of the material like an inspiring university professor.
-                Structure clearly into sequential lessons/sections with clear explanations, clinical/scientific worked examples, diagram walkthroughs, and smooth transitions.
+                Deliver a natural, university-level progressive explanation of the material from foundation to mastery.
+                Adapt the structure organically to the nature of the topic (never a mechanical fill-in-the-blank template), guiding the student smoothly through:
+                - What the core idea is (clear definition before details).
+                - Why we study it and how it connects to the bigger picture.
+                - How it works step by step, linking each idea explicitly to the next.
+                - A meaningful applied example that illuminates the concept (not filler).
+                - A brief connecting takeaway tying the ideas together.
             """.trimIndent()
             StudyMode.SUMMARY -> """
-                Create a structured, chapter-by-chapter Smart Summary.
-                Preserve ALL critical scientific facts, values, formulas, and core mechanisms without dropping essential details. Use bullet hierarchies and bold key terms.
+                Create a structured, crystal-clear Smart Summary organized by logical chapters/themes.
+                Preserve ALL critical scientific facts, numbers, laws, equations (in standalone $$ ... $$ lines), and core mechanisms without redundant repetition.
             """.trimIndent()
             StudyMode.SIMPLIFIED -> """
-                Re-explain every complex concept in simple, crystal-clear everyday language with relatable real-life analogies and intuition builders.
+                Explain every complex concept from scratch in clear, connected human language using relatable real-life analogies. Define every specialized term before using it, then link the simple intuition back to the precise scientific principle.
             """.trimIndent()
             StudyMode.DETAILED -> """
-                Provide an in-depth academic study guide for each topic. Include both Arabic and English scientific terminology, mechanisms, equations/steps, and subtle nuances.
+                Provide an authoritative, deeply structured academic study guide. Define every mechanism carefully, include accurate bilingual Arabic/English scientific terminology, isolate equations on dedicated $$ ... $$ lines, and highlight subtle distinctions tested in university exams.
             """.trimIndent()
             StudyMode.EXAM_REVIEW -> """
                 Create a high-yield Pre-Exam Intensive Review:
-                1. Top Must-Know Core Points & Numbers
-                2. Common Exam Traps & Distinctions
-                3. High-Probability Expected Exam Questions with concise model answers.
+                ## 1. Core Facts, Laws & Values
+                ## 2. Subtle Exam Distinctions & Common Traps
+                ## 3. High-Probability Exam Questions with Clear Model Reasoning
             """.trimIndent()
-            else -> "Provide a comprehensive academic study guide."
+            else -> "Provide a comprehensive, clearly structured academic study guide."
         }
 
         val prompt = """
@@ -1024,9 +1089,9 @@ class StudyAiService(
             $modeDirective
 
             CRITICAL GROUNDING RULES:
-            - Read and explain the attached PDF document(s), page images, and excerpts directly, including text, tables, equations, and figures.
+            - Read and explain the attached study documents, page images, and excerpts directly (text, tables, equations, figures).
             - Cite exact sources inline using $citationFormat with the exact fileName and 1-based page number.
-            - Never invent information not present in the student's PDFs.
+            - Never invent information not present in the student's uploaded material.
 
             $sources
         """.trimIndent()
@@ -1494,7 +1559,7 @@ class StudyAiService(
         }
 
         val prompt = """
-            You are a dedicated, expert AI Study Tutor powered by Google Gemini for the subject "$subjectTitle".
+            You are an expert, human-sounding university tutor for the subject "$subjectTitle".
             ${languagePrompt(language)}
             $scopeNote
             TEACHING STYLE: ${teachingStyle.promptDirective}
@@ -1505,7 +1570,7 @@ class StudyAiService(
             3. NEVER invent information or attribute any fact to the uploaded files if it is not actually in them.
             4. If the answer is NOT present in the uploaded files (or no files are uploaded yet), state that explicitly and honestly right away.
             5. You may add brief external scientific context ONLY to help understanding, clearly labeled under the heading: $externalTag
-            6. Support Arabic and English scientific terminology clearly.
+            6. Define the concept cleanly first, explain step by step with smooth logical transitions, put equations on standalone $$ ... $$ lines, and avoid repeating the same point in different words.
 
             RECENT CONVERSATION:
             $historyBlock
@@ -1537,7 +1602,21 @@ class StudyAiService(
     }
 
     private fun languagePrompt(language: AppLanguage): String = when (language) {
-        AppLanguage.AR -> "Respond in clear, scholarly Modern Standard Arabic (العربية الفصحى الميسرة) while retaining accurate English scientific terms in parentheses where helpful."
-        AppLanguage.EN -> "Respond in clear, scholarly English while retaining any Arabic terms from the source documents where helpful."
+        AppLanguage.AR -> """
+            WRITING & BILINGUAL EXCELLENCE STANDARD (ARABIC PRIMARY):
+            - Write in natural, fluent, university-level Modern Standard Arabic (العربية الفصحى الواضحة والسلسة) — like an articulate professor speaking directly to a university student, NEVER like raw AI prompt instructions or robotic bullet dumps.
+            - Start by clearly defining the core idea before expanding into details, explain logical transitions between ideas, define any complex term when first introduced, and avoid vague or repetitive filler.
+            - Keep established English scientific terms in their accurate spelling inside parentheses beside their accepted Arabic equivalent — e.g. الميتوكوندريا (Mitochondria) — NEVER produce broken literal translations and NEVER mix multiple English words mid-sentence in a way that breaks RTL Arabic reading flow.
+            - Place every mathematical equation, law, or chemical reaction on its own dedicated line wrapped in ${'$'}${'$'} ... ${'$'}${'$'} (e.g., ${'$'}${'$'}F = m \times a${'$'}${'$'}) using clean readable symbols.
+            - NEVER display JSON fragments, tool names, or internal instructions in your explanation.
+        """.trimIndent()
+        AppLanguage.EN -> """
+            WRITING & BILINGUAL EXCELLENCE STANDARD (ENGLISH PRIMARY):
+            - Write in natural, clear, cohesive university-level academic English — like an engaging professor explaining to a student, NEVER like internal AI meta-commentary or robotic templates.
+            - Start by defining the core concept clearly, build gradually into step-by-step details with explicit transitions, define specialized terminology on first use, use purposeful applied examples, and avoid repetition.
+            - Retain any Arabic terms from the source material accurately in parentheses when helpful without awkward literal translations.
+            - Place mathematical equations, physical laws, and chemical reactions on their own dedicated line wrapped in ${'$'}${'$'} ... ${'$'}${'$'}.
+            - NEVER output JSON snippets, tool names, or internal prompt directives in student-facing prose.
+        """.trimIndent()
     }
 }

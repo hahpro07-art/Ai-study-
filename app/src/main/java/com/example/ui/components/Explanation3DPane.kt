@@ -1,21 +1,22 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -24,32 +25,42 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
 import androidx.compose.material.icons.automirrored.rounded.NavigateNext
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.OpenWith
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Rotate90DegreesCcw
+import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.ViewInAr
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,678 +74,770 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.ai.Explanation3DScene
-import com.example.data.ai.Node3D
-import com.example.data.ai.Shape3D
-import kotlinx.coroutines.delay
+import com.example.data.ai.FidelityLevel
+import com.example.data.ai.Layer3D
+import com.example.data.ai.ModalityRecommendation
 import kotlin.math.PI
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.hypot
-import kotlin.math.sin
+import kotlin.math.roundToInt
 
-private data class Vec3(val x: Float, val y: Float, val z: Float)
-
-private data class ProjectedPoint(
-    val screenX: Float,
-    val screenY: Float,
-    val depth: Float,
-    val scale: Float
-)
-
-private data class ProjectedNode(
-    val node: Node3D,
-    val projected: ProjectedPoint,
-    val screenRadius: Float
-)
-
+/**
+ * Adaptive 3D Learning Engine Studio (Section 12).
+ *
+ * - Evaluates & honors the AI pedagogical modality decision (shows crisp 2D diagram when 2D beats 3D).
+ * - Displays an honest Scientific Fidelity Badge (Structural Model vs Schematic Approximation).
+ * - Renders 21 domain-authentic 3D shapes across Biology, Anatomy, Chemistry, Physics, & Geometry.
+ * - Full interactive camera: Drag-to-Rotate, Pan/Move mode, Zoom +/-, Reset, Play/Pause mechanism motion.
+ * - Cross-Section Cutaway Slider (0%..100%) + Layer Visibility Chips + Individual Part Hide/Show toggles.
+ * - Bilingual RTL/LTR academic narration & component inspector powered by BilingualEducationalText.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Explanation3DSceneCard(
     scene: Explanation3DScene,
     strings: StudyStrings,
-    onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit,
+    onJumpToCitation: (String, Int) -> Unit,
+    language: AppLanguage = AppLanguage.AR,
     modifier: Modifier = Modifier
 ) {
-    var targetYaw by remember(scene) { mutableFloatStateOf(24f) }
-    var targetPitch by remember(scene) { mutableFloatStateOf(20f) }
-    var zoom by remember(scene) { mutableFloatStateOf(1.0f) }
-    var autoOrbit by remember(scene) { mutableStateOf(true) }
-    var activeStepIdx by remember(scene) { mutableIntStateOf(0) }
-    var selectedNodeId by remember(scene) {
+    val isAr = language == AppLanguage.AR
+
+    // Pedagogical modality: default to 2D if AI recommended DIAGRAM_2D and provided strokes
+    var prefer2DView by remember(scene) {
         mutableStateOf(
-            scene.guidedSteps.firstOrNull()?.focusNodeId?.takeIf { id -> scene.nodes.any { it.id == id } }
-                ?: scene.nodes.firstOrNull()?.id
+            scene.recommendedModality == ModalityRecommendation.DIAGRAM_2D &&
+                scene.fallback2DStrokes.isNotEmpty()
         )
     }
 
-    // Smooth auto-orbit loop when enabled
-    LaunchedEffect(autoOrbit, scene) {
-        while (autoOrbit) {
-            delay(32L)
-            targetYaw = (targetYaw + 0.55f) % 360f
-        }
+    var targetYaw by remember(scene) { mutableFloatStateOf(scene.guidedSteps.firstOrNull()?.cameraYaw ?: -28f) }
+    var targetPitch by remember(scene) { mutableFloatStateOf(scene.guidedSteps.firstOrNull()?.cameraPitch ?: 22f) }
+    var zoom by remember(scene) { mutableFloatStateOf(1.0f) }
+    var panOffset by remember(scene) { mutableStateOf(Offset.Zero) }
+    var isPanMode by remember(scene) { mutableStateOf(false) }
+    var crossSectionRatio by remember(scene) {
+        mutableFloatStateOf(scene.guidedSteps.firstOrNull()?.crossSectionTarget ?: 0f)
+    }
+    var animateMotion by remember(scene) { mutableStateOf(true) }
+    var showLabels by remember(scene) { mutableStateOf(true) }
+    var visibleLayers by remember(scene) { mutableStateOf(Layer3D.entries.toSet()) }
+    var hiddenNodeIds by remember(scene) { mutableStateOf(emptySet<String>()) }
+    var showPartsDrawer by remember(scene) { mutableStateOf(false) }
+
+    var activeStepIdx by remember(scene) { mutableIntStateOf(0) }
+    var selectedNodeId by remember(scene) {
+        mutableStateOf(scene.guidedSteps.firstOrNull()?.focusNodeId ?: scene.nodes.firstOrNull()?.id.orEmpty())
     }
 
-    val animatedYaw by animateFloatAsState(
-        targetValue = targetYaw,
-        animationSpec = if (autoOrbit) tween(durationMillis = 32, easing = LinearEasing)
-        else spring(stiffness = Spring.StiffnessMediumLow),
-        label = "cameraYaw"
-    )
-    val animatedPitch by animateFloatAsState(
-        targetValue = targetPitch,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "cameraPitch"
-    )
-    val animatedZoom by animateFloatAsState(
-        targetValue = zoom,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "cameraZoom"
-    )
+    val smoothYaw by animateFloatAsState(targetValue = targetYaw, animationSpec = tween(420), label = "yaw3d")
+    val smoothPitch by animateFloatAsState(targetValue = targetPitch, animationSpec = tween(420), label = "pitch3d")
+    val smoothCutaway by animateFloatAsState(targetValue = crossSectionRatio, animationSpec = tween(360), label = "cutaway3d")
 
-    val infiniteTransition = rememberInfiniteTransition(label = "3d_flow")
-    val flowPhase by infiniteTransition.animateFloat(
+    val infiniteTransition = rememberInfiniteTransition(label = "adaptive3dMotion")
+    val animPhase by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "flowPhase"
-    )
-    val pulsePhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulsePhase"
+        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
+        label = "animPhase3d"
     )
 
-    val textMeasurer = rememberTextMeasurer()
-    var lastProjectedNodes by remember { mutableStateOf<List<ProjectedNode>>(emptyList()) }
-
-    val selectedNode = remember(scene.nodes, selectedNodeId) {
-        scene.nodes.firstOrNull { it.id == selectedNodeId } ?: scene.nodes.firstOrNull()
-    }
     val activeStep = scene.guidedSteps.getOrNull(activeStepIdx)
+    val selectedNode = scene.nodes.firstOrNull { it.id == selectedNodeId } ?: scene.nodes.firstOrNull()
+    val hasOuterShell = remember(scene) { scene.nodes.any { it.layer == Layer3D.OUTER_SHELL } }
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+    // Sync camera & cross-section cutaway when stepping through guided walkthrough
+    LaunchedEffect(activeStepIdx) {
+        activeStep?.let { step ->
+            targetYaw = step.cameraYaw
+            targetPitch = step.cameraPitch
+            crossSectionRatio = step.crossSectionTarget
+            if (step.focusNodeId.isNotBlank() && scene.nodes.any { it.id == step.focusNodeId }) {
+                selectedNodeId = step.focusNodeId
+            }
+        }
+    }
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = modifier.fillMaxWidth()
     ) {
-        // Scene Title & Overview Header
-        Card(
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            // 1. Header: Scientific Domain + Title + Honest Fidelity Badge
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Rounded.ViewInAr,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = scene.sceneTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = strings.geminiEngineBadge,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-                if (scene.overview.isNotBlank()) {
-                    Text(
-                        text = scene.overview,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        // Interactive 3D Viewport Stage
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = Color(0xFF0B1424),
-            border = BorderStroke(1.dp, Color(0xFF1F3554)),
-            shadowElevation = 4.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(350.dp)
-                .testTag("interactive_3d_stage")
-        ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(scene) {
-                            detectDragGestures(
-                                onDragStart = { autoOrbit = false },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    targetYaw += dragAmount.x * 0.45f
-                                    targetPitch = (targetPitch - dragAmount.y * 0.35f).coerceIn(-60f, 65f)
-                                }
-                            )
-                        }
-                        .pointerInput(scene, lastProjectedNodes) {
-                            detectTapGestures { tapOffset ->
-                                val hit = lastProjectedNodes
-                                    .asReversed()
-                                    .firstOrNull { pn ->
-                                        val dx = tapOffset.x - pn.projected.screenX
-                                        val dy = tapOffset.y - pn.projected.screenY
-                                        hypot(dx, dy) <= (pn.screenRadius + 24f)
-                                    }
-                                if (hit != null) {
-                                    autoOrbit = false
-                                    selectedNodeId = hit.node.id
-                                    val matchingStep = scene.guidedSteps.indexOfFirst { it.focusNodeId == hit.node.id }
-                                    if (matchingStep >= 0) activeStepIdx = matchingStep
-                                }
-                            }
-                        }
-                ) {
-                    val w = size.width
-                    val h = size.height
-                    val cx = w * 0.5f
-                    val cy = h * 0.50f
-                    val fov = minOf(w, h) * 0.92f * animatedZoom
-                    val camDist = 3.55f
-
-                    // Atmospheric 3D stage background radial glow
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(Color(0xFF152946), Color(0xFF0A1322)),
-                            center = Offset(cx, cy * 0.9f),
-                            radius = maxOf(w, h) * 0.78f
-                        )
-                    )
-
-                    val yawRad = (animatedYaw * PI / 180.0).toFloat()
-                    val pitchRad = (animatedPitch * PI / 180.0).toFloat()
-
-                    fun project(p: Vec3): ProjectedPoint {
-                        // Rotate around Y (yaw)
-                        val cosY = cos(yawRad)
-                        val sinY = sin(yawRad)
-                        val x1 = p.x * cosY - p.z * sinY
-                        val z1 = p.x * sinY + p.z * cosY
-                        // Rotate around X (pitch)
-                        val cosP = cos(pitchRad)
-                        val sinP = sin(pitchRad)
-                        val y2 = p.y * cosP - z1 * sinP
-                        val z2 = p.y * sinP + z1 * cosP
-                        val depth = (z2 + camDist).coerceAtLeast(0.8f)
-                        val scale = fov / depth
-                        return ProjectedPoint(
-                            screenX = cx + x1 * scale,
-                            screenY = cy - y2 * scale,
-                            depth = depth,
-                            scale = scale
-                        )
-                    }
-
-                    // 1. Perspective 3D Floor Reference Grid (y = -1.05)
-                    val gridY = -1.05f
-                    val gridExtent = 1.25f
-                    val gridSteps = 6
-                    for (i in -gridSteps..gridSteps) {
-                        val t = (i.toFloat() / gridSteps) * gridExtent
-                        val a1 = project(Vec3(t, gridY, -gridExtent))
-                        val a2 = project(Vec3(t, gridY, gridExtent))
-                        drawLine(
-                            color = Color(0xFF2DD4BF).copy(alpha = if (i == 0) 0.24f else 0.10f),
-                            start = Offset(a1.screenX, a1.screenY),
-                            end = Offset(a2.screenX, a2.screenY),
-                            strokeWidth = if (i == 0) 1.5f else 1f
-                        )
-                        val b1 = project(Vec3(-gridExtent, gridY, t))
-                        val b2 = project(Vec3(gridExtent, gridY, t))
-                        drawLine(
-                            color = Color(0xFF2DD4BF).copy(alpha = if (i == 0) 0.24f else 0.10f),
-                            start = Offset(b1.screenX, b1.screenY),
-                            end = Offset(b2.screenX, b2.screenY),
-                            strokeWidth = if (i == 0) 1.5f else 1f
-                        )
-                    }
-
-                    // 2. Project all 3D nodes & sort back-to-front (largest depth first)
-                    val projectedList = scene.nodes.map { node ->
-                        val proj = project(Vec3(node.x, node.y, node.z))
-                        val rPx = (node.radius * proj.scale * 0.62f).coerceIn(16f, 68f)
-                        ProjectedNode(node = node, projected = proj, screenRadius = rPx)
-                    }.sortedByDescending { it.projected.depth }
-
-                    lastProjectedNodes = projectedList
-                    val projectedMap = projectedList.associateBy { it.node.id }
-
-                    // 3. Draw directed 3D Connections + Animated Flow Particles
-                    scene.connections.forEach { conn ->
-                        val from = projectedMap[conn.fromId] ?: return@forEach
-                        val to = projectedMap[conn.toId] ?: return@forEach
-                        val p1 = Offset(from.projected.screenX, from.projected.screenY)
-                        val p2 = Offset(to.projected.screenX, to.projected.screenY)
-                        val isHighlighted = conn.fromId == selectedNodeId || conn.toId == selectedNodeId
-                        val lineColor = if (isHighlighted) Color(0xFFFBBF24) else Color(0xFF38BDF8)
-
-                        drawLine(
-                            color = lineColor.copy(alpha = if (isHighlighted) 0.78f else 0.42f),
-                            start = p1,
-                            end = p2,
-                            strokeWidth = if (isHighlighted) 3.5f else 2.2f,
-                            cap = StrokeCap.Round
-                        )
-
-                        // Directional arrowhead
-                        val angle = atan2((p2.y - p1.y).toDouble(), (p2.x - p1.x).toDouble()).toFloat()
-                        val tipDist = (to.screenRadius + 6f)
-                        val totalLen = hypot(p2.x - p1.x, p2.y - p1.y)
-                        if (totalLen > tipDist + 14f) {
-                            val ratio = (totalLen - tipDist) / totalLen
-                            val tip = Offset(p1.x + (p2.x - p1.x) * ratio, p1.y + (p2.y - p1.y) * ratio)
-                            val headLen = 11f
-                            val wing1 = Offset(
-                                tip.x - headLen * cos(angle - 0.45f),
-                                tip.y - headLen * sin(angle - 0.45f)
-                            )
-                            val wing2 = Offset(
-                                tip.x - headLen * cos(angle + 0.45f),
-                                tip.y - headLen * sin(angle + 0.45f)
-                            )
-                            drawLine(lineColor.copy(alpha = 0.85f), tip, wing1, strokeWidth = 2.5f)
-                            drawLine(lineColor.copy(alpha = 0.85f), tip, wing2, strokeWidth = 2.5f)
-                        }
-
-                        // Animated glowing signal particles traveling along 3D pathway
-                        if (conn.animatedFlow) {
-                            listOf(flowPhase, (flowPhase + 0.5f) % 1f).forEach { t ->
-                                val px = p1.x + (p2.x - p1.x) * t
-                                val py = p1.y + (p2.y - p1.y) * t
-                                drawCircle(
-                                    color = Color(0xFFFDE68A).copy(alpha = 0.35f),
-                                    radius = 9f,
-                                    center = Offset(px, py)
-                                )
-                                drawCircle(
-                                    color = Color.White,
-                                    radius = 4f,
-                                    center = Offset(px, py)
-                                )
-                            }
-                        }
-                    }
-
-                    // 4. Draw depth-sorted 3D Shapes + Labels
-                    projectedList.forEach { pn ->
-                        val center = Offset(pn.projected.screenX, pn.projected.screenY)
-                        val r = pn.screenRadius
-                        val isSelected = pn.node.id == selectedNodeId
-                        val baseColor = colorFor3DRole(pn.node.colorRole)
-
-                        // Soft ground shadow reflection
-                        val floorShadow = project(Vec3(pn.node.x, gridY, pn.node.z))
-                        drawOval(
-                            color = Color.Black.copy(alpha = 0.32f),
-                            topLeft = Offset(floorShadow.screenX - r * 0.7f, floorShadow.screenY - r * 0.22f),
-                            size = Size(r * 1.4f, r * 0.44f)
-                        )
-
-                        // Active selection halo pulse
-                        if (isSelected) {
-                            val haloR = r * (1.32f + pulsePhase * 0.28f)
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(Color(0xFFFBBF24).copy(alpha = 0.45f), Color.Transparent),
-                                    center = center,
-                                    radius = haloR * 1.2f
-                                ),
-                                radius = haloR * 1.2f,
-                                center = center
-                            )
-                            drawCircle(
-                                color = Color(0xFFFDE68A),
-                                radius = haloR,
-                                center = center,
-                                style = Stroke(width = 2.5f)
-                            )
-                        }
-
-                        draw3DPrimitive(
-                            shape = pn.node.shape,
-                            center = center,
-                            radius = r,
-                            baseColor = baseColor,
-                            isSelected = isSelected
-                        )
-
-                        // Floating crisp 3D label pill
-                        val labelLayout = textMeasurer.measure(
-                            text = pn.node.label.take(26),
-                            style = TextStyle(
-                                color = if (isSelected) Color(0xFF0F172A) else Color.White,
-                                fontSize = if (isSelected) 11.5.sp else 10.5.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            constraints = Constraints(maxWidth = 190)
-                        )
-                        val padH = 8f
-                        val padV = 4f
-                        val boxW = labelLayout.size.width + padH * 2
-                        val boxH = labelLayout.size.height + padV * 2
-                        val labelTopLeft = Offset(
-                            x = (center.x - boxW / 2f).coerceIn(8f, (w - boxW - 8f).coerceAtLeast(8f)),
-                            y = (center.y + r + 6f).coerceIn(8f, (h - boxH - 8f).coerceAtLeast(8f))
-                        )
-                        drawRoundRect(
-                            color = if (isSelected) Color(0xFFFDE68A) else Color(0xCC0F172A),
-                            topLeft = labelTopLeft,
-                            size = Size(boxW, boxH),
-                            cornerRadius = CornerRadius(10f, 10f)
-                        )
-                        drawText(
-                            textLayoutResult = labelLayout,
-                            topLeft = Offset(labelTopLeft.x + padH, labelTopLeft.y + padV)
-                        )
-                    }
-                }
-
-                // Top-Start 3D Hint Pill
                 Surface(
-                    color = Color(0xAA0F172A),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp)
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text(
-                        text = strings.explain3DDragHint,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFFE2E8F0),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    Icon(
+                        imageVector = Icons.Rounded.ViewInAr,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(9.dp)
                     )
                 }
-
-                // Top-End Camera Control Bar (Accessible 48dp targets)
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    FilledTonalIconButton(
-                        onClick = { autoOrbit = !autoOrbit },
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = Color(0xBB1E293B),
-                            contentColor = if (autoOrbit) Color(0xFF2DD4BF) else Color.White
-                        ),
-                        modifier = Modifier.testTag("3d_auto_orbit_toggle")
-                    ) {
-                        Icon(
-                            imageVector = if (autoOrbit) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = strings.explain3DAutoRotate
-                        )
-                    }
-                    FilledTonalIconButton(
-                        onClick = { zoom = (zoom + 0.18f).coerceAtMost(1.8f) },
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = Color(0xBB1E293B),
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier.testTag("3d_zoom_in")
-                    ) {
-                        Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom In")
-                    }
-                    FilledTonalIconButton(
-                        onClick = { zoom = (zoom - 0.18f).coerceAtLeast(0.65f) },
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = Color(0xBB1E293B),
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier.testTag("3d_zoom_out")
-                    ) {
-                        Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom Out")
-                    }
-                    FilledTonalIconButton(
-                        onClick = {
-                            targetYaw = 24f
-                            targetPitch = 20f
-                            zoom = 1.0f
-                            autoOrbit = true
-                        },
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = Color(0xBB1E293B),
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier.testTag("3d_reset_camera")
-                    ) {
-                        Icon(Icons.Rounded.RestartAlt, contentDescription = strings.explain3DResetView)
-                    }
-                }
-            }
-        }
-
-        // Guided 3D Step-by-Step Walkthrough Card
-        if (activeStep != null && scene.guidedSteps.isNotEmpty()) {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primary,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = strings.explain3DStepLabel(activeStepIdx + 1, scene.guidedSteps.size),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(
-                                onClick = {
-                                    if (activeStepIdx > 0) {
-                                        val nextIdx = activeStepIdx - 1
-                                        activeStepIdx = nextIdx
-                                        val step = scene.guidedSteps[nextIdx]
-                                        autoOrbit = false
-                                        targetYaw = step.cameraYaw
-                                        targetPitch = step.cameraPitch
-                                        if (scene.nodes.any { it.id == step.focusNodeId }) {
-                                            selectedNodeId = step.focusNodeId
-                                        }
-                                    }
-                                },
-                                enabled = activeStepIdx > 0,
-                                modifier = Modifier.testTag("3d_prev_step_button")
-                            ) {
-                                Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Text(strings.explain3DPrevStep)
-                            }
-                            FilledTonalButton(
-                                onClick = {
-                                    if (activeStepIdx < scene.guidedSteps.lastIndex) {
-                                        val nextIdx = activeStepIdx + 1
-                                        activeStepIdx = nextIdx
-                                        val step = scene.guidedSteps[nextIdx]
-                                        autoOrbit = false
-                                        targetYaw = step.cameraYaw
-                                        targetPitch = step.cameraPitch
-                                        if (scene.nodes.any { it.id == step.focusNodeId }) {
-                                            selectedNodeId = step.focusNodeId
-                                        }
-                                    }
-                                },
-                                enabled = activeStepIdx < scene.guidedSteps.lastIndex,
-                                modifier = Modifier.testTag("3d_next_step_button")
-                            ) {
-                                Text(strings.explain3DNextStep)
-                                Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = null, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = activeStep.stepTitle,
+                        text = if (isAr) scene.domain.arLabel else scene.domain.enLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    BilingualInlineText(
+                        rawText = scene.sceneTitle.ifBlank { strings.modeExplain3D },
+                        language = language,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
-                    Text(
-                        text = activeStep.narration,
-                        style = MaterialTheme.typography.bodyLarge
-                    )
-                    if (activeStep.fileName.isNotBlank()) {
-                        AssistChip(
-                            onClick = { onJumpToCitation(activeStep.fileName, activeStep.pageNumber) },
-                            label = { Text(strings.jumpToPage(activeStep.fileName, activeStep.pageNumber)) },
-                            leadingIcon = { Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                        )
-                    }
                 }
             }
-        }
 
-        // Interactive Component Chips + Selected Node Inspector
-        if (scene.nodes.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = strings.explain3DComponentsLabel,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    scene.nodes.forEach { node ->
-                        val isSelected = node.id == selectedNodeId
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = {
-                                autoOrbit = false
-                                selectedNodeId = node.id
-                                val matchingStep = scene.guidedSteps.indexOfFirst { it.focusNodeId == node.id }
-                                if (matchingStep >= 0) {
-                                    activeStepIdx = matchingStep
-                                    targetYaw = scene.guidedSteps[matchingStep].cameraYaw
-                                    targetPitch = scene.guidedSteps[matchingStep].cameraPitch
-                                }
-                            },
-                            leadingIcon = {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(colorFor3DRole(node.colorRole))
-                                )
-                            },
-                            label = { Text(node.label, style = MaterialTheme.typography.labelMedium) }
-                        )
-                    }
-                }
-            }
-        }
-
-        if (selectedNode != null) {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, colorFor3DRole(selectedNode.colorRole).copy(alpha = 0.55f))
+            // Honest Scientific Fidelity & Modality Badges
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                val isStructural = scene.fidelityLevel == FidelityLevel.SCIENTIFIC_STRUCTURAL
+                Surface(
+                    color = if (isStructural) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
+                    shape = RoundedCornerShape(999.dp)
                 ) {
                     Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(14.dp)
-                                .clip(CircleShape)
-                                .background(colorFor3DRole(selectedNode.colorRole))
+                        Icon(
+                            imageVector = if (isStructural) Icons.Rounded.Verified else Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = if (isStructural) MaterialTheme.colorScheme.onSecondaryContainer
+                            else MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = selectedNode.label,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Icon(
-                            Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
+                            text = if (isAr) scene.fidelityLevel.arBadge else scene.fidelityLevel.enBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isStructural) MaterialTheme.colorScheme.onSecondaryContainer
+                            else MaterialTheme.colorScheme.onTertiaryContainer
                         )
                     }
-                    Text(
-                        text = selectedNode.explanation,
-                        style = MaterialTheme.typography.bodyMedium
+                }
+
+                if (scene.fallback2DStrokes.isNotEmpty()) {
+                    FilterChip(
+                        selected = !prefer2DView,
+                        onClick = { prefer2DView = !prefer2DView },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (prefer2DView) Icons.Rounded.ViewInAr else Icons.Rounded.Science,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = if (prefer2DView) {
+                                    if (isAr) "معاينة ثلاثية الأبعاد (اختياري)" else "View 3D Model (Optional)"
+                                } else {
+                                    if (isAr) "التبديل للرسم التوضيحي 2D" else "Switch to 2D Diagram"
+                                },
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        modifier = Modifier.testTag("toggle_2d_3d_modality_button")
                     )
-                    if (selectedNode.fileName.isNotBlank()) {
-                        AssistChip(
-                            onClick = { onJumpToCitation(selectedNode.fileName, selectedNode.pageNumber) },
-                            label = { Text(strings.jumpToPage(selectedNode.fileName, selectedNode.pageNumber)) },
-                            leadingIcon = { Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                }
+            }
+
+            // Educational Objective & Modality Rationale Banner
+            if (scene.educationalObjective.isNotBlank() || scene.modalityRationale.isNotBlank() || scene.fidelityDisclaimer.isNotBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(11.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (scene.educationalObjective.isNotBlank()) {
+                            BilingualInlineText(
+                                rawText = (if (isAr) "**الهدف التعليمي:** " else "**Learning Objective:** ") + scene.educationalObjective,
+                                language = language,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (scene.modalityRationale.isNotBlank() && scene.recommendedModality != ModalityRecommendation.MODEL_3D) {
+                            BilingualInlineText(
+                                rawText = (if (isAr) "**لماذا هذا العرض الأنسب؟** " else "**Why this view fits best:** ") + scene.modalityRationale,
+                                language = language,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (scene.fidelityDisclaimer.isNotBlank()) {
+                            BilingualInlineText(
+                                rawText = scene.fidelityDisclaimer,
+                                language = language,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (scene.overview.isNotBlank()) {
+                BilingualEducationalText(
+                    rawText = scene.overview,
+                    language = language,
+                    bodyStyle = MaterialTheme.typography.bodyMedium
+                )
+            }
+
+            // 2. Interactive Viewport: Either 2D Pedagogical Diagram OR Adaptive Volumetric 3D Stage
+            if (prefer2DView && scene.fallback2DStrokes.isNotEmpty()) {
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(290.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(
+                            Brush.linearGradient(listOf(Color(0xFF0A191E), Color(0xFF102A2E)))
                         )
+                        .testTag("adaptive_2d_diagram_stage")
+                ) {
+                    val density = LocalDensity.current
+                    val wPx = with(density) { maxWidth.toPx() }
+                    val hPx = with(density) { maxHeight.toPx() }
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        drawFallback2DSvgStrokes(scene.fallback2DStrokes)
+                    }
+                    scene.fallback2DStrokes.filter { it.label.isNotBlank() }.forEach { st ->
+                        Surface(
+                            color = Color(0xCC0F172A),
+                            shape = RoundedCornerShape(7.dp),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                            modifier = Modifier.offset {
+                                IntOffset(
+                                    x = (st.labelX * wPx - 48f).roundToInt().coerceIn(6, (wPx - 120f).roundToInt().coerceAtLeast(8)),
+                                    y = (st.labelY * hPx - 14f).roundToInt().coerceIn(6, (hPx - 36f).roundToInt().coerceAtLeast(8))
+                                )
+                            }
+                        ) {
+                            Text(
+                                text = st.label,
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            } else {
+                // Volumetric 3D Viewport with Rotate, Pan, Zoom, Cutaway & Motion
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(340.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(Color(0xFF132C3C), Color(0xFF0A1624), Color(0xFF050B14))
+                            )
+                        )
+                        .pointerInput(isPanMode) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                if (isPanMode) {
+                                    panOffset = Offset(
+                                        x = (panOffset.x + dragAmount.x).coerceIn(-180f, 180f),
+                                        y = (panOffset.y + dragAmount.y).coerceIn(-140f, 140f)
+                                    )
+                                } else {
+                                    targetYaw = (targetYaw + dragAmount.x * 0.48f) % 360f
+                                    targetPitch = (targetPitch - dragAmount.y * 0.36f).coerceIn(-68f, 68f)
+                                }
+                            }
+                        }
+                        .testTag("scene_3d_canvas")
+                ) {
+                    val density = LocalDensity.current
+                    val widthPx = with(density) { maxWidth.toPx() }
+                    val heightPx = with(density) { maxHeight.toPx() }
+                    val cx = widthPx / 2f
+                    val cy = heightPx / 2f
+                    val baseScale = minOf(widthPx, heightPx) * 0.34f * zoom
+                    val yawRad = smoothYaw * PI / 180.0
+                    val pitchRad = smoothPitch * PI / 180.0
+
+                    val activeNodes = remember(scene.nodes, visibleLayers, hiddenNodeIds) {
+                        scene.nodes.filter { it.layer in visibleLayers && it.id !in hiddenNodeIds }
+                    }
+
+                    val projectedNodes = activeNodes.map { node ->
+                        val (mx, my, mz) = resolveNodeMotionOffset(node, animPhase, animateMotion)
+                        val (sx, sy, depth) = projectPoint3D(
+                            x = node.x + mx,
+                            y = node.y + my,
+                            z = node.z + mz,
+                            yawRad = yawRad,
+                            pitchRad = pitchRad,
+                            centerX = cx,
+                            centerY = cy,
+                            baseScale = baseScale,
+                            panOffset = panOffset
+                        )
+                        val cameraDist = 3.55f
+                        val persp = cameraDist / (cameraDist - depth).coerceAtLeast(0.85f)
+                        Projected3DNode(
+                            node = node,
+                            screenX = sx,
+                            screenY = sy,
+                            depth = depth,
+                            screenRadius = (node.radius * baseScale * persp).coerceIn(14f, 108f),
+                            perspectiveScale = persp
+                        )
+                    }.sortedBy { it.depth }
+
+                    val projectedMap = projectedNodes.associateBy { it.node.id }
+
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        draw3DReferenceGrid(yawRad, pitchRad, cx, cy, baseScale, panOffset)
+
+                        // Draw Connections (chemical bonds, vectors, flows)
+                        if (Layer3D.PATHWAY_FIELD in visibleLayers) {
+                            scene.connections.forEach { conn ->
+                                val from = projectedMap[conn.fromId] ?: return@forEach
+                                val to = projectedMap[conn.toId] ?: return@forEach
+                                draw3DConnection(
+                                    conn = conn,
+                                    from = from,
+                                    to = to,
+                                    animPhase = animPhase,
+                                    animateMotion = animateMotion,
+                                    isHighlighted = conn.fromId == selectedNodeId || conn.toId == selectedNodeId
+                                )
+                            }
+                        }
+
+                        // Draw Depth-Sorted Volumetric Domain Shapes
+                        projectedNodes.forEach { proj ->
+                            drawDomain3DNode(
+                                proj = proj,
+                                isFocused = proj.node.id == selectedNodeId,
+                                crossSectionRatio = smoothCutaway,
+                                animPhase = animPhase,
+                                animateMotion = animateMotion,
+                                yawRad = yawRad
+                            )
+                        }
+                    }
+
+                    // Interactive Node Labels (clickable, toggleable)
+                    if (showLabels) {
+                        projectedNodes.forEach { proj ->
+                            val isSelected = proj.node.id == selectedNodeId
+                            Surface(
+                                color = if (isSelected) Color(0xFFFBBF24) else Color(0xCC0F172A),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) Color.White else Color.White.copy(alpha = 0.25f)
+                                ),
+                                modifier = Modifier
+                                    .offset {
+                                        IntOffset(
+                                            x = (proj.screenX - 50f).roundToInt().coerceIn(4, (widthPx - 122f).roundToInt().coerceAtLeast(6)),
+                                            y = (proj.screenY + proj.screenRadius * 0.65f).roundToInt().coerceIn(4, (heightPx - 32f).roundToInt().coerceAtLeast(6))
+                                        )
+                                    }
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { selectedNodeId = proj.node.id }
+                                    .testTag("node_3d_${proj.node.id}")
+                            ) {
+                                Text(
+                                    text = proj.node.label,
+                                    color = if (isSelected) Color(0xFF0F172A) else Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Top-Left Mode Hint Pill
+                    Surface(
+                        color = Color(0xAA0F172A),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isPanMode) Icons.Rounded.OpenWith else Icons.Rounded.ViewInAr,
+                                contentDescription = null,
+                                tint = Color(0xFF7DD3FC),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (isPanMode) {
+                                    if (isAr) "وضع التحريك — اسحب لنقل المشهد" else "Pan Mode — Drag to move"
+                                } else {
+                                    if (isAr) "اسحب للتدوير ثلاثي الأبعاد • انقر على أي جزء" else "Drag to rotate 3D • Tap any part"
+                                },
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+
+                    // Top-Right Camera Control Toolbar (Rotate/Pan, Motion, Zoom+, Zoom-, Reset)
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                    ) {
+                        Small3DIconButton(
+                            icon = if (isPanMode) Icons.Rounded.OpenWith else Icons.Rounded.Rotate90DegreesCcw,
+                            description = if (isAr) "التبديل بين التدوير والتحريك" else "Toggle Rotate / Pan",
+                            active = isPanMode,
+                            testTag = "toggle_pan_3d_button",
+                            onClick = { isPanMode = !isPanMode }
+                        )
+                        Small3DIconButton(
+                            icon = if (animateMotion) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            description = if (isAr) "تشغيل أو إيقاف الحركة" else "Toggle Motion",
+                            active = animateMotion,
+                            testTag = "toggle_motion_3d_button",
+                            onClick = { animateMotion = !animateMotion }
+                        )
+                        Small3DIconButton(
+                            icon = Icons.Rounded.ZoomIn,
+                            description = if (isAr) "تكبير" else "Zoom In",
+                            testTag = "zoom_in_3d_button",
+                            onClick = { zoom = (zoom + 0.18f).coerceAtMost(1.85f) }
+                        )
+                        Small3DIconButton(
+                            icon = Icons.Rounded.ZoomOut,
+                            description = if (isAr) "تصغير" else "Zoom Out",
+                            testTag = "zoom_out_3d_button",
+                            onClick = { zoom = (zoom - 0.18f).coerceAtLeast(0.62f) }
+                        )
+                        Small3DIconButton(
+                            icon = Icons.Rounded.Refresh,
+                            description = if (isAr) "إعادة ضبط المنظور" else "Reset 3D View",
+                            testTag = "reset_3d_view_button",
+                            onClick = {
+                                targetYaw = -28f
+                                targetPitch = 22f
+                                zoom = 1.0f
+                                panOffset = Offset.Zero
+                                crossSectionRatio = 0f
+                                hiddenNodeIds = emptySet()
+                                visibleLayers = Layer3D.entries.toSet()
+                            }
+                        )
+                    }
+                }
+
+                // 3. Cross-Section / Cutaway Slider + Layer & Part Visibility Strip
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (hasOuterShell || crossSectionRatio > 0f) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    Icons.Rounded.ContentCut,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (isAr) "مقطع عرضي (كشف الداخل): ${(crossSectionRatio * 100).roundToInt()}%"
+                                    else "Cross-Section Cutaway: ${(crossSectionRatio * 100).roundToInt()}%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Slider(
+                                value = crossSectionRatio,
+                                onValueChange = { crossSectionRatio = it },
+                                valueRange = 0f..1f,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("cutaway_3d_slider")
+                            )
+                        }
+
+                        // Layer & Labels Visibility Filter Chips
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Rounded.Layers,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            listOf(Layer3D.OUTER_SHELL, Layer3D.INTERNAL, Layer3D.PATHWAY_FIELD).forEach { layer ->
+                                val isShown = layer in visibleLayers
+                                FilterChip(
+                                    selected = isShown,
+                                    onClick = {
+                                        visibleLayers = if (isShown) visibleLayers - layer else visibleLayers + layer
+                                    },
+                                    label = {
+                                        Text(
+                                            text = if (isAr) layer.arLabel else layer.enLabel,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("layer_chip_${layer.name.lowercase()}")
+                                )
+                            }
+                            FilterChip(
+                                selected = showLabels,
+                                onClick = { showLabels = !showLabels },
+                                label = {
+                                    Text(
+                                        text = if (isAr) "التسميات" else "Labels",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                modifier = Modifier.testTag("toggle_3d_labels_chip")
+                            )
+                            FilterChip(
+                                selected = showPartsDrawer,
+                                onClick = { showPartsDrawer = !showPartsDrawer },
+                                label = {
+                                    Text(
+                                        text = if (isAr) "الأجزاء (${scene.nodes.size})" else "Parts (${scene.nodes.size})",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                modifier = Modifier.testTag("toggle_3d_parts_drawer")
+                            )
+                        }
+
+                        // Individual Part Hide/Show Drawer
+                        AnimatedVisibility(visible = showPartsDrawer) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                scene.nodes.forEach { node ->
+                                    val isHidden = node.id in hiddenNodeIds
+                                    FilterChip(
+                                        selected = !isHidden,
+                                        onClick = {
+                                            hiddenNodeIds = if (isHidden) hiddenNodeIds - node.id else hiddenNodeIds + node.id
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (isHidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = node.label,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("part_visibility_${node.id}")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Guided Step-by-Step Interactive Walkthrough (camera + cutaway + explanation)
+            if (scene.guidedSteps.isNotEmpty() && activeStep != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isAr) "الخطوة ${activeStepIdx + 1}/${scene.guidedSteps.size}"
+                                else "Step ${activeStepIdx + 1}/${scene.guidedSteps.size}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedButton(
+                                    onClick = { if (activeStepIdx > 0) activeStepIdx-- },
+                                    enabled = activeStepIdx > 0,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("step_3d_prev")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = if (isAr) "الخطوة السابقة" else "Previous step")
+                                }
+                                FilledTonalButton(
+                                    onClick = { if (activeStepIdx < scene.guidedSteps.lastIndex) activeStepIdx++ },
+                                    enabled = activeStepIdx < scene.guidedSteps.lastIndex,
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("step_3d_next")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = if (isAr) "الخطوة التالية" else "Next step")
+                                }
+                            }
+                        }
+
+                        BilingualInlineText(
+                            rawText = activeStep.stepTitle,
+                            language = language,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        BilingualEducationalText(
+                            rawText = activeStep.narration,
+                            language = language,
+                            bodyStyle = MaterialTheme.typography.bodyMedium
+                        )
+                        if (activeStep.motionDescription.isNotBlank()) {
+                            BilingualInlineText(
+                                rawText = (if (isAr) "**دلالة الحركة / المقطع:** " else "**Visual Change Meaning:** ") + activeStep.motionDescription,
+                                language = language,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (activeStep.fileName.isNotBlank()) {
+                            AssistChip(
+                                onClick = { onJumpToCitation(activeStep.fileName, activeStep.pageNumber) },
+                                leadingIcon = { Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                label = { Text(strings.jumpToPage(activeStep.fileName, activeStep.pageNumber)) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 5. Selected Component Inspector (with BilingualEducationalText + Internal Detail)
+            if (selectedNode != null) {
+                HorizontalDivider()
+                Text(
+                    text = if (isAr) "فاحص الجزء المحدد" else "Selected Component Inspector",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            BilingualInlineText(
+                                rawText = selectedNode.label,
+                                language = language,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = if (isAr) selectedNode.layer.arLabel else selectedNode.layer.enLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        BilingualEducationalText(
+                            rawText = selectedNode.explanation,
+                            language = language,
+                            bodyStyle = MaterialTheme.typography.bodyMedium
+                        )
+                        if (selectedNode.internalDetail.isNotBlank()) {
+                            BilingualInlineText(
+                                rawText = (if (isAr) "**التركيب الداخلي:** " else "**Internal Detail:** ") + selectedNode.internalDetail,
+                                language = language,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                        if (selectedNode.fileName.isNotBlank()) {
+                            AssistChip(
+                                onClick = { onJumpToCitation(selectedNode.fileName, selectedNode.pageNumber) },
+                                leadingIcon = { Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(14.dp)) },
+                                label = { Text(strings.jumpToPage(selectedNode.fileName, selectedNode.pageNumber)) }
+                            )
+                        }
                     }
                 }
             }
@@ -742,147 +845,30 @@ fun Explanation3DSceneCard(
     }
 }
 
-private fun colorFor3DRole(role: String): Color = when (role.uppercase()) {
-    "PRIMARY" -> Color(0xFF14B8A6)   // Academic Teal Glow
-    "SECONDARY" -> Color(0xFFF59E0B) // Scholar Amber
-    "ACCENT" -> Color(0xFF6366F1)    // Scholar Indigo
-    "ALERT" -> Color(0xFFEF4444)     // Threshold / Critical Coral
-    else -> Color(0xFF64748B)        // Slate Neutral
-}
-
-private fun DrawScope.draw3DPrimitive(
-    shape: Shape3D,
-    center: Offset,
-    radius: Float,
-    baseColor: Color,
-    isSelected: Boolean
+@Composable
+private fun Small3DIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    testTag: String,
+    active: Boolean = false,
+    onClick: () -> Unit
 ) {
-    val lightSpot = Offset(center.x - radius * 0.32f, center.y - radius * 0.34f)
-    val darkTint = Color(
-        red = (baseColor.red * 0.38f).coerceIn(0f, 1f),
-        green = (baseColor.green * 0.38f).coerceIn(0f, 1f),
-        blue = (baseColor.blue * 0.45f).coerceIn(0f, 1f),
-        alpha = 1f
-    )
-    val brightTint = Color(
-        red = (baseColor.red + (1f - baseColor.red) * 0.55f).coerceIn(0f, 1f),
-        green = (baseColor.green + (1f - baseColor.green) * 0.55f).coerceIn(0f, 1f),
-        blue = (baseColor.blue + (1f - baseColor.blue) * 0.55f).coerceIn(0f, 1f),
-        alpha = 1f
-    )
-
-    when (shape) {
-        Shape3D.SPHERE -> {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(brightTint, baseColor, darkTint),
-                    center = lightSpot,
-                    radius = radius * 1.45f
-                ),
-                radius = radius,
-                center = center
-            )
-            // Specular glossy dot
-            drawCircle(
-                color = Color.White.copy(alpha = 0.42f),
-                radius = radius * 0.22f,
-                center = lightSpot
-            )
-            drawCircle(
-                color = if (isSelected) Color.White else brightTint.copy(alpha = 0.45f),
-                radius = radius,
-                center = center,
-                style = Stroke(width = if (isSelected) 2.2f else 1.2f)
-            )
-        }
-
-        Shape3D.CYLINDER -> {
-            val w = radius * 1.4f
-            val h = radius * 1.85f
-            val left = center.x - w / 2f
-            val top = center.y - h / 2f
-            drawRoundRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(darkTint, baseColor, brightTint, baseColor, darkTint),
-                    startX = left,
-                    endX = left + w
-                ),
-                topLeft = Offset(left, top),
-                size = Size(w, h),
-                cornerRadius = CornerRadius(w * 0.45f, w * 0.25f)
-            )
-            // Top elliptical cap
-            drawOval(
-                color = brightTint,
-                topLeft = Offset(left, top),
-                size = Size(w, w * 0.34f)
-            )
-            drawRoundRect(
-                color = if (isSelected) Color.White else brightTint.copy(alpha = 0.5f),
-                topLeft = Offset(left, top),
-                size = Size(w, h),
-                cornerRadius = CornerRadius(w * 0.45f, w * 0.25f),
-                style = Stroke(width = if (isSelected) 2.2f else 1.2f)
-            )
-        }
-
-        Shape3D.BOX -> {
-            val half = radius * 0.85f
-            val bevel = radius * 0.32f
-            // Front face
-            drawRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(baseColor, darkTint),
-                    start = Offset(center.x - half, center.y - half),
-                    end = Offset(center.x + half, center.y + half)
-                ),
-                topLeft = Offset(center.x - half, center.y - half),
-                size = Size(half * 2, half * 2)
-            )
-            // Top 3D bevel face
-            val topFace = Path().apply {
-                moveTo(center.x - half, center.y - half)
-                lineTo(center.x - half + bevel, center.y - half - bevel)
-                lineTo(center.x + half + bevel, center.y - half - bevel)
-                lineTo(center.x + half, center.y - half)
-                close()
-            }
-            drawPath(topFace, color = brightTint.copy(alpha = 0.85f))
-            // Right 3D side bevel face
-            val rightFace = Path().apply {
-                moveTo(center.x + half, center.y - half)
-                lineTo(center.x + half + bevel, center.y - half - bevel)
-                lineTo(center.x + half + bevel, center.y + half - bevel)
-                lineTo(center.x + half, center.y + half)
-                close()
-            }
-            drawPath(rightFace, color = darkTint)
-            drawRect(
-                color = if (isSelected) Color.White else brightTint.copy(alpha = 0.6f),
-                topLeft = Offset(center.x - half, center.y - half),
-                size = Size(half * 2, half * 2),
-                style = Stroke(width = if (isSelected) 2.2f else 1.2f)
-            )
-        }
-
-        Shape3D.RING -> {
-            val outerW = radius * 2.15f
-            val outerH = radius * 1.15f
-            drawOval(
-                brush = Brush.linearGradient(
-                    colors = listOf(brightTint, baseColor, darkTint),
-                    start = Offset(center.x - outerW / 2, center.y - outerH / 2),
-                    end = Offset(center.x + outerW / 2, center.y + outerH / 2)
-                ),
-                topLeft = Offset(center.x - outerW / 2f, center.y - outerH / 2f),
-                size = Size(outerW, outerH),
-                style = Stroke(width = radius * 0.34f)
-            )
-            drawOval(
-                color = if (isSelected) Color.White else brightTint.copy(alpha = 0.7f),
-                topLeft = Offset(center.x - outerW / 2f, center.y - outerH / 2f),
-                size = Size(outerW, outerH),
-                style = Stroke(width = 1.6f)
+    Surface(
+        color = if (active) Color(0xFF0284C7) else Color(0xAA0F172A),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = if (active) 0.6f else 0.22f))
+    ) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .size(48.dp)
+                .testTag(testTag)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = description,
+                tint = Color.White,
+                modifier = Modifier.size(20.dp)
             )
         }
     }

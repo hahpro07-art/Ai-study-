@@ -51,68 +51,95 @@ class AutonomousTutorAiClient(
             "Write all chapter, unit, topic titles, objectives, and prerequisites in clear academic English."
         }
 
-        // Build a complete, evenly-distributed digest across ALL pages from start to finish (never just first pages!)
-        val maxBudget = 24_000
         val readablePages = pages.filter { it.extractedText.trim().length >= 20 }
-        val perPageLimit = if (readablePages.isEmpty()) 400
-        else (maxBudget / readablePages.size.coerceAtLeast(1)).coerceIn(140, 1200)
 
-        val fullMaterialDigest = buildString {
-            readablePages.forEach { p ->
-                append("[FILE: ${p.fileName} | PAGE: ${p.pageNumber}")
-                if (p.hasDiagramOrImage) append(" | HAS_DIAGRAM")
-                append("]\n")
-                if (p.headings.isNotBlank()) append("Headings: ${p.headings.take(180)}\n")
-                append(p.extractedText.trim().take(perPageLimit))
-                append("\n---\n")
+        fun buildSyllabusPrompt(maxBudget: Int): String {
+            val perPageLimit = if (readablePages.isEmpty()) 350
+            else (maxBudget / readablePages.size.coerceAtLeast(1)).coerceIn(110, 900)
+
+            val fullMaterialDigest = buildString {
+                readablePages.forEach { p ->
+                    append("[FILE: ${p.fileName} | PAGE: ${p.pageNumber}")
+                    if (p.hasDiagramOrImage) append(" | HAS_DIAGRAM")
+                    append("]\n")
+                    if (p.headings.isNotBlank()) append("Headings: ${p.headings.take(150)}\n")
+                    append(p.extractedText.trim().take(perPageLimit))
+                    append("\n---\n")
+                }
             }
+
+            val unreadWarning = if (unextractablePages.isNotEmpty()) {
+                "UNEXTRACTABLE PAGES (DO NOT INVENT OR CLAIM CONTENT FROM THESE): ${unextractablePages.take(25).joinToString(", ")}"
+            } else "All uploaded pages were extracted successfully."
+
+            return """
+                You are an expert curriculum architect building a COMPLETE start-to-finish Course Knowledge Map for the subject "$subjectTitle".
+                $langRule
+
+                STRICT RULES:
+                1. Cover the ENTIRE uploaded material from page 1 to the final page across all files — NEVER summarize only the first few pages.
+                2. Organize logically into sequential Chapters -> Units -> Topics ordered by prerequisites (foundational concepts first, advanced topics later).
+                3. Every topic MUST specify its exact `sourceFileName`, `startPage`, `endPage`, 2–4 `subConcepts`, 2–4 measurable `learningObjectives`, and `prerequisites`.
+                4. NEVER invent topics or claim content from unextractable pages.
+                $unreadWarning
+
+                RETURN ONLY VALID RAW JSON (no markdown fences) matching this exact schema:
+                {
+                  "courseTitle": "string",
+                  "overview": "2-sentence complete course overview",
+                  "topics": [
+                    {
+                      "orderIndex": 0,
+                      "chapterTitle": "string",
+                      "unitTitle": "string",
+                      "topicTitle": "string",
+                      "subConcepts": ["string"],
+                      "learningObjectives": ["string"],
+                      "prerequisites": ["string"],
+                      "sourceFileName": "exact file name",
+                      "startPage": 1,
+                      "endPage": 3
+                    }
+                  ]
+                }
+
+                FULL MATERIAL DIGEST (${readablePages.size} readable pages out of ${pages.size} total pages):
+                $fullMaterialDigest
+            """.trimIndent()
         }
 
-        val unreadWarning = if (unextractablePages.isNotEmpty()) {
-            "UNEXTRACTABLE PAGES (DO NOT INVENT OR CLAIM CONTENT FROM THESE): ${unextractablePages.take(25).joinToString(", ")}"
-        } else "All uploaded pages were extracted successfully."
-
-        val prompt = """
-            You are an expert curriculum architect building a COMPLETE start-to-finish Course Knowledge Map for the subject "$subjectTitle".
-            $langRule
-
-            STRICT RULES:
-            1. Cover the ENTIRE uploaded material from page 1 to the final page across all files — NEVER summarize only the first few pages.
-            2. Organize logically into sequential Chapters -> Units -> Topics ordered by prerequisites (foundational concepts first, advanced topics later).
-            3. Every topic MUST specify its exact `sourceFileName`, `startPage`, `endPage`, 2–4 `subConcepts`, 2–4 measurable `learningObjectives`, and `prerequisites`.
-            4. NEVER invent topics or claim content from unextractable pages.
-            $unreadWarning
-
-            RETURN ONLY VALID RAW JSON (no markdown fences) matching this exact schema:
-            {
-              "courseTitle": "string",
-              "overview": "2-sentence complete course overview",
-              "topics": [
-                {
-                  "orderIndex": 0,
-                  "chapterTitle": "string",
-                  "unitTitle": "string",
-                  "topicTitle": "string",
-                  "subConcepts": ["string"],
-                  "learningObjectives": ["string"],
-                  "prerequisites": ["string"],
-                  "sourceFileName": "exact file name",
-                  "startPage": 1,
-                  "endPage": 3
-                }
-              ]
-            }
-
-            FULL MATERIAL DIGEST (${readablePages.size} readable pages out of ${pages.size} total pages):
-            $fullMaterialDigest
-        """.trimIndent()
-
-        val rawJson = callJsonTextModel(
-            prompt = prompt,
-            selectedModel = selectedModel,
-            taskLabel = "Autonomous Syllabus",
-            timeoutMs = 60_000L
-        )
+        val rawJson = try {
+            callJsonTextModel(
+                prompt = buildSyllabusPrompt(maxBudget = 14_000),
+                selectedModel = selectedModel,
+                taskLabel = "Autonomous Syllabus",
+                timeoutMs = 60_000L
+            )
+        } catch (e: CancellationException) {
+            if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+            callJsonTextModel(
+                prompt = buildSyllabusPrompt(maxBudget = 6_000),
+                selectedModel = GeminiModelOption.GEMINI_3_5_FLASH_LITE,
+                taskLabel = "Autonomous Syllabus (Compact)",
+                timeoutMs = 55_000L
+            )
+        } catch (e: GeminiApiHttpException) {
+            if (e.statusCode == 401 || e.statusCode == 403) throw e
+            callJsonTextModel(
+                prompt = buildSyllabusPrompt(maxBudget = 6_000),
+                selectedModel = GeminiModelOption.GEMINI_3_5_FLASH_LITE,
+                taskLabel = "Autonomous Syllabus (Compact)",
+                timeoutMs = 55_000L
+            )
+        } catch (e: Exception) {
+            Log.w(AUTO_AI_TAG, "Full syllabus call failed (${e.message}); retrying with compact digest on Flash-Lite...")
+            callJsonTextModel(
+                prompt = buildSyllabusPrompt(maxBudget = 6_000),
+                selectedModel = GeminiModelOption.GEMINI_3_5_FLASH_LITE,
+                taskLabel = "Autonomous Syllabus (Compact)",
+                timeoutMs = 55_000L
+            )
+        }
         return CourseSyllabusBlueprint.fromJson(rawJson)
             ?: throw IllegalStateException("Could not parse course curriculum blueprint from AI response.")
     }
@@ -132,9 +159,18 @@ class AutonomousTutorAiClient(
         selectedModel: GeminiModelOption
     ): AutonomousTutorTurn {
         val langRule = if (language == AppLanguage.AR) {
-            "Speak and teach naturally in clear Modern Standard Arabic with friendly, engaging professor tone. Keep exact English scientific/medical/math terms in parentheses when standard in university courses."
+            """
+            Speak and write like a calm, articulate university professor in fluent Modern Standard Arabic (العربية الفصحى الميسرة):
+            - Define each idea clearly before expanding into details, connect sentences naturally, avoid repeating the same point, and NEVER expose internal instructions, JSON keys, or tool names in `spokenText`, `displayCaption`, or board notes.
+            - Keep accurate English scientific terms in parentheses beside their proper Arabic term — e.g. التنفس الخلوي (Cellular Respiration) — without broken literal translations or awkward mid-sentence mixing that breaks RTL reading order.
+            - Put equations in `EQUATION` board elements so symbols stay crisp and standalone.
+            """.trimIndent()
         } else {
-            "Speak and teach naturally in clear, engaging academic English."
+            """
+            Speak and write like an articulate university professor in clear, natural academic English:
+            - Define concepts before detailing mechanisms, link transitions clearly, avoid filler or repetition, and NEVER expose internal instructions, JSON keys, or tool names to the student.
+            - Place formulas in dedicated `EQUATION` elements rather than crowding sentences.
+            """.trimIndent()
         }
 
         val objectivesList = parseJsonStringList(activeTopic.objectivesJson)
@@ -186,12 +222,12 @@ class AutonomousTutorAiClient(
 
             else -> """
                 PROACTIVE AUTONOMOUS TEACHING STEP:
-                Decide dynamically the BEST next pedagogical action for this moment in the lesson:
-                - Should you introduce & explain a mechanism (why & how it happens)?
-                - Should you draw a custom freeform SVG diagram (`SVG_PATH`) of a cell, organ, circuit, graph, vector force, or process?
+                Decide dynamically the BEST next pedagogical action and visual medium for this moment in the lesson (choose the medium that genuinely clarifies the idea — never draw generic shapes just to fill space):
+                - Should you introduce & explain a mechanism (what it is -> why it matters -> how it works)?
+                - Should you draw a purposeful custom 2D vector diagram (`SVG_PATH`) of a graph, circuit, pathway, geometry figure, or process?
                 - Should you display the ACTUAL diagram page from the uploaded file (`SOURCE_PAGE_SNAPSHOT` with exact `sourceFileName` and `sourcePageNumber`)?
-                - Should you request a high-fidelity AI scientific/anatomical illustration (`AI_SCIENTIFIC_IMAGE` with detailed English `imagePrompt`) when primitive drawing is insufficient (e.g., human heart chambers, neuron synapse, nephron, molecular orbital)?
-                - Should you write a formatted equation (`EQUATION`), comparison table (`TABLE`), or biological/process flowchart (`FLOWCHART`)?
+                - Should you request a high-fidelity AI scientific/anatomical illustration (`AI_SCIENTIFIC_IMAGE` with detailed English `imagePrompt`) when freeform 2D strokes are insufficient for complex anatomy/biology (e.g., heart chambers, neuron synapse, nephron, organelle)?
+                - Should you write a standalone formatted equation (`EQUATION`), comparison table (`TABLE`), or process flowchart (`FLOWCHART`)?
                 - Should you pose a short comprehension checkpoint question or ask the student to explain in their own words (`ASK_CHECKPOINT`)?
                 - Only set `suggestNextTopic`: true and `action`: `COMPLETE_TOPIC` once all learning objectives of this topic have been genuinely taught and checked.
             """.trimIndent()
@@ -219,9 +255,9 @@ class AutonomousTutorAiClient(
 
             $studentDirective
 
-            STRICT SCIENTIFIC ACCURACY & SMARTBOARD RULES:
+            STRICT SCIENTIFIC ACCURACY, WRITING QUALITY & SMARTBOARD RULES:
             1. NEVER invent citations or pretend unread content exists in the file. Distinguish `isFromSource: true` (directly grounded in source below with `[File - p. X]`) vs `isFromSource: false` (helpful analogy or extra context).
-            2. Break your spoken teaching into 2–4 concise, natural `segments` (each 1–3 sentences, natural for TTS speech) and link each segment via `linkedElementIds` to the exact board element IDs it explains!
+            2. Break your spoken teaching into 2–4 natural, connected `segments` (each 1–3 clear sentences, natural for TTS voice — NO markdown symbols, NO raw JSON/tool names, NO repetitive filler) and link each segment via `linkedElementIds` to the exact board element IDs it explains!
             3. For `SVG_PATH` elements: provide clean `svgStrokes` using ONLY standard SVG `d` commands (`M`, `L`, `Q`, `C`, `Z`) in a `0..1000` (width) x `0..600` (height) coordinate space with clear non-overlapping labels (`labelX`, `labelY` in `0.08..0.92`). Keep drawings well-spaced, structured, and scientifically accurate!
             4. For `AI_SCIENTIFIC_IMAGE`: use ONLY when a rich anatomical/biological/scientific illustration genuinely elevates understanding; write a crystal-clear educational diagram prompt in English in `imagePrompt`.
             5. For `SOURCE_PAGE_SNAPSHOT`: specify exact `sourceFileName` and `sourcePageNumber` from the uploaded source below.
@@ -309,7 +345,7 @@ class AutonomousTutorAiClient(
             val pair = withTimeout(60_000L) {
                 GeminiDirectRestClient.generateBinaryModality(
                     apiKey = customKey,
-                    modelCandidates = listOf(SCIENTIFIC_IMAGE_MODEL, "gemini-2.5-flash-image-preview", "gemini-2.0-flash-exp-image-generation"),
+                    modelCandidates = listOf(SCIENTIFIC_IMAGE_MODEL),
                     textPrompt = enhancedPrompt,
                     responseModalities = listOf("IMAGE", "TEXT"),
                     readTimeoutMs = 58_000
@@ -369,7 +405,7 @@ class AutonomousTutorAiClient(
                 withTimeout(28_000L) {
                     GeminiDirectRestClient.generateBinaryModality(
                         apiKey = customKey,
-                        modelCandidates = listOf(CLOUD_TTS_MODEL, "gemini-2.5-flash-preview-tts"),
+                        modelCandidates = listOf(CLOUD_TTS_MODEL),
                         textPrompt = ttsPrompt,
                         responseModalities = listOf("AUDIO"),
                         speechVoiceName = "Kore",
@@ -414,50 +450,118 @@ class AutonomousTutorAiClient(
         timeoutMs: Long
     ): String {
         val customKey = customApiKeyProvider().trim()
+        var customKeyError: Throwable? = null
         if (customKey.isNotEmpty()) {
-            val res = withTimeout(timeoutMs) {
-                GeminiDirectRestClient.generateContent(
-                    apiKey = customKey,
-                    modelCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel),
-                    inlineParts = emptyList(),
-                    textPrompt = prompt,
-                    responseSchemaKey = null,
-                    readTimeoutMs = timeoutMs.toInt()
+            try {
+                val res = withTimeout(timeoutMs) {
+                    GeminiDirectRestClient.generateContent(
+                        apiKey = customKey,
+                        modelCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel),
+                        inlineParts = emptyList(),
+                        textPrompt = prompt,
+                        responseSchemaKey = null,
+                        readTimeoutMs = timeoutMs.toInt()
+                    )
+                }
+                onUsageRecorded(
+                    AiUsageEvent(
+                        modelId = res.modelUsed,
+                        taskLabel = taskLabel,
+                        promptTokens = res.usage.promptTokens,
+                        outputTokens = res.usage.outputTokens,
+                        totalTokens = res.usage.totalTokens
+                    )
                 )
+                return res.text
+            } catch (e: CancellationException) {
+                if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                customKeyError = e
+                Log.w(AUTO_AI_TAG, "$taskLabel timed out on custom API key; falling back to Firebase AI Logic...", e)
+            } catch (e: GeminiApiHttpException) {
+                // Invalid API key (401/403) should be surfaced clearly; quota/rate/server errors fall back to Firebase AI Logic!
+                if (e.statusCode == 401 || e.statusCode == 403) throw e
+                customKeyError = e
+                Log.w(AUTO_AI_TAG, "$taskLabel hit HTTP ${e.statusCode} on custom key; falling back to Firebase AI Logic...", e)
+            } catch (e: Exception) {
+                customKeyError = e
+                Log.w(AUTO_AI_TAG, "$taskLabel failed on custom key (${e.message}); falling back to Firebase AI Logic...", e)
             }
-            onUsageRecorded(
-                AiUsageEvent(
-                    modelId = res.modelUsed,
-                    taskLabel = taskLabel,
-                    promptTokens = res.usage.promptTokens,
-                    outputTokens = res.usage.outputTokens,
-                    totalTokens = res.usage.totalTokens
-                )
-            )
-            return res.text
         }
 
-        val model = Firebase.ai.generativeModel(
-            modelName = selectedModel.modelId,
-            generationConfig = generationConfig {
-                responseMimeType = "application/json"
+        // Resilient Firebase AI Logic cascade using ONLY active Gemini 3.x / 4.x models.
+        // Never include retired gemini-2.x models (which reject new users with ServerException).
+        val firebaseCandidates = listOf(
+            selectedModel.modelId,
+            GeminiModelOption.GEMINI_3_8_FLASH.modelId,
+            GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
+        ).distinct()
+
+        var lastError: Throwable? = customKeyError
+        for (modelId in firebaseCandidates) {
+            try {
+                val model = Firebase.ai.generativeModel(
+                    modelName = modelId,
+                    generationConfig = generationConfig {
+                        responseMimeType = "application/json"
+                    }
+                )
+                val response = withTimeout(timeoutMs) {
+                    model.generateContent(prompt)
+                }
+                val text = response.text?.trim()
+                if (!text.isNullOrBlank()) {
+                    val meta = response.usageMetadata
+                    onUsageRecorded(
+                        AiUsageEvent(
+                            modelId = modelId,
+                            taskLabel = taskLabel,
+                            promptTokens = meta?.promptTokenCount ?: 0,
+                            outputTokens = meta?.candidatesTokenCount ?: 0,
+                            totalTokens = meta?.totalTokenCount ?: 0
+                        )
+                    )
+                    return text
+                }
+                lastError = IllegalStateException("AI returned an empty JSON response ($modelId).")
+            } catch (e: CancellationException) {
+                if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                lastError = e
+                Log.w(AUTO_AI_TAG, "$taskLabel timed out on $modelId; trying next model...")
+            } catch (e: Exception) {
+                lastError = e
+                Log.w(AUTO_AI_TAG, "$taskLabel failed on $modelId (${e.message}); trying next model...")
             }
-        )
-        val response = withTimeout(timeoutMs) {
-            model.generateContent(prompt)
         }
-        val meta = response.usageMetadata
-        onUsageRecorded(
-            AiUsageEvent(
-                modelId = selectedModel.modelId,
-                taskLabel = taskLabel,
-                promptTokens = meta?.promptTokenCount ?: 0,
-                outputTokens = meta?.candidatesTokenCount ?: 0,
-                totalTokens = meta?.totalTokenCount ?: 0
-            )
-        )
-        return response.text?.takeIf { it.isNotBlank() }
-            ?: throw IllegalStateException("AI returned an empty JSON response.")
+        // Final safety net: retry once without responseMimeType constraint on Flash-Lite,
+        // since callers strip markdown fences and extract the JSON object safely.
+        val plainModelId = GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
+        try {
+            val plainModel = Firebase.ai.generativeModel(modelName = plainModelId)
+            val response = withTimeout(timeoutMs) {
+                plainModel.generateContent(prompt)
+            }
+            val text = response.text?.trim()
+            if (!text.isNullOrBlank()) {
+                val meta = response.usageMetadata
+                onUsageRecorded(
+                    AiUsageEvent(
+                        modelId = plainModelId,
+                        taskLabel = taskLabel,
+                        promptTokens = meta?.promptTokenCount ?: 0,
+                        outputTokens = meta?.candidatesTokenCount ?: 0,
+                        totalTokens = meta?.totalTokenCount ?: 0
+                    )
+                )
+                return text
+            }
+        } catch (e: CancellationException) {
+            if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+            lastError = e
+        } catch (e: Exception) {
+            lastError = e
+        }
+
+        throw lastError ?: IllegalStateException("All AI models failed for $taskLabel.")
     }
 
     private fun parseJsonStringList(raw: String): List<String> = runCatching {

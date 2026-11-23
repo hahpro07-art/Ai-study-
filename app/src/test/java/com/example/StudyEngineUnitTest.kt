@@ -306,6 +306,81 @@ class StudyEngineUnitTest {
         // t1=100, t2=0, t3=42 (0.5*85), t4=0 => 142 / 400 = 35%
         assertEquals(35, state.realCoveragePercent)
     }
+
+    @Test
+    fun educationalTextFormatterSanitizesLeaksIsolatesRtlAndExtractsEquations() {
+        val dirtyAiText = """
+            ```json
+            [TOOL: draw_diagram]
+            "action": "EXPLAIN",
+            <internal>do not reveal this</internal>
+            ## ما هي الميتوكوندريا؟
+            تقوم الميتوكوندريا (Mitochondria) بإنتاج الطاقة عبر جزيء ATP داخل الخلية.
+
+            ${'$'}${'$'}C6H12O6 + 6O2 -> 6CO2 + 6H2O${'$'}${'$'}
+
+            مثال تطبيقي: تحتاج خلايا عضلة القلب إلى عدد كبير من الميتوكوندريا لأنها تنقبض باستمرار.
+            - خطوة أولى: تحلل الجلوكوز.
+            الخلاصة: الميتوكوندريا هي محطة الطاقة الأساسية في الخلية.
+            ```
+        """.trimIndent()
+
+        val sanitized = com.example.domain.text.EducationalTextFormatter.sanitizeStudentText(dirtyAiText)
+        assertFalse(sanitized.contains("TOOL:"))
+        assertFalse(sanitized.contains("\"action\""))
+        assertFalse(sanitized.contains("do not reveal"))
+        assertFalse(sanitized.contains("```"))
+
+        val blocks = com.example.domain.text.EducationalTextFormatter.parseEducationalBlocks(
+            raw = dirtyAiText,
+            primaryLanguage = com.example.core.AppLanguage.AR
+        )
+        assertTrue(blocks.any { it is com.example.domain.text.EducationalBlock.Heading })
+        val paragraph = blocks.filterIsInstance<com.example.domain.text.EducationalBlock.Paragraph>().first()
+        // English scientific term inside Arabic RTL must be isolated with LRI (\u2066) and PDI (\u2069)
+        assertTrue(paragraph.text.contains("\u2066(Mitochondria)\u2069"))
+        assertTrue(paragraph.text.contains("\u2066ATP\u2069"))
+
+        val eq = blocks.filterIsInstance<com.example.domain.text.EducationalBlock.EquationBlock>().first()
+        assertTrue(eq.formula.contains("→"))
+        assertTrue(eq.formula.contains("CO₂"))
+        assertTrue(eq.formula.contains("H₂O"))
+
+        val callouts = blocks.filterIsInstance<com.example.domain.text.EducationalBlock.CalloutBlock>()
+        assertTrue(callouts.any { it.kind == com.example.domain.text.CalloutKind.EXAMPLE })
+        assertTrue(callouts.any { it.kind == com.example.domain.text.CalloutKind.SUMMARY })
+        assertTrue(blocks.any { it is com.example.domain.text.EducationalBlock.BulletItem })
+    }
+
+    @Test
+    fun adaptive3DShapeAndDomainMappingsSupportAllScientificDomainsAndLegacyAliases() {
+        // Biology, Anatomy, Chemistry, Physics, Geometry mappings
+        assertEquals(com.example.data.ai.Domain3D.BIOLOGY, com.example.data.ai.Domain3D.fromRaw("BIOLOGY"))
+        assertEquals(com.example.data.ai.Domain3D.ANATOMY, com.example.data.ai.Domain3D.fromRaw("MEDICAL"))
+        assertEquals(com.example.data.ai.Domain3D.CHEMISTRY, com.example.data.ai.Domain3D.fromRaw("MOLECULAR"))
+        assertEquals(com.example.data.ai.Domain3D.PHYSICS, com.example.data.ai.Domain3D.fromRaw("ELECTROMAGNETISM"))
+        assertEquals(com.example.data.ai.Domain3D.ENGINEERING_GEOMETRY, com.example.data.ai.Domain3D.fromRaw("GEOMETRY"))
+
+        assertEquals(com.example.data.ai.Shape3D.CELL_MEMBRANE, com.example.data.ai.Shape3D.fromRaw("LIPID_BILAYER"))
+        assertEquals(com.example.data.ai.Shape3D.MITOCHONDRION, com.example.data.ai.Shape3D.fromRaw("MITOCHONDRIA"))
+        assertEquals(com.example.data.ai.Shape3D.HELIX, com.example.data.ai.Shape3D.fromRaw("DOUBLE_HELIX"))
+        assertEquals(com.example.data.ai.Shape3D.ORGAN_CHAMBER, com.example.data.ai.Shape3D.fromRaw("HEART"))
+        assertEquals(com.example.data.ai.Shape3D.VESSEL_TUBE, com.example.data.ai.Shape3D.fromRaw("ARTERY"))
+        assertEquals(com.example.data.ai.Shape3D.ATOM_SPHERE, com.example.data.ai.Shape3D.fromRaw("ATOM"))
+        assertEquals(com.example.data.ai.Shape3D.VECTOR_ARROW, com.example.data.ai.Shape3D.fromRaw("FORCE"))
+        assertEquals(com.example.data.ai.Shape3D.FIELD_LINES, com.example.data.ai.Shape3D.fromRaw("MAGNETIC_FIELD"))
+        assertEquals(com.example.data.ai.Shape3D.WAVE_SURFACE, com.example.data.ai.Shape3D.fromRaw("SINE_WAVE"))
+
+        // Backward compatibility with legacy 4-primitive saved artifacts
+        assertEquals(com.example.data.ai.Shape3D.CUBOID, com.example.data.ai.Shape3D.fromRaw("BOX"))
+        assertEquals(com.example.data.ai.Shape3D.TORUS, com.example.data.ai.Shape3D.fromRaw("RING"))
+        assertEquals(com.example.data.ai.ModalityRecommendation.DIAGRAM_2D, com.example.data.ai.ModalityRecommendation.fromRaw("2D_DIAGRAM"))
+        assertEquals(com.example.data.ai.FidelityLevel.SCIENTIFIC_STRUCTURAL, com.example.data.ai.FidelityLevel.fromRaw("SCIENTIFIC_STRUCTURAL"))
+        assertEquals(com.example.data.ai.FidelityLevel.SCHEMATIC_APPROXIMATION, com.example.data.ai.FidelityLevel.fromRaw("unknown"))
+        assertEquals(com.example.data.ai.Layer3D.OUTER_SHELL, com.example.data.ai.Layer3D.fromRaw("SHELL"))
+        assertEquals(com.example.data.ai.ConnectionStyle3D.CHEMICAL_BOND, com.example.data.ai.ConnectionStyle3D.fromRaw("BOND"))
+    }
 }
+
 
 

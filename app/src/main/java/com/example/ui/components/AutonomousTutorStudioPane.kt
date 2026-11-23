@@ -635,8 +635,9 @@ fun AutonomousTutorStudioPane(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (state.currentHeadline.isNotBlank()) {
-                        Text(
-                            text = state.currentHeadline,
+                        BilingualInlineText(
+                            rawText = state.currentHeadline,
+                            language = language,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
@@ -671,8 +672,9 @@ fun AutonomousTutorStudioPane(
                                         .size(18.dp)
                                 )
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(
-                                        text = seg.displayCaption,
+                                    BilingualInlineText(
+                                        rawText = seg.displayCaption,
+                                        language = language,
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = if (isSegActive) FontWeight.SemiBold else FontWeight.Normal
                                     )
@@ -724,8 +726,9 @@ fun AutonomousTutorStudioPane(
                             color = MaterialTheme.colorScheme.secondary
                         )
                     }
-                    Text(
-                        text = state.checkpointQuestion,
+                    BilingualInlineText(
+                        rawText = state.checkpointQuestion,
+                        language = language,
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -739,8 +742,9 @@ fun AutonomousTutorStudioPane(
                             Text(if (showCheckpointHint) (if (isAr) "إخفاء التلميح" else "Hide Hint") else (if (isAr) "إظهار تلميح" else "Show Hint"))
                         }
                         AnimatedVisibility(visible = showCheckpointHint) {
-                            Text(
-                                text = state.checkpointHint,
+                            BilingualInlineText(
+                                rawText = state.checkpointHint,
+                                language = language,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )

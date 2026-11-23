@@ -253,12 +253,150 @@ data class ComparisonTableData(
     }
 }
 
-enum class Shape3D {
-    SPHERE, CYLINDER, BOX, RING;
+enum class Domain3D(val arLabel: String, val enLabel: String) {
+    BIOLOGY("الأحياء والخلية", "Biology & Cell"),
+    ANATOMY("التشريح والوظائف", "Anatomy & Physiology"),
+    CHEMISTRY("الكيمياء والجزيئات", "Chemistry & Molecules"),
+    PHYSICS("الفيزياء والقوى", "Physics & Fields"),
+    ENGINEERING_GEOMETRY("الهندسة والأشكال", "Geometry & Engineering"),
+    CONCEPTUAL("نموذج مفاهيمي مكاني", "Spatial Concept Model");
 
     companion object {
-        fun fromRaw(raw: String): Shape3D =
-            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: SPHERE
+        fun fromRaw(raw: String): Domain3D = when (raw.trim().uppercase()) {
+            "BIOLOGY", "CELL", "GENETICS" -> BIOLOGY
+            "ANATOMY", "PHYSIOLOGY", "MEDICINE", "MEDICAL" -> ANATOMY
+            "CHEMISTRY", "MOLECULE", "MOLECULAR", "ORGANIC" -> CHEMISTRY
+            "PHYSICS", "MECHANICS", "ELECTROMAGNETISM", "OPTICS" -> PHYSICS
+            "ENGINEERING", "GEOMETRY", "ENGINEERING_GEOMETRY", "MATH" -> ENGINEERING_GEOMETRY
+            else -> CONCEPTUAL
+        }
+    }
+}
+
+enum class ModalityRecommendation {
+    MODEL_3D,
+    DIAGRAM_2D,
+    TEXT_EQUATION;
+
+    companion object {
+        fun fromRaw(raw: String): ModalityRecommendation = when (raw.trim().uppercase()) {
+            "DIAGRAM_2D", "2D", "2D_DIAGRAM", "SVG" -> DIAGRAM_2D
+            "TEXT_EQUATION", "TEXT", "EQUATION" -> TEXT_EQUATION
+            else -> MODEL_3D
+        }
+    }
+}
+
+enum class FidelityLevel(val arBadge: String, val enBadge: String) {
+    SCIENTIFIC_STRUCTURAL("نموذج علمي هيكلي", "Scientific Structural Model"),
+    SCHEMATIC_APPROXIMATION("تمثيل تخطيطي تقريبي للشرح", "Schematic Pedagogical Approximation");
+
+    companion object {
+        fun fromRaw(raw: String): FidelityLevel = when (raw.trim().uppercase()) {
+            "SCIENTIFIC_STRUCTURAL", "STRUCTURAL", "ACCURATE" -> SCIENTIFIC_STRUCTURAL
+            else -> SCHEMATIC_APPROXIMATION
+        }
+    }
+}
+
+enum class Layer3D(val arLabel: String, val enLabel: String) {
+    OUTER_SHELL("الغلاف الخارجي", "Outer Shell"),
+    INTERNAL("التراكيب الداخلية", "Internal Structures"),
+    PATHWAY_FIELD("المسارات والحقول", "Pathways & Fields"),
+    ANNOTATION("نقاط الشرح", "Callouts");
+
+    companion object {
+        fun fromRaw(raw: String): Layer3D = when (raw.trim().uppercase()) {
+            "OUTER_SHELL", "OUTER", "SHELL", "SURFACE" -> OUTER_SHELL
+            "PATHWAY_FIELD", "PATHWAY", "FIELD", "FLOW" -> PATHWAY_FIELD
+            "ANNOTATION", "LABEL" -> ANNOTATION
+            else -> INTERNAL
+        }
+    }
+}
+
+enum class MotionType {
+    NONE,
+    PULSE,
+    ROTATE,
+    OSCILLATE,
+    FLOW,
+    ORBIT;
+
+    companion object {
+        fun fromRaw(raw: String): MotionType =
+            entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: NONE
+    }
+}
+
+enum class ConnectionStyle3D {
+    FLOW,
+    CHEMICAL_BOND,
+    FORCE_VECTOR,
+    STRUCTURAL;
+
+    companion object {
+        fun fromRaw(raw: String): ConnectionStyle3D = when (raw.trim().uppercase()) {
+            "CHEMICAL_BOND", "BOND" -> CHEMICAL_BOND
+            "FORCE_VECTOR", "VECTOR", "FORCE" -> FORCE_VECTOR
+            "STRUCTURAL", "LINK" -> STRUCTURAL
+            else -> FLOW
+        }
+    }
+}
+
+enum class Shape3D {
+    // Biology
+    CELL_MEMBRANE,
+    NUCLEUS,
+    MITOCHONDRION,
+    HELIX,
+    // Anatomy
+    ORGAN_CHAMBER,
+    VESSEL_TUBE,
+    TISSUE_LAYER,
+    // Chemistry
+    ATOM_SPHERE,
+    ORBITAL_LOBE,
+    // Physics
+    VECTOR_ARROW,
+    FIELD_LINES,
+    WAVE_SURFACE,
+    SPRING_COIL,
+    // Geometry & Engineering
+    SPHERE,
+    ELLIPSOID,
+    CUBOID,
+    CYLINDER,
+    CONE,
+    PYRAMID,
+    PRISM,
+    TORUS;
+
+    companion object {
+        fun fromRaw(raw: String): Shape3D = when (raw.trim().uppercase()) {
+            "CELL_MEMBRANE", "CELL", "MEMBRANE", "LIPID_BILAYER" -> CELL_MEMBRANE
+            "NUCLEUS", "NUCLEOLUS" -> NUCLEUS
+            "MITOCHONDRION", "MITOCHONDRIA", "ORGANELLE" -> MITOCHONDRION
+            "HELIX", "DNA", "DOUBLE_HELIX", "RNA" -> HELIX
+            "ORGAN_CHAMBER", "ORGAN", "CHAMBER", "HEART", "LUNG", "KIDNEY" -> ORGAN_CHAMBER
+            "VESSEL_TUBE", "VESSEL", "ARTERY", "VEIN", "AXON", "TUBE" -> VESSEL_TUBE
+            "TISSUE_LAYER", "LAYER", "MEMBRANE_SHEET", "PLATE" -> TISSUE_LAYER
+            "ATOM_SPHERE", "ATOM", "ION", "MOLECULE_NODE" -> ATOM_SPHERE
+            "ORBITAL_LOBE", "ORBITAL", "ELECTRON_CLOUD" -> ORBITAL_LOBE
+            "VECTOR_ARROW", "VECTOR", "ARROW", "FORCE" -> VECTOR_ARROW
+            "FIELD_LINES", "MAGNETIC_FIELD", "ELECTRIC_FIELD", "FIELD" -> FIELD_LINES
+            "WAVE_SURFACE", "WAVE", "SINE_WAVE" -> WAVE_SURFACE
+            "SPRING_COIL", "SPRING", "COIL", "SOLENOID" -> SPRING_COIL
+            "ELLIPSOID", "OVAL", "CAPSULE" -> ELLIPSOID
+            "CUBOID", "BOX", "CUBE", "BLOCK" -> CUBOID
+            "CYLINDER", "ROD", "COLUMN" -> CYLINDER
+            "CONE" -> CONE
+            "PYRAMID", "TETRAHEDRON" -> PYRAMID
+            "PRISM", "HEX_PRISM" -> PRISM
+            "TORUS", "RING", "DONUT" -> TORUS
+            else -> entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) } ?: SPHERE
+        }
     }
 }
 
@@ -273,14 +411,23 @@ data class Node3D(
     val colorRole: String, // PRIMARY, SECONDARY, ACCENT, ALERT, NEUTRAL
     val explanation: String,
     val fileName: String,
-    val pageNumber: Int
+    val pageNumber: Int,
+    val layer: Layer3D = Layer3D.INTERNAL,
+    val scaleX: Float = 1f,
+    val scaleY: Float = 1f,
+    val scaleZ: Float = 1f,
+    val opacity: Float = 1f,
+    val internalDetail: String = "",
+    val motionType: MotionType = MotionType.NONE
 )
 
 data class Connection3D(
     val fromId: String,
     val toId: String,
     val label: String,
-    val animatedFlow: Boolean
+    val animatedFlow: Boolean,
+    val bondOrder: Int = 1,
+    val style: ConnectionStyle3D = ConnectionStyle3D.FLOW
 )
 
 data class Step3D(
@@ -290,7 +437,9 @@ data class Step3D(
     val cameraYaw: Float,
     val cameraPitch: Float,
     val fileName: String,
-    val pageNumber: Int
+    val pageNumber: Int,
+    val crossSectionTarget: Float = 0f,
+    val motionDescription: String = ""
 )
 
 data class Explanation3DScene(
@@ -298,64 +447,122 @@ data class Explanation3DScene(
     val overview: String,
     val nodes: List<Node3D>,
     val connections: List<Connection3D>,
-    val guidedSteps: List<Step3D>
+    val guidedSteps: List<Step3D>,
+    val domain: Domain3D = Domain3D.CONCEPTUAL,
+    val recommendedModality: ModalityRecommendation = ModalityRecommendation.MODEL_3D,
+    val modalityRationale: String = "",
+    val educationalObjective: String = "",
+    val fidelityLevel: FidelityLevel = FidelityLevel.SCHEMATIC_APPROXIMATION,
+    val fidelityDisclaimer: String = "",
+    val fallback2DStrokes: List<SvgPathStroke> = emptyList()
 ) {
     companion object {
         fun fromJson(jsonStr: String): Explanation3DScene? = runCatching {
-            val root = JSONObject(jsonStr)
+            val cleaned = jsonStr.trim()
+                .removePrefix("```json")
+                .removePrefix("```")
+                .removeSuffix("```")
+                .trim()
+            val start = cleaned.indexOf('{')
+            val end = cleaned.lastIndexOf('}')
+            val root = JSONObject(if (start >= 0 && end > start) cleaned.substring(start, end + 1) else cleaned)
+
             val nodesArr = root.optJSONArray("nodes") ?: JSONArray()
             val nodes = (0 until nodesArr.length()).mapNotNull { i ->
-                val o = nodesArr.getJSONObject(i)
+                val o = nodesArr.optJSONObject(i) ?: return@mapNotNull null
                 val id = o.optString("id").trim()
                 val label = o.optString("label").trim()
                 if (id.isEmpty() || label.isEmpty()) return@mapNotNull null
+                val shape = Shape3D.fromRaw(o.optString("shape", "SPHERE"))
+                val defaultLayer = if (shape == Shape3D.CELL_MEMBRANE || shape == Shape3D.ORGAN_CHAMBER || shape == Shape3D.TISSUE_LAYER) {
+                    Layer3D.OUTER_SHELL
+                } else {
+                    Layer3D.INTERNAL
+                }
+                val layerStr = o.optString("layer", "").trim()
                 Node3D(
                     id = id,
                     label = label,
-                    x = o.optDouble("x", 0.0).toFloat().coerceIn(-1.2f, 1.2f),
-                    y = o.optDouble("y", 0.0).toFloat().coerceIn(-1.2f, 1.2f),
-                    z = o.optDouble("z", 0.0).toFloat().coerceIn(-1.2f, 1.2f),
-                    radius = o.optDouble("radius", 0.2).toFloat().coerceIn(0.11f, 0.36f),
-                    shape = Shape3D.fromRaw(o.optString("shape", "SPHERE")),
+                    x = o.optDouble("x", 0.0).toFloat().coerceIn(-1.25f, 1.25f),
+                    y = o.optDouble("y", 0.0).toFloat().coerceIn(-1.25f, 1.25f),
+                    z = o.optDouble("z", 0.0).toFloat().coerceIn(-1.25f, 1.25f),
+                    radius = o.optDouble("radius", 0.22).toFloat().coerceIn(0.10f, 0.58f),
+                    shape = shape,
                     colorRole = o.optString("colorRole", "PRIMARY").uppercase(),
-                    explanation = o.optString("explanation"),
-                    fileName = o.optString("fileName"),
-                    pageNumber = o.optInt("pageNumber", 1).coerceAtLeast(1)
+                    explanation = o.optString("explanation").trim(),
+                    fileName = o.optString("fileName").trim(),
+                    pageNumber = o.optInt("pageNumber", 1).coerceAtLeast(1),
+                    layer = if (layerStr.isNotEmpty()) Layer3D.fromRaw(layerStr) else defaultLayer,
+                    scaleX = o.optDouble("scaleX", 1.0).toFloat().coerceIn(0.4f, 2.2f),
+                    scaleY = o.optDouble("scaleY", 1.0).toFloat().coerceIn(0.4f, 2.2f),
+                    scaleZ = o.optDouble("scaleZ", 1.0).toFloat().coerceIn(0.4f, 2.2f),
+                    opacity = o.optDouble("opacity", if (shape == Shape3D.CELL_MEMBRANE) 0.42 else 1.0).toFloat().coerceIn(0.18f, 1.0f),
+                    internalDetail = o.optString("internalDetail").trim(),
+                    motionType = MotionType.fromRaw(o.optString("motionType", "NONE"))
                 )
             }
             val connArr = root.optJSONArray("connections") ?: JSONArray()
             val connections = (0 until connArr.length()).mapNotNull { i ->
-                val o = connArr.getJSONObject(i)
+                val o = connArr.optJSONObject(i) ?: return@mapNotNull null
                 val from = o.optString("fromId").trim()
                 val to = o.optString("toId").trim()
                 if (from.isEmpty() || to.isEmpty()) return@mapNotNull null
                 Connection3D(
                     fromId = from,
                     toId = to,
-                    label = o.optString("label"),
-                    animatedFlow = o.optBoolean("animatedFlow", true)
+                    label = o.optString("label").trim(),
+                    animatedFlow = o.optBoolean("animatedFlow", true),
+                    bondOrder = o.optInt("bondOrder", 1).coerceIn(1, 3),
+                    style = ConnectionStyle3D.fromRaw(o.optString("style", "FLOW"))
                 )
             }
             val stepsArr = root.optJSONArray("guidedSteps") ?: JSONArray()
-            val steps = (0 until stepsArr.length()).map { i ->
-                val o = stepsArr.getJSONObject(i)
+            val steps = (0 until stepsArr.length()).mapNotNull { i ->
+                val o = stepsArr.optJSONObject(i) ?: return@mapNotNull null
                 Step3D(
-                    stepTitle = o.optString("stepTitle"),
-                    narration = o.optString("narration"),
-                    focusNodeId = o.optString("focusNodeId"),
+                    stepTitle = o.optString("stepTitle").trim(),
+                    narration = o.optString("narration").trim(),
+                    focusNodeId = o.optString("focusNodeId").trim(),
                     cameraYaw = o.optDouble("cameraYaw", (i * 45.0) - 45.0).toFloat(),
                     cameraPitch = o.optDouble("cameraPitch", 18.0).toFloat().coerceIn(-65f, 65f),
-                    fileName = o.optString("fileName"),
-                    pageNumber = o.optInt("pageNumber", 1).coerceAtLeast(1)
+                    fileName = o.optString("fileName").trim(),
+                    pageNumber = o.optInt("pageNumber", 1).coerceAtLeast(1),
+                    crossSectionTarget = o.optDouble("crossSectionTarget", 0.0).toFloat().coerceIn(0f, 1f),
+                    motionDescription = o.optString("motionDescription").trim()
                 )
             }
+            val fallbackArr = root.optJSONArray("fallback2DStrokes") ?: JSONArray()
+            val fallbackStrokes = (0 until fallbackArr.length()).mapNotNull { i ->
+                val o = fallbackArr.optJSONObject(i) ?: return@mapNotNull null
+                val d = o.optString("d").trim()
+                if (d.isEmpty()) return@mapNotNull null
+                SvgPathStroke(
+                    d = d,
+                    colorRole = ChalkColorRole.fromRaw(o.optString("colorRole", "CHALK_CYAN")),
+                    strokeWidth = o.optDouble("strokeWidth", 3.5).toFloat().coerceIn(1.5f, 8f),
+                    filled = o.optBoolean("filled", false),
+                    dashed = o.optBoolean("dashed", false),
+                    label = o.optString("label").trim(),
+                    labelX = o.optDouble("labelX", 0.5).toFloat().coerceIn(0.06f, 0.94f),
+                    labelY = o.optDouble("labelY", 0.5).toFloat().coerceIn(0.08f, 0.92f)
+                )
+            }
+
             Explanation3DScene(
-                sceneTitle = root.optString("sceneTitle"),
-                overview = root.optString("overview"),
+                sceneTitle = root.optString("sceneTitle").trim(),
+                overview = root.optString("overview").trim(),
                 nodes = nodes,
                 connections = connections,
-                guidedSteps = steps
+                guidedSteps = steps,
+                domain = Domain3D.fromRaw(root.optString("domain", "CONCEPTUAL")),
+                recommendedModality = ModalityRecommendation.fromRaw(root.optString("recommendedModality", "MODEL_3D")),
+                modalityRationale = root.optString("modalityRationale").trim(),
+                educationalObjective = root.optString("educationalObjective").trim(),
+                fidelityLevel = FidelityLevel.fromRaw(root.optString("fidelityLevel", "SCHEMATIC_APPROXIMATION")),
+                fidelityDisclaimer = root.optString("fidelityDisclaimer").trim(),
+                fallback2DStrokes = fallbackStrokes
             )
         }.getOrNull()
     }
 }
+

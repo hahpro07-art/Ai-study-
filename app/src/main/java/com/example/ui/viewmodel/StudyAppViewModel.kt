@@ -1816,15 +1816,41 @@ class StudyAppViewModel(
     }
 
     private fun formatDetailedError(e: Throwable, fallbackAr: String, fallbackEn: String): String {
-        val base = if (preferences.value.language == AppLanguage.AR) fallbackAr else fallbackEn
+        val isAr = preferences.value.language == AppLanguage.AR
+        val base = if (isAr) fallbackAr else fallbackEn
         val primary = e.localizedMessage?.trim().orEmpty()
         val causeMsg = e.cause?.localizedMessage?.trim().orEmpty()
+        val combined = "$primary $causeMsg".lowercase()
+
+        if (combined.contains("quota exceeded") ||
+            combined.contains("limit: 0") ||
+            combined.contains("rate-limits") ||
+            combined.contains("resource_exhausted") ||
+            combined.contains("http 429")
+        ) {
+            val hint = if (isAr) {
+                "تم بلوغ الحد المجاني المؤقت لطلبات Gemini على هذا النموذج. جرّب اختيار «Gemini 3.8 Flash» أو «Flash-Lite» من إعدادات محرك الذكاء، أو أزل مفتاح API المخصص مؤقتاً لاستخدام المحرك المدمج."
+            } else {
+                "Free-tier Gemini quota was reached on this model. Switch to Gemini 3.8 Flash or Flash-Lite in AI Engine settings, or clear your custom API key to use the built-in engine."
+            }
+            return "$base\n$hint"
+        }
+
+        if (combined.contains("http 401") || combined.contains("http 403") || combined.contains("api key not valid")) {
+            val hint = if (isAr) {
+                "مفتاح Gemini API المدخل غير صالح أو لا يملك الصلاحية. تحقّق من المفتاح في إعدادات محرك الذكاء."
+            } else {
+                "Your custom Gemini API key appears invalid or lacks permission. Please verify it in AI Engine settings."
+            }
+            return "$base\n$hint"
+        }
+
         val detail = when {
             primary.isNotBlank() && causeMsg.isNotBlank() && !primary.contains(causeMsg) -> "$primary ($causeMsg)"
             primary.isNotBlank() -> primary
             causeMsg.isNotBlank() -> causeMsg
             else -> ""
-        }
+        }.take(240)
         return if (detail.isNotBlank()) "$base\n$detail" else base
     }
 
