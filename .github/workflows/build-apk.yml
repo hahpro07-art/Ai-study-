@@ -1,9 +1,11 @@
+
 name: Build Android APK
 
 on:
   push:
     branches:
       - main
+
   workflow_dispatch:
     inputs:
       build_type:
@@ -32,13 +34,15 @@ jobs:
       BUILD_TYPE: ${{ inputs.build_type || 'debug' }}
 
     steps:
+      # 1. Download project
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # 2. Verify Gradle
       - name: Verify Gradle Wrapper
         run: |
           if [ ! -f "./gradlew" ]; then
-            echo "::error::gradlew is missing from the repository root."
+            echo "::error::gradlew is missing."
             exit 1
           fi
 
@@ -49,60 +53,83 @@ jobs:
 
           chmod +x ./gradlew
 
-      - name: Set up JDK 21 (Temurin)
+      # 3. Java 17
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "21"
+          java-version: "17"
 
+      # 4. Android SDK
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
-          packages: |
-            platform-tools
-            platforms;android-36
-            platforms;android-36.1
-            build-tools;36.0.0
+          packages: ''
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
 
-      - name: Accept Android SDK Licenses
+      # 5. Install SDK packages
+      - name: Install required Android SDK packages
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0"
 
+          echo "=== Installed SDK Packages ==="
+          sdkmanager --list_installed
+
+      # 6. Gradle cache
       - name: Set up Gradle Cache
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-home-cache-cleanup: true
 
+      # 7. Gradle version
       - name: Check Gradle version
         run: ./gradlew --version
 
-      # Always decode the fixed project debug.keystore so every build has the
-      # exact same signing identity (seamless APK updates + matching Firebase SHA-1).
-      - name: Prepare Permanent Debug Keystore
+      # 8. Restore stable Debug Keystore
+      - name: Restore Debug Keystore
         if: env.BUILD_TYPE == 'debug'
-        env:
-          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: android-debug-keystore-v1
+
+      # 9. Generate and configure Debug Keystore
+      - name: Prepare Debug Keystore
+        if: env.BUILD_TYPE == 'debug'
         run: |
-          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            echo "Decoding permanent debug.keystore from DEBUG_KEYSTORE_BASE64 secret..."
-            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > ./debug.keystore
-          elif [ -f "./debug.keystore.base64" ]; then
-            echo "Decoding permanent debug.keystore from repository debug.keystore.base64..."
-            tr -d '\r\n' < ./debug.keystore.base64 | base64 --decode > ./debug.keystore
-          elif [ ! -f "./debug.keystore" ]; then
-            echo "::error::Missing debug.keystore.base64 (and DEBUG_KEYSTORE_BASE64 secret). Refusing to generate a random keystore so the APK signature and Firebase SHA-1 never change."
-            exit 1
+          if [ ! -f "./debug.keystore" ]; then
+            echo "Generating debug keystore..."
+
+            keytool -genkeypair -v \
+              -keystore ./debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          else
+            echo "Restored existing debug keystore."
           fi
 
-          echo "=== Verified Debug Keystore Fingerprints ==="
-          FINGERPRINTS="$(keytool -list -v -keystore ./debug.keystore -alias androiddebugkey -storepass android | grep -E 'SHA1:|SHA256:')"
-          echo "$FINGERPRINTS"
+          # Make Gradle use this exact key
+          mkdir -p "$HOME/.android"
+          cp ./debug.keystore "$HOME/.android/debug.keystore"
 
-          EXPECTED_SHA1="A4:60:40:0D:FD:DA:ED:C9:65:3E:B1:48:33:3F:C3:4B:30:D7:3C:A9"
-          if ! echo "$FINGERPRINTS" | grep -qi "$EXPECTED_SHA1"; then
-            echo "::warning::Debug keystore SHA-1 does not match $EXPECTED_SHA1 from app/google-services.json. Update Firebase SHA-1 if intentional."
-          fi
+          echo "=== Actual Debug Signing Certificate ==="
 
+          keytool -list -v \
+            -keystore "$HOME/.android/debug.keystore" \
+            -alias androiddebugkey \
+            -storepass android \
+            | grep -E 'SHA1:|SHA256:'
+
+      # 10. Release Keystore
       - name: Prepare Release Keystore
         if: env.BUILD_TYPE == 'release'
         env:
@@ -113,14 +140,17 @@ jobs:
           if [ -z "$RELEASE_KEYSTORE_BASE64" ] || \
              [ -z "$STORE_PASSWORD" ] || \
              [ -z "$KEY_PASSWORD" ]; then
-            echo "::error::Release build requires RELEASE_KEYSTORE_BASE64, STORE_PASSWORD and KEY_PASSWORD."
+            echo "::error::Missing Release signing secrets."
             exit 1
           fi
 
           printf '%s' "$RELEASE_KEYSTORE_BASE64" \
-            | tr -d '\r\n' \
-            | base64 --decode > "${{ github.workspace }}/my-upload-key.jks"
+            | base64 --decode \
+            > "$GITHUB_WORKSPACE/my-upload-key.jks"
 
+          echo "Release keystore decoded successfully."
+
+      # 11. Build Debug APK
       - name: Build Debug APK
         if: env.BUILD_TYPE == 'debug'
         run: |
@@ -128,6 +158,7 @@ jobs:
             --stacktrace \
             --no-daemon
 
+      # 12. Build Release APK
       - name: Build Release APK
         if: env.BUILD_TYPE == 'release'
         env:
@@ -139,6 +170,19 @@ jobs:
             --stacktrace \
             --no-daemon
 
+      # 13. Verify APK
+      - name: Verify APK
+        run: |
+          echo "=== APK Files ==="
+          find app/build/outputs/apk -name "*.apk" -type f
+
+          if [ "$BUILD_TYPE" = "debug" ]; then
+            test -s app/build/outputs/apk/debug/*.apk
+          else
+            test -s app/build/outputs/apk/release/*.apk
+          fi
+
+      # 14. Diagnostics
       - name: Print Build Diagnostics on Failure
         if: failure()
         run: |
@@ -159,6 +203,7 @@ jobs:
           ls -la
           ls -la app || true
 
+      # 15. Upload Debug APK
       - name: Upload Debug APK Artifact
         if: success() && env.BUILD_TYPE == 'debug'
         uses: actions/upload-artifact@v4
@@ -168,6 +213,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # 16. Upload Release APK
       - name: Upload Release APK Artifact
         if: success() && env.BUILD_TYPE == 'release'
         uses: actions/upload-artifact@v4
