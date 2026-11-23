@@ -43,11 +43,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.core.FileNameUtils
 import com.example.core.StudyStrings
 import com.example.data.remote.StudySubject
 import com.example.domain.pdf.IngestionProgress
 import com.example.domain.pdf.IngestionStage
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.SubjectAccentColors
+import com.example.ui.theme.studioHairlineBorder
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -93,31 +96,38 @@ fun SubjectEditorDialog(
 
                 Text(strings.chooseColor, style = MaterialTheme.typography.labelLarge)
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     SubjectAccentColors.forEachIndexed { idx, color ->
                         val selected = idx == colorIndex
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(color)
-                                .border(
-                                    width = if (selected) 3.dp else 0.dp,
-                                    color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
-                                    shape = CircleShape
-                                )
                                 .clickable { colorIndex = idx },
                             contentAlignment = Alignment.Center
                         ) {
-                            if (selected) {
-                                Icon(
-                                    Icons.Rounded.Check,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(color)
+                                    .border(
+                                        width = if (selected) 3.dp else 0.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                        shape = CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -131,11 +141,11 @@ fun SubjectEditorDialog(
                     SubjectIconOptions.forEach { (key, vector) ->
                         val selected = key == iconKey
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = if (selected) MaterialTheme.colorScheme.primaryContainer
                             else MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(48.dp)
                                 .clickable { iconKey = key }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -234,7 +244,11 @@ fun RenamePdfDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
-    var name by remember { mutableStateOf(currentName.removeSuffix(".pdf")) }
+    val (initialBase, extension) = remember(currentName) {
+        val (base, ext) = FileNameUtils.splitBaseAndExtension(currentName)
+        base to ext.ifBlank { ".pdf" }
+    }
+    var name by remember(currentName) { mutableStateOf(initialBase) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(strings.rename, style = MaterialTheme.typography.titleLarge) },
@@ -243,7 +257,11 @@ fun RenamePdfDialog(
                 value = name,
                 onValueChange = { if (it.length <= 160) name = it },
                 singleLine = true,
-                suffix = { Text(".pdf") },
+                suffix = {
+                    if (extension.isNotBlank()) {
+                        Text(extension, fontFamily = MonoFontFamily)
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("rename_pdf_input")
@@ -251,7 +269,18 @@ fun RenamePdfDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(name) },
+                onClick = {
+                    val trimmed = name.trim()
+                    if (trimmed.isNotEmpty()) {
+                        onConfirm(
+                            FileNameUtils.preserveExtensionOnRename(
+                                oldFileName = currentName,
+                                newInput = trimmed,
+                                defaultExtension = extension
+                            )
+                        )
+                    }
+                },
                 enabled = name.trim().isNotEmpty(),
                 modifier = Modifier.testTag("confirm_rename_pdf_button")
             ) { Text(strings.save) }
@@ -278,9 +307,10 @@ fun IngestionProgressCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.primaryContainer,
-        tonalElevation = 4.dp,
+        border = studioHairlineBorder(0.6f),
+        tonalElevation = 2.dp,
         modifier = modifier.fillMaxWidth()
     ) {
         Column(

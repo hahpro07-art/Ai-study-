@@ -380,6 +380,109 @@ class StudyEngineUnitTest {
         assertEquals(com.example.data.ai.Layer3D.OUTER_SHELL, com.example.data.ai.Layer3D.fromRaw("SHELL"))
         assertEquals(com.example.data.ai.ConnectionStyle3D.CHEMICAL_BOND, com.example.data.ai.ConnectionStyle3D.fromRaw("BOND"))
     }
+
+    @Test
+    fun studyErrorFormatterSeparatesAppCheckFromCustomKeyAndStripsRawQuotaWalls() {
+        val wrappedAppCheck = RuntimeException(
+            "generateContent failed",
+            IllegalStateException("Unable to obtain valid Firebase token from AppCheck")
+        )
+        assertEquals(
+            com.example.core.StudyErrorCategory.APP_CHECK_OR_FIREBASE_TOKEN,
+            com.example.core.StudyErrorFormatter.classifyError(wrappedAppCheck, hasCustomApiKey = false)
+        )
+        assertTrue(com.example.core.StudyErrorFormatter.isAppCheckError(wrappedAppCheck))
+        val arAppCheckMsg = com.example.core.StudyErrorFormatter.formatDetailedError(
+            error = wrappedAppCheck,
+            isArabic = true,
+            hasCustomApiKey = false,
+            fallbackAr = "فشل الطلب",
+            fallbackEn = "Request failed"
+        )
+        assertTrue(arAppCheckMsg.contains("App Check"))
+        assertFalse(arAppCheckMsg.contains("https://"))
+
+        val http403Error = RuntimeException("HTTP 403 Forbidden")
+        assertEquals(
+            com.example.core.StudyErrorCategory.APP_CHECK_OR_FIREBASE_TOKEN,
+            com.example.core.StudyErrorFormatter.classifyError(http403Error, hasCustomApiKey = false)
+        )
+        assertEquals(
+            com.example.core.StudyErrorCategory.INVALID_CUSTOM_API_KEY,
+            com.example.core.StudyErrorFormatter.classifyError(http403Error, hasCustomApiKey = true)
+        )
+
+        val quotaWall = RuntimeException(
+            """
+            You exceeded your current quota, please check your plan and billing details.
+            For more information on this error, head to: https://aistudio.google.com/docs/rate-limits
+            Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_input_token_count, limit: 0, model: gemini-4-argon
+            Please retry in 18h36m55s.
+            """.trimIndent()
+        )
+        assertEquals(
+            com.example.core.StudyErrorCategory.QUOTA_LIMIT,
+            com.example.core.StudyErrorFormatter.classifyError(quotaWall, hasCustomApiKey = false)
+        )
+        val quotaFormatted = com.example.core.StudyErrorFormatter.formatDetailedError(
+            error = quotaWall,
+            isArabic = true,
+            hasCustomApiKey = false,
+            fallbackAr = "فشل بناء خريطة المنهج من المادة.",
+            fallbackEn = "Course syllabus build failed"
+        )
+        assertFalse(quotaFormatted.contains("https://"))
+        assertFalse(quotaFormatted.contains("generativelanguage.googleapis.com"))
+        assertTrue(quotaFormatted.contains("Gemini 3.8 Flash"))
+    }
+
+    @Test
+    fun fileNameUtilsPreservesMultiFormatExtensionsOnRename() {
+        assertEquals(
+            "Chapter_1_Summary.docx",
+            com.example.core.FileNameUtils.preserveExtensionOnRename("lecture1.docx", "Chapter_1_Summary")
+        )
+        assertEquals(
+            "Slides_Week2.pptx",
+            com.example.core.FileNameUtils.preserveExtensionOnRename("week2.pptx", "Slides_Week2.")
+        )
+        assertEquals(
+            "StudyNotes.txt",
+            com.example.core.FileNameUtils.preserveExtensionOnRename("raw.txt", "StudyNotes.txt")
+        )
+        assertEquals(
+            "Diagram.jpg",
+            com.example.core.FileNameUtils.preserveExtensionOnRename("scan.jpg", "Diagram")
+        )
+        assertEquals(
+            "original.pdf",
+            com.example.core.FileNameUtils.preserveExtensionOnRename("original.pdf", "   ")
+        )
+    }
+
+    @Test
+    fun aiFallbackPolicyBuildsActiveThreeModelCascadeWithoutDeprecatedModels() {
+        val argonCascade = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
+            com.example.data.ai.GeminiModelOption.GEMINI_4_ARGON
+        )
+        assertEquals(
+            listOf("gemini-4-argon", "gemini-3.8-flash", "gemini-3.5-flash-lite"),
+            argonCascade
+        )
+
+        val flashCascade = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
+            com.example.data.ai.GeminiModelOption.GEMINI_3_8_FLASH
+        )
+        assertEquals(listOf("gemini-3.8-flash", "gemini-3.5-flash-lite"), flashCascade)
+
+        val liteCascade = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
+            com.example.data.ai.GeminiModelOption.GEMINI_3_5_FLASH_LITE
+        )
+        assertEquals(listOf("gemini-3.5-flash-lite", "gemini-3.8-flash"), liteCascade)
+
+        val allModels = argonCascade + flashCascade + liteCascade
+        assertTrue(allModels.none { it.startsWith("gemini-2.") || it.startsWith("gemini-3.1-") })
+    }
 }
 
 

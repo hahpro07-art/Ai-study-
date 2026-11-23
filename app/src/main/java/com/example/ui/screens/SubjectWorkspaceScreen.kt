@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -88,6 +89,7 @@ import com.example.data.remote.StudyMode
 import com.example.data.remote.StudySubject
 import com.example.data.remote.TutorChatMessage
 import com.example.domain.voice.CloudTtsResult
+import com.example.ui.components.AiActionableErrorCard
 import com.example.ui.components.AiTutorPane
 import com.example.ui.components.GeminiModelUsageChip
 import com.example.ui.components.IngestionProgressCard
@@ -96,6 +98,7 @@ import com.example.ui.components.PdfViewerPane
 import com.example.ui.components.RenamePdfDialog
 import com.example.ui.components.StudyModesPane
 import com.example.ui.theme.SubjectAccentColors
+import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.AutonomousTutorUiState
 import com.example.ui.viewmodel.WorkspaceUiState
 
@@ -212,6 +215,7 @@ fun SubjectWorkspaceScreen(
                         onClick = onUploadPdfs,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier
+                            .heightIn(min = 48.dp)
                             .padding(end = 6.dp)
                             .testTag("workspace_upload_pdfs_button")
                     ) {
@@ -249,23 +253,13 @@ fun SubjectWorkspaceScreen(
                 }
 
                 if (!workspace.statusBannerMessage.isNullOrBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = workspace.statusBannerMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(onClick = onDismissBanner) { Text("OK") }
-                        }
-                    }
+                    AiActionableErrorCard(
+                        message = workspace.statusBannerMessage,
+                        language = language,
+                        onOpenAiEngineClick = onOpenAiEngineClick,
+                        onDismiss = onDismissBanner,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    )
                 }
 
                 if (workspace.ingestionProgress != null) {
@@ -336,7 +330,7 @@ fun SubjectWorkspaceScreen(
                         Surface(
                             color = MaterialTheme.colorScheme.background,
                             shape = RoundedCornerShape(18.dp),
-                            tonalElevation = 1.dp,
+                            border = studioHairlineBorder(),
                             modifier = Modifier
                                 .weight(1.15f)
                                 .fillMaxHeight()
@@ -464,7 +458,8 @@ fun SubjectWorkspaceScreen(
                                             onJumpToCitation = { file, page ->
                                                 showPdfSplitPane = true
                                                 onJumpToCitation(file, page)
-                                            }
+                                            },
+                                            onOpenAiEngineClick = onOpenAiEngineClick
                                         )
                                         WorkspaceRightTab.KNOWLEDGE -> KnowledgeBasePane(
                                             strings = strings,
@@ -476,7 +471,9 @@ fun SubjectWorkspaceScreen(
                                             onJumpToCitation = { file, page ->
                                                 showPdfSplitPane = true
                                                 onJumpToCitation(file, page)
-                                            }
+                                            },
+                                            language = language,
+                                            onOpenAiEngineClick = onOpenAiEngineClick
                                         )
                                     }
                                 }
@@ -588,7 +585,8 @@ fun SubjectWorkspaceScreen(
                                 onJumpToCitation = { file, page ->
                                     onJumpToCitation(file, page)
                                     phoneTab = PhoneTab.PDF
-                                }
+                                },
+                                onOpenAiEngineClick = onOpenAiEngineClick
                             )
                             PhoneTab.KNOWLEDGE -> KnowledgeBasePane(
                                 strings = strings,
@@ -600,7 +598,9 @@ fun SubjectWorkspaceScreen(
                                 onJumpToCitation = { file, page ->
                                     onJumpToCitation(file, page)
                                     phoneTab = PhoneTab.PDF
-                                }
+                                },
+                                language = language,
+                                onOpenAiEngineClick = onOpenAiEngineClick
                             )
                         }
                     }
@@ -666,7 +666,7 @@ private fun FilesAndChaptersSidebar(
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(18.dp),
-        tonalElevation = 1.dp,
+        border = studioHairlineBorder(),
         modifier = modifier
     ) {
         LazyColumn(
@@ -803,7 +803,8 @@ private fun PdfFileRowItem(
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+        border = studioHairlineBorder(0.65f),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
@@ -837,7 +838,7 @@ private fun PdfFileRowItem(
             Box {
                 IconButton(
                     onClick = { expanded = true },
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(Icons.Rounded.MoreVert, contentDescription = "File options", modifier = Modifier.size(18.dp))
                 }

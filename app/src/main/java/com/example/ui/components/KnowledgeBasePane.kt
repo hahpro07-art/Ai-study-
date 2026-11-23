@@ -41,8 +41,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.ai.KnowledgeBaseData
+import com.example.ui.theme.studioHairlineBorder
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -54,6 +56,8 @@ fun KnowledgeBasePane(
     hasFiles: Boolean,
     onBuildClick: () -> Unit,
     onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit,
+    language: AppLanguage = AppLanguage.AR,
+    onOpenAiEngineClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -98,18 +102,12 @@ fun KnowledgeBasePane(
 
         if (!errorMessage.isNullOrBlank()) {
             item {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = errorMessage,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(14.dp)
-                    )
-                }
+                AiActionableErrorCard(
+                    message = errorMessage,
+                    language = language,
+                    onOpenAiEngineClick = onOpenAiEngineClick,
+                    onRetry = if (hasFiles && !isBuilding) onBuildClick else null
+                )
             }
         }
 
@@ -140,7 +138,7 @@ fun KnowledgeBasePane(
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     shape = RoundedCornerShape(18.dp),
-                    tonalElevation = 1.dp,
+                    border = studioHairlineBorder(),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -194,7 +192,8 @@ fun KnowledgeBasePane(
                 item { SectionHeader(Icons.Rounded.MenuBook, strings.unitsAndChapters) }
                 items(knowledgeBase.units) { unit ->
                     Card(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        border = studioHairlineBorder(),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
                         Column(
@@ -245,7 +244,8 @@ fun KnowledgeBasePane(
                 item { SectionHeader(Icons.Rounded.Bookmark, strings.keyConcepts) }
                 items(knowledgeBase.concepts) { concept ->
                     Card(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        border = studioHairlineBorder(),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
                         Column(
@@ -275,7 +275,8 @@ fun KnowledgeBasePane(
                 item { SectionHeader(Icons.Rounded.Hub, strings.crossFileRelations) }
                 items(knowledgeBase.crossFileRelations) { rel ->
                     Card(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        border = studioHairlineBorder(),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
                         Column(
@@ -335,7 +336,8 @@ fun KnowledgeBasePane(
                 item { SectionHeader(Icons.Rounded.Translate, strings.scientificGlossary) }
                 items(knowledgeBase.glossary) { term ->
                     Card(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        border = studioHairlineBorder(),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                     ) {
                         Column(

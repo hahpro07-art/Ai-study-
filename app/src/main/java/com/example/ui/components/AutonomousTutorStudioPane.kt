@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -113,6 +114,7 @@ import com.example.domain.voice.HybridProfessorAudioEngine
 import com.example.domain.voice.StudentSpeechInputController
 import com.example.ui.theme.ErrorCoral
 import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.AutonomousTutorUiState
 import org.json.JSONArray
 
@@ -147,6 +149,7 @@ fun AutonomousTutorStudioPane(
     onSynthesizeCloudSpeech: suspend (text: String, language: AppLanguage) -> CloudTtsResult,
     onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit,
     onOpen3DLab: () -> Unit = {},
+    onOpenAiEngineClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -459,8 +462,8 @@ fun AutonomousTutorStudioPane(
         state.activeTopic?.let { topic ->
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(14.dp),
-                tonalElevation = 1.dp,
+                shape = RoundedCornerShape(16.dp),
+                border = studioHairlineBorder(),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -538,27 +541,18 @@ fun AutonomousTutorStudioPane(
             }
         }
 
-        // Visible Error Banner (never silent)
+        // Visible Actionable Error Card (never silent, zero raw quota dumps)
         if (!state.errorMessage.isNullOrBlank()) {
-            Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier.padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Rounded.ErrorOutline, contentDescription = null, tint = MaterialTheme.colorScheme.onErrorContainer)
-                    Text(
-                        text = state.errorMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.weight(1f)
-                    )
+            AiActionableErrorCard(
+                message = state.errorMessage,
+                language = language,
+                onOpenAiEngineClick = onOpenAiEngineClick,
+                onRetry = when {
+                    !hasFiles || state.isBuildingSyllabus || state.isGeneratingTurn -> null
+                    state.syllabusTopics.isEmpty() -> onBuildSyllabus
+                    else -> ({ onRequestNextTurn(null, false) })
                 }
-            }
+            )
         }
 
         // 4. Active Interrupt Auto-Resume Banner
@@ -835,6 +829,7 @@ fun AutonomousTutorStudioPane(
         if (state.segments.isNotEmpty()) {
             Card(
                 shape = RoundedCornerShape(16.dp),
+                border = studioHairlineBorder(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -993,6 +988,7 @@ fun AutonomousTutorStudioPane(
         if (state.syllabusTopics.isNotEmpty()) {
             Card(
                 shape = RoundedCornerShape(16.dp),
+                border = studioHairlineBorder(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -1228,6 +1224,7 @@ private fun CourseCurriculumMapCard(
 ) {
     Card(
         shape = RoundedCornerShape(16.dp),
+        border = studioHairlineBorder(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier
             .fillMaxWidth()
@@ -1482,7 +1479,7 @@ private fun HybridAudioControlBar(
                 OutlinedButton(
                     onClick = onRunSelfTest,
                     modifier = Modifier
-                        .height(36.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("audio_self_test_button")
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(15.dp))

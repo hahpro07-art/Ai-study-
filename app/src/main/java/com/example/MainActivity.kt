@@ -3,6 +3,7 @@ package com.example
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -14,8 +15,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +33,7 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -387,6 +391,10 @@ private fun StudyAppShell(
             onDismissBanner = { viewModel.dismissBanner() }
         )
     } else {
+        BackHandler(enabled = activeNavTab != AppNavTab.HOME) {
+            activeNavTab = AppNavTab.HOME
+        }
+
         val navItems: List<Triple<AppNavTab, String, ImageVector>> = listOf(
             Triple(AppNavTab.HOME, strings.navHome, Icons.Rounded.Home),
             Triple(AppNavTab.SOLVER, strings.navSolver, Icons.Rounded.CameraAlt),
@@ -399,8 +407,10 @@ private fun StudyAppShell(
             val useNavRail = maxWidth >= 840.dp
 
             Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
                 topBar = {
-                    TopAppBar(
+                    Column {
+                        TopAppBar(
                         title = {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -459,25 +469,39 @@ private fun StudyAppShell(
                         colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = MaterialTheme.colorScheme.surface
                         )
-                    )
+                        )
+                        HorizontalDivider(
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        )
+                    }
                 },
                 bottomBar = {
                     if (!useNavRail) {
-                        NavigationBar {
-                            navItems.forEach { (tab, label, icon) ->
-                                NavigationBarItem(
-                                    selected = activeNavTab == tab,
-                                    onClick = { activeNavTab = tab },
-                                    icon = { Icon(icon, contentDescription = label) },
-                                    label = {
-                                        Text(
-                                            text = label,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-                                )
+                        Column {
+                            HorizontalDivider(
+                                thickness = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                            )
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                windowInsets = WindowInsets.navigationBars
+                            ) {
+                                navItems.forEach { (tab, label, icon) ->
+                                    NavigationBarItem(
+                                        selected = activeNavTab == tab,
+                                        onClick = { activeNavTab = tab },
+                                        icon = { Icon(icon, contentDescription = label) },
+                                        label = {
+                                            Text(
+                                                text = label,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                                    )
+                                }
                             }
                         }
                     }
@@ -490,6 +514,7 @@ private fun StudyAppShell(
                 ) {
                     if (useNavRail) {
                         NavigationRail(
+                            containerColor = MaterialTheme.colorScheme.surface,
                             modifier = Modifier.fillMaxHeight()
                         ) {
                             navItems.forEach { (tab, label, icon) ->
@@ -513,6 +538,7 @@ private fun StudyAppShell(
                             AppNavTab.HOME -> {
                                 HomeDashboardScreen(
                                     strings = strings,
+                                    language = prefs.language,
                                     subjectsState = subjectsState,
                                     activitiesState = activitiesState,
                                     isOnline = isOnline,
@@ -562,13 +588,15 @@ private fun StudyAppShell(
                                     onAskFollowUp = { viewModel.askHomeworkFollowUp(it) },
                                     onLoadHistoryItem = { viewModel.loadHomeworkFromHistory(it) },
                                     onDeleteHistoryItem = { viewModel.deleteHomeworkSolution(it) },
-                                    onClearSolution = { viewModel.clearActiveHomework() }
+                                    onClearSolution = { viewModel.clearActiveHomework() },
+                                    onOpenAiEngineClick = { showAiEngineDialog = true }
                                 )
                             }
 
                             AppNavTab.MATERIALS -> {
                                 HomeDashboardScreen(
                                     strings = strings,
+                                    language = prefs.language,
                                     subjectsState = subjectsState,
                                     activitiesState = activitiesState,
                                     isOnline = isOnline,
@@ -616,7 +644,8 @@ private fun StudyAppShell(
                                     onResetTimedExam = { viewModel.resetTimedExam() },
                                     onGenerateRevisionPlan = { viewModel.generateWeakTopicsRevisionPlan(it) },
                                     onRateFlashcardSm2 = { cardId, quality -> viewModel.rateFlashcardSm2(cardId, quality) },
-                                    onOpenSubject = { viewModel.openSubject(it.id) }
+                                    onOpenSubject = { viewModel.openSubject(it.id) },
+                                    onOpenAiEngineClick = { showAiEngineDialog = true }
                                 )
                             }
 

@@ -96,7 +96,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
+import com.example.ui.theme.MonoFontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -623,7 +623,7 @@ private fun SmartboardElementCard(
                         ) {
                             Text(
                                 text = displayEquation,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = MonoFontFamily,
                                 fontSize = 18.sp,
                                 lineHeight = 26.sp,
                                 fontWeight = FontWeight.Bold,

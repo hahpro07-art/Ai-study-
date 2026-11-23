@@ -40,7 +40,10 @@ import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.ai.AiUsageStats
 import com.example.data.ai.GeminiModelOption
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.PlusJakartaSansFontFamily
 import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.studioHairlineBorder
 
 @Composable
 fun SettingsScreen(
@@ -96,6 +99,7 @@ fun SettingsScreen(
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
+                    border = studioHairlineBorder(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -134,6 +138,7 @@ fun SettingsScreen(
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
+                    border = studioHairlineBorder(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -188,6 +193,7 @@ fun SettingsScreen(
                         Text(
                             text = strings.aiModelUsageLine(aiUsageStats.totalRequests, "${aiUsageStats.totalTokens}"),
                             style = MaterialTheme.typography.bodySmall,
+                            fontFamily = MonoFontFamily,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         FilledTonalButton(
@@ -208,6 +214,7 @@ fun SettingsScreen(
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
+                    border = studioHairlineBorder(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -259,9 +266,9 @@ fun SettingsScreen(
 @Composable
 private fun SettingsStatPill(label: String, value: String, modifier: Modifier = Modifier) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
+        border = studioHairlineBorder(),
         modifier = modifier
     ) {
         Column(
@@ -269,7 +276,13 @@ private fun SettingsStatPill(label: String, value: String, modifier: Modifier = 
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge,
+                fontFamily = PlusJakartaSansFontFamily,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.primary
+            )
             Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         }
     }

@@ -65,7 +65,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -81,8 +80,11 @@ import com.example.core.StudyStrings
 import com.example.data.ai.HomeworkSolutionData
 import com.example.data.ai.HomeworkSubjectTag
 import com.example.data.local.HomeworkSolutionEntity
+import com.example.ui.components.AiActionableErrorCard
 import com.example.ui.components.WhiteboardVectorCanvas
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.HomeworkSolverUiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -99,6 +101,7 @@ fun HomeworkSolverScreen(
     onLoadHistoryItem: (HomeworkSolutionEntity) -> Unit,
     onDeleteHistoryItem: (String) -> Unit,
     onClearSolution: () -> Unit,
+    onOpenAiEngineClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -189,8 +192,9 @@ fun HomeworkSolverScreen(
             item {
                 Card(
                     shape = RoundedCornerShape(20.dp),
+                    border = studioHairlineBorder(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -314,7 +318,7 @@ fun HomeworkSolverScreen(
                                 ) {
                                     IconButton(
                                         onClick = { attachedImageUri = null },
-                                        modifier = Modifier.size(36.dp)
+                                        modifier = Modifier.size(48.dp)
                                     ) {
                                         Icon(Icons.Rounded.Close, contentDescription = strings.solverClearPhoto, modifier = Modifier.size(18.dp))
                                     }
@@ -364,18 +368,11 @@ fun HomeworkSolverScreen(
             // Error Banner
             if (!solverState.solverError.isNullOrBlank()) {
                 item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = solverState.solverError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(14.dp)
-                        )
-                    }
+                    AiActionableErrorCard(
+                        message = solverState.solverError,
+                        language = language,
+                        onOpenAiEngineClick = onOpenAiEngineClick
+                    )
                 }
             }
 
@@ -397,6 +394,7 @@ fun HomeworkSolverScreen(
                 item {
                     Card(
                         shape = RoundedCornerShape(18.dp),
+                        border = studioHairlineBorder(),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -497,7 +495,7 @@ fun HomeworkSolverScreen(
                         onClick = { onLoadHistoryItem(item) },
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 1.dp,
+                        border = studioHairlineBorder(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("solver_history_${item.id}")
@@ -523,7 +521,7 @@ fun HomeworkSolverScreen(
                             }
                             IconButton(
                                 onClick = { onDeleteHistoryItem(item.id) },
-                                modifier = Modifier.size(40.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(Icons.Rounded.DeleteOutline, contentDescription = strings.delete)
                             }
@@ -604,7 +602,7 @@ private fun HomeworkSolutionCard(
                                 Text(
                                     text = solution.keyFormula,
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = MonoFontFamily,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -641,6 +639,7 @@ private fun HomeworkSolutionCard(
             solution.steps.forEach { step ->
                 Card(
                     shape = RoundedCornerShape(16.dp),
+                    border = studioHairlineBorder(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -681,7 +680,7 @@ private fun HomeworkSolutionCard(
                                 Text(
                                     text = step.equation,
                                     style = MaterialTheme.typography.bodyLarge,
-                                    fontFamily = FontFamily.Monospace,
+                                    fontFamily = MonoFontFamily,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                 )

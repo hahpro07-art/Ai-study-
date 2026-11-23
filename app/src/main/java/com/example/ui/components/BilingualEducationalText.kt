@@ -46,6 +46,7 @@ import com.example.core.AppLanguage
 import com.example.domain.text.CalloutKind
 import com.example.domain.text.EducationalBlock
 import com.example.domain.text.EducationalTextFormatter
+import com.example.ui.theme.MonoFontFamily
 
 /**
  * Rich academic bilingual text renderer for Arabic (RTL) & English (LTR) educational prose.
@@ -177,7 +178,7 @@ fun BilingualEducationalText(
                                     Text(
                                         text = block.formula,
                                         style = MaterialTheme.typography.titleSmall.copy(
-                                            fontFamily = FontFamily.Monospace,
+                                            fontFamily = MonoFontFamily,
                                             fontWeight = FontWeight.SemiBold,
                                             letterSpacing = 0.3.sp
                                         ),
@@ -305,7 +306,7 @@ private fun parseInlineRichText(
                 token.startsWith("`") && token.endsWith("`") && token.length > 2 -> {
                     pushStyle(
                         SpanStyle(
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = MonoFontFamily,
                             fontWeight = FontWeight.SemiBold,
                             background = termBg,
                             color = termFg

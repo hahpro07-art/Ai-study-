@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,7 +55,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -67,9 +67,12 @@ import com.example.data.local.TopicMasteryEntity
 import com.example.data.remote.StudySubject
 import com.example.domain.study.RecallQuality
 import com.example.domain.study.Sm2Scheduler
+import com.example.ui.components.AiActionableErrorCard
 import com.example.ui.components.QuizQuestionCard
 import com.example.ui.theme.ErrorCoral
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.ActiveQuizUiState
 
 private enum class StudyToolsTab { EXAM_LAB, SM2_DECK, ANALYTICS }
@@ -90,6 +93,7 @@ fun StudyToolsScreen(
     onGenerateRevisionPlan: (String) -> Unit,
     onRateFlashcardSm2: (String, RecallQuality) -> Unit,
     onOpenSubject: (StudySubject) -> Unit,
+    onOpenAiEngineClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var activeTab by rememberSaveable { mutableStateOf(StudyToolsTab.EXAM_LAB) }
@@ -155,7 +159,8 @@ fun StudyToolsScreen(
                         onSelectExamAnswer = onSelectExamAnswer,
                         onSubmitTimedExam = onSubmitTimedExam,
                         onResetTimedExam = onResetTimedExam,
-                        onGenerateRevisionPlan = onGenerateRevisionPlan
+                        onGenerateRevisionPlan = onGenerateRevisionPlan,
+                        onOpenAiEngineClick = onOpenAiEngineClick
                     )
 
                     StudyToolsTab.SM2_DECK -> Sm2SpacedRepetitionPane(
@@ -195,7 +200,8 @@ private fun TimedExamLabPane(
     onSelectExamAnswer: (Int, String) -> Unit,
     onSubmitTimedExam: () -> Unit,
     onResetTimedExam: () -> Unit,
-    onGenerateRevisionPlan: (String) -> Unit
+    onGenerateRevisionPlan: (String) -> Unit,
+    onOpenAiEngineClick: (() -> Unit)? = null
 ) {
     var difficulty by rememberSaveable { mutableStateOf(ExamDifficulty.MEDIUM) }
     var timerMinutes by rememberSaveable { mutableIntStateOf(10) }
@@ -212,6 +218,7 @@ private fun TimedExamLabPane(
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
+                    border = studioHairlineBorder(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -347,18 +354,11 @@ private fun TimedExamLabPane(
 
             if (!examState.errorMessage.isNullOrBlank()) {
                 item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = examState.errorMessage,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
+                    AiActionableErrorCard(
+                        message = examState.errorMessage,
+                        language = language,
+                        onOpenAiEngineClick = onOpenAiEngineClick
+                    )
                 }
             }
         } else {
@@ -397,7 +397,7 @@ private fun TimedExamLabPane(
                                     Icon(Icons.Rounded.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
                                     Text(
                                         text = "%02d:%02d".format(mins, secs),
-                                        fontFamily = FontFamily.Monospace,
+                                        fontFamily = MonoFontFamily,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onPrimary
                                     )
@@ -543,12 +543,11 @@ private fun Sm2SpacedRepetitionPane(
     subjects: List<StudySubject>,
     onRateCard: (String, RecallQuality) -> Unit
 ) {
-    val now = System.currentTimeMillis()
+    val now = remember(flashcards) { System.currentTimeMillis() }
     val dueCards = remember(flashcards, now) {
         flashcards.filter { Sm2Scheduler.isDue(it.nextReviewAtMillis, now) }
     }
     val deck = if (dueCards.isNotEmpty()) dueCards else flashcards
-    var flipped by remember { mutableStateOf(false) }
 
     if (deck.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -558,6 +557,7 @@ private fun Sm2SpacedRepetitionPane(
     }
 
     val currentCard = deck.first()
+    var flipped by remember(currentCard.id) { mutableStateOf(false) }
     val subjectName = subjects.firstOrNull { it.id == currentCard.subjectId }?.title.orEmpty()
 
     Column(
@@ -588,10 +588,11 @@ private fun Sm2SpacedRepetitionPane(
         Card(
             onClick = { flipped = !flipped },
             shape = RoundedCornerShape(22.dp),
+            border = studioHairlineBorder(),
             colors = CardDefaults.cardColors(
                 containerColor = if (flipped) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
             ),
-            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(250.dp)
@@ -760,7 +761,8 @@ private fun WeakTopicsAnalyticsPane(
                             if (subject != null) {
                                 OutlinedButton(
                                     onClick = { onOpenSubject(subject) },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Text(strings.homeContinueLearning, style = MaterialTheme.typography.labelSmall)
                                 }
@@ -768,7 +770,8 @@ private fun WeakTopicsAnalyticsPane(
                             if (isWeak) {
                                 FilledTonalButton(
                                     onClick = { onPracticeWeakForSubject(tm.subjectId) },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Text(strings.examPracticeWeakTopics, style = MaterialTheme.typography.labelSmall)
                                 }

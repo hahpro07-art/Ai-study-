@@ -8,8 +8,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.AppLanguage
 import com.example.core.AppPreferences
+import com.example.core.FileNameUtils
 import com.example.core.NetworkMonitor
 import com.example.core.PreferencesRepository
+import com.example.core.StudyErrorFormatter
 import com.example.core.ThemePreference
 import com.example.data.ai.AiUsageStats
 import com.example.data.ai.AutonomousTeachingStyle
@@ -462,9 +464,9 @@ class StudyAppViewModel(
                 )
                 if (summary.succeededCount > 0 && currentSubject != null) {
                     val detail = if (lang == AppLanguage.AR) {
-                        "تم رفع ومعالجة ${summary.succeededCount} ملف PDF (${summary.totalPagesAdded} صفحة)"
+                        "تم رفع ومعالجة ${summary.succeededCount} ملف دراسي (${summary.totalPagesAdded} صفحة)"
                     } else {
-                        "Uploaded & indexed ${summary.succeededCount} PDF(s) (${summary.totalPagesAdded} pages)"
+                        "Uploaded & indexed ${summary.succeededCount} study file(s) (${summary.totalPagesAdded} pages)"
                     }
                     cloudRepo.recordActivity(subjectId, currentSubject.title, "UPLOAD", detail)
                 }
@@ -508,8 +510,13 @@ class StudyAppViewModel(
     fun renamePdfFile(pdfFileId: String, newName: String) {
         val clean = newName.trim()
         if (clean.isEmpty()) return
-        val normalized = if (clean.endsWith(".pdf", ignoreCase = true)) clean else "$clean.pdf"
         viewModelScope.launch {
+            val existing = localDao.getPdfFileById(pdfFileId)
+            val normalized = FileNameUtils.preserveExtensionOnRename(
+                oldFileName = existing?.displayName.orEmpty(),
+                newInput = clean,
+                defaultExtension = ".pdf"
+            )
             localDao.renamePdfFile(pdfFileId, normalized)
             localDao.updatePagesFileName(pdfFileId, normalized)
             localDao.updateChunksFileName(pdfFileId, normalized)
@@ -1420,13 +1427,17 @@ class StudyAppViewModel(
                     }
                 } else null
 
-                val solution = aiService.solveHomeworkProblem(
-                    problemText = cleanText,
-                    imageBitmap = bitmap,
-                    subjectTag = subjectTag,
-                    language = preferences.value.language,
-                    selectedModel = preferences.value.selectedModel
-                )
+                val solution = try {
+                    aiService.solveHomeworkProblem(
+                        problemText = cleanText,
+                        imageBitmap = bitmap,
+                        subjectTag = subjectTag,
+                        language = preferences.value.language,
+                        selectedModel = preferences.value.selectedModel
+                    )
+                } finally {
+                    bitmap?.recycle()
+                }
                 val newId = "hw_${System.currentTimeMillis()}"
                 val entity = HomeworkSolutionEntity(
                     id = newId,
@@ -1820,44 +1831,14 @@ class StudyAppViewModel(
         snapshots
     }
 
-    private fun formatDetailedError(e: Throwable, fallbackAr: String, fallbackEn: String): String {
-        val isAr = preferences.value.language == AppLanguage.AR
-        val base = if (isAr) fallbackAr else fallbackEn
-        val primary = e.localizedMessage?.trim().orEmpty()
-        val causeMsg = e.cause?.localizedMessage?.trim().orEmpty()
-        val combined = "$primary $causeMsg".lowercase()
-
-        if (combined.contains("quota exceeded") ||
-            combined.contains("limit: 0") ||
-            combined.contains("rate-limits") ||
-            combined.contains("resource_exhausted") ||
-            combined.contains("http 429")
-        ) {
-            val hint = if (isAr) {
-                "تم بلوغ الحد المجاني المؤقت لطلبات Gemini على هذا النموذج. جرّب اختيار «Gemini 3.8 Flash» أو «Flash-Lite» من إعدادات محرك الذكاء، أو أزل مفتاح API المخصص مؤقتاً لاستخدام المحرك المدمج."
-            } else {
-                "Free-tier Gemini quota was reached on this model. Switch to Gemini 3.8 Flash or Flash-Lite in AI Engine settings, or clear your custom API key to use the built-in engine."
-            }
-            return "$base\n$hint"
-        }
-
-        if (combined.contains("http 401") || combined.contains("http 403") || combined.contains("api key not valid")) {
-            val hint = if (isAr) {
-                "مفتاح Gemini API المدخل غير صالح أو لا يملك الصلاحية. تحقّق من المفتاح في إعدادات محرك الذكاء."
-            } else {
-                "Your custom Gemini API key appears invalid or lacks permission. Please verify it in AI Engine settings."
-            }
-            return "$base\n$hint"
-        }
-
-        val detail = when {
-            primary.isNotBlank() && causeMsg.isNotBlank() && !primary.contains(causeMsg) -> "$primary ($causeMsg)"
-            primary.isNotBlank() -> primary
-            causeMsg.isNotBlank() -> causeMsg
-            else -> ""
-        }.take(240)
-        return if (detail.isNotBlank()) "$base\n$detail" else base
-    }
+    private fun formatDetailedError(e: Throwable, fallbackAr: String, fallbackEn: String): String =
+        StudyErrorFormatter.formatDetailedError(
+            error = e,
+            isArabic = preferences.value.language == AppLanguage.AR,
+            hasCustomApiKey = preferences.value.customGeminiApiKey.isNotBlank(),
+            fallbackAr = fallbackAr,
+            fallbackEn = fallbackEn
+        )
 
     private suspend fun recordStudyProgress(subject: StudySubject, type: String, detail: String) {
         val nextPct = (subject.progressPercent + 6).coerceAtMost(100)

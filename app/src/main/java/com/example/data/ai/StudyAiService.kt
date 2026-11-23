@@ -2,7 +2,9 @@ package com.example.data.ai
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.core.AiFallbackPolicy
 import com.example.core.AppLanguage
+import com.example.core.StudyErrorFormatter
 import com.example.data.local.PdfChunkEntity
 import com.example.data.remote.StudyMode
 import com.example.data.remote.TutorChatMessage
@@ -591,6 +593,7 @@ class StudyAiService(
         taskLabel: String
     ): String = withContext(Dispatchers.IO) {
         val customApiKey = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
+        var customKeyError: Throwable? = null
         if (customApiKey.isNotEmpty()) {
             val primaryParts = buildPrimaryRestParts(pdfSources, pageSnapshots)
             val candidates = GeminiDirectRestClient.candidateRestModels(selectedModel)
@@ -608,6 +611,7 @@ class StudyAiService(
                 return@withContext res.text.trim()
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
+                customKeyError = e
                 Log.w(AI_TAG, "$taskLabel timed out via custom API key; retrying compact payload", e)
                 val compactRes = runCatching {
                     val compact = buildCompactRestParts(pageSnapshots)
@@ -627,6 +631,7 @@ class StudyAiService(
                 }
             } catch (e: GeminiApiHttpException) {
                 if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 403) throw e
+                customKeyError = e
                 Log.w(AI_TAG, "$taskLabel REST error (${e.message}); retrying compact payload", e)
                 val compactRes = runCatching {
                     val compact = buildCompactRestParts(pageSnapshots)
@@ -648,62 +653,42 @@ class StudyAiService(
             }
         }
 
-        val primaryModelId = selectedModel.modelId
-        val primary = getStructuredModel(primaryModelId, schemaKey, schema)
-        val fallback = getStructuredModel(FALLBACK_MODEL_NAME, schemaKey, schema)
+        val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
         val primaryInput = buildPrimaryContent(pdfSources, pageSnapshots, textPrompt)
-        try {
-            val response = withTimeout(PRIMARY_TIMEOUT_MS) {
-                primary.generateContent(primaryInput)
-            }
-            val text = response.text?.trim()
-            if (!text.isNullOrBlank()) {
-                emitUsage(primaryModelId, taskLabel, response.usageMetadata)
-                return@withContext text
-            }
-            throw IllegalStateException("Empty response from Gemini ($taskLabel).")
-        } catch (e: TimeoutCancellationException) {
-            Log.w(AI_TAG, "$taskLabel timed out on $primaryModelId; retrying with $FALLBACK_MODEL_NAME compact payload", e)
-            return@withContext runFallbackUnary(fallback, pageSnapshots, textPrompt, taskLabel, e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(AI_TAG, "$taskLabel failed on $primaryModelId (${e.message}); retrying with $FALLBACK_MODEL_NAME compact payload", e)
-            return@withContext runFallbackUnary(fallback, pageSnapshots, textPrompt, taskLabel, e)
-        }
-    }
+        val compactInput by lazy { buildCompactFallbackContent(pageSnapshots, textPrompt) }
+        var lastError: Throwable? = customKeyError
 
-    private suspend fun runFallbackUnary(
-        fallback: GenerativeModel,
-        pageSnapshots: List<PdfPageSnapshot>,
-        textPrompt: String,
-        taskLabel: String,
-        originalError: Throwable
-    ): String {
-        val compactInput = buildCompactFallbackContent(pageSnapshots, textPrompt)
-        return try {
-            val fallbackResp = withTimeout(FALLBACK_TIMEOUT_MS) {
-                fallback.generateContent(compactInput)
+        candidateIds.forEachIndexed { idx, modelId ->
+            val model = getStructuredModel(modelId, schemaKey, schema)
+            val inputPayload = if (idx == 0) primaryInput else compactInput
+            val timeout = if (idx == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
+            try {
+                val response = withTimeout(timeout) {
+                    model.generateContent(inputPayload)
+                }
+                val text = response.text?.trim()
+                if (!text.isNullOrBlank()) {
+                    emitUsage(modelId, taskLabel, response.usageMetadata)
+                    return@withContext text
+                }
+                lastError = IllegalStateException("Empty response from Gemini ($taskLabel on $modelId).")
+            } catch (e: TimeoutCancellationException) {
+                Log.w(AI_TAG, "$taskLabel timed out on $modelId; cascading to next active model", e)
+                lastError = e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(AI_TAG, "$taskLabel failed on $modelId (${e.message}); cascading to next active model", e)
+                lastError = e
             }
-            val fbText = fallbackResp.text?.trim()
-            if (!fbText.isNullOrBlank()) {
-                emitUsage(FALLBACK_MODEL_NAME, taskLabel, fallbackResp.usageMetadata)
-                fbText
-            } else {
-                throw IllegalStateException("Gemini returned an empty response ($taskLabel).")
-            }
-        } catch (fbErr: TimeoutCancellationException) {
-            Log.e(AI_TAG, "$taskLabel fallback timed out on $FALLBACK_MODEL_NAME", fbErr)
-            throw fbErr
-        } catch (fbErr: CancellationException) {
-            throw fbErr
-        } catch (fbErr: Exception) {
-            Log.e(AI_TAG, "$taskLabel fallback failed on $FALLBACK_MODEL_NAME", fbErr)
-            throw IllegalStateException(
-                fbErr.localizedMessage ?: originalError.localizedMessage ?: "Gemini AI request failed.",
-                fbErr
-            )
         }
+
+        val finalError = if (customKeyError != null && lastError != null && StudyErrorFormatter.isAppCheckError(lastError!!)) {
+            customKeyError
+        } else {
+            lastError
+        }
+        throw finalError ?: IllegalStateException("Gemini AI request failed ($taskLabel).")
     }
 
     /**
@@ -794,53 +779,24 @@ class StudyAiService(
             return@flow
         }
 
-        val primaryModelId = selectedModel.modelId
-        val primaryModel = getGeneralModel(primaryModelId)
-        val fallbackModel = getGeneralModel(FALLBACK_MODEL_NAME)
+        val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
         val primaryInput = buildPrimaryContent(pdfSources, pageSnapshots, textPrompt)
+        val compactInput by lazy { buildCompactFallbackContent(pageSnapshots, textPrompt) }
         val accumulated = StringBuilder()
 
-        var primaryFailed = false
-        var primaryError: Throwable? = null
+        var lastError: Throwable? = null
         var latestMeta: UsageMetadata? = null
-        var actualModelId = primaryModelId
+        var actualModelId = candidateIds.first()
 
-        try {
-            withTimeout(PRIMARY_TIMEOUT_MS) {
-                primaryModel.generateContentStream(primaryInput).collect { chunk ->
-                    chunk.usageMetadata?.let { latestMeta = it }
-                    val piece = chunk.text.orEmpty()
-                    if (piece.isNotEmpty()) {
-                        accumulated.append(piece)
-                        emit(accumulated.toString())
-                    }
-                }
-            }
-        } catch (e: TimeoutCancellationException) {
-            if (accumulated.isBlank()) {
-                primaryFailed = true
-                primaryError = e
-                Log.w(AI_TAG, "Streaming $taskLabel timed out on $primaryModelId; falling back to $FALLBACK_MODEL_NAME", e)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (accumulated.isBlank()) {
-                primaryFailed = true
-                primaryError = e
-                Log.w(AI_TAG, "Streaming $taskLabel failed on $primaryModelId (${e.message}); falling back to $FALLBACK_MODEL_NAME", e)
-            } else {
-                throw e
-            }
-        }
-
-        if (primaryFailed && accumulated.isBlank()) {
-            actualModelId = FALLBACK_MODEL_NAME
+        for ((idx, modelId) in candidateIds.withIndex()) {
+            val model = getGeneralModel(modelId)
+            val inputPayload = if (idx == 0) primaryInput else compactInput
+            val timeout = if (idx == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
+            actualModelId = modelId
             latestMeta = null
-            val compactInput = buildCompactFallbackContent(pageSnapshots, textPrompt)
             try {
-                withTimeout(FALLBACK_TIMEOUT_MS) {
-                    fallbackModel.generateContentStream(compactInput).collect { chunk ->
+                withTimeout(timeout) {
+                    model.generateContentStream(inputPayload).collect { chunk ->
                         chunk.usageMetadata?.let { latestMeta = it }
                         val piece = chunk.text.orEmpty()
                         if (piece.isNotEmpty()) {
@@ -849,22 +805,28 @@ class StudyAiService(
                         }
                     }
                 }
-            } catch (fbErr: TimeoutCancellationException) {
-                Log.e(AI_TAG, "Fallback stream $taskLabel timed out on $FALLBACK_MODEL_NAME", fbErr)
-                throw fbErr
-            } catch (fbErr: CancellationException) {
-                throw fbErr
-            } catch (fbErr: Exception) {
-                Log.e(AI_TAG, "Fallback stream $taskLabel failed on $FALLBACK_MODEL_NAME", fbErr)
-                throw IllegalStateException(
-                    fbErr.localizedMessage ?: primaryError?.localizedMessage ?: "Gemini AI failed to respond.",
-                    fbErr
-                )
+                if (accumulated.isNotBlank()) break
+            } catch (e: TimeoutCancellationException) {
+                if (accumulated.isBlank()) {
+                    lastError = e
+                    Log.w(AI_TAG, "Streaming $taskLabel timed out on $modelId; cascading to next active model", e)
+                } else {
+                    break
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (accumulated.isBlank()) {
+                    lastError = e
+                    Log.w(AI_TAG, "Streaming $taskLabel failed on $modelId (${e.message}); cascading to next active model", e)
+                } else {
+                    throw e
+                }
             }
         }
 
         if (accumulated.isBlank()) {
-            throw IllegalStateException("Gemini AI returned an empty response.")
+            throw lastError ?: IllegalStateException("Gemini AI returned an empty response.")
         }
         emitUsage(actualModelId, taskLabel, latestMeta)
     }
@@ -916,31 +878,35 @@ class StudyAiService(
             }
         }
 
-        val ocrModelId = selectedModel.modelId
-        val ocrModel = getGeneralModel(ocrModelId)
-
-        try {
-            val response = withTimeout(timeoutMs) {
-                ocrModel.generateContent(
-                    content {
-                        inlineData(jpegBytes, "image/jpeg")
-                        text(prompt)
-                    }
-                )
+        val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
+        var lastError: Throwable? = null
+        for (ocrModelId in candidateIds) {
+            val ocrModel = getGeneralModel(ocrModelId)
+            try {
+                val response = withTimeout(timeoutMs) {
+                    ocrModel.generateContent(
+                        content {
+                            inlineData(jpegBytes, "image/jpeg")
+                            text(prompt)
+                        }
+                    )
+                }
+                emitUsage(ocrModelId, "VisionOCR", response.usageMetadata)
+                val text = response.text.orEmpty().trim()
+                val hasDiagram = text.contains("[DIAGRAM_DETECTED]", ignoreCase = true)
+                return@withContext text.replace("[DIAGRAM_DETECTED]", "📊 ").trim() to hasDiagram
+            } catch (e: TimeoutCancellationException) {
+                Log.w(AI_TAG, "Vision OCR timed out on $ocrModelId for $fileName p.$pageNumber", e)
+                lastError = e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(AI_TAG, "Vision OCR failed on $ocrModelId for $fileName p.$pageNumber", e)
+                lastError = e
             }
-            emitUsage(ocrModelId, "VisionOCR", response.usageMetadata)
-            val text = response.text.orEmpty().trim()
-            val hasDiagram = text.contains("[DIAGRAM_DETECTED]", ignoreCase = true)
-            text.replace("[DIAGRAM_DETECTED]", "📊 ").trim() to hasDiagram
-        } catch (e: TimeoutCancellationException) {
-            Log.e(AI_TAG, "Vision OCR timed out for $fileName p.$pageNumber after ${timeoutMs}ms", e)
-            throw e
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(AI_TAG, "Vision OCR failed for $fileName p.$pageNumber", e)
-            throw e
         }
+        Log.e(AI_TAG, "Vision OCR failed across all candidates for $fileName p.$pageNumber", lastError)
+        throw lastError ?: IllegalStateException("Vision OCR failed for $fileName p.$pageNumber.")
     }
 
     suspend fun buildKnowledgeBase(

@@ -91,6 +91,7 @@ import com.example.domain.rag.RagRetriever
 import com.example.domain.voice.CloudTtsResult
 import com.example.ui.theme.ErrorCoral
 import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.ActiveQuizUiState
 import com.example.ui.viewmodel.AutonomousTutorUiState
 
@@ -343,18 +344,12 @@ fun StudyModesPane(
 
             if (!errorMessage.isNullOrBlank()) {
                 item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = errorMessage,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(14.dp)
-                        )
-                    }
+                    AiActionableErrorCard(
+                        message = errorMessage,
+                        language = language,
+                        onOpenAiEngineClick = onOpenAiEngineClick,
+                        onRetry = if (hasFiles && !isGenerating) ({ onGenerateMode(focusTopic, quizCount) }) else null
+                    )
                 }
             }
 
@@ -399,7 +394,8 @@ fun StudyModesPane(
                             onLoadSourcePageBitmap = onLoadSourcePageBitmap,
                             onSynthesizeCloudSpeech = onSynthesizeCloudSpeech,
                             onJumpToCitation = onJumpToCitation,
-                            onOpen3DLab = { onSelectMode(StudyMode.EXPLAIN_3D) }
+                            onOpen3DLab = { onSelectMode(StudyMode.EXPLAIN_3D) },
+                            onOpenAiEngineClick = onOpenAiEngineClick
                         )
                     }
                 }
@@ -609,6 +605,7 @@ private fun ProseStudyCard(
     }
     Card(
         shape = RoundedCornerShape(18.dp),
+        border = studioHairlineBorder(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -668,7 +665,8 @@ private fun ExpandableQaCard(
     var expanded by remember { mutableStateOf(false) }
     Card(
         onClick = { expanded = !expanded },
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
+        border = studioHairlineBorder(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -715,6 +713,7 @@ private fun ComparisonTableCard(
 ) {
     Card(
         shape = RoundedCornerShape(18.dp),
+        border = studioHairlineBorder(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -842,7 +841,7 @@ fun QuizQuestionCard(
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = if (showResult) BorderStroke(1.5.dp, if (isRight) SuccessGreen else ErrorCoral) else null,
+        border = if (showResult) BorderStroke(1.5.dp, if (isRight) SuccessGreen else ErrorCoral) else studioHairlineBorder(),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1033,10 +1032,9 @@ private fun InteractiveFlashcardDeck(
     onJumpToCitation: (String, Int) -> Unit
 ) {
     var currentIndex by remember(cards.size) { mutableIntStateOf(0) }
-    var flipped by remember { mutableStateOf(false) }
-
     val safeIndex = currentIndex.coerceIn(0, cards.lastIndex)
     val card = cards[safeIndex]
+    var flipped by remember(card.id) { mutableStateOf(false) }
     val masteredTotal = cards.count { it.mastered }
     val citation = remember(card.citation) { PdfCitation.fromStorageString(card.citation) }
 
@@ -1071,11 +1069,12 @@ private fun InteractiveFlashcardDeck(
         Card(
             onClick = { flipped = !flipped },
             shape = RoundedCornerShape(22.dp),
+            border = studioHairlineBorder(),
             colors = CardDefaults.cardColors(
                 containerColor = if (flipped) MaterialTheme.colorScheme.primaryContainer
                 else MaterialTheme.colorScheme.surface
             ),
-            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(240.dp)
@@ -1182,7 +1181,7 @@ private fun ModeEmptyHintCard(strings: StudyStrings, hasFiles: Boolean) {
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
+        border = studioHairlineBorder(),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(

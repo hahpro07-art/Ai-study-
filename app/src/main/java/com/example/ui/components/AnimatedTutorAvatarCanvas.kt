@@ -239,7 +239,7 @@ fun AnimatedTutorStudioCard(
                         IconButton(
                             onClick = onToggleStageFocus,
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(48.dp)
                                 .testTag("toggle_stage_focus_button")
                         ) {
                             Icon(
@@ -317,7 +317,7 @@ fun AnimatedTutorStudioCard(
                     IconButton(
                         onClick = onToggleStageFocus,
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .testTag("toggle_stage_focus_button")
                     ) {
                         Icon(

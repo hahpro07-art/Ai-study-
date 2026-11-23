@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.StudyStrings
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
+import com.example.ui.theme.studioHairlineBorder
 
 @Composable
 fun PdfViewerPane(
@@ -87,8 +88,9 @@ fun PdfViewerPane(
     }
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
         shape = RoundedCornerShape(18.dp),
+        border = studioHairlineBorder(),
         modifier = modifier.fillMaxSize()
     ) {
         if (selectedFile == null) {
@@ -175,7 +177,7 @@ fun PdfViewerPane(
                             )
                             IconButton(
                                 onClick = { zoomFactor = (zoomFactor - 0.25f).coerceAtLeast(0.75f) },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out", modifier = Modifier.size(18.dp))
                             }
@@ -185,7 +187,7 @@ fun PdfViewerPane(
                             )
                             IconButton(
                                 onClick = { zoomFactor = (zoomFactor + 0.25f).coerceAtMost(2.25f) },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom in", modifier = Modifier.size(18.dp))
                             }
@@ -239,9 +241,9 @@ fun PdfViewerPane(
 
                             OutlinedButton(
                                 onClick = { showTextDrawer = !showTextDrawer },
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier
-                                    .height(32.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("toggle_extracted_text_button")
                             ) {
                                 Icon(Icons.Rounded.TextFields, contentDescription = null, modifier = Modifier.size(15.dp))
@@ -252,9 +254,9 @@ fun PdfViewerPane(
                             FilledTonalButton(
                                 onClick = onRunVisionOcr,
                                 enabled = !isRunningOcr,
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier
-                                    .height(32.dp)
+                                    .heightIn(min = 48.dp)
                                     .testTag("run_page_ocr_button")
                             ) {
                                 if (isRunningOcr) {
@@ -337,12 +339,13 @@ fun PdfViewerPane(
                                 contentAlignment = Alignment.TopCenter
                             ) {
                                 Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    shadowElevation = 4.dp,
+                                    shape = RoundedCornerShape(10.dp),
+                                    shadowElevation = 2.dp,
+                                    border = studioHairlineBorder(0.6f),
                                     color = Color.White,
                                     modifier = Modifier
                                         .width((520f * zoomFactor).dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                 ) {
                                     Image(
                                         bitmap = renderedBitmap.asImageBitmap(),

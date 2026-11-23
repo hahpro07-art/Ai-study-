@@ -103,6 +103,7 @@ fun ProfessorWhiteboardPane(
     onConsumeLatestReplyEvent: () -> Unit,
     onSubmitStudentTurn: (slideIndex: Int, slide: WhiteboardSlide, input: String, isStudentQuestion: Boolean) -> Unit,
     onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit,
+    onOpenAiEngineClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -533,7 +534,7 @@ fun ProfessorWhiteboardPane(
                                 }
                                 IconButton(
                                     onClick = { ttsEngine.speak(activePrompt, language) },
-                                    modifier = Modifier.size(36.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
@@ -748,18 +749,11 @@ fun ProfessorWhiteboardPane(
                 }
 
                 if (!feedbackError.isNullOrBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = feedbackError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
+                    AiActionableErrorCard(
+                        message = feedbackError,
+                        language = language,
+                        onOpenAiEngineClick = onOpenAiEngineClick
+                    )
                 }
 
                 // Live Professor & Student Dialogue History for Current Board
@@ -884,7 +878,7 @@ private fun ProfessorTurnFeedbackCard(
                 }
                 IconButton(
                     onClick = onReplayVoice,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.VolumeUp,

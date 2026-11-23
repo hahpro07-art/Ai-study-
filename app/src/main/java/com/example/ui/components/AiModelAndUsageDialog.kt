@@ -30,10 +30,12 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -49,6 +51,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -68,14 +72,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
+import com.example.core.AppCheckDiagnosticReport
+import com.example.core.AppCheckDiagnosticStatus
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
+import com.example.core.checkLiveAppCheckToken
+import com.example.core.inspectAppCheckState
 import com.example.data.ai.AiUsageStats
 import com.example.data.ai.GeminiBillingTier
 import com.example.data.ai.GeminiModelOption
 import com.example.ui.theme.MidnightNavy
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ScholarAmberLight
 import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.studioHairlineBorder
 
 @Composable
 fun GeminiModelUsageChip(
@@ -190,13 +200,15 @@ fun AiModelAndUsageDialog(
                         )
                         Text(
                             text = "${selectedModel.displayName} (${selectedModel.modelId})",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.testTag("close_ai_usage_dialog")
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("close_ai_usage_dialog")
                     ) {
                         Icon(Icons.Rounded.Close, contentDescription = strings.done)
                     }
@@ -217,6 +229,12 @@ fun AiModelAndUsageDialog(
                         strings = strings,
                         selectedModel = selectedModel,
                         usageStats = usageStats
+                    )
+
+                    // Section 1.5: Live Firebase App Check & Token Diagnostics
+                    AppCheckDiagnosticsCard(
+                        isArabic = isAr,
+                        hasCustomApiKey = customApiKey.isNotBlank()
                     )
 
                     // Section 2: In-App Gemini API Key Settings
@@ -395,11 +413,15 @@ private fun GeminiApiKeyConfigCard(
                     statusMessage = null
                 },
                 label = { Text(if (isArabic) "مفتاح Gemini API" else "Gemini API Key") },
-                placeholder = { Text("AIzaSy...") },
+                placeholder = { Text("AIzaSy...", fontFamily = MonoFontFamily) },
+                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
                 singleLine = true,
                 visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
-                    IconButton(onClick = { showKey = !showKey }) {
+                    IconButton(
+                        onClick = { showKey = !showKey },
+                        modifier = Modifier.size(48.dp)
+                    ) {
                         Icon(
                             imageVector = if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                             contentDescription = if (showKey) "Hide API Key" else "Show API Key"
@@ -444,9 +466,10 @@ private fun GeminiApiKeyConfigCard(
                         }
                     },
                     enabled = !isTesting,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .weight(1f)
+                        .heightIn(min = 48.dp)
                         .testTag("save_gemini_api_key_button")
                 ) {
                     Text(if (isArabic) "حفظ المفتاح" else "Save Key")
@@ -484,8 +507,10 @@ private fun GeminiApiKeyConfigCard(
                         }
                     },
                     enabled = !isTesting && keyInput.isNotBlank(),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.testTag("test_gemini_api_key_button")
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("test_gemini_api_key_button")
                 ) {
                     if (isTesting) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -505,7 +530,9 @@ private fun GeminiApiKeyConfigCard(
                             statusMessage = if (isArabic) "تم مسح المفتاح والعودة إلى Firebase AI." else "Key cleared; reverted to Firebase AI."
                         },
                         enabled = !isTesting,
-                        modifier = Modifier.testTag("clear_gemini_api_key_button")
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("clear_gemini_api_key_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
@@ -513,6 +540,115 @@ private fun GeminiApiKeyConfigCard(
                             tint = MaterialTheme.colorScheme.error
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppCheckDiagnosticsCard(
+    isArabic: Boolean,
+    hasCustomApiKey: Boolean
+) {
+    val context = LocalContext.current
+    val staticReport = remember(context, hasCustomApiKey) {
+        inspectAppCheckState(context, hasCustomApiKey)
+    }
+    var liveCheckState by remember(hasCustomApiKey) {
+        mutableStateOf<Pair<Boolean, String?>?>(null)
+    }
+
+    LaunchedEffect(hasCustomApiKey) {
+        if (!hasCustomApiKey) {
+            liveCheckState = checkLiveAppCheckToken()
+        } else {
+            liveCheckState = null
+        }
+    }
+
+    val isWarning = !hasCustomApiKey && (
+        staticReport.status == AppCheckDiagnosticStatus.UNREGISTERED_DEBUG_TOKEN ||
+            staticReport.status == AppCheckDiagnosticStatus.MISSING_RECAPTCHA ||
+            staticReport.status == AppCheckDiagnosticStatus.ERROR ||
+            liveCheckState?.first == false
+        )
+
+    val containerColor = when {
+        hasCustomApiKey -> SuccessGreen.copy(alpha = 0.10f)
+        isWarning -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+        else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+    }
+    val borderColor = when {
+        hasCustomApiKey -> SuccessGreen.copy(alpha = 0.4f)
+        isWarning -> MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+        else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("app_check_diagnostics_card")
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Icon(
+                imageVector = if (isWarning) Icons.Rounded.WarningAmber else Icons.Rounded.Shield,
+                contentDescription = null,
+                tint = when {
+                    hasCustomApiKey -> SuccessGreen
+                    isWarning -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.primary
+                },
+                modifier = Modifier.size(20.dp)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = when {
+                        hasCustomApiKey -> if (isArabic) "الاتصال: مفتاح Gemini المباشر (مستقر على أي جهاز)" else "Connection: Direct Gemini API Key (Active on any device)"
+                        isWarning -> if (isArabic) "تنبيه رمز أمان Firebase App Check" else "Firebase App Check Token Inactive"
+                        else -> if (isArabic) "حالة Firebase App Check: جاهز" else "Firebase App Check: Ready"
+                    },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                val bodyText = when {
+                    hasCustomApiKey -> if (isArabic) {
+                        "تتجاوز هذه القناة فحص App Check وتعمل بثبات تام على جميع أجهزة أندرويد."
+                    } else {
+                        "Direct REST mode bypasses Firebase App Check attestation and runs reliably on any Android device."
+                    }
+                    isWarning -> if (isArabic) {
+                        "لم يُتحقق من رمز Firebase App Check في هذه الجلسة (يحدث ذلك عند تثبيت APK مباشرة خارج المحاكي). للحل الفوري، الصق مفتاح Google AI Studio المجاني في الخانة أدناه."
+                    } else {
+                        "No verified Firebase App Check token is present on this device (expected for standalone APK installs). Paste your free Google AI Studio key below for instant access."
+                    }
+                    else -> if (isArabic) {
+                        "تم العثور على رمز تصديق App Check نشط للاتصال التلقائي بـ Gemini."
+                    } else {
+                        "Active App Check attestation token detected for automatic Gemini access."
+                    }
+                }
+                Text(
+                    text = bodyText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                val tokenDetail = liveCheckState?.second
+                if (!hasCustomApiKey && !tokenDetail.isNullOrBlank()) {
+                    Text(
+                        text = tokenDetail,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -801,7 +937,7 @@ private fun GeminiModelOptionCard(
 
                 Text(
                     text = "${option.modelId}  •  ${if (isArabic) option.taglineAr else option.taglineEn}",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Medium
                 )

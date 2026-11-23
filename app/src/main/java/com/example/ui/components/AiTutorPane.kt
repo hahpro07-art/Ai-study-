@@ -50,6 +50,7 @@ import com.example.data.ai.TutorTeachingStyle
 import com.example.data.local.PdfFileEntity
 import com.example.data.remote.TutorChatMessage
 import com.example.domain.rag.PdfCitation
+import com.example.ui.theme.studioHairlineBorder
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -69,6 +70,7 @@ fun AiTutorPane(
     onClearSnippet: () -> Unit,
     onSendQuestion: (String) -> Unit,
     onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit,
+    onOpenAiEngineClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf("") }
@@ -153,6 +155,7 @@ fun AiTutorPane(
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                         shape = RoundedCornerShape(18.dp),
+                        border = studioHairlineBorder(0.65f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -197,7 +200,7 @@ fun AiTutorPane(
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
                         shape = RoundedCornerShape(16.dp),
-                        tonalElevation = 2.dp,
+                        border = studioHairlineBorder(),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -227,18 +230,11 @@ fun AiTutorPane(
 
             if (!errorMessage.isNullOrBlank()) {
                 item {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = errorMessage,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
+                    AiActionableErrorCard(
+                        message = errorMessage,
+                        language = language,
+                        onOpenAiEngineClick = onOpenAiEngineClick
+                    )
                 }
             }
         }
@@ -366,7 +362,7 @@ private fun TutorMessageBubble(
             color = if (isUser) MaterialTheme.colorScheme.primaryContainer
             else MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(16.dp),
-            tonalElevation = if (isUser) 0.dp else 2.dp,
+            border = if (isUser) null else studioHairlineBorder(0.8f),
             modifier = Modifier.fillMaxWidth(if (isUser) 0.88f else 0.96f)
         ) {
             Column(

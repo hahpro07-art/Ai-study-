@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -91,18 +93,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.ai.AiUsageStats
 import com.example.data.ai.GeminiModelOption
 import com.example.data.remote.StudyActivity
 import com.example.data.remote.StudySubject
 import com.example.domain.pdf.IngestionProgress
+import com.example.ui.components.AiActionableErrorCard
 import com.example.ui.components.GeminiModelUsageChip
 import com.example.ui.components.IngestionProgressCard
 import com.example.ui.components.iconForKey
+import com.example.ui.theme.AcademicTealDeep
 import com.example.ui.theme.MidnightNavy
+import com.example.ui.theme.PlusJakartaSansFontFamily
 import com.example.ui.theme.ScholarAmberLight
 import com.example.ui.theme.SubjectAccentColors
+import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.DataUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -134,7 +141,8 @@ fun HomeDashboardScreen(
     weakTopicsCount: Int = 0,
     onQuickSnapSolve: () -> Unit = {},
     onQuickSmartboard: () -> Unit = {},
-    onQuickExamLab: () -> Unit = {}
+    onQuickExamLab: () -> Unit = {},
+    language: AppLanguage = AppLanguage.AR
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var subjectToDelete by remember { mutableStateOf<StudySubject?>(null) }
@@ -191,25 +199,13 @@ fun HomeDashboardScreen(
                 }
 
                 if (!statusBanner.isNullOrBlank()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = statusBanner,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(onClick = onDismissBanner) {
-                                Text("OK")
-                            }
-                        }
-                    }
+                    AiActionableErrorCard(
+                        message = statusBanner,
+                        language = language,
+                        onOpenAiEngineClick = onOpenAiEngineClick,
+                        onDismiss = onDismissBanner,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
                 }
 
                 if (ingestionProgress != null) {
@@ -245,7 +241,7 @@ fun HomeDashboardScreen(
                                 )
                             }
 
-                            // Solvely Quick Actions Strip
+                            // Editorial Studio 2x2 Bento Quick-Launch Grid
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 SolvelyQuickActionsRow(
                                     strings = strings,
@@ -350,17 +346,11 @@ fun HomeDashboardScreen(
                             }
                             is DataUiState.Error -> {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.errorContainer,
-                                        shape = RoundedCornerShape(16.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = subjectsState.message,
-                                            color = MaterialTheme.colorScheme.onErrorContainer,
-                                            modifier = Modifier.padding(16.dp)
-                                        )
-                                    }
+                                    AiActionableErrorCard(
+                                        message = subjectsState.message,
+                                        language = language,
+                                        onOpenAiEngineClick = onOpenAiEngineClick
+                                    )
                                 }
                             }
                             is DataUiState.Success -> {
@@ -580,79 +570,95 @@ private fun DashboardHeroCard(
     onAddSubjectClick: () -> Unit,
     onAddPdfsToExistingClick: () -> Unit
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Image(
-            painter = painterResource(id = R.drawable.img_study_hero),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.matchParentSize()
-        )
         Box(
             modifier = Modifier
-                .matchParentSize()
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(
-                            MidnightNavy.copy(alpha = 0.92f),
-                            MidnightNavy.copy(alpha = 0.72f)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.img_study_hero),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize()
+            )
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                MidnightNavy.copy(alpha = 0.94f),
+                                AcademicTealDeep.copy(alpha = 0.84f),
+                                MidnightNavy.copy(alpha = 0.78f)
+                            )
                         )
                     )
-                )
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(22.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = strings.dashboard,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = ScholarAmberLight
-                    )
-                    Text(
-                        text = strings.appSubtitle,
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "${strings.subjects}: $subjectCount  •  ${strings.filesCount(totalFiles)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.85f)
-                    )
-                }
-
-                // Mastery Ring
-                Box(
-                    modifier = Modifier.size(68.dp),
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CircularProgressIndicator(
-                        progress = { (overallProgress / 100f).coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxSize(),
-                        color = ScholarAmberLight,
-                        trackColor = Color.White.copy(alpha = 0.2f),
-                        strokeWidth = 6.dp
-                    )
-                    Text(
-                        text = "$overallProgress%",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            color = ScholarAmberLight.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, ScholarAmberLight.copy(alpha = 0.38f))
+                        ) {
+                            Text(
+                                text = strings.dashboard,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = ScholarAmberLight,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                        Text(
+                            text = strings.appSubtitle,
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${strings.subjects}: $subjectCount  •  ${strings.filesCount(totalFiles)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontFamily = PlusJakartaSansFontFamily,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                    }
+
+                    // Mastery Ring
+                    Box(
+                        modifier = Modifier.size(72.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            progress = { (overallProgress / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxSize(),
+                            color = ScholarAmberLight,
+                            trackColor = Color.White.copy(alpha = 0.2f),
+                            strokeWidth = 6.dp
+                        )
+                        Text(
+                            text = "$overallProgress%",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontFamily = PlusJakartaSansFontFamily,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
-            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -674,17 +680,18 @@ private fun DashboardHeroCard(
                     Text(strings.addSubject, fontWeight = FontWeight.Bold)
                 }
 
-                if (hasSubjects) {
-                    FilledTonalButton(
-                        onClick = onAddPdfsToExistingClick,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("add_pdfs_to_existing_button")
-                    ) {
-                        Icon(Icons.Rounded.UploadFile, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text(strings.addPdfsToSubject)
+                    if (hasSubjects) {
+                        FilledTonalButton(
+                            onClick = onAddPdfsToExistingClick,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("add_pdfs_to_existing_button")
+                        ) {
+                            Icon(Icons.Rounded.UploadFile, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(strings.addPdfsToSubject)
+                        }
                     }
                 }
             }
@@ -702,7 +709,7 @@ private fun RecentSubjectChip(
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp,
+        border = studioHairlineBorder(),
         modifier = Modifier
             .clickable(onClick = onClick)
             .testTag("recent_subject_${subject.id}")
@@ -754,9 +761,10 @@ private fun SubjectCard(
 
     Card(
         onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
+        border = studioHairlineBorder(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("subject_card_${subject.id}")
@@ -765,12 +773,12 @@ private fun SubjectCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(6.dp)
+                    .height(8.dp)
                     .background(accent)
             )
             Column(
                 modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -778,9 +786,9 @@ private fun SubjectCard(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(accent.copy(alpha = 0.15f)),
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(accent.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -809,7 +817,10 @@ private fun SubjectCard(
                         }
                     }
                     Box {
-                        IconButton(onClick = { menuExpanded = true }) {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            modifier = Modifier.size(48.dp)
+                        ) {
                             Icon(Icons.Rounded.MoreVert, contentDescription = "Options")
                         }
                         DropdownMenu(
@@ -921,7 +932,7 @@ private fun EmptySubjectsCard(
     Surface(
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
+        border = studioHairlineBorder(),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1006,8 +1017,9 @@ private fun ActivityItemRow(
         else -> Icons.Rounded.AutoAwesome
     }
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = studioHairlineBorder(),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
@@ -1050,48 +1062,58 @@ private fun SolvelyQuickActionsRow(
     onQuickExamLab: () -> Unit,
     onUploadClick: () -> Unit
 ) {
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        item {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
             QuickActionTile(
                 icon = Icons.Rounded.CameraAlt,
                 label = strings.homeQuickSnapSolve,
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                accentColor = MaterialTheme.colorScheme.primary,
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 testTagName = "quick_action_snap_solve",
-                onClick = onQuickSnapSolve
+                onClick = onQuickSnapSolve,
+                modifier = Modifier.weight(1f)
             )
-        }
-        item {
             QuickActionTile(
                 icon = Icons.Rounded.Draw,
                 label = strings.homeQuickSmartboard,
-                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                accentColor = MaterialTheme.colorScheme.tertiary,
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
                 contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                 testTagName = "quick_action_smartboard",
-                onClick = onQuickSmartboard
+                onClick = onQuickSmartboard,
+                modifier = Modifier.weight(1f)
             )
         }
-        item {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
             QuickActionTile(
                 icon = Icons.Rounded.Timer,
                 label = strings.homeQuickExamLab,
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                accentColor = MaterialTheme.colorScheme.secondary,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 testTagName = "quick_action_exam_lab",
-                onClick = onQuickExamLab
+                onClick = onQuickExamLab,
+                modifier = Modifier.weight(1f)
             )
-        }
-        item {
             QuickActionTile(
                 icon = Icons.Rounded.UploadFile,
                 label = strings.uploadMaterials,
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                accentColor = MaterialTheme.colorScheme.primary,
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 testTagName = "quick_action_upload_materials",
-                onClick = onUploadClick
+                onClick = onUploadClick,
+                modifier = Modifier.weight(1f)
             )
         }
     }
@@ -1101,29 +1123,44 @@ private fun SolvelyQuickActionsRow(
 private fun QuickActionTile(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
+    accentColor: Color,
     containerColor: Color,
     contentColor: Color,
     testTagName: String,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = containerColor,
-        modifier = Modifier.testTag(testTagName)
+        border = studioHairlineBorder(0.75f),
+        modifier = modifier
+            .heightIn(min = 66.dp)
+            .testTag(testTagName)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(icon, contentDescription = label, tint = contentColor, modifier = Modifier.size(20.dp))
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accentColor.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = label, tint = accentColor, modifier = Modifier.size(20.dp))
+            }
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = contentColor,
-                maxLines = 1
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
         }
     }
@@ -1139,7 +1176,8 @@ private fun LearningPulseCard(
     Card(
         onClick = onOpenStudyTools,
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)),
+        border = studioHairlineBorder(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("home_learning_pulse_card")
@@ -1183,7 +1221,9 @@ private fun LearningPulseCard(
             FilledTonalButton(
                 onClick = onOpenStudyTools,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.testTag("pulse_open_tools_button")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("pulse_open_tools_button")
             ) {
                 Text(strings.navTools)
             }
@@ -1203,6 +1243,7 @@ private fun MaterialsLibraryHeaderCard(
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        border = studioHairlineBorder(),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(

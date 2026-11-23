@@ -1,5 +1,6 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -28,7 +29,7 @@ private val LightStudyColorScheme = lightColorScheme(
     surfaceVariant = SoftStone,
     onSurfaceVariant = InkSecondary,
     outline = SubtleBorderLight,
-    outlineVariant = Color(0xFFE7E2D8),
+    outlineVariant = Color(0xFFE6E0D4),
     error = ErrorCoral,
     onError = Color.White,
     errorContainer = ErrorCoralContainer,
@@ -53,19 +54,23 @@ private val DarkStudyColorScheme = darkColorScheme(
     surfaceVariant = ElevatedSlate,
     onSurfaceVariant = DarkTextSecondary,
     outline = SubtleBorderDark,
-    outlineVariant = Color(0xFF233550),
+    outlineVariant = Color(0xFF263B59),
     error = Color(0xFFF87171),
     onError = Color(0xFF450A0A),
-    errorContainer = Color(0xFF7F1D1D),
+    errorContainer = Color(0xFF5C151B),
     onErrorContainer = Color(0xFFFEE2E2)
 )
 
 private val StudyShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )
+
+@Composable
+fun studioHairlineBorder(alpha: Float = 0.85f): BorderStroke =
+    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = alpha))
 
 @Composable
 fun StudyCompanionTheme(

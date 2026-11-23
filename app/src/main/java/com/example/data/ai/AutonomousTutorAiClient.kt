@@ -3,7 +3,9 @@ package com.example.data.ai
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
+import com.example.core.AiFallbackPolicy
 import com.example.core.AppLanguage
+import com.example.core.StudyErrorFormatter
 import com.example.data.local.CourseTopicEntity
 import com.example.data.local.PdfChunkEntity
 import com.example.data.local.PdfPageEntity
@@ -143,6 +145,7 @@ class AutonomousTutorAiClient(
                 timeoutMs = 55_000L
             )
         } catch (e: Exception) {
+            if (StudyErrorFormatter.isAuthOrAppCheckError(e)) throw e
             Log.w(AUTO_AI_TAG, "Full syllabus call failed (${e.message}); retrying with compact digest on Flash-Lite...")
             callJsonTextModel(
                 prompt = buildSyllabusPrompt(maxBudget = 6_000),
@@ -629,11 +632,7 @@ class AutonomousTutorAiClient(
 
         // Resilient Firebase AI Logic cascade using ONLY active Gemini 3.x / 4.x models.
         // Never include retired gemini-2.x models (which reject new users with ServerException).
-        val firebaseCandidates = listOf(
-            selectedModel.modelId,
-            GeminiModelOption.GEMINI_3_8_FLASH.modelId,
-            GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
-        ).distinct()
+        val firebaseCandidates = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
 
         var lastError: Throwable? = customKeyError
         for (modelId in firebaseCandidates) {
@@ -700,7 +699,12 @@ class AutonomousTutorAiClient(
             lastError = e
         }
 
-        throw lastError ?: IllegalStateException("All AI models failed for $taskLabel.")
+        val finalError = if (customKeyError != null && lastError != null && StudyErrorFormatter.isAppCheckError(lastError!!)) {
+            customKeyError
+        } else {
+            lastError
+        }
+        throw finalError ?: IllegalStateException("All AI models failed for $taskLabel.")
     }
 
     private fun parseJsonStringList(raw: String): List<String> = runCatching {
