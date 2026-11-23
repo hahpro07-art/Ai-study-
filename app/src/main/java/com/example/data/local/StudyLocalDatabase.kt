@@ -17,9 +17,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LocalFlashcardEntity::class,
         LocalQuizResultEntity::class,
         LocalChatMessageEntity::class,
-        LocalActivityEntity::class
+        LocalActivityEntity::class,
+        HomeworkSolutionEntity::class,
+        TopicMasteryEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class StudyLocalDatabase : RoomDatabase() {
@@ -133,13 +135,53 @@ abstract class StudyLocalDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `pdf_files` ADD COLUMN `docFormat` TEXT NOT NULL DEFAULT 'PDF'")
+                db.execSQL("ALTER TABLE `local_flashcards` ADD COLUMN `easeFactor` REAL NOT NULL DEFAULT 2.5")
+                db.execSQL("ALTER TABLE `local_flashcards` ADD COLUMN `intervalDays` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `local_flashcards` ADD COLUMN `repetitions` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `local_flashcards` ADD COLUMN `nextReviewAtMillis` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `homework_solutions` (
+                        `id` TEXT NOT NULL,
+                        `subjectTag` TEXT NOT NULL,
+                        `problemText` TEXT NOT NULL,
+                        `imagePath` TEXT NOT NULL,
+                        `solutionJson` TEXT NOT NULL,
+                        `followUpsJson` TEXT NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_homework_solutions_createdAtMillis` ON `homework_solutions` (`createdAtMillis`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `topic_mastery` (
+                        `id` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        `topicKey` TEXT NOT NULL,
+                        `topicLabel` TEXT NOT NULL,
+                        `correctCount` INTEGER NOT NULL,
+                        `totalCount` INTEGER NOT NULL,
+                        `lastTestedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_topic_mastery_subjectId_topicKey` ON `topic_mastery` (`subjectId`, `topicKey`)")
+            }
+        }
+
         fun getInstance(context: Context): StudyLocalDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     StudyLocalDatabase::class.java,
                     "study_companion_local.db"
-                ).addMigrations(MIGRATION_1_2)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

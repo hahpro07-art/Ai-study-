@@ -75,6 +75,7 @@ import com.example.data.ai.AiUsageStats
 import com.example.core.AppLanguage
 import com.example.data.ai.GeminiModelOption
 import com.example.data.ai.KnowledgeBaseData
+import com.example.data.ai.TutorTeachingStyle
 import com.example.data.ai.WhiteboardSlide
 import com.example.data.local.PdfFileEntity
 import com.example.data.remote.QuizResult
@@ -132,6 +133,7 @@ fun SubjectWorkspaceScreen(
     onSubmitQuiz: () -> Unit,
     onResetQuiz: () -> Unit,
     onToggleFlashcardMastery: (StudyFlashcard, Boolean) -> Unit,
+    onSelectTutorStyle: (TutorTeachingStyle) -> Unit = {},
     onSendTutorQuestion: (String) -> Unit,
     onSetSelectedSnippet: (String) -> Unit,
     onDismissBanner: () -> Unit
@@ -414,6 +416,9 @@ fun SubjectWorkspaceScreen(
                                         )
                                         WorkspaceRightTab.TUTOR -> AiTutorPane(
                                             strings = strings,
+                                            language = language,
+                                            teachingStyle = workspace.tutorTeachingStyle,
+                                            onSelectTeachingStyle = onSelectTutorStyle,
                                             pdfFiles = pdfFiles,
                                             scopeFileId = workspace.scopeFileId,
                                             selectedSnippet = workspace.selectedSnippet,
@@ -521,6 +526,9 @@ fun SubjectWorkspaceScreen(
                             )
                             PhoneTab.TUTOR -> AiTutorPane(
                                 strings = strings,
+                                language = language,
+                                teachingStyle = workspace.tutorTeachingStyle,
+                                onSelectTeachingStyle = onSelectTutorStyle,
                                 pdfFiles = pdfFiles,
                                 scopeFileId = workspace.scopeFileId,
                                 selectedSnippet = workspace.selectedSnippet,

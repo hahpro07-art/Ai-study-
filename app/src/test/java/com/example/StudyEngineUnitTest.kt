@@ -117,4 +117,73 @@ class StudyEngineUnitTest {
             tempPdf.delete()
         }
     }
+
+    @Test
+    fun sm2SchedulerAdvancesIntervalsAndResetsOnAgain() {
+        val now = 1_700_000_000_000L
+        val firstGood = com.example.domain.study.Sm2Scheduler.schedule(
+            currentEaseFactor = 2.5f,
+            currentIntervalDays = 0,
+            currentRepetitions = 0,
+            quality = com.example.domain.study.RecallQuality.GOOD,
+            nowMillis = now
+        )
+        assertEquals(1, firstGood.repetitions)
+        assertEquals(1, firstGood.intervalDays)
+        assertFalse(com.example.domain.study.Sm2Scheduler.isDue(firstGood.nextReviewAtMillis, now))
+
+        val secondGood = com.example.domain.study.Sm2Scheduler.schedule(
+            currentEaseFactor = firstGood.easeFactor,
+            currentIntervalDays = firstGood.intervalDays,
+            currentRepetitions = firstGood.repetitions,
+            quality = com.example.domain.study.RecallQuality.GOOD,
+            nowMillis = now
+        )
+        assertEquals(2, secondGood.repetitions)
+        assertEquals(6, secondGood.intervalDays)
+        assertTrue(secondGood.mastered)
+
+        val failedAgain = com.example.domain.study.Sm2Scheduler.schedule(
+            currentEaseFactor = secondGood.easeFactor,
+            currentIntervalDays = secondGood.intervalDays,
+            currentRepetitions = secondGood.repetitions,
+            quality = com.example.domain.study.RecallQuality.AGAIN,
+            nowMillis = now
+        )
+        assertEquals(0, failedAgain.repetitions)
+        assertEquals(0, failedAgain.intervalDays)
+        assertFalse(failedAgain.mastered)
+    }
+
+    @Test
+    fun multiFormatExtractorDetectsAllDocumentTypesAndParsesTxt() = runTest {
+        assertEquals(
+            com.example.domain.pdf.DocumentFormat.DOCX,
+            com.example.domain.pdf.DocumentFormat.detect("lecture_01.docx")
+        )
+        assertEquals(
+            com.example.domain.pdf.DocumentFormat.PPTX,
+            com.example.domain.pdf.DocumentFormat.detect("slides.pptx")
+        )
+        assertEquals(
+            com.example.domain.pdf.DocumentFormat.TXT,
+            com.example.domain.pdf.DocumentFormat.detect("notes.txt")
+        )
+        assertEquals(
+            com.example.domain.pdf.DocumentFormat.IMAGE,
+            com.example.domain.pdf.DocumentFormat.detect("formula_sheet.png")
+        )
+
+        val tempTxt = File.createTempFile("notes_", ".txt")
+        try {
+            tempTxt.writeText("Chapter 1: Thermodynamics\n\nFirst law states energy is conserved.")
+            val pages = com.example.domain.pdf.MultiFormatDocumentExtractor.extractTxtPages(tempTxt)
+            assertEquals(1, pages.size)
+            assertTrue(pages[0].text.contains("Thermodynamics"))
+            assertTrue(pages[0].text.contains("energy is conserved"))
+        } finally {
+            tempTxt.delete()
+        }
+    }
 }
+

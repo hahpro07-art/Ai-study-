@@ -3,6 +3,7 @@ package com.example.data.local
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.example.domain.pdf.DocumentFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -14,7 +15,8 @@ data class CopiedPdfInfo(
     val fileId: String,
     val displayName: String,
     val localFile: File,
-    val sizeBytes: Long
+    val sizeBytes: Long,
+    val format: DocumentFormat = DocumentFormat.PDF
 )
 
 class PdfStorageManager(private val context: Context) {
@@ -27,12 +29,20 @@ class PdfStorageManager(private val context: Context) {
         uri: Uri,
         existingFileId: String? = null
     ): CopiedPdfInfo = withContext(Dispatchers.IO) {
-        val displayName = resolveDisplayName(uri)
-        val fileId = existingFileId ?: "pdf_${UUID.randomUUID().toString().replace("-", "").take(16)}"
-        val targetFile = File(pdfDir, "$fileId.pdf")
+        val mimeType = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        val rawName = resolveRawDisplayName(uri)
+        val format = DocumentFormat.detect(rawName, mimeType)
+        val displayName = normalizeDisplayName(rawName, format)
+        val fileId = existingFileId ?: "doc_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val ext = when {
+            rawName.substringAfterLast('.', "").lowercase() in setOf("pdf", "docx", "pptx", "txt", "md", "jpg", "jpeg", "png", "webp") ->
+                rawName.substringAfterLast('.').lowercase()
+            else -> format.extension
+        }
+        val targetFile = File(pdfDir, "$fileId.$ext")
 
         val inputStream = context.contentResolver.openInputStream(uri)
-            ?: throw IOException("Unable to open selected PDF URI.")
+            ?: throw IOException("Unable to open selected document URI.")
 
         inputStream.use { input ->
             FileOutputStream(targetFile).use { output ->
@@ -45,7 +55,7 @@ class PdfStorageManager(private val context: Context) {
                     total += read
                 }
                 output.flush()
-                if (total < 16L) {
+                if (total < 4L) {
                     targetFile.delete()
                     throw IOException("Selected file is empty or invalid.")
                 }
@@ -56,7 +66,8 @@ class PdfStorageManager(private val context: Context) {
             fileId = fileId,
             displayName = displayName,
             localFile = targetFile,
-            sizeBytes = targetFile.length()
+            sizeBytes = targetFile.length(),
+            format = format
         )
     }
 
@@ -67,7 +78,7 @@ class PdfStorageManager(private val context: Context) {
         }
     }
 
-    private fun resolveDisplayName(uri: Uri): String {
+    private fun resolveRawDisplayName(uri: Uri): String {
         val queried = runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                 ?.use { cursor ->
@@ -78,10 +89,13 @@ class PdfStorageManager(private val context: Context) {
                 }
         }.getOrNull()
 
-        val raw = queried?.takeIf { it.isNotBlank() }
+        return queried?.takeIf { it.isNotBlank() }
             ?: uri.lastPathSegment?.substringAfterLast('/')
-            ?: "Lecture_${System.currentTimeMillis() % 10000}.pdf"
+            ?: "StudyDoc_${System.currentTimeMillis() % 10000}"
+    }
 
-        return if (raw.endsWith(".pdf", ignoreCase = true)) raw else "$raw.pdf"
+    private fun normalizeDisplayName(raw: String, format: DocumentFormat): String {
+        val hasKnownExt = raw.contains('.') && raw.substringAfterLast('.').length in 2..5
+        return if (hasKnownExt) raw else "$raw.${format.extension}"
     }
 }

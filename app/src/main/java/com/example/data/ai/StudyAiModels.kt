@@ -196,7 +196,7 @@ data class QaItem(
 }
 
 enum class QuizQuestionType {
-    MCQ, TRUE_FALSE, SHORT_ANSWER;
+    MCQ, TRUE_FALSE, FILL_BLANK, SHORT_ANSWER, MATCHING;
 
     companion object {
         fun fromRaw(raw: String): QuizQuestionType =
@@ -212,7 +212,9 @@ data class QuizQuestion(
     val correctAnswer: String,
     val explanation: String,
     val fileName: String,
-    val pageNumber: Int
+    val pageNumber: Int,
+    val topicTag: String = "",
+    val matchingPairs: List<Pair<String, String>> = emptyList()
 )
 
 data class GeneratedQuiz(

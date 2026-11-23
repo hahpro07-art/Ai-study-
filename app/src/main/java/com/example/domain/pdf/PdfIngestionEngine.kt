@@ -91,6 +91,129 @@ class PdfIngestionEngine(
                     )
                 )
 
+                if (copied.format != DocumentFormat.PDF) {
+                    onProgress(
+                        IngestionProgress(
+                            currentFileIndex = index + 1,
+                            totalFiles = uris.size,
+                            currentFileName = displayName,
+                            stage = IngestionStage.EXTRACTING,
+                            fraction = (baseFraction + stepSize * 0.48f).coerceIn(0f, 0.99f),
+                            failedFiles = failed.toList()
+                        )
+                    )
+                    val extractedPages = mutableListOf<ExtractedDocumentPage>()
+                    var anyOcr = false
+                    when (copied.format) {
+                        DocumentFormat.DOCX -> extractedPages.addAll(MultiFormatDocumentExtractor.extractDocxPages(copied.localFile))
+                        DocumentFormat.PPTX -> extractedPages.addAll(MultiFormatDocumentExtractor.extractPptxSlides(copied.localFile))
+                        DocumentFormat.TXT -> extractedPages.addAll(MultiFormatDocumentExtractor.extractTxtPages(copied.localFile))
+                        DocumentFormat.IMAGE -> {
+                            var imgText = ""
+                            var hasDiag = true
+                            if (isOnline) {
+                                onProgress(
+                                    IngestionProgress(
+                                        currentFileIndex = index + 1,
+                                        totalFiles = uris.size,
+                                        currentFileName = displayName,
+                                        stage = IngestionStage.VISION_OCR,
+                                        fraction = (baseFraction + stepSize * 0.68f).coerceIn(0f, 0.99f),
+                                        failedFiles = failed.toList()
+                                    )
+                                )
+                                val bmp = MultiFormatDocumentExtractor.decodeSampledImageBitmap(copied.localFile, 1280)
+                                if (bmp != null) {
+                                    try {
+                                        val (ocrText, diagFound) = aiService.ocrAndAnalyzePage(
+                                            bitmap = bmp,
+                                            fileName = displayName,
+                                            pageNumber = 1,
+                                            language = language,
+                                            timeoutMs = 30_000L
+                                        )
+                                        if (ocrText.isNotBlank()) {
+                                            imgText = ocrText
+                                            anyOcr = true
+                                        }
+                                        hasDiag = diagFound || true
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        Log.w(INGEST_TAG, "Image OCR skipped for $displayName", e)
+                                    } finally {
+                                        bmp.recycle()
+                                    }
+                                }
+                            }
+                            extractedPages.add(
+                                ExtractedDocumentPage(
+                                    pageNumber = 1,
+                                    text = imgText.ifBlank { "Image document: $displayName" },
+                                    headings = displayName,
+                                    hasDiagramOrImage = hasDiag
+                                )
+                            )
+                        }
+                        DocumentFormat.PDF -> Unit
+                    }
+
+                    val finalPages = extractedPages.ifEmpty {
+                        listOf(ExtractedDocumentPage(1, "", displayName))
+                    }.map { p ->
+                        PdfPageEntity(
+                            subjectId = subjectId,
+                            pdfFileId = copied.fileId,
+                            fileName = displayName,
+                            pageNumber = p.pageNumber,
+                            extractedText = p.text,
+                            headings = p.headings,
+                            hasDiagramOrImage = p.hasDiagramOrImage,
+                            ocrProcessed = anyOcr
+                        )
+                    }
+                    val allChunks = finalPages.flatMap { page ->
+                        RagRetriever.chunkPageText(
+                            subjectId = subjectId,
+                            pdfFileId = copied.fileId,
+                            fileName = displayName,
+                            pageNumber = page.pageNumber,
+                            pageText = page.extractedText
+                        )
+                    }
+                    val existingOrder = if (replaceFileId != null) {
+                        existingFiles.firstOrNull { it.id == replaceFileId }?.sortOrder ?: nextOrder++
+                    } else {
+                        nextOrder++
+                    }
+                    if (replaceFileId != null) {
+                        localDao.deletePagesForFile(replaceFileId)
+                        localDao.deleteChunksForFile(replaceFileId)
+                    }
+                    val diagramPages = finalPages.filter { it.hasDiagramOrImage }.map { it.pageNumber }
+                    localDao.upsertPdfFile(
+                        PdfFileEntity(
+                            id = copied.fileId,
+                            subjectId = subjectId,
+                            displayName = displayName,
+                            localPath = copied.localFile.absolutePath,
+                            pageCount = finalPages.size,
+                            fileSizeBytes = copied.sizeBytes,
+                            sortOrder = existingOrder,
+                            lastReadPage = 1,
+                            diagramPageNumbersCsv = diagramPages.joinToString(","),
+                            ocrApplied = anyOcr,
+                            status = "READY",
+                            docFormat = copied.format.name
+                        )
+                    )
+                    localDao.insertPages(finalPages)
+                    if (allChunks.isNotEmpty()) localDao.insertChunks(allChunks)
+                    succeeded++
+                    totalPagesAdded += finalPages.size
+                    return@forEachIndexed
+                }
+
                 when (val validation = pageRenderer.validatePdf(copied.localFile)) {
                     is PdfValidationResult.PasswordProtected -> {
                         storageManager.deleteLocalPdf(copied.localFile.absolutePath)
@@ -122,9 +245,6 @@ class PdfIngestionEngine(
                         val diagramPageNums = mutableListOf<Int>()
                         var anyOcrApplied = false
 
-                        // Fast import-time Vision OCR preview (up to 2 sparse pages); Gemini natively reads
-                        // the full PDF directly during all study modes, 3D explanations, and AI Tutor chat,
-                        // and users can also run on-demand Vision OCR on any individual page in the PDF viewer.
                         val pagesNeedingOcr = drafts.filter { it.needsVisionOcr }.take(if (isOnline) 2 else 0)
                         val ocrSet = pagesNeedingOcr.map { it.pageNumber }.toSet()
                         var consecutiveOcrTimeouts = 0
@@ -240,7 +360,8 @@ class PdfIngestionEngine(
                                 lastReadPage = 1,
                                 diagramPageNumbersCsv = diagramPageNums.joinToString(","),
                                 ocrApplied = anyOcrApplied,
-                                status = "READY"
+                                status = "READY",
+                                docFormat = DocumentFormat.PDF.name
                             )
                         )
                         localDao.insertPages(finalPages)
@@ -286,8 +407,11 @@ class PdfIngestionEngine(
         language: AppLanguage
     ): String {
         val file = File(pdfFile.localPath)
-        val bitmap = pageRenderer.renderPageBitmap(file, pageNumber - 1, targetWidthPx = 1024)
-            ?: throw IllegalStateException("Could not render PDF page for OCR.")
+        val bitmap = if (pdfFile.docFormat.equals("IMAGE", ignoreCase = true)) {
+            MultiFormatDocumentExtractor.decodeSampledImageBitmap(file, 1280)
+        } else {
+            pageRenderer.renderPageBitmap(file, pageNumber - 1, targetWidthPx = 1024)
+        } ?: throw IllegalStateException("Could not render page or image for Vision OCR.")
         return try {
             val (ocrText, hasDiagram) = aiService.ocrAndAnalyzePage(
                 bitmap = bitmap,

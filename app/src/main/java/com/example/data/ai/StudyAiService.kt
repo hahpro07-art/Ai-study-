@@ -248,11 +248,20 @@ class StudyAiService(
                 "questions" to Schema.array(
                     items = Schema.obj(
                         properties = mapOf(
-                            "type" to Schema.enumeration(listOf("MCQ", "TRUE_FALSE", "SHORT_ANSWER")),
+                            "type" to Schema.enumeration(listOf("MCQ", "TRUE_FALSE", "FILL_BLANK", "SHORT_ANSWER", "MATCHING")),
                             "question" to Schema.string(),
                             "options" to Schema.array(items = Schema.string()),
                             "correctAnswer" to Schema.string(),
                             "explanation" to Schema.string(),
+                            "topicTag" to Schema.string(description = "Short 2-4 word academic topic/concept tag for weak-topic mastery tracking"),
+                            "matchingPairs" to Schema.array(
+                                items = Schema.obj(
+                                    properties = mapOf(
+                                        "left" to Schema.string(),
+                                        "right" to Schema.string()
+                                    )
+                                )
+                            ),
                             "fileName" to Schema.string(),
                             "pageNumber" to Schema.integer()
                         )
@@ -297,6 +306,37 @@ class StudyAiService(
         )
     }
 
+    private val drawingPrimitiveSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "type" to Schema.enumeration(listOf("AXES", "CURVE", "LINE", "ARROW", "RECT", "CIRCLE", "ELLIPSE", "TRIANGLE", "LABEL")),
+                "points" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "x" to Schema.double(description = "Normalized X coordinate from 0.08 (left) to 0.92 (right)"),
+                            "y" to Schema.double(description = "Normalized Y coordinate from 0.08 (top) to 0.92 (bottom)")
+                        )
+                    )
+                ),
+                "label" to Schema.string(description = "Short crisp label or mathematical symbol placed on the drawing"),
+                "colorRole" to Schema.enumeration(listOf("CHALK_WHITE", "CHALK_YELLOW", "CHALK_CYAN", "CHALK_GREEN", "CHALK_CORAL")),
+                "dashed" to Schema.boolean(),
+                "filled" to Schema.boolean(),
+                "strokeWidth" to Schema.double(description = "Stroke width between 1.8 and 5.0")
+            )
+        )
+    }
+
+    private val canvasSceneSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "sceneKind" to Schema.string(description = "Kind of sketch e.g. GRAPH, GEOMETRY, PHYSICS_VECTORS, BIOLOGY_DIAGRAM, CHEMISTRY_STRUCTURE, FLOW"),
+                "caption" to Schema.string(description = "Short caption under the live chalkboard drawing"),
+                "primitives" to Schema.array(items = drawingPrimitiveSchema)
+            )
+        )
+    }
+
     private val whiteboardLessonSchema by lazy {
         Schema.obj(
             properties = mapOf(
@@ -327,6 +367,7 @@ class StudyAiService(
                                     )
                                 )
                             ),
+                            "canvasScene" to canvasSceneSchema,
                             "checkpointQuestion" to Schema.obj(
                                 properties = mapOf(
                                     "prompt" to Schema.string(description = "Thoughtful interactive question the professor asks the student at the end of this board"),
@@ -361,10 +402,35 @@ class StudyAiService(
                         )
                     )
                 ),
+                "drawingAdditions" to Schema.array(items = drawingPrimitiveSchema),
                 "followUpQuestion" to Schema.string(description = "Optional quick deepening or check question from the professor, or empty string if ready to move on"),
                 "readyToAdvance" to Schema.boolean(description = "True when the student understood the concept well enough to continue to the next board"),
                 "fileName" to Schema.string(),
                 "pageNumber" to Schema.integer()
+            )
+        )
+    }
+
+    private val homeworkSolverSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "recognizedProblem" to Schema.string(description = "Clean transcription of the student's handwritten, photographed, or typed question"),
+                "subjectTag" to Schema.string(description = "Academic subject e.g. Mathematics, Physics, Chemistry, Biology, General"),
+                "conceptSummary" to Schema.string(description = "Brief explanation of the underlying scientific or mathematical principle"),
+                "keyFormula" to Schema.string(description = "Primary formula, law, or chemical/mathematical identity used"),
+                "steps" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "stepNumber" to Schema.integer(),
+                            "title" to Schema.string(),
+                            "equation" to Schema.string(description = "Clean readable equation or expression for this step"),
+                            "reasoning" to Schema.string(description = "Clear pedagogical explanation of WHY this step works")
+                        )
+                    )
+                ),
+                "finalAnswer" to Schema.string(description = "Clear final result with units"),
+                "alternativeMethod" to Schema.string(description = "Concise alternative way to verify or solve the problem"),
+                "diagramScene" to canvasSceneSchema
             )
         )
     }
@@ -991,19 +1057,36 @@ class StudyAiService(
         chunks: List<PdfChunkEntity>,
         questionCount: Int,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+        difficulty: ExamDifficulty = ExamDifficulty.MEDIUM,
+        weakTopicsFocus: List<String> = emptyList()
     ): GeneratedQuiz {
         val safeCount = questionCount.coerceIn(4, 15)
         val sources = formatOptionalSources(chunks, pdfSources)
         val tfOptions = if (language == AppLanguage.AR) "[\"صحيح\", \"خطأ\"]" else "[\"True\", \"False\"]"
+        val weakTopicsDirective = if (weakTopicsFocus.isNotEmpty()) {
+            "PRIORITY WEAK TOPICS TO TARGET: Focus heavily on testing and reinforcing these specific weak concepts: ${weakTopicsFocus.joinToString(", ")}."
+        } else ""
+        val difficultyDirective = when (difficulty) {
+            ExamDifficulty.EASY -> "Difficulty: EASY — test core definitions, clear recall, and fundamental concepts."
+            ExamDifficulty.MEDIUM -> "Difficulty: MEDIUM — mix conceptual understanding, application, and standard university exam questions."
+            ExamDifficulty.HARD -> "Difficulty: HARD — include challenging analytical, multi-step, clinical/problem-solving, and subtle exam-trap questions."
+        }
         val prompt = """
             Subject: $subjectTitle
             ${languagePrompt(language)}
-            Read the provided PDF material and generate an interactive exam quiz with EXACTLY $safeCount questions mixing:
-            - Multiple choice (MCQ): provide 4 options; correctAnswer must exactly match one option.
-            - True/False (TRUE_FALSE): options MUST be $tfOptions; correctAnswer must match one of them.
-            - Short Answer (SHORT_ANSWER): options MUST be an empty array []; correctAnswer is the concise model answer.
-            For EVERY question provide a helpful explanation citing why the answer is right and exact fileName + 1-based pageNumber.
+            $difficultyDirective
+            $weakTopicsDirective
+            Read the provided study material and generate an interactive exam quiz with EXACTLY $safeCount questions mixing ALL 5 question formats appropriately:
+            - Multiple choice (MCQ): provide 4 options; correctAnswer must exactly match one option; matchingPairs = [].
+            - True/False (TRUE_FALSE): options MUST be $tfOptions; correctAnswer must match one of them; matchingPairs = [].
+            - Fill-in-the-Blank (FILL_BLANK): write a sentence containing "____" for the missing key term; options = []; correctAnswer is the exact missing term; matchingPairs = [].
+            - Short Answer (SHORT_ANSWER): options = []; correctAnswer is the concise model answer; matchingPairs = [].
+            - Matching Pairs (MATCHING): include 1 matching question when questionCount >= 5 with 3 to 4 pairs in matchingPairs[{left, right}]; options = []; correctAnswer = "All pairs matched".
+            For EVERY question provide:
+            - 'topicTag': short 2-4 word topic/concept name (consistent across related questions for analytics).
+            - 'explanation': helpful explanation citing why the answer is right.
+            - exact 'fileName' and 1-based 'pageNumber'.
 
             $sources
         """.trimIndent()
@@ -1015,6 +1098,13 @@ class StudyAiService(
         val questions = (0 until qArr.length()).map { i ->
             val o = qArr.getJSONObject(i)
             val optArr = o.optJSONArray("options") ?: JSONArray()
+            val pairsArr = o.optJSONArray("matchingPairs") ?: JSONArray()
+            val pairs = (0 until pairsArr.length()).mapNotNull { p ->
+                val po = pairsArr.optJSONObject(p) ?: return@mapNotNull null
+                val l = po.optString("left").trim()
+                val r = po.optString("right").trim()
+                if (l.isNotEmpty() && r.isNotEmpty()) l to r else null
+            }
             QuizQuestion(
                 id = i + 1,
                 type = QuizQuestionType.fromRaw(o.optString("type", "MCQ")),
@@ -1023,7 +1113,9 @@ class StudyAiService(
                 correctAnswer = o.optString("correctAnswer"),
                 explanation = o.optString("explanation"),
                 fileName = o.optString("fileName"),
-                pageNumber = o.optInt("pageNumber", 1).coerceAtLeast(1)
+                pageNumber = o.optInt("pageNumber", 1).coerceAtLeast(1),
+                topicTag = o.optString("topicTag").trim().ifBlank { subjectTitle },
+                matchingPairs = pairs
             )
         }
         return GeneratedQuiz(quizTitle = title, questions = questions)
@@ -1117,12 +1209,20 @@ class StudyAiService(
             1. Structure the lecture into 4 to 6 progressive boards (slides[]) that build intuition step by step from fundamentals to mastery.
             2. For EVERY slide:
                - 'title': crisp lecture board heading.
-               - 'spokenScript': 3 to 5 warm, natural, spoken sentences as if you are speaking aloud while writing on the board (use natural teaching cues like "انظروا معي على اللوح..." or "Notice here on the board..."). NEVER include markdown symbols like **, ##, or raw brackets in spokenScript because it is spoken aloud via Text-to-Speech!
-               - 'boardItems': 4 to 6 concise, high-impact chalkboard lines (mix HEADING, STEP, BULLET, FORMULA for laws/equations/relationships, and CALLOUT for exam traps or key takeaways) with distinct chalk colors (CHALK_YELLOW for headings/key terms, CHALK_CYAN for formulas/mechanisms, CHALK_GREEN for takeaways, CHALK_CORAL for warnings/traps, CHALK_WHITE for concise points).
-               - 'diagramLinks': 2 to 3 causal/process arrows (fromLabel -> toLabel with short relation) to draw a live chalkboard sketch diagram whenever the topic involves steps, pathways, cause-effect, or structure (use short labels 2-4 words each).
+               - 'spokenScript': 3 to 5 warm, natural, spoken sentences as if you are speaking aloud while drawing and writing on the board (use natural teaching cues like "انظروا معي إلى الرسم على اللوح..." or "Watch as I sketch this on the board..."). NEVER include markdown symbols like **, ##, or raw brackets in spokenScript because it is spoken aloud via Text-to-Speech!
+               - 'boardItems': 3 to 5 concise, high-impact chalkboard lines (mix HEADING, STEP, BULLET, FORMULA for laws/equations/relationships, and CALLOUT for exam traps or key takeaways) with distinct chalk colors (CHALK_YELLOW for headings/key terms, CHALK_CYAN for formulas/mechanisms, CHALK_GREEN for takeaways, CHALK_CORAL for warnings/traps, CHALK_WHITE for concise points).
+               - 'canvasScene': MANDATORY live vector drawing drawn stroke-by-stroke by the professor while lecturing!
+                 * Coordinates are normalized inside [0.08..0.92] where (0.08, 0.08) is top-left and (0.92, 0.92) is bottom-right.
+                 * Include 4 to 9 crisp primitives matching the topic:
+                   - For math/graphs/functions: AXES (2 points: origin/bottom-left [0.14,0.82] & top-right [0.88,0.14]), CURVE (4-7 points tracing the smooth parabola/wave/curve), dashed LINE guides, and short LABEL markers!
+                   - For physics/forces/mechanics: RECT/CIRCLE body + colored ARROW vectors (2 points: start -> tip) with labels (e.g., "F", "mg", "v₀").
+                   - For geometry: TRIANGLE (3 vertices), CIRCLE (2 points: center & edge point), ELLIPSE, dashed height LINE, and crisp angle/side LABELs.
+                   - For biology/chemistry/systems: labeled CIRCLE/RECT/ELLIPSE organs/molecules/stages connected by ARROW primitives showing clear directional flow!
+                 * Keep labels short (1-3 words) and well separated so nothing overlaps.
+               - 'diagramLinks': 1 to 3 compact concept-flow links (fromLabel -> toLabel with short relation) when helpful.
                - 'checkpointQuestion': an engaging interactive question where you pause the lecture to check the student's understanding! Provide 3 short 'quickOptions' (1 correct + 2 plausible distractors), 'expectedKeyPoints', a gentle 'hint', and 'difficulty'.
-               - 'fileName' and 1-based 'pageNumber': exact citation from the student's PDFs.
-            3. Ground EVERY concept strictly in the provided PDF documents and excerpts. Never invent facts not in the sources.
+               - 'fileName' and 1-based 'pageNumber': exact citation from the student's documents.
+            3. Ground EVERY concept strictly in the provided documents and excerpts. Never invent facts not in the sources.
 
             $sources
         """.trimIndent()
@@ -1162,17 +1262,17 @@ class StudyAiService(
             """
             The student raised their hand during this board to ask a QUESTION.
             - Set verdict = "QUESTION_ANSWERED".
-            - Answer clearly, warmly, and accurately grounded in the PDFs.
-            - Write 1 to 2 crisp new chalk notes in 'boardAdditions' (like an extra example, formula breakdown, or visual comparison) that will appear live on the chalkboard!
+            - Answer clearly, warmly, and accurately grounded in the study sources.
+            - Write 1 to 2 crisp new chalk notes in 'boardAdditions' AND optionally add 1-2 vector highlights in 'drawingAdditions' (e.g., an ARROW or CIRCLE or LABEL in [0.10..0.90] pointing out a key detail on the drawing!).
             - Optionally add a brief 'followUpQuestion' to make sure they understood before continuing.
             """.trimIndent()
         } else {
             """
             The student is ANSWERING your checkpoint or follow-up question on this board.
-            - Carefully evaluate their answer against the PDF facts and expected key points.
+            - Carefully evaluate their answer against the source facts and expected key points.
             - Set verdict = "CORRECT" if accurate, "PARTIAL" if mostly right but missing a detail, or "NEEDS_CORRECTION" if incorrect or confused.
             - In 'spokenReply': praise what is right, gently correct any misconception with a crystal-clear explanation like a caring university professor.
-            - Write 1 to 2 concise chalk notes in 'boardAdditions' (e.g., checkmark summary, corrected rule, or worked mini-example) to write directly on the chalkboard!
+            - Write 1 to 2 concise chalk notes in 'boardAdditions' (e.g., checkmark summary, corrected rule, or worked mini-example) AND optionally 1-2 'drawingAdditions' chalk highlights to draw directly on the chalkboard!
             - If PARTIAL or NEEDS_CORRECTION, ask a friendly guiding 'followUpQuestion' and set readyToAdvance = false (or true if they already got the core idea). If CORRECT, set readyToAdvance = true and optionally ask a quick bonus thought question or leave followUpQuestion empty.
             """.trimIndent()
         }
@@ -1195,7 +1295,7 @@ class StudyAiService(
             INSTRUCTIONS:
             $modeInstruction
             - 'spokenReply' MUST be natural spoken speech ready for Text-to-Speech (NO markdown symbols like **, ##, or bullets).
-            - Ground everything strictly in the PDF sources below and include exact 'fileName' and 1-based 'pageNumber'.
+            - Ground everything strictly in the sources below and include exact 'fileName' and 1-based 'pageNumber'.
 
             $sources
         """.trimIndent()
@@ -1221,6 +1321,141 @@ class StudyAiService(
             )
     }
 
+    /**
+     * Solvely-level Multimodal Step-by-Step AI Homework Solver (supports camera photo, gallery image, or typed problem).
+     */
+    suspend fun solveHomeworkProblem(
+        problemText: String,
+        imageBitmap: Bitmap?,
+        subjectTag: HomeworkSubjectTag,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
+    ): HomeworkSolutionData = withContext(Dispatchers.IO) {
+        val snapshots = if (imageBitmap != null) {
+            val jpegBytes = ByteArrayOutputStream().use { out ->
+                imageBitmap.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                out.toByteArray()
+            }
+            listOf(PdfPageSnapshot(fileName = "homework_photo.jpg", pageNumber = 1, jpegBytes = jpegBytes))
+        } else {
+            emptyList()
+        }
+
+        val typedBlock = if (problemText.isNotBlank()) {
+            "STUDENT TYPED QUESTION / NOTES:\n$problemText"
+        } else {
+            "Read the handwritten or printed problem directly from the attached photo carefully."
+        }
+
+        val prompt = """
+            You are an elite, Solvely-caliber AI Academic Homework Solver and STEM Tutor specializing in ${subjectTag.enLabel} (Math, Physics, Chemistry, Biology, Engineering, and General Academic subjects).
+            ${languagePrompt(language)}
+
+            $typedBlock
+
+            MANDATORY SOLVING RULES:
+            1. NEVER return only the final answer! Always teach step by step with crystal-clear reasoning.
+            2. 'recognizedProblem': Accurately transcribe the complete problem (including numbers, symbols, units, and given values).
+            3. 'conceptSummary': Explain the core scientific/mathematical concept behind this problem in 2 concise sentences.
+            4. 'keyFormula': Write the main formula, law, or identity cleanly using readable Unicode math symbols (×, ÷, √, ², ³, π, θ, Δ, →, ≤, ≥).
+            5. 'steps': Provide 3 to 7 numbered, logical solution steps. Each step has a crisp 'title', the clean 'equation' or transformation, and clear 'reasoning' explaining WHY that step is taken.
+            6. 'finalAnswer': State the exact final answer clearly with units.
+            7. 'alternativeMethod': Provide a useful alternative method, shortcut, or verification check.
+            8. 'diagramScene': Whenever helpful (geometry, graphs, physics vectors, circuits, reactions, biology pathways), include 3 to 7 clean normalized [0.10..0.90] vector drawing primitives (AXES, CURVE, ARROW, TRIANGLE, CIRCLE, RECT, LINE, LABEL) illustrating the problem setup! If purely textual with no visual diagram needed, return primitives = [].
+        """.trimIndent()
+
+        val raw = generateWithResilientFallback(
+            selectedModel = selectedModel,
+            schemaKey = "homework_solver",
+            schema = homeworkSolverSchema,
+            pdfSources = emptyList(),
+            pageSnapshots = snapshots,
+            textPrompt = prompt,
+            taskLabel = "HomeworkSolver"
+        )
+        HomeworkSolutionData.fromJson(raw)
+            ?: throw IllegalStateException("Failed to parse Homework Solution JSON.")
+    }
+
+    /**
+     * Follow-up interactive Q&A on a solved homework problem.
+     */
+    fun streamHomeworkFollowUp(
+        solution: HomeworkSolutionData,
+        followUpQuestion: String,
+        history: List<HomeworkFollowUpTurn>,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
+    ): Flow<String> {
+        val stepsSummary = solution.steps.joinToString("\n") { s ->
+            "Step ${s.stepNumber} (${s.title}): ${s.equation} — ${s.reasoning}"
+        }
+        val historyBlock = history.takeLast(6).joinToString("\n") { t ->
+            "${if (t.isUser) "Student" else "Tutor"}: ${t.text.take(400)}"
+        }
+        val prompt = """
+            You are a warm, crystal-clear AI Homework Tutor answering a follow-up question about a solved problem.
+            ${languagePrompt(language)}
+
+            PROBLEM: ${solution.recognizedProblem}
+            KEY FORMULA: ${solution.keyFormula}
+            SOLUTION STEPS:
+            $stepsSummary
+            FINAL ANSWER: ${solution.finalAnswer}
+
+            PRIOR FOLLOW-UP CHAT:
+            $historyBlock
+
+            STUDENT FOLLOW-UP QUESTION:
+            $followUpQuestion
+
+            Explain clearly, intuitively, and concisely using clean Unicode math notation. Check understanding gently if helpful.
+        """.trimIndent()
+
+        return streamWithResilientFallback(
+            selectedModel = selectedModel,
+            pdfSources = emptyList(),
+            pageSnapshots = emptyList(),
+            textPrompt = prompt,
+            taskLabel = "HomeworkFollowUp"
+        )
+    }
+
+    /**
+     * Personalized AI Revision Plan targeting weak topics discovered in Timed Exams.
+     */
+    fun streamWeakTopicsRevisionPlan(
+        subjectTitle: String,
+        weakTopicsSummary: String,
+        chunks: List<PdfChunkEntity>,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
+    ): Flow<String> {
+        val sources = formatOptionalSources(chunks, emptyList())
+        val prompt = """
+            You are a senior academic study coach building a personalized Weak-Topic Revision Plan for "$subjectTitle".
+            ${languagePrompt(language)}
+
+            STUDENT WEAK TOPICS & ACCURACY STATS:
+            $weakTopicsSummary
+
+            Produce a concise, actionable, high-impact revision plan:
+            1. Diagnostic Snapshot: Why these weak topics matter on exams.
+            2. Targeted Micro-Lessons: Quick crystal-clear fixes for the top weak topics (with exact source citations if available).
+            3. 3-Day Action Schedule: Concrete study steps (Flashcards, Smartboard walkthrough, Practice Exam).
+
+            $sources
+        """.trimIndent()
+
+        return streamWithResilientFallback(
+            selectedModel = selectedModel,
+            pdfSources = emptyList(),
+            pageSnapshots = emptyList(),
+            textPrompt = prompt,
+            taskLabel = "RevisionPlan"
+        )
+    }
+
     fun streamTutorReply(
         subjectTitle: String,
         question: String,
@@ -1231,7 +1466,8 @@ class StudyAiService(
         retrievedChunks: List<PdfChunkEntity>,
         recentHistory: List<TutorChatMessage>,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+        teachingStyle: TutorTeachingStyle = TutorTeachingStyle.SIMPLE
     ): Flow<String> {
         val sources = formatOptionalSources(retrievedChunks, pdfSources)
         val citationFmt = if (language == AppLanguage.AR) "[اسم الملف - صفحة X]" else "[fileName - p. X]"
@@ -1244,24 +1480,25 @@ class StudyAiService(
             "${if (msg.senderRole == "USER") "Student" else "Tutor"}: ${msg.content.take(400)}"
         }
         val snippetBlock = if (!selectedSnippet.isNullOrBlank()) {
-            "\nSELECTED PDF EXCERPT BY STUDENT:\n\"$selectedSnippet\"\n"
+            "\nSELECTED EXCERPT BY STUDENT:\n\"$selectedSnippet\"\n"
         } else ""
         val scopeNote = if (!scopeFileName.isNullOrBlank()) {
             "The student scoped this question specifically to file: $scopeFileName."
         } else {
-            "The student is asking across all uploaded PDF files in this subject."
+            "The student is asking across all uploaded study files in this subject."
         }
 
         val prompt = """
             You are a dedicated, expert AI Study Tutor powered by Google Gemini for the subject "$subjectTitle".
             ${languagePrompt(language)}
             $scopeNote
+            TEACHING STYLE: ${teachingStyle.promptDirective}
 
             MANDATORY TUTOR RULES:
-            1. Rely FIRST AND FOREMOST on the student's attached PDF documents, page images, and excerpts below.
+            1. Rely FIRST AND FOREMOST on the student's attached study documents, page images, and excerpts below.
             2. ALWAYS cite exact sources inline as $citationFmt using the exact fileName and 1-based page number.
-            3. NEVER invent information or attribute any fact to the PDF files if it is not actually in them.
-            4. If the answer is NOT present in the PDFs (or no PDFs are uploaded yet), state that explicitly and honestly right away.
+            3. NEVER invent information or attribute any fact to the uploaded files if it is not actually in them.
+            4. If the answer is NOT present in the uploaded files (or no files are uploaded yet), state that explicitly and honestly right away.
             5. You may add brief external scientific context ONLY to help understanding, clearly labeled under the heading: $externalTag
             6. Support Arabic and English scientific terminology clearly.
 

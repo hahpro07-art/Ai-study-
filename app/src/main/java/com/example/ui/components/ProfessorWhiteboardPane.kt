@@ -146,6 +146,9 @@ fun ProfessorWhiteboardPane(
     val liveAdditions = remember(currentTurns) {
         currentTurns.flatMap { it.feedback.boardAdditions }
     }
+    val liveDrawingAdditions = remember(currentTurns) {
+        currentTurns.flatMap { it.feedback.drawingAdditions }
+    }
     val latestTurn = currentTurns.lastOrNull()
 
     // Runtime permission launcher for RECORD_AUDIO (least-privilege, optional with text fallback)
@@ -335,7 +338,7 @@ fun ProfessorWhiteboardPane(
             }
         }
 
-        // 2. Interactive Chalkboard Surface
+        // 2. Interactive Chalkboard Surface (with Live Animated Vector Drawing)
         WhiteboardCanvasSection(
             slide = currentSlide,
             slideIndex = safeIndex,
@@ -345,6 +348,7 @@ fun ProfessorWhiteboardPane(
             isSpeaking = isSpeaking,
             isWriting = isWritingActive,
             liveAdditions = liveAdditions,
+            liveDrawingAdditions = liveDrawingAdditions,
             strings = strings,
             onRevealAllClick = {
                 revealCharCount = totalBoardChars

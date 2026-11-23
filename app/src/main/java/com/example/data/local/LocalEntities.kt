@@ -22,7 +22,8 @@ data class PdfFileEntity(
     val ocrApplied: Boolean = false,
     val status: String = "READY", // READY, PROCESSING, ERROR
     val errorMessage: String = "",
-    val addedAtMillis: Long = System.currentTimeMillis()
+    val addedAtMillis: Long = System.currentTimeMillis(),
+    val docFormat: String = "PDF" // PDF, DOCX, PPTX, TXT, IMAGE
 ) {
     fun diagramPages(): Set<Int> =
         diagramPageNumbersCsv.split(",")

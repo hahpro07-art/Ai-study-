@@ -56,6 +56,10 @@ data class LocalFlashcardEntity(
     val citation: String = "",
     val mastered: Boolean = false,
     val reviewCount: Int = 0,
+    val easeFactor: Float = 2.5f,
+    val intervalDays: Int = 0,
+    val repetitions: Int = 0,
+    val nextReviewAtMillis: Long = 0L,
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
@@ -101,6 +105,37 @@ data class LocalActivityEntity(
     val detail: String,
     val createdAtMillis: Long = System.currentTimeMillis()
 )
+
+@Entity(
+    tableName = "homework_solutions",
+    indices = [Index(value = ["createdAtMillis"])]
+)
+data class HomeworkSolutionEntity(
+    @PrimaryKey val id: String,
+    val subjectTag: String = "GENERAL",
+    val problemText: String,
+    val imagePath: String = "",
+    val solutionJson: String,
+    val followUpsJson: String = "[]",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "topic_mastery",
+    indices = [Index(value = ["subjectId", "topicKey"], unique = true)]
+)
+data class TopicMasteryEntity(
+    @PrimaryKey val id: String,
+    val subjectId: String,
+    val topicKey: String,
+    val topicLabel: String,
+    val correctCount: Int = 0,
+    val totalCount: Int = 0,
+    val lastTestedAtMillis: Long = System.currentTimeMillis()
+) {
+    val accuracyPercent: Int
+        get() = if (totalCount <= 0) 0 else ((correctCount * 100) / totalCount).coerceIn(0, 100)
+}
 
 private const val LOCAL_GUEST_UID = "local_guest"
 

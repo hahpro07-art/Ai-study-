@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.data.local.HomeworkSolutionEntity
 import com.example.data.local.LocalActivityEntity
 import com.example.data.local.LocalArtifactEntity
 import com.example.data.local.LocalChatMessageEntity
@@ -7,6 +8,7 @@ import com.example.data.local.LocalFlashcardEntity
 import com.example.data.local.LocalQuizResultEntity
 import com.example.data.local.LocalSubjectEntity
 import com.example.data.local.StudyWorkspaceLocalDao
+import com.example.data.local.TopicMasteryEntity
 import com.example.data.local.encodeCitationsToJson
 import com.example.data.local.toDomain
 import com.example.data.remote.QuizResult
@@ -16,6 +18,8 @@ import com.example.data.remote.StudyCloudRepository
 import com.example.data.remote.StudyFlashcard
 import com.example.data.remote.StudySubject
 import com.example.data.remote.TutorChatMessage
+import com.example.domain.study.RecallQuality
+import com.example.domain.study.Sm2Scheduler
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -170,6 +174,7 @@ class HybridStudyRepository(
             localWorkspaceDao.deleteQuizResultsBySubject(subjectId)
             localWorkspaceDao.deleteChatMessagesBySubject(subjectId)
             localWorkspaceDao.deleteActivitiesBySubject(subjectId)
+            localWorkspaceDao.deleteTopicMasteryBySubject(subjectId)
             localWorkspaceDao.deleteSubject(subjectId)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -243,36 +248,35 @@ class HybridStudyRepository(
         subjectId: String,
         cards: List<Triple<String, String, String>>
     ): Result<Unit> {
+        val now = System.currentTimeMillis()
+        val entities = cards.mapIndexedNotNull { idx, (front, back, citation) ->
+            val cleanFront = front.trim().take(1000)
+            val cleanBack = back.trim().take(2500)
+            if (cleanFront.isEmpty() || cleanBack.isEmpty()) null
+            else LocalFlashcardEntity(
+                id = "card_${UUID.randomUUID().toString().replace("-", "").take(16)}",
+                subjectId = subjectId,
+                front = cleanFront,
+                back = cleanBack,
+                citation = citation.trim().take(240),
+                mastered = false,
+                reviewCount = 0,
+                easeFactor = 2.5f,
+                intervalDays = 0,
+                repetitions = 0,
+                nextReviewAtMillis = 0L,
+                createdAtMillis = now + idx,
+                updatedAtMillis = now + idx
+            )
+        }
+        // Always persist into local Room so SM-2 Spaced Repetition deck works offline and in Study Tools
+        if (entities.isNotEmpty()) {
+            runCatching { localWorkspaceDao.insertFlashcards(entities) }
+        }
         if (activeCloudUid() != null) {
             return cloudRepo.addFlashcards(subjectId, cards)
         }
-        return try {
-            val now = System.currentTimeMillis()
-            val entities = cards.mapIndexedNotNull { idx, (front, back, citation) ->
-                val cleanFront = front.trim().take(1000)
-                val cleanBack = back.trim().take(2500)
-                if (cleanFront.isEmpty() || cleanBack.isEmpty()) null
-                else LocalFlashcardEntity(
-                    id = "card_${UUID.randomUUID().toString().replace("-", "").take(16)}",
-                    subjectId = subjectId,
-                    front = cleanFront,
-                    back = cleanBack,
-                    citation = citation.trim().take(240),
-                    mastered = false,
-                    reviewCount = 0,
-                    createdAtMillis = now + idx,
-                    updatedAtMillis = now + idx
-                )
-            }
-            if (entities.isNotEmpty()) {
-                localWorkspaceDao.insertFlashcards(entities)
-            }
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        return Result.success(Unit)
     }
 
     suspend fun updateFlashcardMastery(
@@ -426,6 +430,106 @@ class HybridStudyRepository(
             throw e
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    // --- SM-2 SPACED REPETITION FLASHCARDS ---
+    fun observeAllLocalFlashcards(): Flow<List<LocalFlashcardEntity>> =
+        localWorkspaceDao.observeAllFlashcards()
+
+    suspend fun rateFlashcardSm2(cardId: String, quality: RecallQuality): Result<Int> {
+        return try {
+            val now = System.currentTimeMillis()
+            val existing = localWorkspaceDao.getFlashcardById(cardId)
+            if (existing != null) {
+                val res = Sm2Scheduler.schedule(
+                    currentEaseFactor = existing.easeFactor,
+                    currentIntervalDays = existing.intervalDays,
+                    currentRepetitions = existing.repetitions,
+                    quality = quality,
+                    nowMillis = now
+                )
+                val isMastered = quality == RecallQuality.GOOD || quality == RecallQuality.EASY
+                val nextCount = existing.reviewCount + 1
+                localWorkspaceDao.updateFlashcardSm2(
+                    cardId = cardId,
+                    mastered = isMastered,
+                    reviewCount = nextCount,
+                    easeFactor = res.easeFactor,
+                    intervalDays = res.intervalDays,
+                    repetitions = res.repetitions,
+                    nextReviewAtMillis = res.nextReviewAtMillis,
+                    updatedAtMillis = now
+                )
+                if (activeCloudUid() != null) {
+                    runCatching { cloudRepo.updateFlashcardMastery(cardId, isMastered, nextCount) }
+                }
+                Result.success(res.intervalDays)
+            } else {
+                // Card only existed in cloud; still update cloud mastery
+                val isMastered = quality == RecallQuality.GOOD || quality == RecallQuality.EASY
+                if (activeCloudUid() != null) {
+                    cloudRepo.updateFlashcardMastery(cardId, isMastered, 1)
+                }
+                Result.success(if (isMastered) 1 else 0)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // --- RECENT QUIZ RESULTS ---
+    fun observeRecentQuizResults(): Flow<List<LocalQuizResultEntity>> =
+        localWorkspaceDao.observeRecentQuizResults()
+
+    // --- HOMEWORK SOLVER HISTORY ---
+    fun observeHomeworkSolutions(): Flow<List<HomeworkSolutionEntity>> =
+        localWorkspaceDao.observeHomeworkSolutions()
+
+    suspend fun saveHomeworkSolution(entity: HomeworkSolutionEntity) {
+        localWorkspaceDao.upsertHomeworkSolution(entity)
+    }
+
+    suspend fun deleteHomeworkSolution(solutionId: String) {
+        localWorkspaceDao.deleteHomeworkSolution(solutionId)
+    }
+
+    // --- WEAK-TOPIC MASTERY ANALYTICS ---
+    fun observeAllTopicMastery(): Flow<List<TopicMasteryEntity>> =
+        localWorkspaceDao.observeAllTopicMastery()
+
+    suspend fun recordTopicMasteryBatch(
+        subjectId: String,
+        topicResults: Map<String, Pair<Int, Int>>
+    ) {
+        if (subjectId.isBlank() || topicResults.isEmpty()) return
+        val now = System.currentTimeMillis()
+        topicResults.forEach { (rawTopic, pair) ->
+            val label = rawTopic.trim().take(80)
+            if (label.isEmpty()) return@forEach
+            val key = label.lowercase().replace(Regex("\\s+"), "_")
+            val existing = localWorkspaceDao.getTopicMastery(subjectId, key)
+            val entity = if (existing != null) {
+                existing.copy(
+                    topicLabel = label,
+                    correctCount = existing.correctCount + pair.first,
+                    totalCount = existing.totalCount + pair.second,
+                    lastTestedAtMillis = now
+                )
+            } else {
+                TopicMasteryEntity(
+                    id = "tm_${UUID.randomUUID().toString().replace("-", "").take(16)}",
+                    subjectId = subjectId,
+                    topicKey = key,
+                    topicLabel = label,
+                    correctCount = pair.first,
+                    totalCount = pair.second,
+                    lastTestedAtMillis = now
+                )
+            }
+            localWorkspaceDao.upsertTopicMastery(entity)
         }
     }
 }

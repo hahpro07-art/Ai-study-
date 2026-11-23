@@ -30,6 +30,49 @@ enum class BoardItemKind {
     }
 }
 
+enum class DrawingPrimitiveType {
+    AXES,
+    CURVE,
+    LINE,
+    ARROW,
+    RECT,
+    CIRCLE,
+    ELLIPSE,
+    TRIANGLE,
+    LABEL;
+
+    companion object {
+        fun fromRaw(raw: String?): DrawingPrimitiveType =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: LINE
+    }
+}
+
+data class DrawingPoint(
+    val x: Float,
+    val y: Float
+)
+
+data class WhiteboardDrawingPrimitive(
+    val type: DrawingPrimitiveType,
+    val x1: Float = 0.1f,
+    val y1: Float = 0.5f,
+    val x2: Float = 0.9f,
+    val y2: Float = 0.5f,
+    val radius: Float = 0.12f,
+    val points: List<DrawingPoint> = emptyList(),
+    val label: String = "",
+    val subLabel: String = "",
+    val colorRole: ChalkColorRole = ChalkColorRole.CHALK_WHITE,
+    val dashed: Boolean = false,
+    val filled: Boolean = false
+)
+
+data class WhiteboardCanvasScene(
+    val sceneKind: String = "DIAGRAM",
+    val caption: String = "",
+    val primitives: List<WhiteboardDrawingPrimitive> = emptyList()
+)
+
 data class WhiteboardBoardItem(
     val kind: BoardItemKind,
     val text: String,
@@ -57,6 +100,7 @@ data class WhiteboardSlide(
     val spokenScript: String,
     val boardItems: List<WhiteboardBoardItem>,
     val diagramLinks: List<WhiteboardDiagramLink> = emptyList(),
+    val canvasScene: WhiteboardCanvasScene? = null,
     val checkpointQuestion: WhiteboardQuestion? = null,
     val fileName: String = "",
     val pageNumber: Int = 1
@@ -105,6 +149,9 @@ data class WhiteboardLesson(
                     )
                 }
 
+                val sceneObj = obj.optJSONObject("canvasScene")
+                val canvasScene = sceneObj?.let { parseCanvasScene(it) }
+
                 val qObj = obj.optJSONObject("checkpointQuestion")
                 val question = if (qObj != null && qObj.optString("prompt").isNotBlank()) {
                     val optArr = qObj.optJSONArray("quickOptions") ?: JSONArray()
@@ -126,6 +173,7 @@ data class WhiteboardLesson(
                     spokenScript = script,
                     boardItems = items,
                     diagramLinks = links,
+                    canvasScene = canvasScene,
                     checkpointQuestion = question,
                     fileName = obj.optString("fileName").trim(),
                     pageNumber = obj.optInt("pageNumber", 1).coerceAtLeast(1)
@@ -159,6 +207,7 @@ data class ProfessorFeedbackResponse(
     val verdict: ProfessorVerdict,
     val spokenReply: String,
     val boardAdditions: List<WhiteboardBoardItem> = emptyList(),
+    val drawingAdditions: List<WhiteboardDrawingPrimitive> = emptyList(),
     val followUpQuestion: String = "",
     val readyToAdvance: Boolean = true,
     val fileName: String = "",
@@ -184,10 +233,14 @@ data class ProfessorFeedbackResponse(
                 )
             }
 
+            val drawArr = root.optJSONArray("drawingAdditions") ?: JSONArray()
+            val drawAdditions = parsePrimitivesArray(drawArr)
+
             ProfessorFeedbackResponse(
                 verdict = ProfessorVerdict.fromRaw(root.optString("verdict")),
                 spokenReply = spoken,
                 boardAdditions = additions,
+                drawingAdditions = drawAdditions,
                 followUpQuestion = root.optString("followUpQuestion").trim(),
                 readyToAdvance = root.optBoolean("readyToAdvance", true),
                 fileName = root.optString("fileName").trim(),
@@ -204,7 +257,60 @@ data class WhiteboardInteractionEntry(
     val feedback: ProfessorFeedbackResponse
 )
 
-private fun extractJsonObject(raw: String): String {
+internal fun parseCanvasScene(obj: JSONObject): WhiteboardCanvasScene? {
+    val prims = parsePrimitivesArray(obj.optJSONArray("primitives"))
+    if (prims.isEmpty()) return null
+    return WhiteboardCanvasScene(
+        sceneKind = obj.optString("sceneKind", "DIAGRAM").trim(),
+        caption = obj.optString("caption").trim(),
+        primitives = prims
+    )
+}
+
+internal fun parsePrimitivesArray(arr: JSONArray?): List<WhiteboardDrawingPrimitive> {
+    if (arr == null) return emptyList()
+    return (0 until arr.length()).mapNotNull { i ->
+        val p = arr.optJSONObject(i) ?: return@mapNotNull null
+        val type = DrawingPrimitiveType.fromRaw(p.optString("type"))
+        val ptsArr = p.optJSONArray("points")
+        val pts = if (ptsArr != null) {
+            (0 until ptsArr.length()).mapNotNull { j ->
+                val ptObj = ptsArr.optJSONObject(j)
+                if (ptObj != null) {
+                    DrawingPoint(
+                        x = ptObj.optDouble("x", 0.5).toFloat().coerceIn(0.02f, 0.98f),
+                        y = ptObj.optDouble("y", 0.5).toFloat().coerceIn(0.02f, 0.98f)
+                    )
+                } else {
+                    val pair = ptsArr.optJSONArray(j)
+                    if (pair != null && pair.length() >= 2) {
+                        DrawingPoint(
+                            x = pair.optDouble(0, 0.5).toFloat().coerceIn(0.02f, 0.98f),
+                            y = pair.optDouble(1, 0.5).toFloat().coerceIn(0.02f, 0.98f)
+                        )
+                    } else null
+                }
+            }
+        } else emptyList()
+
+        WhiteboardDrawingPrimitive(
+            type = type,
+            x1 = p.optDouble("x1", 0.12).toFloat().coerceIn(0.02f, 0.98f),
+            y1 = p.optDouble("y1", 0.5).toFloat().coerceIn(0.02f, 0.98f),
+            x2 = p.optDouble("x2", 0.88).toFloat().coerceIn(0.02f, 0.98f),
+            y2 = p.optDouble("y2", 0.5).toFloat().coerceIn(0.02f, 0.98f),
+            radius = p.optDouble("radius", 0.12).toFloat().coerceIn(0.03f, 0.44f),
+            points = pts,
+            label = p.optString("label").trim(),
+            subLabel = p.optString("subLabel").trim(),
+            colorRole = ChalkColorRole.fromRaw(p.optString("colorRole", "CHALK_CYAN")),
+            dashed = p.optBoolean("dashed", false),
+            filled = p.optBoolean("filled", false)
+        )
+    }
+}
+
+internal fun extractJsonObject(raw: String): String {
     val trimmed = raw.trim()
         .removePrefix("```json")
         .removePrefix("```")

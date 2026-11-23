@@ -153,6 +153,18 @@ fun PdfViewerPane(
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
                             )
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = selectedFile.docFormat.ifBlank { "PDF" },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                             Text(
                                 text = selectedFile.displayName,
                                 style = MaterialTheme.typography.titleSmall,
@@ -342,10 +354,46 @@ fun PdfViewerPane(
                             }
                         }
                         else -> {
-                            Text(
-                                text = strings.corruptedPdfError,
-                                color = MaterialTheme.colorScheme.error
-                            )
+                            val pageText = pageEntity?.extractedText.orEmpty()
+                            if (selectedFile.docFormat != "PDF" && pageText.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState()),
+                                    contentAlignment = Alignment.TopCenter
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        shadowElevation = 2.dp,
+                                        color = MaterialTheme.colorScheme.surface,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(20.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            if (!pageEntity?.headings.isNullOrBlank()) {
+                                                Text(
+                                                    text = pageEntity!!.headings,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                HorizontalDivider()
+                                            }
+                                            Text(
+                                                text = pageText,
+                                                style = MaterialTheme.typography.bodyLarge
+                                            )
+                                        }
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = strings.corruptedPdfError,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
                         }
                     }
                 }

@@ -48,9 +48,15 @@ interface StudyWorkspaceLocalDao {
     @Query("DELETE FROM local_artifacts WHERE subjectId = :subjectId")
     suspend fun deleteArtifactsBySubject(subjectId: String)
 
-    // --- FLASHCARDS ---
+    // --- FLASHCARDS & SM-2 SPACED REPETITION ---
     @Query("SELECT * FROM local_flashcards WHERE subjectId = :subjectId ORDER BY createdAtMillis DESC")
     fun observeFlashcards(subjectId: String): Flow<List<LocalFlashcardEntity>>
+
+    @Query("SELECT * FROM local_flashcards ORDER BY nextReviewAtMillis ASC, createdAtMillis DESC")
+    fun observeAllFlashcards(): Flow<List<LocalFlashcardEntity>>
+
+    @Query("SELECT * FROM local_flashcards WHERE id = :cardId LIMIT 1")
+    suspend fun getFlashcardById(cardId: String): LocalFlashcardEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertFlashcards(cards: List<LocalFlashcardEntity>)
@@ -66,12 +72,31 @@ interface StudyWorkspaceLocalDao {
         updatedAtMillis: Long
     )
 
+    @Query(
+        "UPDATE local_flashcards SET mastered = :mastered, reviewCount = :reviewCount, " +
+            "easeFactor = :easeFactor, intervalDays = :intervalDays, repetitions = :repetitions, " +
+            "nextReviewAtMillis = :nextReviewAtMillis, updatedAtMillis = :updatedAtMillis WHERE id = :cardId"
+    )
+    suspend fun updateFlashcardSm2(
+        cardId: String,
+        mastered: Boolean,
+        reviewCount: Int,
+        easeFactor: Float,
+        intervalDays: Int,
+        repetitions: Int,
+        nextReviewAtMillis: Long,
+        updatedAtMillis: Long
+    )
+
     @Query("DELETE FROM local_flashcards WHERE subjectId = :subjectId")
     suspend fun deleteFlashcardsBySubject(subjectId: String)
 
     // --- QUIZ RESULTS ---
     @Query("SELECT * FROM local_quiz_results WHERE subjectId = :subjectId ORDER BY createdAtMillis DESC")
     fun observeQuizResults(subjectId: String): Flow<List<LocalQuizResultEntity>>
+
+    @Query("SELECT * FROM local_quiz_results ORDER BY createdAtMillis DESC LIMIT 25")
+    fun observeRecentQuizResults(): Flow<List<LocalQuizResultEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertQuizResult(result: LocalQuizResultEntity)
@@ -98,4 +123,30 @@ interface StudyWorkspaceLocalDao {
 
     @Query("DELETE FROM local_activities WHERE subjectId = :subjectId")
     suspend fun deleteActivitiesBySubject(subjectId: String)
+
+    // --- HOMEWORK SOLVER HISTORY ---
+    @Query("SELECT * FROM homework_solutions ORDER BY createdAtMillis DESC LIMIT 30")
+    fun observeHomeworkSolutions(): Flow<List<HomeworkSolutionEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertHomeworkSolution(solution: HomeworkSolutionEntity)
+
+    @Query("DELETE FROM homework_solutions WHERE id = :solutionId")
+    suspend fun deleteHomeworkSolution(solutionId: String)
+
+    // --- WEAK-TOPIC ANALYTICS ---
+    @Query("SELECT * FROM topic_mastery ORDER BY (CAST(correctCount AS REAL) / MAX(totalCount, 1)) ASC, lastTestedAtMillis DESC")
+    fun observeAllTopicMastery(): Flow<List<TopicMasteryEntity>>
+
+    @Query("SELECT * FROM topic_mastery WHERE subjectId = :subjectId ORDER BY (CAST(correctCount AS REAL) / MAX(totalCount, 1)) ASC")
+    fun observeSubjectTopicMastery(subjectId: String): Flow<List<TopicMasteryEntity>>
+
+    @Query("SELECT * FROM topic_mastery WHERE subjectId = :subjectId AND topicKey = :topicKey LIMIT 1")
+    suspend fun getTopicMastery(subjectId: String, topicKey: String): TopicMasteryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTopicMastery(entity: TopicMasteryEntity)
+
+    @Query("DELETE FROM topic_mastery WHERE subjectId = :subjectId")
+    suspend fun deleteTopicMasteryBySubject(subjectId: String)
 }

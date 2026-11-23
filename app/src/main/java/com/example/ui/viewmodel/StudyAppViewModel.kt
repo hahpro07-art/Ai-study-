@@ -1,5 +1,6 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
@@ -11,20 +12,31 @@ import com.example.core.NetworkMonitor
 import com.example.core.PreferencesRepository
 import com.example.core.ThemePreference
 import com.example.data.ai.AiUsageStats
+import com.example.data.ai.ExamDifficulty
+import com.example.data.ai.ExamFeedbackMode
 import com.example.data.ai.GeminiModelOption
 import com.example.data.ai.GeneratedQuiz
+import com.example.data.ai.HomeworkFollowUpTurn
+import com.example.data.ai.HomeworkSolutionData
+import com.example.data.ai.HomeworkSubjectTag
 import com.example.data.ai.KnowledgeBaseData
 import com.example.data.ai.PdfInlineSource
 import com.example.data.ai.PdfPageSnapshot
+import com.example.data.ai.QuizQuestion
 import com.example.data.ai.QuizQuestionType
 import com.example.data.ai.StudyAiService
+import com.example.data.ai.TutorTeachingStyle
 import com.example.data.ai.WhiteboardInteractionEntry
 import com.example.data.ai.WhiteboardSlide
 import com.example.data.HybridStudyRepository
+import com.example.data.local.HomeworkSolutionEntity
+import com.example.data.local.LocalFlashcardEntity
+import com.example.data.local.LocalQuizResultEntity
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
 import com.example.data.local.PdfStorageManager
 import com.example.data.local.StudyLocalDao
+import com.example.data.local.TopicMasteryEntity
 import com.example.data.remote.QuizResult
 import com.example.data.remote.StudyActivity
 import com.example.data.remote.StudyArtifact
@@ -32,16 +44,21 @@ import com.example.data.remote.StudyFlashcard
 import com.example.data.remote.StudyMode
 import com.example.data.remote.StudySubject
 import com.example.data.remote.TutorChatMessage
+import com.example.domain.pdf.DocumentFormat
 import com.example.domain.pdf.IngestionProgress
+import com.example.domain.pdf.MultiFormatDocumentExtractor
 import com.example.domain.pdf.PdfIngestionEngine
 import com.example.domain.pdf.PdfPageRenderer
 import com.example.domain.rag.PdfCitation
 import com.example.domain.rag.RagRetriever
+import com.example.domain.study.RecallQuality
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -68,9 +85,30 @@ sealed interface DataUiState<out T> {
 
 data class ActiveQuizUiState(
     val quiz: GeneratedQuiz? = null,
+    val subjectId: String? = null,
     val selectedAnswers: Map<Int, String> = emptyMap(),
     val submitted: Boolean = false,
-    val score: Int = 0
+    val score: Int = 0,
+    val difficulty: ExamDifficulty = ExamDifficulty.MEDIUM,
+    val timerMinutes: Int = 0,
+    val remainingSeconds: Int = 0,
+    val timedOut: Boolean = false,
+    val feedbackMode: ExamFeedbackMode = ExamFeedbackMode.END_OF_EXAM,
+    val topicAccuracyMap: Map<String, Pair<Int, Int>> = emptyMap(),
+    val isGenerating: Boolean = false,
+    val errorMessage: String? = null,
+    val revisionPlanText: String? = null,
+    val isGeneratingRevisionPlan: Boolean = false
+)
+
+data class HomeworkSolverUiState(
+    val activeSolutionId: String? = null,
+    val activeSolution: HomeworkSolutionData? = null,
+    val isSolving: Boolean = false,
+    val solverError: String? = null,
+    val followUpTurns: List<HomeworkFollowUpTurn> = emptyList(),
+    val streamingFollowUp: String? = null,
+    val isFollowUpResponding: Boolean = false
 )
 
 data class WorkspaceUiState(
@@ -80,7 +118,7 @@ data class WorkspaceUiState(
     val renderedBitmap: Bitmap? = null,
     val isRenderingPage: Boolean = false,
     val currentPageEntity: PdfPageEntity? = null,
-    val scopeFileId: String? = null, // null = Unified All Files, non-null = specific PDF
+    val scopeFileId: String? = null, // null = Unified All Files, non-null = specific file
     val selectedSnippet: String = "",
     val activeStudyMode: StudyMode = StudyMode.EXPLAIN,
     val streamingStudyText: String? = null,
@@ -92,6 +130,7 @@ data class WorkspaceUiState(
     val streamingTutorReply: String? = null,
     val isTutorResponding: Boolean = false,
     val tutorError: String? = null,
+    val tutorTeachingStyle: TutorTeachingStyle = TutorTeachingStyle.SIMPLE,
     val ingestionProgress: IngestionProgress? = null,
     val activeQuiz: ActiveQuizUiState = ActiveQuizUiState(),
     val localArtifactsCache: Map<String, StudyArtifact> = emptyMap(),
@@ -186,6 +225,27 @@ class StudyAppViewModel(
                 }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    // --- SOLVELY PLATFORM GLOBAL STATE FLOWS ---
+    val allLocalFlashcards: StateFlow<List<LocalFlashcardEntity>> = cloudRepo.observeAllLocalFlashcards()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val allTopicMastery: StateFlow<List<TopicMasteryEntity>> = cloudRepo.observeAllTopicMastery()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val homeworkHistory: StateFlow<List<HomeworkSolutionEntity>> = cloudRepo.observeHomeworkSolutions()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val recentQuizResults: StateFlow<List<LocalQuizResultEntity>> = cloudRepo.observeRecentQuizResults()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val _solverState = MutableStateFlow(HomeworkSolverUiState())
+    val solverState: StateFlow<HomeworkSolverUiState> = _solverState.asStateFlow()
+
+    private val _examLabState = MutableStateFlow(ActiveQuizUiState())
+    val examLabState: StateFlow<ActiveQuizUiState> = _examLabState.asStateFlow()
+
+    private var examTimerJob: Job? = null
 
     // --- PREFERENCES ---
     fun toggleLanguage() {
@@ -438,7 +498,14 @@ class StudyAppViewModel(
             }
             localDao.updateLastReadPage(pdfFileId, clampedPage)
             val pageEntity = localDao.getPage(pdfFileId, clampedPage)
-            val bitmap = pageRenderer.renderPageBitmap(File(file.localPath), clampedPage - 1)
+            val format = DocumentFormat.fromStored(file.docFormat)
+            val bitmap = when (format) {
+                DocumentFormat.PDF -> pageRenderer.renderPageBitmap(File(file.localPath), clampedPage - 1)
+                DocumentFormat.IMAGE -> withContext(Dispatchers.IO) {
+                    MultiFormatDocumentExtractor.decodeSampledImageBitmap(File(file.localPath), maxDimensionPx = 1440)
+                }
+                DocumentFormat.DOCX, DocumentFormat.PPTX, DocumentFormat.TXT -> null
+            }
             _workspace.update {
                 it.copy(
                     renderedBitmap = bitmap,
@@ -1006,13 +1073,421 @@ class StudyAppViewModel(
         val quiz = quizState.quiz ?: return
         if (quizState.submitted) return
 
+        val (correct, topicStats) = gradeQuizQuestions(quiz.questions, quizState.selectedAnswers)
+
+        _workspace.update {
+            it.copy(
+                activeQuiz = it.activeQuiz.copy(
+                    submitted = true,
+                    score = correct,
+                    topicAccuracyMap = topicStats
+                )
+            )
+        }
+
+        viewModelScope.launch {
+            val total = quiz.questions.size.coerceAtLeast(1)
+            val pct = (correct * 100) / total
+            val summary = if (preferences.value.language == AppLanguage.AR)
+                "أجاب على $correct من $total بشكل صحيح"
+            else "Scored $correct/$total ($pct%)"
+            cloudRepo.recordQuizResult(subjectId, quiz.quizTitle, correct, total, summary)
+            cloudRepo.recordTopicMasteryBatch(subjectId, topicStats)
+            recordStudyProgress(subject, "QUIZ", "${quiz.quizTitle} ($pct%)")
+        }
+    }
+
+    fun resetQuiz() {
+        _workspace.update { it.copy(activeQuiz = ActiveQuizUiState()) }
+    }
+
+    // --- FLASHCARDS & SM-2 SPACED REPETITION ---
+    fun toggleFlashcardMastery(card: StudyFlashcard, mastered: Boolean) {
+        viewModelScope.launch {
+            cloudRepo.updateFlashcardMastery(card.id, mastered, card.reviewCount + 1)
+        }
+    }
+
+    fun rateFlashcardSm2(cardId: String, quality: RecallQuality) {
+        viewModelScope.launch {
+            cloudRepo.rateFlashcardSm2(cardId, quality)
+        }
+    }
+
+    fun setTutorTeachingStyle(style: TutorTeachingStyle) {
+        _workspace.update { it.copy(tutorTeachingStyle = style) }
+    }
+
+    // --- TIMED EXAM LAB & WEAK-TOPIC REMEDIATION ---
+    fun generateTimedExam(
+        subjectId: String,
+        questionCount: Int,
+        difficulty: ExamDifficulty,
+        timerMinutes: Int,
+        feedbackMode: ExamFeedbackMode,
+        weakTopicsOnly: Boolean = false
+    ) {
+        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        examTimerJob?.cancel()
+
+        viewModelScope.launch {
+            _examLabState.value = ActiveQuizUiState(
+                subjectId = subjectId,
+                difficulty = difficulty,
+                timerMinutes = timerMinutes,
+                remainingSeconds = timerMinutes * 60,
+                feedbackMode = feedbackMode,
+                isGenerating = true
+            )
+            try {
+                val allChunks = localDao.getChunksForSubject(subjectId)
+                val pdfSources = resolvePdfSources(subjectId, scopeFileId = null)
+                if (allChunks.isEmpty() && pdfSources.isEmpty()) {
+                    _examLabState.update {
+                        it.copy(
+                            isGenerating = false,
+                            errorMessage = if (preferences.value.language == AppLanguage.AR)
+                                "يرجى رفع ملف دراسي واحد على الأقل لهذه المادة أولاً."
+                            else "Please upload at least one study document to this subject first."
+                        )
+                    }
+                    return@launch
+                }
+
+                val weakTopics = if (weakTopicsOnly) {
+                    allTopicMastery.value
+                        .filter { it.subjectId == subjectId && it.accuracyPercent < 70 }
+                        .map { it.topicLabel }
+                        .take(5)
+                } else emptyList()
+
+                val selectedChunks = if (weakTopics.isNotEmpty()) {
+                    RagRetriever.retrieveRelevantChunks(allChunks, weakTopics.joinToString(" "), null, topK = 12)
+                } else {
+                    RagRetriever.selectRepresentativeChunks(allChunks, null, maxTotalChars = 14_000)
+                }
+                val snapshots = renderCompactPageSnapshots(subjectId, scopeFileId = null, maxPages = 3)
+                val quiz = aiService.generateQuiz(
+                    subjectTitle = subject.title,
+                    pdfSources = pdfSources,
+                    pageSnapshots = snapshots,
+                    chunks = selectedChunks,
+                    questionCount = questionCount,
+                    language = preferences.value.language,
+                    selectedModel = preferences.value.selectedModel,
+                    difficulty = difficulty,
+                    weakTopicsFocus = weakTopics
+                )
+                _examLabState.update {
+                    it.copy(
+                        quiz = quiz,
+                        isGenerating = false,
+                        errorMessage = null,
+                        remainingSeconds = timerMinutes * 60
+                    )
+                }
+                if (timerMinutes > 0) {
+                    startExamCountdown()
+                }
+            } catch (e: CancellationException) {
+                _examLabState.update { it.copy(isGenerating = false) }
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Timed exam generation failed", e)
+                _examLabState.update {
+                    it.copy(
+                        isGenerating = false,
+                        errorMessage = formatDetailedError(
+                            e,
+                            fallbackAr = "فشل إنشاء الامتحان عبر Gemini.",
+                            fallbackEn = "Failed to generate exam with Gemini."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun startExamCountdown() {
+        examTimerJob?.cancel()
+        examTimerJob = viewModelScope.launch {
+            while (true) {
+                delay(1000L)
+                val current = _examLabState.value
+                if (current.submitted || current.quiz == null) break
+                if (current.remainingSeconds <= 1) {
+                    _examLabState.update { it.copy(remainingSeconds = 0, timedOut = true) }
+                    submitTimedExam()
+                    break
+                } else {
+                    _examLabState.update { it.copy(remainingSeconds = it.remainingSeconds - 1) }
+                }
+            }
+        }
+    }
+
+    fun setExamLabAnswer(questionId: Int, answer: String) {
+        _examLabState.update { state ->
+            if (state.submitted) return@update state
+            state.copy(selectedAnswers = state.selectedAnswers + (questionId to answer))
+        }
+    }
+
+    fun submitTimedExam() {
+        examTimerJob?.cancel()
+        val state = _examLabState.value
+        val quiz = state.quiz ?: return
+        if (state.submitted) return
+        val subjectId = state.subjectId ?: return
+        val subject = currentSubjectsList().firstOrNull { it.id == subjectId }
+
+        val (correct, topicStats) = gradeQuizQuestions(quiz.questions, state.selectedAnswers)
+        _examLabState.update {
+            it.copy(
+                submitted = true,
+                score = correct,
+                topicAccuracyMap = topicStats
+            )
+        }
+        viewModelScope.launch {
+            val total = quiz.questions.size.coerceAtLeast(1)
+            val pct = (correct * 100) / total
+            val summary = if (preferences.value.language == AppLanguage.AR)
+                "امتحان موقوت: $correct من $total ($pct%)"
+            else "Timed Exam: $correct/$total ($pct%)"
+            cloudRepo.recordQuizResult(subjectId, quiz.quizTitle, correct, total, summary)
+            cloudRepo.recordTopicMasteryBatch(subjectId, topicStats)
+            if (subject != null) {
+                recordStudyProgress(subject, "QUIZ", "${quiz.quizTitle} ($pct%)")
+            }
+        }
+    }
+
+    fun resetTimedExam() {
+        examTimerJob?.cancel()
+        _examLabState.value = ActiveQuizUiState()
+    }
+
+    fun generateWeakTopicsRevisionPlan(subjectId: String) {
+        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        viewModelScope.launch {
+            _examLabState.update { it.copy(isGeneratingRevisionPlan = true, revisionPlanText = "") }
+            try {
+                val weakList = allTopicMastery.value
+                    .filter { it.subjectId == subjectId }
+                    .sortedBy { it.accuracyPercent }
+                    .take(8)
+                val summary = if (weakList.isNotEmpty()) {
+                    weakList.joinToString("\n") { "- ${it.topicLabel}: ${it.correctCount}/${it.totalCount} (${it.accuracyPercent}%)" }
+                } else {
+                    "General review of core exam concepts."
+                }
+                val allChunks = localDao.getChunksForSubject(subjectId)
+                val relevant = RagRetriever.retrieveRelevantChunks(
+                    allChunks,
+                    weakList.joinToString(" ") { it.topicLabel },
+                    null,
+                    topK = 8
+                )
+                aiService.streamWeakTopicsRevisionPlan(
+                    subjectTitle = subject.title,
+                    weakTopicsSummary = summary,
+                    chunks = relevant,
+                    language = preferences.value.language,
+                    selectedModel = preferences.value.selectedModel
+                ).collect { partial ->
+                    _examLabState.update { it.copy(revisionPlanText = partial) }
+                }
+                _examLabState.update { it.copy(isGeneratingRevisionPlan = false) }
+            } catch (e: CancellationException) {
+                _examLabState.update { it.copy(isGeneratingRevisionPlan = false) }
+                throw e
+            } catch (e: Exception) {
+                _examLabState.update {
+                    it.copy(
+                        isGeneratingRevisionPlan = false,
+                        errorMessage = formatDetailedError(
+                            e,
+                            fallbackAr = "تعذّر إنشاء خطة المراجعة حالياً.",
+                            fallbackEn = "Could not generate revision plan right now."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    // --- AI HOMEWORK SOLVER ---
+    fun solveHomework(
+        problemText: String,
+        imageUri: Uri?,
+        subjectTag: HomeworkSubjectTag,
+        context: Context
+    ) {
+        val cleanText = problemText.trim()
+        if (cleanText.isEmpty() && imageUri == null) return
+
+        viewModelScope.launch {
+            _solverState.value = HomeworkSolverUiState(isSolving = true)
+            try {
+                val bitmap: Bitmap? = if (imageUri != null) {
+                    withContext(Dispatchers.IO) {
+                        val tempFile = File(context.cacheDir, "solver_input_${System.currentTimeMillis()}.jpg")
+                        context.contentResolver.openInputStream(imageUri)?.use { input ->
+                            tempFile.outputStream().use { output -> input.copyTo(output) }
+                        }
+                        val decoded = MultiFormatDocumentExtractor.decodeSampledImageBitmap(tempFile, maxDimensionPx = 1280)
+                        tempFile.delete()
+                        decoded
+                    }
+                } else null
+
+                val solution = aiService.solveHomeworkProblem(
+                    problemText = cleanText,
+                    imageBitmap = bitmap,
+                    subjectTag = subjectTag,
+                    language = preferences.value.language,
+                    selectedModel = preferences.value.selectedModel
+                )
+                val newId = "hw_${System.currentTimeMillis()}"
+                val entity = HomeworkSolutionEntity(
+                    id = newId,
+                    subjectTag = subjectTag.name,
+                    problemText = solution.recognizedProblem.ifBlank { cleanText }.take(500),
+                    imagePath = "",
+                    solutionJson = solution.toJsonString(),
+                    followUpsJson = "[]",
+                    createdAtMillis = System.currentTimeMillis()
+                )
+                cloudRepo.saveHomeworkSolution(entity)
+                _solverState.value = HomeworkSolverUiState(
+                    activeSolutionId = newId,
+                    activeSolution = solution,
+                    isSolving = false
+                )
+            } catch (e: CancellationException) {
+                _solverState.update { it.copy(isSolving = false) }
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Homework solver failed", e)
+                _solverState.update {
+                    it.copy(
+                        isSolving = false,
+                        solverError = formatDetailedError(
+                            e,
+                            fallbackAr = "تعذّر حل المسألة عبر Gemini. تأكد من الاتصال أو وضوح الصورة.",
+                            fallbackEn = "Failed to solve problem with Gemini. Check connection or image clarity."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun askHomeworkFollowUp(question: String) {
+        val cleanQ = question.trim()
+        val currentState = _solverState.value
+        val activeSol = currentState.activeSolution ?: return
+        if (cleanQ.isEmpty() || currentState.isFollowUpResponding) return
+
+        val updatedHistory = currentState.followUpTurns + HomeworkFollowUpTurn(isUser = true, text = cleanQ)
+        _solverState.update {
+            it.copy(
+                followUpTurns = updatedHistory,
+                isFollowUpResponding = true,
+                streamingFollowUp = "",
+                solverError = null
+            )
+        }
+
+        viewModelScope.launch {
+            try {
+                var reply = ""
+                aiService.streamHomeworkFollowUp(
+                    solution = activeSol,
+                    followUpQuestion = cleanQ,
+                    history = updatedHistory,
+                    language = preferences.value.language,
+                    selectedModel = preferences.value.selectedModel
+                ).collect { partial ->
+                    reply = partial
+                    _solverState.update { it.copy(streamingFollowUp = partial) }
+                }
+                val finalTurns = updatedHistory + HomeworkFollowUpTurn(isUser = false, text = reply)
+                _solverState.update {
+                    it.copy(
+                        followUpTurns = finalTurns,
+                        streamingFollowUp = null,
+                        isFollowUpResponding = false
+                    )
+                }
+                val activeId = _solverState.value.activeSolutionId
+                val existingEntity = homeworkHistory.value.firstOrNull { it.id == activeId }
+                if (existingEntity != null) {
+                    cloudRepo.saveHomeworkSolution(
+                        existingEntity.copy(followUpsJson = HomeworkFollowUpTurn.listToJson(finalTurns))
+                    )
+                }
+            } catch (e: CancellationException) {
+                _solverState.update { it.copy(isFollowUpResponding = false, streamingFollowUp = null) }
+                throw e
+            } catch (e: Exception) {
+                _solverState.update {
+                    it.copy(
+                        isFollowUpResponding = false,
+                        streamingFollowUp = null,
+                        solverError = formatDetailedError(
+                            e,
+                            fallbackAr = "تعذّر الرد على سؤال المتابعة.",
+                            fallbackEn = "Could not answer follow-up question."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadHomeworkFromHistory(entity: HomeworkSolutionEntity) {
+        val parsed = HomeworkSolutionData.fromJson(entity.solutionJson) ?: return
+        val turns = HomeworkFollowUpTurn.listFromJson(entity.followUpsJson)
+        _solverState.value = HomeworkSolverUiState(
+            activeSolutionId = entity.id,
+            activeSolution = parsed,
+            followUpTurns = turns
+        )
+    }
+
+    fun deleteHomeworkSolution(id: String) {
+        viewModelScope.launch {
+            cloudRepo.deleteHomeworkSolution(id)
+            if (_solverState.value.activeSolutionId == id) {
+                _solverState.value = HomeworkSolverUiState()
+            }
+        }
+    }
+
+    fun clearActiveHomework() {
+        _solverState.value = HomeworkSolverUiState()
+    }
+
+    private fun gradeQuizQuestions(
+        questions: List<QuizQuestion>,
+        selectedAnswers: Map<Int, String>
+    ): Pair<Int, Map<String, Pair<Int, Int>>> {
         var correct = 0
-        for (q in quiz.questions) {
-            val userAns = quizState.selectedAnswers[q.id].orEmpty().trim()
+        val topicStats = LinkedHashMap<String, Pair<Int, Int>>()
+
+        for (q in questions) {
+            val userAns = selectedAnswers[q.id].orEmpty().trim()
             val expected = q.correctAnswer.trim()
             val isRight = when (q.type) {
                 QuizQuestionType.MCQ, QuizQuestionType.TRUE_FALSE ->
                     userAns.equals(expected, ignoreCase = true)
+                QuizQuestionType.FILL_BLANK -> {
+                    val normUser = RagRetriever.normalizeForSearch(userAns)
+                    val normExp = RagRetriever.normalizeForSearch(expected)
+                    normUser.isNotBlank() && (normUser == normExp || normUser.contains(normExp) || normExp.contains(normUser))
+                }
                 QuizQuestionType.SHORT_ANSWER -> {
                     val normUser = RagRetriever.normalizeForSearch(userAns)
                     val normExp = RagRetriever.normalizeForSearch(expected)
@@ -1023,34 +1498,26 @@ class StudyAppViewModel(
                         else expTokens.count { normUser.contains(it) } >= (expTokens.size * 0.4).toInt().coerceAtLeast(1)
                     }
                 }
+                QuizQuestionType.MATCHING -> {
+                    if (q.matchingPairs.isEmpty()) false
+                    else {
+                        val chosenMap = userAns.split(";;").mapNotNull { entry ->
+                            val parts = entry.split("=>")
+                            if (parts.size == 2) parts[0].trim() to parts[1].trim() else null
+                        }.toMap()
+                        val matchedCount = q.matchingPairs.count { (l, r) ->
+                            chosenMap[l]?.equals(r, ignoreCase = true) == true
+                        }
+                        matchedCount >= q.matchingPairs.size
+                    }
+                }
             }
             if (isRight) correct++
+            val tag = q.topicTag.ifBlank { "General" }
+            val prev = topicStats[tag] ?: (0 to 0)
+            topicStats[tag] = (prev.first + if (isRight) 1 else 0) to (prev.second + 1)
         }
-
-        _workspace.update {
-            it.copy(activeQuiz = it.activeQuiz.copy(submitted = true, score = correct))
-        }
-
-        viewModelScope.launch {
-            val total = quiz.questions.size.coerceAtLeast(1)
-            val pct = (correct * 100) / total
-            val summary = if (preferences.value.language == AppLanguage.AR)
-                "أجاب على $correct من $total بشكل صحيح"
-            else "Scored $correct/$total ($pct%)"
-            cloudRepo.recordQuizResult(subjectId, quiz.quizTitle, correct, total, summary)
-            recordStudyProgress(subject, "QUIZ", "${quiz.quizTitle} ($pct%)")
-        }
-    }
-
-    fun resetQuiz() {
-        _workspace.update { it.copy(activeQuiz = ActiveQuizUiState()) }
-    }
-
-    // --- FLASHCARDS ---
-    fun toggleFlashcardMastery(card: StudyFlashcard, mastered: Boolean) {
-        viewModelScope.launch {
-            cloudRepo.updateFlashcardMastery(card.id, mastered, card.reviewCount + 1)
-        }
+        return correct to topicStats
     }
 
     // --- AI TUTOR ---
@@ -1109,7 +1576,8 @@ class StudyAppViewModel(
                     retrievedChunks = relevantChunks,
                     recentHistory = subjectChatMessages.value,
                     language = preferences.value.language,
-                    selectedModel = preferences.value.selectedModel
+                    selectedModel = preferences.value.selectedModel,
+                    teachingStyle = _workspace.value.tutorTeachingStyle
                 ).collect { partial ->
                     fullReply = partial
                     _workspace.update { it.copy(streamingTutorReply = partial) }
@@ -1196,6 +1664,7 @@ class StudyAppViewModel(
             allFiles.sortedByDescending { it.id == activeId }
         }
         return filtered.mapNotNull { entity ->
+            if (DocumentFormat.fromStored(entity.docFormat) != DocumentFormat.PDF) return@mapNotNull null
             val f = File(entity.localPath)
             if (f.exists() && f.length() > 0L) PdfInlineSource(entity.displayName, f) else null
         }
@@ -1217,26 +1686,41 @@ class StudyAppViewModel(
         if (orderedFiles.isEmpty()) return@withContext emptyList()
 
         val snapshots = mutableListOf<PdfPageSnapshot>()
-        for (pdf in orderedFiles) {
+        for (doc in orderedFiles) {
             if (snapshots.size >= maxPages) break
-            val file = File(pdf.localPath)
-            if (!file.exists() || pdf.pageCount <= 0) continue
+            val file = File(doc.localPath)
+            if (!file.exists() || doc.pageCount <= 0) continue
+            val fmt = DocumentFormat.fromStored(doc.docFormat)
+            if (fmt == DocumentFormat.IMAGE) {
+                val bmp = MultiFormatDocumentExtractor.decodeSampledImageBitmap(file, maxDimensionPx = 896) ?: continue
+                try {
+                    val bytes = ByteArrayOutputStream().use { out ->
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 72, out)
+                        out.toByteArray()
+                    }
+                    if (bytes.isNotEmpty()) snapshots.add(PdfPageSnapshot(doc.displayName, 1, bytes))
+                } finally {
+                    bmp.recycle()
+                }
+                continue
+            }
+            if (fmt != DocumentFormat.PDF) continue
 
             val remaining = maxPages - snapshots.size
             val candidatePages = LinkedHashSet<Int>()
-            if (pdf.id == activeId && activePage in 1..pdf.pageCount) {
+            if (doc.id == activeId && activePage in 1..doc.pageCount) {
                 candidatePages.add(activePage)
             }
             candidatePages.add(1)
-            if (pdf.pageCount >= 2) {
-                val step = (pdf.pageCount - 1).coerceAtLeast(1) / remaining.coerceAtLeast(1)
+            if (doc.pageCount >= 2) {
+                val step = (doc.pageCount - 1).coerceAtLeast(1) / remaining.coerceAtLeast(1)
                 var p = 1 + step.coerceAtLeast(1)
-                while (p <= pdf.pageCount && candidatePages.size < remaining) {
+                while (p <= doc.pageCount && candidatePages.size < remaining) {
                     candidatePages.add(p)
                     p += step.coerceAtLeast(1)
                 }
                 if (candidatePages.size < remaining) {
-                    candidatePages.add(pdf.pageCount)
+                    candidatePages.add(doc.pageCount)
                 }
             }
 
@@ -1248,7 +1732,7 @@ class StudyAppViewModel(
                         out.toByteArray()
                     }
                     if (bytes.isNotEmpty()) {
-                        snapshots.add(PdfPageSnapshot(pdf.displayName, pageNum, bytes))
+                        snapshots.add(PdfPageSnapshot(doc.displayName, pageNum, bytes))
                     }
                 } finally {
                     bmp.recycle()

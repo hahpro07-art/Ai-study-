@@ -32,11 +32,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
@@ -46,7 +49,9 @@ import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -122,7 +127,14 @@ fun HomeDashboardScreen(
     onToggleTheme: () -> Unit,
     onToggleLanguage: () -> Unit,
     isSignedIn: Boolean,
-    onOpenAccountClick: () -> Unit
+    onOpenAccountClick: () -> Unit,
+    isMaterialsOnlyMode: Boolean = false,
+    showTopBar: Boolean = true,
+    dueFlashcardsCount: Int = 0,
+    weakTopicsCount: Int = 0,
+    onQuickSnapSolve: () -> Unit = {},
+    onQuickSmartboard: () -> Unit = {},
+    onQuickExamLab: () -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var subjectToDelete by remember { mutableStateOf<StudySubject?>(null) }
@@ -141,89 +153,9 @@ fun HomeDashboardScreen(
         if (subjects.isEmpty()) 0 else subjects.sumOf { it.progressPercent } / subjects.size
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                Icons.Rounded.School,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = strings.appTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = strings.appSubtitle,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    GeminiModelUsageChip(
-                        selectedModel = selectedModel,
-                        usageStats = aiUsageStats,
-                        onClick = onOpenAiEngineClick,
-                        modifier = Modifier.padding(end = 4.dp)
-                    )
-                    TextButton(
-                        onClick = onToggleLanguage,
-                        modifier = Modifier.testTag("dashboard_language_toggle")
-                    ) {
-                        Icon(Icons.Rounded.Language, contentDescription = strings.toggleLanguage, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.toggleLanguage, style = MaterialTheme.typography.labelMedium)
-                    }
-                    IconButton(
-                        onClick = onToggleTheme,
-                        modifier = Modifier.testTag("dashboard_theme_toggle")
-                    ) {
-                        Icon(
-                            imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                            contentDescription = strings.toggleTheme
-                        )
-                    }
-                    IconButton(
-                        onClick = onOpenAccountClick,
-                        modifier = Modifier.testTag("dashboard_account_button")
-                    ) {
-                        Icon(
-                            imageVector = if (isSignedIn) Icons.Rounded.CloudDone else Icons.Rounded.AccountCircle,
-                            contentDescription = if (isSignedIn) strings.signOut else strings.signInWithGoogle,
-                            tint = if (isSignedIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
-            )
-        }
-    ) { innerPadding ->
+    val dashboardBody: @Composable (Modifier) -> Unit = { contentModifier ->
         BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .navigationBarsPadding()
+            modifier = contentModifier.fillMaxSize()
         ) {
             val isTablet = maxWidth >= 840.dp
             val gridColumns = when {
@@ -299,40 +231,77 @@ fun HomeDashboardScreen(
                             .weight(if (isTablet) 2.3f else 1f)
                             .fillMaxHeight()
                     ) {
-                        // Hero Dashboard Banner + Primary Action Buttons
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            DashboardHeroCard(
-                                strings = strings,
-                                subjectCount = subjects.size,
-                                totalFiles = totalFiles,
-                                overallProgress = avgProgress,
-                                hasSubjects = subjects.isNotEmpty(),
-                                onAddSubjectClick = onAddSubjectClick,
-                                onAddPdfsToExistingClick = onAddPdfsToExistingClick
-                            )
-                        }
-
-                        // Recently Studied Strip
-                        if (subjects.isNotEmpty()) {
+                        if (!isMaterialsOnlyMode) {
+                            // Hero Dashboard Banner + Primary Action Buttons
                             item(span = { GridItemSpan(maxLineSpan) }) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        text = strings.recentlyStudied,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
+                                DashboardHeroCard(
+                                    strings = strings,
+                                    subjectCount = subjects.size,
+                                    totalFiles = totalFiles,
+                                    overallProgress = avgProgress,
+                                    hasSubjects = subjects.isNotEmpty(),
+                                    onAddSubjectClick = onAddSubjectClick,
+                                    onAddPdfsToExistingClick = onAddPdfsToExistingClick
+                                )
+                            }
+
+                            // Solvely Quick Actions Strip
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                SolvelyQuickActionsRow(
+                                    strings = strings,
+                                    onQuickSnapSolve = onQuickSnapSolve,
+                                    onQuickSmartboard = onQuickSmartboard,
+                                    onQuickExamLab = onQuickExamLab,
+                                    onUploadClick = if (subjects.isNotEmpty()) onAddPdfsToExistingClick else onAddSubjectClick
+                                )
+                            }
+
+                            // SM-2 Spaced Repetition & Weak Topics Learning Pulse
+                            if (dueFlashcardsCount > 0 || weakTopicsCount > 0) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    LearningPulseCard(
+                                        strings = strings,
+                                        dueFlashcardsCount = dueFlashcardsCount,
+                                        weakTopicsCount = weakTopicsCount,
+                                        onOpenStudyTools = onQuickExamLab
                                     )
-                                    LazyRow(
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        items(subjects.take(5), key = { "recent_${it.id}" }) { subject ->
-                                            RecentSubjectChip(
-                                                subject = subject,
-                                                strings = strings,
-                                                onClick = { onOpenSubject(subject) }
-                                            )
+                                }
+                            }
+
+                            // Recently Studied Strip
+                            if (subjects.isNotEmpty()) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = strings.homeContinueLearning,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            items(subjects.take(5), key = { "recent_${it.id}" }) { subject ->
+                                                RecentSubjectChip(
+                                                    subject = subject,
+                                                    strings = strings,
+                                                    onClick = { onOpenSubject(subject) }
+                                                )
+                                            }
                                         }
                                     }
                                 }
+                            }
+                        } else {
+                            // Materials Library Focused Header
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                MaterialsLibraryHeaderCard(
+                                    strings = strings,
+                                    subjectCount = subjects.size,
+                                    totalFiles = totalFiles,
+                                    hasSubjects = subjects.isNotEmpty(),
+                                    onAddSubjectClick = onAddSubjectClick,
+                                    onUploadMaterialsClick = onAddPdfsToExistingClick
+                                )
                             }
                         }
 
@@ -417,7 +386,7 @@ fun HomeDashboardScreen(
                         }
 
                         // On Phones/Compact screens, show Recent Activity below the grid
-                        if (!isTablet) {
+                        if (!isTablet && !isMaterialsOnlyMode) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 Spacer(Modifier.height(6.dp))
                                 RecentActivitySection(
@@ -432,7 +401,7 @@ fun HomeDashboardScreen(
                     }
 
                     // Tablet Supporting Pane: Recent Activity Feed
-                    if (isTablet) {
+                    if (isTablet && !isMaterialsOnlyMode) {
                         Surface(
                             color = MaterialTheme.colorScheme.surface,
                             tonalElevation = 1.dp,
@@ -489,6 +458,95 @@ fun HomeDashboardScreen(
                 }
             }
         }
+    }
+
+    if (showTopBar) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Rounded.School,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = strings.appTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = strings.appSubtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    },
+                    actions = {
+                        GeminiModelUsageChip(
+                            selectedModel = selectedModel,
+                            usageStats = aiUsageStats,
+                            onClick = onOpenAiEngineClick,
+                            modifier = Modifier.padding(end = 4.dp)
+                        )
+                        TextButton(
+                            onClick = onToggleLanguage,
+                            modifier = Modifier.testTag("dashboard_language_toggle")
+                        ) {
+                            Icon(Icons.Rounded.Language, contentDescription = strings.toggleLanguage, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.toggleLanguage, style = MaterialTheme.typography.labelMedium)
+                        }
+                        IconButton(
+                            onClick = onToggleTheme,
+                            modifier = Modifier.testTag("dashboard_theme_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                contentDescription = strings.toggleTheme
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenAccountClick,
+                            modifier = Modifier.testTag("dashboard_account_button")
+                        ) {
+                            Icon(
+                                imageVector = if (isSignedIn) Icons.Rounded.CloudDone else Icons.Rounded.AccountCircle,
+                                contentDescription = if (isSignedIn) strings.signOut else strings.signInWithGoogle,
+                                tint = if (isSignedIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    )
+                )
+            }
+        ) { innerPadding ->
+            dashboardBody(
+                Modifier
+                    .padding(innerPadding)
+                    .navigationBarsPadding()
+            )
+        }
+    } else {
+        dashboardBody(Modifier)
     }
 
     subjectToDelete?.let { subj ->
@@ -983,3 +1041,216 @@ private fun ActivityItemRow(
         }
     }
 }
+
+@Composable
+private fun SolvelyQuickActionsRow(
+    strings: StudyStrings,
+    onQuickSnapSolve: () -> Unit,
+    onQuickSmartboard: () -> Unit,
+    onQuickExamLab: () -> Unit,
+    onUploadClick: () -> Unit
+) {
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        item {
+            QuickActionTile(
+                icon = Icons.Rounded.CameraAlt,
+                label = strings.homeQuickSnapSolve,
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                testTagName = "quick_action_snap_solve",
+                onClick = onQuickSnapSolve
+            )
+        }
+        item {
+            QuickActionTile(
+                icon = Icons.Rounded.Draw,
+                label = strings.homeQuickSmartboard,
+                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                testTagName = "quick_action_smartboard",
+                onClick = onQuickSmartboard
+            )
+        }
+        item {
+            QuickActionTile(
+                icon = Icons.Rounded.Timer,
+                label = strings.homeQuickExamLab,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                testTagName = "quick_action_exam_lab",
+                onClick = onQuickExamLab
+            )
+        }
+        item {
+            QuickActionTile(
+                icon = Icons.Rounded.UploadFile,
+                label = strings.uploadMaterials,
+                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                testTagName = "quick_action_upload_materials",
+                onClick = onUploadClick
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickActionTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    containerColor: Color,
+    contentColor: Color,
+    testTagName: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        modifier = Modifier.testTag(testTagName)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(icon, contentDescription = label, tint = contentColor, modifier = Modifier.size(20.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun LearningPulseCard(
+    strings: StudyStrings,
+    dueFlashcardsCount: Int,
+    weakTopicsCount: Int,
+    onOpenStudyTools: () -> Unit
+) {
+    Card(
+        onClick = onOpenStudyTools,
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("home_learning_pulse_card")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (weakTopicsCount > 0) Icons.Rounded.WarningAmber else Icons.Rounded.Flip,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = strings.analyticsWeakPulseTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                val details = buildList {
+                    if (dueFlashcardsCount > 0) add(strings.sm2DueToday(dueFlashcardsCount))
+                    if (weakTopicsCount > 0) add("${strings.analyticsWeakBadge}: $weakTopicsCount")
+                }.joinToString("  •  ")
+                Text(
+                    text = details,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            FilledTonalButton(
+                onClick = onOpenStudyTools,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.testTag("pulse_open_tools_button")
+            ) {
+                Text(strings.navTools)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MaterialsLibraryHeaderCard(
+    strings: StudyStrings,
+    subjectCount: Int,
+    totalFiles: Int,
+    hasSubjects: Boolean,
+    onAddSubjectClick: () -> Unit,
+    onUploadMaterialsClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = strings.navMaterials,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "${strings.subjects}: $subjectCount  •  ${strings.filesCount(totalFiles)}  •  PDF, DOCX, PPTX, TXT, Images",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = onAddSubjectClick,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("materials_add_subject_button")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(strings.addSubject, fontWeight = FontWeight.SemiBold)
+                }
+                if (hasSubjects) {
+                    FilledTonalButton(
+                        onClick = onUploadMaterialsClick,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("materials_upload_files_button")
+                    ) {
+                        Icon(Icons.Rounded.UploadFile, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.uploadMaterials)
+                    }
+                }
+            }
+        }
+    }
+}
+

@@ -59,6 +59,7 @@ import com.example.data.ai.BoardItemKind
 import com.example.data.ai.ChalkColorRole
 import com.example.data.ai.WhiteboardBoardItem
 import com.example.data.ai.WhiteboardDiagramLink
+import com.example.data.ai.WhiteboardDrawingPrimitive
 import com.example.data.ai.WhiteboardSlide
 
 private val BoardBgTop = Color(0xFF0D231F)
@@ -91,6 +92,7 @@ fun WhiteboardCanvasSection(
     isSpeaking: Boolean,
     isWriting: Boolean,
     liveAdditions: List<WhiteboardBoardItem>,
+    liveDrawingAdditions: List<WhiteboardDrawingPrimitive> = emptyList(),
     strings: StudyStrings,
     onRevealAllClick: () -> Unit,
     onJumpToCitation: (String, Int) -> Unit,
@@ -237,6 +239,22 @@ fun WhiteboardCanvasSection(
                                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 6f), 0f)
                             )
                         }
+                    }
+
+                    // Live Professor Vector Drawing Canvas (curves, axes, vectors, shapes, diagrams)
+                    val scene = slide.canvasScene
+                    if ((scene != null && scene.primitives.isNotEmpty()) || liveDrawingAdditions.isNotEmpty()) {
+                        val drawProgress = if (isFullyRevealed) 1f else {
+                            (revealCharCount.toFloat() / totalBoardChars.coerceAtLeast(1).toFloat()).coerceIn(0.05f, 1f)
+                        }
+                        WhiteboardVectorCanvas(
+                            primitives = scene?.primitives.orEmpty(),
+                            additionPrimitives = liveDrawingAdditions,
+                            caption = scene?.caption.orEmpty(),
+                            drawProgress = drawProgress,
+                            isActivelyDrawing = (isSpeaking || isWriting) && !isFullyRevealed,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
 
                     // Progressive Chalk Board Items

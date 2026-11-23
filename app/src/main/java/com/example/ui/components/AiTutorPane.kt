@@ -44,7 +44,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.AppLanguage
 import com.example.core.StudyStrings
+import com.example.data.ai.TutorTeachingStyle
 import com.example.data.local.PdfFileEntity
 import com.example.data.remote.TutorChatMessage
 import com.example.domain.rag.PdfCitation
@@ -53,6 +55,9 @@ import com.example.domain.rag.PdfCitation
 @Composable
 fun AiTutorPane(
     strings: StudyStrings,
+    language: AppLanguage = AppLanguage.AR,
+    teachingStyle: TutorTeachingStyle = TutorTeachingStyle.SIMPLE,
+    onSelectTeachingStyle: (TutorTeachingStyle) -> Unit = {},
     pdfFiles: List<PdfFileEntity>,
     scopeFileId: String?,
     selectedSnippet: String,
@@ -102,6 +107,36 @@ fun AiTutorPane(
                             style = MaterialTheme.typography.labelMedium
                         )
                     }
+                )
+            }
+        }
+
+        // Teaching Style Selector Row (Simple / Detailed Academic / Step-by-Step / Exam-Focused)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "${strings.tutorStyleLabel}:",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold
+            )
+            TutorTeachingStyle.entries.forEach { style ->
+                FilterChip(
+                    selected = teachingStyle == style,
+                    onClick = { onSelectTeachingStyle(style) },
+                    label = {
+                        Text(
+                            text = if (language == AppLanguage.AR) style.arLabel else style.enLabel,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    },
+                    modifier = Modifier.testTag("tutor_style_${style.name.lowercase()}")
                 )
             }
         }

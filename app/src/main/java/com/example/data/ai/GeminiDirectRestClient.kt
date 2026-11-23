@@ -498,11 +498,20 @@ object GeminiDirectRestClient {
                 "questions" to jsonArrSchema(
                     jsonObjSchema(
                         mapOf(
-                            "type" to jsonEnum(listOf("MCQ", "TRUE_FALSE", "SHORT_ANSWER")),
+                            "type" to jsonEnum(listOf("MCQ", "TRUE_FALSE", "FILL_BLANK", "SHORT_ANSWER", "MATCHING")),
                             "question" to jsonStr(),
                             "options" to jsonArrSchema(jsonStr()),
                             "correctAnswer" to jsonStr(),
                             "explanation" to jsonStr(),
+                            "topicTag" to jsonStr(),
+                            "matchingPairs" to jsonArrSchema(
+                                jsonObjSchema(
+                                    mapOf(
+                                        "left" to jsonStr(),
+                                        "right" to jsonStr()
+                                    )
+                                )
+                            ),
                             "fileName" to jsonStr(),
                             "pageNumber" to jsonInt()
                         )
@@ -564,6 +573,7 @@ object GeminiDirectRestClient {
                                     )
                                 )
                             ),
+                            "canvasScene" to canvasSceneJsonSchema(),
                             "checkpointQuestion" to jsonObjSchema(
                                 mapOf(
                                     "prompt" to jsonStr(),
@@ -595,12 +605,61 @@ object GeminiDirectRestClient {
                         )
                     )
                 ),
+                "drawingAdditions" to jsonArrSchema(drawingPrimitiveJsonSchema()),
                 "followUpQuestion" to jsonStr(),
                 "readyToAdvance" to jsonBool(),
                 "fileName" to jsonStr(),
                 "pageNumber" to jsonInt()
             )
         )
+        "homework_solver" -> jsonObjSchema(
+            mapOf(
+                "recognizedProblem" to jsonStr(),
+                "subjectTag" to jsonStr(),
+                "conceptSummary" to jsonStr(),
+                "keyFormula" to jsonStr(),
+                "steps" to jsonArrSchema(
+                    jsonObjSchema(
+                        mapOf(
+                            "stepNumber" to jsonInt(),
+                            "title" to jsonStr(),
+                            "equation" to jsonStr(),
+                            "reasoning" to jsonStr()
+                        )
+                    )
+                ),
+                "finalAnswer" to jsonStr(),
+                "alternativeMethod" to jsonStr(),
+                "diagramScene" to canvasSceneJsonSchema()
+            )
+        )
         else -> null
     }
+
+    private fun drawingPrimitiveJsonSchema(): JSONObject = jsonObjSchema(
+        mapOf(
+            "type" to jsonEnum(listOf("AXES", "CURVE", "LINE", "ARROW", "RECT", "CIRCLE", "ELLIPSE", "TRIANGLE", "LABEL")),
+            "points" to jsonArrSchema(
+                jsonObjSchema(
+                    mapOf(
+                        "x" to jsonNum(),
+                        "y" to jsonNum()
+                    )
+                )
+            ),
+            "label" to jsonStr(),
+            "colorRole" to jsonEnum(listOf("CHALK_WHITE", "CHALK_YELLOW", "CHALK_CYAN", "CHALK_GREEN", "CHALK_CORAL")),
+            "dashed" to jsonBool(),
+            "filled" to jsonBool(),
+            "strokeWidth" to jsonNum()
+        )
+    )
+
+    private fun canvasSceneJsonSchema(): JSONObject = jsonObjSchema(
+        mapOf(
+            "sceneKind" to jsonStr(),
+            "caption" to jsonStr(),
+            "primitives" to jsonArrSchema(drawingPrimitiveJsonSchema())
+        )
+    )
 }

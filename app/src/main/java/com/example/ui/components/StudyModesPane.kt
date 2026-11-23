@@ -772,30 +772,50 @@ private fun ComparisonTableCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun QuizQuestionCard(
+fun QuizQuestionCard(
     question: com.example.data.ai.QuizQuestion,
     selectedAnswer: String,
     submitted: Boolean,
     strings: StudyStrings,
     onAnswerChange: (String) -> Unit,
-    onJumpToCitation: (String, Int) -> Unit
+    onJumpToCitation: (String, Int) -> Unit,
+    immediateFeedback: Boolean = false
 ) {
-    val isRight = submitted && when (question.type) {
+    val showResult = submitted || (immediateFeedback && selectedAnswer.isNotBlank() &&
+        (question.type == QuizQuestionType.MCQ || question.type == QuizQuestionType.TRUE_FALSE))
+
+    val isRight = showResult && when (question.type) {
         QuizQuestionType.MCQ, QuizQuestionType.TRUE_FALSE ->
             selectedAnswer.trim().equals(question.correctAnswer.trim(), ignoreCase = true)
+        QuizQuestionType.FILL_BLANK -> {
+            val u = RagRetriever.normalizeForSearch(selectedAnswer)
+            val e = RagRetriever.normalizeForSearch(question.correctAnswer)
+            u.isNotBlank() && (u == e || u.contains(e) || e.contains(u))
+        }
         QuizQuestionType.SHORT_ANSWER -> {
             val u = RagRetriever.normalizeForSearch(selectedAnswer)
             val e = RagRetriever.normalizeForSearch(question.correctAnswer)
             val tokens = e.split(" ").filter { it.length >= 3 }.distinct()
             u.isNotBlank() && (if (tokens.isEmpty()) u.contains(e) else tokens.count { u.contains(it) } >= (tokens.size * 0.4).toInt().coerceAtLeast(1))
         }
+        QuizQuestionType.MATCHING -> {
+            if (question.matchingPairs.isEmpty()) false
+            else {
+                val chosenMap = selectedAnswer.split(";;").mapNotNull { entry ->
+                    val parts = entry.split("=>")
+                    if (parts.size == 2) parts[0].trim() to parts[1].trim() else null
+                }.toMap()
+                question.matchingPairs.all { (l, r) -> chosenMap[l]?.equals(r, ignoreCase = true) == true }
+            }
+        }
     }
 
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = if (submitted) BorderStroke(1.5.dp, if (isRight) SuccessGreen else ErrorCoral) else null,
+        border = if (showResult) BorderStroke(1.5.dp, if (isRight) SuccessGreen else ErrorCoral) else null,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -804,14 +824,36 @@ private fun QuizQuestionCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Q${question.id} • ${question.type.name}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                if (submitted) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "Q${question.id} • ${question.type.name.replace("_", " ")}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (question.topicTag.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = question.topicTag.take(24),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                if (showResult) {
                     Text(
                         text = if (isRight) strings.quizCorrect else strings.quizIncorrect,
                         style = MaterialTheme.typography.labelLarge,
@@ -827,49 +869,118 @@ private fun QuizQuestionCard(
                 fontWeight = FontWeight.SemiBold
             )
 
-            if (question.type == QuizQuestionType.SHORT_ANSWER) {
-                OutlinedTextField(
-                    value = selectedAnswer,
-                    onValueChange = onAnswerChange,
-                    enabled = !submitted,
-                    placeholder = { Text(strings.quizShortAnswerHint) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            } else {
-                question.options.forEach { option ->
-                    val chosen = selectedAnswer == option
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (chosen) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+            when (question.type) {
+                QuizQuestionType.SHORT_ANSWER, QuizQuestionType.FILL_BLANK -> {
+                    OutlinedTextField(
+                        value = selectedAnswer,
+                        onValueChange = onAnswerChange,
+                        enabled = !submitted,
+                        placeholder = {
+                            Text(
+                                if (question.type == QuizQuestionType.FILL_BLANK) strings.examFillBlankHint
+                                else strings.quizShortAnswerHint
+                            )
+                        },
+                        singleLine = question.type == QuizQuestionType.FILL_BLANK,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = !submitted) { onAnswerChange(option) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            .testTag("quiz_text_input_${question.id}")
+                    )
+                }
+
+                QuizQuestionType.MATCHING -> {
+                    val shuffledRight = remember(question.id, question.matchingPairs) {
+                        question.matchingPairs.map { it.second }.sorted()
+                    }
+                    val chosenMap = remember(selectedAnswer) {
+                        selectedAnswer.split(";;").mapNotNull { entry ->
+                            val parts = entry.split("=>")
+                            if (parts.size == 2) parts[0].trim() to parts[1].trim() else null
+                        }.toMap().toMutableMap()
+                    }
+                    Text(
+                        text = strings.examMatchInstruction,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    question.matchingPairs.forEachIndexed { idx, (leftTerm, _) ->
+                        val currentRight = chosenMap[leftTerm].orEmpty()
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            RadioButton(
-                                selected = chosen,
-                                onClick = if (!submitted) ({ onAnswerChange(option) }) else null
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(option, style = MaterialTheme.typography.bodyMedium)
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "${idx + 1}. $leftTerm",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    shuffledRight.forEach { candidateRight ->
+                                        FilterChip(
+                                            selected = currentRight == candidateRight,
+                                            enabled = !submitted,
+                                            onClick = {
+                                                val next = chosenMap.toMutableMap()
+                                                next[leftTerm] = candidateRight
+                                                val encoded = next.entries.joinToString(";;") { "${it.key}=>${it.value}" }
+                                                onAnswerChange(encoded)
+                                            },
+                                            label = { Text(candidateRight, style = MaterialTheme.typography.labelSmall) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                QuizQuestionType.MCQ, QuizQuestionType.TRUE_FALSE -> {
+                    question.options.forEach { option ->
+                        val chosen = selectedAnswer == option
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (chosen) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !submitted) { onAnswerChange(option) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = chosen,
+                                    onClick = if (!submitted) ({ onAnswerChange(option) }) else null
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(option, style = MaterialTheme.typography.bodyMedium)
+                            }
                         }
                     }
                 }
             }
 
-            if (submitted) {
+            if (showResult) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val modelText = if (question.type == QuizQuestionType.MATCHING && question.matchingPairs.isNotEmpty()) {
+                            question.matchingPairs.joinToString(" • ") { "${it.first} → ${it.second}" }
+                        } else question.correctAnswer
                         Text(
-                            text = "${strings.quizModelAnswer} ${question.correctAnswer}",
+                            text = "${strings.quizModelAnswer} $modelText",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
                         )
