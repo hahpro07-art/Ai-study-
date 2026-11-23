@@ -157,11 +157,14 @@ private fun StudyAppShell(
                 val textExtractor = NativePdfTextExtractor()
                 val prefsRepo = PreferencesRepository(app)
                 val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-                val aiService = StudyAiService { event ->
-                    telemetryScope.launch {
-                        prefsRepo.recordAiUsage(event)
+                val aiService = StudyAiService(
+                    customApiKeyProvider = { prefsRepo.getCustomGeminiApiKeyNow() },
+                    onUsageRecorded = { event ->
+                        telemetryScope.launch {
+                            prefsRepo.recordAiUsage(event)
+                        }
                     }
-                }
+                )
                 val ingestionEngine = PdfIngestionEngine(
                     storageManager = storageManager,
                     localDao = localDao,
@@ -341,6 +344,9 @@ private fun StudyAppShell(
             language = prefs.language,
             selectedModel = prefs.selectedModel,
             usageStats = aiUsageStats,
+            customApiKey = prefs.customGeminiApiKey,
+            onSaveApiKey = { viewModel.saveCustomGeminiApiKey(it) },
+            onTestApiKey = { viewModel.testCustomGeminiApiKey(it) },
             onSelectModel = { viewModel.selectGeminiModel(it) },
             onResetUsage = { viewModel.resetAiUsageStats() },
             onDismiss = { showAiEngineDialog = false }

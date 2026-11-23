@@ -1,0 +1,540 @@
+package com.example.data.ai
+
+import android.util.Base64
+import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+
+private const val REST_TAG = "GeminiDirectRest"
+private const val GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+
+data class RestInlinePart(
+    val mimeType: String,
+    val bytes: ByteArray,
+    val label: String? = null
+)
+
+data class RestUsage(
+    val promptTokens: Int = 0,
+    val outputTokens: Int = 0,
+    val totalTokens: Int = 0
+)
+
+data class RestGenerateResult(
+    val text: String,
+    val modelUsed: String,
+    val usage: RestUsage
+)
+
+class GeminiApiHttpException(
+    val statusCode: Int,
+    override val message: String
+) : Exception(message)
+
+/**
+ * Direct REST client for Google Gemini API using an end-user-supplied API key entered inside the app.
+ * Uses x-goog-api-key header so the key is never placed in URL query strings.
+ */
+object GeminiDirectRestClient {
+
+    /**
+     * Tests the user's Gemini API key by querying the available models endpoint.
+     * Returns the list of available Gemini model IDs on success.
+     */
+    suspend fun testApiKey(apiKey: String): Result<List<String>> = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("API key is empty"))
+        }
+        var conn: HttpURLConnection? = null
+        try {
+            val url = URL("$GEMINI_BASE_URL/models?pageSize=50")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15_000
+                readTimeout = 20_000
+                setRequestProperty("x-goog-api-key", cleanKey)
+                setRequestProperty("Accept", "application/json")
+            }
+            val code = conn.responseCode
+            val body = readStreamText(if (code in 200..299) conn.inputStream else conn.errorStream)
+            if (code !in 200..299) {
+                val errMsg = parseErrorMessage(body, code)
+                return@withContext Result.failure(GeminiApiHttpException(code, errMsg))
+            }
+            val root = JSONObject(body)
+            val arr = root.optJSONArray("models") ?: JSONArray()
+            val models = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val name = obj.optString("name").removePrefix("models/")
+                val methods = obj.optJSONArray("supportedGenerationMethods")
+                var supportsGenerate = false
+                if (methods != null) {
+                    for (m in 0 until methods.length()) {
+                        if (methods.optString(m) == "generateContent") {
+                            supportsGenerate = true
+                            break
+                        }
+                    }
+                }
+                if (supportsGenerate && name.contains("gemini", ignoreCase = true)) {
+                    models.add(name)
+                }
+            }
+            Result.success(models)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    /**
+     * Candidate model IDs for a given GeminiModelOption on the direct Gemini REST API.
+     * Tries the exact selected ID first, then falls back cleanly to standard public AI Studio model IDs
+     * if the selected ID returns 404 Not Found on the user's API key.
+     */
+    fun candidateRestModels(option: GeminiModelOption): List<String> = when (option) {
+        GeminiModelOption.GEMINI_3_8_FLASH -> listOf(
+            option.modelId,
+            "gemini-2.5-flash",
+            "gemini-2.0-flash"
+        )
+        GeminiModelOption.GEMINI_3_5_FLASH_LITE -> listOf(
+            option.modelId,
+            "gemini-2.5-flash-lite",
+            "gemini-2.5-flash",
+            "gemini-2.0-flash-lite"
+        )
+        GeminiModelOption.GEMINI_4_ARGON -> listOf(
+            option.modelId,
+            "gemini-2.5-pro",
+            "gemini-2.5-flash"
+        )
+    }.distinct()
+
+    suspend fun generateContent(
+        apiKey: String,
+        modelCandidates: List<String>,
+        inlineParts: List<RestInlinePart>,
+        textPrompt: String,
+        responseSchemaKey: String? = null,
+        readTimeoutMs: Int = 55_000
+    ): RestGenerateResult = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        val requestBody = buildRequestBodyJson(inlineParts, textPrompt, responseSchemaKey).toString()
+
+        var lastError: Throwable? = null
+        for (modelId in modelCandidates) {
+            var conn: HttpURLConnection? = null
+            try {
+                val url = URL("$GEMINI_BASE_URL/models/$modelId:generateContent")
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 20_000
+                    readTimeout = readTimeoutMs
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    setRequestProperty("x-goog-api-key", cleanKey)
+                }
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                    writer.write(requestBody)
+                    writer.flush()
+                }
+                val code = conn.responseCode
+                val body = readStreamText(if (code in 200..299) conn.inputStream else conn.errorStream)
+                if (code !in 200..299) {
+                    val errMsg = parseErrorMessage(body, code)
+                    val httpEx = GeminiApiHttpException(code, errMsg)
+                    lastError = httpEx
+                    if (code == 404) {
+                        Log.w(REST_TAG, "Model $modelId not found on direct API key; trying next candidate...")
+                        continue
+                    }
+                    throw httpEx
+                }
+
+                val root = JSONObject(body)
+                val text = extractTextFromResponse(root)
+                if (text.isBlank()) {
+                    throw IllegalStateException("Gemini API returned an empty response for $modelId.")
+                }
+                val usage = parseUsageMetadata(root.optJSONObject("usageMetadata"))
+                return@withContext RestGenerateResult(text = text, modelUsed = modelId, usage = usage)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: GeminiApiHttpException) {
+                lastError = e
+                if (e.statusCode != 404) throw e
+            } catch (e: Exception) {
+                lastError = e
+                throw e
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        throw lastError ?: IllegalStateException("All Gemini REST model candidates failed.")
+    }
+
+    fun streamGenerateContent(
+        apiKey: String,
+        modelCandidates: List<String>,
+        inlineParts: List<RestInlinePart>,
+        textPrompt: String,
+        onCompleted: (modelUsed: String, usage: RestUsage) -> Unit
+    ): Flow<String> = flow {
+        val cleanKey = apiKey.trim()
+        val requestBody = buildRequestBodyJson(inlineParts, textPrompt, responseSchemaKey = null).toString()
+
+        var lastError: Throwable? = null
+        var succeeded = false
+
+        for (modelId in modelCandidates) {
+            var conn: HttpURLConnection? = null
+            val accumulated = StringBuilder()
+            var latestUsage = RestUsage()
+
+            try {
+                val url = URL("$GEMINI_BASE_URL/models/$modelId:streamGenerateContent?alt=sse")
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 20_000
+                    readTimeout = 60_000
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    setRequestProperty("Accept", "text/event-stream")
+                    setRequestProperty("x-goog-api-key", cleanKey)
+                }
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                    writer.write(requestBody)
+                    writer.flush()
+                }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    val errBody = readStreamText(conn.errorStream)
+                    val errMsg = parseErrorMessage(errBody, code)
+                    val httpEx = GeminiApiHttpException(code, errMsg)
+                    lastError = httpEx
+                    if (code == 404) {
+                        Log.w(REST_TAG, "Streaming model $modelId returned 404; trying next candidate...")
+                        continue
+                    }
+                    throw httpEx
+                }
+
+                BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
+                    var line: String?
+                    while (reader.readLine().also { line = it } != null) {
+                        val trimmed = line?.trim().orEmpty()
+                        if (!trimmed.startsWith("data:")) continue
+                        val jsonStr = trimmed.removePrefix("data:").trim()
+                        if (jsonStr.isEmpty() || jsonStr == "[DONE]") continue
+                        val chunkObj = runCatching { JSONObject(jsonStr) }.getOrNull() ?: continue
+                        chunkObj.optJSONObject("usageMetadata")?.let {
+                            latestUsage = parseUsageMetadata(it)
+                        }
+                        val piece = extractTextFromResponse(chunkObj)
+                        if (piece.isNotEmpty()) {
+                            accumulated.append(piece)
+                            emit(accumulated.toString())
+                        }
+                    }
+                }
+
+                if (accumulated.isNotBlank()) {
+                    onCompleted(modelId, latestUsage)
+                    succeeded = true
+                    break
+                } else {
+                    lastError = IllegalStateException("Empty streaming response from $modelId")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: GeminiApiHttpException) {
+                lastError = e
+                if (e.statusCode != 404 || accumulated.isNotBlank()) throw e
+            } catch (e: Exception) {
+                lastError = e
+                throw e
+            } finally {
+                conn?.disconnect()
+            }
+        }
+
+        if (!succeeded) {
+            throw lastError ?: IllegalStateException("Gemini API streaming failed.")
+        }
+    }.flowOn(Dispatchers.IO)
+
+    private fun buildRequestBodyJson(
+        inlineParts: List<RestInlinePart>,
+        textPrompt: String,
+        responseSchemaKey: String?
+    ): JSONObject {
+        val parts = JSONArray()
+        inlineParts.forEach { part ->
+            if (!part.label.isNullOrBlank()) {
+                parts.put(JSONObject().put("text", part.label))
+            }
+            val b64 = Base64.encodeToString(part.bytes, Base64.NO_WRAP)
+            parts.put(
+                JSONObject().put(
+                    "inline_data",
+                    JSONObject()
+                        .put("mime_type", part.mimeType)
+                        .put("data", b64)
+                )
+            )
+        }
+        parts.put(JSONObject().put("text", textPrompt))
+
+        val contentObj = JSONObject()
+            .put("role", "user")
+            .put("parts", parts)
+
+        val root = JSONObject().put("contents", JSONArray().put(contentObj))
+
+        if (!responseSchemaKey.isNullOrBlank()) {
+            val schemaJson = schemaJsonForKey(responseSchemaKey)
+            val genConfig = JSONObject().put("responseMimeType", "application/json")
+            if (schemaJson != null) {
+                genConfig.put("responseSchema", schemaJson)
+            }
+            root.put("generationConfig", genConfig)
+        }
+        return root
+    }
+
+    private fun extractTextFromResponse(root: JSONObject): String {
+        val candidates = root.optJSONArray("candidates") ?: return ""
+        val first = candidates.optJSONObject(0) ?: return ""
+        val content = first.optJSONObject("content") ?: return ""
+        val parts = content.optJSONArray("parts") ?: return ""
+        val sb = StringBuilder()
+        for (i in 0 until parts.length()) {
+            val part = parts.optJSONObject(i) ?: continue
+            val text = part.optString("text", "")
+            if (text.isNotEmpty()) sb.append(text)
+        }
+        return sb.toString()
+    }
+
+    private fun parseUsageMetadata(meta: JSONObject?): RestUsage {
+        if (meta == null) return RestUsage()
+        val prompt = meta.optInt("promptTokenCount", 0)
+        val output = meta.optInt("candidatesTokenCount", 0)
+        val total = meta.optInt("totalTokenCount", prompt + output)
+        return RestUsage(promptTokens = prompt, outputTokens = output, totalTokens = total)
+    }
+
+    private fun parseErrorMessage(body: String, statusCode: Int): String {
+        val parsed = runCatching {
+            JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
+        }.getOrDefault("")
+        return if (parsed.isNotBlank()) "HTTP $statusCode: $parsed" else "HTTP $statusCode: Gemini API error"
+    }
+
+    private fun readStreamText(stream: java.io.InputStream?): String {
+        if (stream == null) return ""
+        return BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+    }
+
+    private fun jsonObjSchema(properties: Map<String, JSONObject>, required: List<String> = properties.keys.toList()): JSONObject {
+        val propsObj = JSONObject()
+        properties.forEach { (k, v) -> propsObj.put(k, v) }
+        return JSONObject()
+            .put("type", "OBJECT")
+            .put("properties", propsObj)
+            .put("required", JSONArray(required))
+    }
+
+    private fun jsonArrSchema(items: JSONObject): JSONObject =
+        JSONObject().put("type", "ARRAY").put("items", items)
+
+    private fun jsonStr(desc: String? = null): JSONObject =
+        JSONObject().put("type", "STRING").apply { if (!desc.isNullOrBlank()) put("description", desc) }
+
+    private fun jsonEnum(values: List<String>): JSONObject =
+        JSONObject().put("type", "STRING").put("enum", JSONArray(values))
+
+    private fun jsonInt(): JSONObject = JSONObject().put("type", "INTEGER")
+    private fun jsonNum(): JSONObject = JSONObject().put("type", "NUMBER")
+    private fun jsonBool(): JSONObject = JSONObject().put("type", "BOOLEAN")
+
+    private fun schemaJsonForKey(key: String): JSONObject? = when (key) {
+        "kb" -> jsonObjSchema(
+            mapOf(
+                "overview" to jsonStr(),
+                "units" to jsonArrSchema(
+                    jsonObjSchema(
+                        mapOf(
+                            "unitTitle" to jsonStr(),
+                            "summary" to jsonStr(),
+                            "topics" to jsonArrSchema(jsonStr()),
+                            "fileName" to jsonStr(),
+                            "pageNumber" to jsonInt()
+                        )
+                    )
+                ),
+                "concepts" to jsonArrSchema(
+                    jsonObjSchema(
+                        mapOf(
+                            "term" to jsonStr(),
+                            "definition" to jsonStr(),
+                            "fileName" to jsonStr(),
+                            "pageNumber" to jsonInt()
+                        )
+                    )
+                ),
+                "crossFileRelations" to jsonArrSchema(
+                    jsonObjSchema(
+                        mapOf(
+                            "title" to jsonStr(),
+                            "explanation" to jsonStr(),
+                            "sourceFiles" to jsonArrSchema(jsonStr())
+                        )
+                    )
+                ),
+                "conflictsAndDuplicates" to jsonArrSchema(
+                    jsonObjSchema(
+                        mapOf(
+                            "kind" to jsonEnum(listOf("DUPLICATE", "CONFLICT")),
+                            "topic" to jsonStr(),
+                            "details" to jsonStr(),
+                            "references" to jsonStr()
+                        )
+                    )
+                ),
+                "glossary" to jsonArrSchema(
+                    jsonObjSchema(
+                        mapOf(
+                            "termArabic" to jsonStr(),
+                            "termEnglish" to jsonStr(),
+                            "meaning" to jsonStr(),
+                            "fileName" to jsonStr(),
+                            "pageNumber" to jsonInt()
+                        )
+                    )
+                )
+            )
+        )
+        "explain3d" -> jsonObjSchema(
+            mapOf(
+                "sceneTitle" to jsonStr(),
+                "overview" to jsonStr(),
+                "nodes" to jsonArrSchema(
+                    jsonObjSchema(
+                        mapOf(
+                            "id" to jsonStr(),
+                            "label" to jsonStr(),
+                            "x" to jsonNum(),
+                            "y" to jsonNum(),
+                            "z" to jsonNum(),
+                            "radius" to jsonNum(),
+                            "shape" to jsonEnum(listOf("SPHERE", "CYLINDER", "BOX", "RING")),
+                            "colorRole" to jsonEnum(listOf("PRIMARY", "SECONDARY", "ACCENT", "ALERT", "NEUTRAL")),
+                            "explanation" to jsonStr(),
+                            "fileName" to jsonStr(),
+                            "pageNumber" to jsonInt()
+                        )
+                    )
+                ),
+                "connections" to jsonArrSchema(
+                    jsonObjSchema(
+                        mapOf(
+                            "fromId" to jsonStr(),
+                            "toId" to jsonStr(),
+                            "label" to jsonStr(),
+                            "animatedFlow" to jsonBool()
+                        )
+                    )
+                ),
+                "guidedSteps" to jsonArrSchema(
+                    jsonObjSchema(
+                        mapOf(
+                            "stepTitle" to jsonStr(),
+                            "narration" to jsonStr(),
+                            "focusNodeId" to jsonStr(),
+                            "cameraYaw" to jsonNum(),
+                            "cameraPitch" to jsonNum(),
+                            "fileName" to jsonStr(),
+                            "pageNumber" to jsonInt()
+                        )
+                    )
+                )
+            )
+        )
+        "qa" -> jsonObjSchema(
+            mapOf(
+                "items" to jsonArrSchema(
+                    jsonObjSchema(
+                        mapOf(
+                            "question" to jsonStr(),
+                            "answer" to jsonStr(),
+                            "fileName" to jsonStr(),
+                            "pageNumber" to jsonInt()
+                        )
+                    )
+                )
+            )
+        )
+        "quiz" -> jsonObjSchema(
+            mapOf(
+                "quizTitle" to jsonStr(),
+                "questions" to jsonArrSchema(
+                    jsonObjSchema(
+                        mapOf(
+                            "type" to jsonEnum(listOf("MCQ", "TRUE_FALSE", "SHORT_ANSWER")),
+                            "question" to jsonStr(),
+                            "options" to jsonArrSchema(jsonStr()),
+                            "correctAnswer" to jsonStr(),
+                            "explanation" to jsonStr(),
+                            "fileName" to jsonStr(),
+                            "pageNumber" to jsonInt()
+                        )
+                    )
+                )
+            )
+        )
+        "flashcards" -> jsonObjSchema(
+            mapOf(
+                "cards" to jsonArrSchema(
+                    jsonObjSchema(
+                        mapOf(
+                            "front" to jsonStr(),
+                            "back" to jsonStr(),
+                            "fileName" to jsonStr(),
+                            "pageNumber" to jsonInt()
+                        )
+                    )
+                )
+            )
+        )
+        "comparison" -> jsonObjSchema(
+            mapOf(
+                "title" to jsonStr(),
+                "columns" to jsonArrSchema(jsonStr()),
+                "rows" to jsonArrSchema(
+                    jsonObjSchema(mapOf("cells" to jsonArrSchema(jsonStr())))
+                ),
+                "takeaway" to jsonStr(),
+                "citations" to jsonArrSchema(jsonStr())
+            )
+        )
+        else -> null
+    }
+}

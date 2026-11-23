@@ -26,21 +26,34 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DataUsage
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,10 +61,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.launch
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.ai.AiUsageStats
@@ -121,6 +137,9 @@ fun AiModelAndUsageDialog(
     language: AppLanguage,
     selectedModel: GeminiModelOption,
     usageStats: AiUsageStats,
+    customApiKey: String = "",
+    onSaveApiKey: (String) -> Unit = {},
+    onTestApiKey: suspend (String) -> Result<List<String>> = { Result.failure(IllegalStateException("Unavailable")) },
     onSelectModel: (GeminiModelOption) -> Unit,
     onResetUsage: () -> Unit,
     onDismiss: () -> Unit
@@ -200,7 +219,15 @@ fun AiModelAndUsageDialog(
                         usageStats = usageStats
                     )
 
-                    // Section 2: Gemini Model Switcher
+                    // Section 2: In-App Gemini API Key Settings
+                    GeminiApiKeyConfigCard(
+                        isArabic = isAr,
+                        savedApiKey = customApiKey,
+                        onSaveApiKey = onSaveApiKey,
+                        onTestApiKey = onTestApiKey
+                    )
+
+                    // Section 3: Gemini Model Switcher
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -280,6 +307,211 @@ fun AiModelAndUsageDialog(
                         modifier = Modifier.testTag("done_ai_usage_button")
                     ) {
                         Text(strings.done, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GeminiApiKeyConfigCard(
+    isArabic: Boolean,
+    savedApiKey: String,
+    onSaveApiKey: (String) -> Unit,
+    onTestApiKey: suspend (String) -> Result<List<String>>
+) {
+    val scope = rememberCoroutineScope()
+    var keyInput by remember(savedApiKey) { mutableStateOf(savedApiKey) }
+    var showKey by remember { mutableStateOf(false) }
+    var isTesting by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var statusIsError by remember { mutableStateOf(false) }
+
+    val hasSavedKey = savedApiKey.isNotBlank()
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (hasSavedKey) SuccessGreen.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Key,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = if (isArabic) "مفتاح Gemini API (إدخال من داخل التطبيق)" else "Gemini API Key (In-App Entry)",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                Surface(
+                    color = if (hasSavedKey) SuccessGreen.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = if (hasSavedKey) {
+                            if (isArabic) "مفتاحك مفعّل" else "Custom Key"
+                        } else {
+                            if (isArabic) "Firebase الافتراضي" else "Firebase Default"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (hasSavedKey) SuccessGreen else MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            Text(
+                text = if (isArabic) {
+                    "أدخل مفتاح Google AI Studio (Gemini API Key) هنا لاستخدامه مباشرة في الشرح والـ 3D والاختبارات، أو اتركه فارغاً لاستخدام اتصال Firebase AI الافتراضي."
+                } else {
+                    "Enter your Google AI Studio Gemini API Key here to route all explanations, 3D models, and quizzes through your key, or leave blank to use Firebase AI."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            OutlinedTextField(
+                value = keyInput,
+                onValueChange = {
+                    keyInput = it
+                    statusMessage = null
+                },
+                label = { Text(if (isArabic) "مفتاح Gemini API" else "Gemini API Key") },
+                placeholder = { Text("AIzaSy...") },
+                singleLine = true,
+                visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                trailingIcon = {
+                    IconButton(onClick = { showKey = !showKey }) {
+                        Icon(
+                            imageVector = if (showKey) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = if (showKey) "Hide API Key" else "Show API Key"
+                        )
+                    }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("gemini_api_key_input")
+            )
+
+            if (!statusMessage.isNullOrBlank()) {
+                Surface(
+                    color = if (statusIsError) MaterialTheme.colorScheme.errorContainer else SuccessGreen.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = statusMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (statusIsError) MaterialTheme.colorScheme.onErrorContainer else SuccessGreen,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Button(
+                    onClick = {
+                        val cleaned = keyInput.trim()
+                        onSaveApiKey(cleaned)
+                        statusIsError = false
+                        statusMessage = if (cleaned.isNotEmpty()) {
+                            if (isArabic) "تم حفظ مفتاح Gemini API وتفعيله بنجاح." else "Gemini API key saved and activated."
+                        } else {
+                            if (isArabic) "تم الرجوع إلى اتصال Firebase AI الافتراضي." else "Switched back to default Firebase AI."
+                        }
+                    },
+                    enabled = !isTesting,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("save_gemini_api_key_button")
+                ) {
+                    Text(if (isArabic) "حفظ المفتاح" else "Save Key")
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val cleaned = keyInput.trim()
+                        if (cleaned.isEmpty()) {
+                            statusIsError = true
+                            statusMessage = if (isArabic) "أدخل مفتاح API أولاً للاختبار." else "Enter an API key first to test."
+                            return@OutlinedButton
+                        }
+                        isTesting = true
+                        statusMessage = null
+                        scope.launch {
+                            val res = onTestApiKey(cleaned)
+                            isTesting = false
+                            res.onSuccess { models ->
+                                onSaveApiKey(cleaned)
+                                statusIsError = false
+                                statusMessage = if (isArabic) {
+                                    "تم التحقق بنجاح وحفظ المفتاح! النماذج المتاحة: ${models.size} نموذج Gemini."
+                                } else {
+                                    "Key verified & saved! ${models.size} Gemini models available."
+                                }
+                            }.onFailure { err ->
+                                statusIsError = true
+                                statusMessage = if (isArabic) {
+                                    "فشل التحقق من المفتاح: ${err.localizedMessage ?: "مفتاح غير صالح"}"
+                                } else {
+                                    "Verification failed: ${err.localizedMessage ?: "Invalid key"}"
+                                }
+                            }
+                        }
+                    },
+                    enabled = !isTesting && keyInput.isNotBlank(),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.testTag("test_gemini_api_key_button")
+                ) {
+                    if (isTesting) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Rounded.Verified, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isArabic) "اختبار" else "Test")
+                    }
+                }
+
+                if (hasSavedKey) {
+                    IconButton(
+                        onClick = {
+                            keyInput = ""
+                            onSaveApiKey("")
+                            statusIsError = false
+                            statusMessage = if (isArabic) "تم مسح المفتاح والعودة إلى Firebase AI." else "Key cleared; reverted to Firebase AI."
+                        },
+                        enabled = !isTesting,
+                        modifier = Modifier.testTag("clear_gemini_api_key_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = if (isArabic) "مسح المفتاح" else "Clear API Key",
+                            tint = MaterialTheme.colorScheme.error
+                        )
                     }
                 }
             }

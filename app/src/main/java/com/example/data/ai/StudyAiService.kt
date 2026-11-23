@@ -54,10 +54,34 @@ data class PdfPageSnapshot(
 )
 
 class StudyAiService(
+    private val customApiKeyProvider: suspend () -> String = { "" },
     private val onUsageRecorded: (AiUsageEvent) -> Unit = {}
 ) {
 
     private val modelCache = ConcurrentHashMap<String, GenerativeModel>()
+
+    suspend fun testCustomApiKey(apiKey: String): Result<List<String>> =
+        GeminiDirectRestClient.testApiKey(apiKey)
+
+    private fun emitUsageValues(
+        modelId: String,
+        taskLabel: String,
+        prompt: Int,
+        output: Int,
+        total: Int
+    ) {
+        runCatching {
+            onUsageRecorded(
+                AiUsageEvent(
+                    modelId = modelId,
+                    taskLabel = taskLabel,
+                    promptTokens = prompt,
+                    outputTokens = output,
+                    totalTokens = total
+                )
+            )
+        }
+    }
 
     private fun getGeneralModel(modelId: String): GenerativeModel =
         modelCache.getOrPut("general::$modelId") {
@@ -310,6 +334,51 @@ class StudyAiService(
         }
     }
 
+    private suspend fun buildPrimaryRestParts(
+        pdfSources: List<PdfInlineSource>,
+        pageSnapshots: List<PdfPageSnapshot>
+    ): List<RestInlinePart> = withContext(Dispatchers.IO) {
+        val parts = mutableListOf<RestInlinePart>()
+        var totalBytes = 0L
+
+        for (src in pdfSources.take(MAX_INLINE_PDF_COUNT)) {
+            if (!src.file.exists() || !src.file.canRead()) continue
+            val len = src.file.length()
+            if (len <= 0L || totalBytes + len > MAX_INLINE_PDF_TOTAL_BYTES) continue
+            val bytes = runCatching { src.file.readBytes() }.getOrNull() ?: continue
+            parts.add(
+                RestInlinePart(
+                    mimeType = "application/pdf",
+                    bytes = bytes,
+                    label = "ATTACHED PDF DOCUMENT — Exact fileName to cite: \"${src.displayName}\""
+                )
+            )
+            totalBytes += bytes.size
+        }
+
+        if (parts.isEmpty()) {
+            pageSnapshots.take(4).forEach { snap ->
+                parts.add(
+                    RestInlinePart(
+                        mimeType = "image/jpeg",
+                        bytes = snap.jpegBytes,
+                        label = "PDF PAGE IMAGE — fileName: \"${snap.fileName}\", page: ${snap.pageNumber}"
+                    )
+                )
+            }
+        }
+        parts
+    }
+
+    private fun buildCompactRestParts(pageSnapshots: List<PdfPageSnapshot>): List<RestInlinePart> =
+        pageSnapshots.take(4).map { snap ->
+            RestInlinePart(
+                mimeType = "image/jpeg",
+                bytes = snap.jpegBytes,
+                label = "PDF PAGE IMAGE — fileName: \"${snap.fileName}\", page: ${snap.pageNumber}"
+            )
+        }
+
     /**
      * Compact fallback payload using lightweight page JPEG snapshots + RAG text excerpts
      * (never exceeds ~300 KB so Gemini responds rapidly even when raw PDF bytes fail or time out).
@@ -339,6 +408,55 @@ class StudyAiService(
         textPrompt: String,
         taskLabel: String
     ): String = withContext(Dispatchers.IO) {
+        val customApiKey = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
+        if (customApiKey.isNotEmpty()) {
+            val primaryParts = buildPrimaryRestParts(pdfSources, pageSnapshots)
+            val candidates = GeminiDirectRestClient.candidateRestModels(selectedModel)
+            return@withContext try {
+                val res = withTimeout(PRIMARY_TIMEOUT_MS) {
+                    GeminiDirectRestClient.generateContent(
+                        apiKey = customApiKey,
+                        modelCandidates = candidates,
+                        inlineParts = primaryParts,
+                        textPrompt = textPrompt,
+                        responseSchemaKey = schemaKey
+                    )
+                }
+                emitUsageValues(res.modelUsed, taskLabel, res.usage.promptTokens, res.usage.outputTokens, res.usage.totalTokens)
+                res.text.trim()
+            } catch (e: CancellationException) {
+                if (e !is TimeoutCancellationException) throw e
+                Log.w(AI_TAG, "$taskLabel timed out via custom API key; retrying compact payload", e)
+                val compact = buildCompactRestParts(pageSnapshots)
+                val res = withTimeout(FALLBACK_TIMEOUT_MS) {
+                    GeminiDirectRestClient.generateContent(
+                        apiKey = customApiKey,
+                        modelCandidates = GeminiDirectRestClient.candidateRestModels(GeminiModelOption.GEMINI_3_5_FLASH_LITE),
+                        inlineParts = compact,
+                        textPrompt = textPrompt,
+                        responseSchemaKey = schemaKey
+                    )
+                }
+                emitUsageValues(res.modelUsed, taskLabel, res.usage.promptTokens, res.usage.outputTokens, res.usage.totalTokens)
+                res.text.trim()
+            } catch (e: GeminiApiHttpException) {
+                if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 403) throw e
+                Log.w(AI_TAG, "$taskLabel REST error (${e.message}); retrying compact payload", e)
+                val compact = buildCompactRestParts(pageSnapshots)
+                val res = withTimeout(FALLBACK_TIMEOUT_MS) {
+                    GeminiDirectRestClient.generateContent(
+                        apiKey = customApiKey,
+                        modelCandidates = GeminiDirectRestClient.candidateRestModels(GeminiModelOption.GEMINI_3_5_FLASH_LITE),
+                        inlineParts = compact,
+                        textPrompt = textPrompt,
+                        responseSchemaKey = schemaKey
+                    )
+                }
+                emitUsageValues(res.modelUsed, taskLabel, res.usage.promptTokens, res.usage.outputTokens, res.usage.totalTokens)
+                res.text.trim()
+            }
+        }
+
         val primaryModelId = selectedModel.modelId
         val primary = getStructuredModel(primaryModelId, schemaKey, schema)
         val fallback = getStructuredModel(FALLBACK_MODEL_NAME, schemaKey, schema)
@@ -408,6 +526,83 @@ class StudyAiService(
         textPrompt: String,
         taskLabel: String
     ): Flow<String> = flow {
+        val customApiKey = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
+        if (customApiKey.isNotEmpty()) {
+            val primaryParts = buildPrimaryRestParts(pdfSources, pageSnapshots)
+            val candidates = GeminiDirectRestClient.candidateRestModels(selectedModel)
+            val accumulatedRest = StringBuilder()
+            var restFailed = false
+            var restError: Throwable? = null
+
+            try {
+                withTimeout(PRIMARY_TIMEOUT_MS) {
+                    GeminiDirectRestClient.streamGenerateContent(
+                        apiKey = customApiKey,
+                        modelCandidates = candidates,
+                        inlineParts = primaryParts,
+                        textPrompt = textPrompt,
+                        onCompleted = { usedModel, usage ->
+                            emitUsageValues(usedModel, taskLabel, usage.promptTokens, usage.outputTokens, usage.totalTokens)
+                        }
+                    ).collect { partial ->
+                        accumulatedRest.clear()
+                        accumulatedRest.append(partial)
+                        emit(partial)
+                    }
+                }
+            } catch (e: GeminiApiHttpException) {
+                if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 403) throw e
+                if (accumulatedRest.isBlank()) {
+                    restFailed = true
+                    restError = e
+                } else throw e
+            } catch (e: TimeoutCancellationException) {
+                if (accumulatedRest.isBlank()) {
+                    restFailed = true
+                    restError = e
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (accumulatedRest.isBlank()) {
+                    restFailed = true
+                    restError = e
+                } else throw e
+            }
+
+            if (restFailed && accumulatedRest.isBlank()) {
+                val compact = buildCompactRestParts(pageSnapshots)
+                val liteCandidates = GeminiDirectRestClient.candidateRestModels(GeminiModelOption.GEMINI_3_5_FLASH_LITE)
+                try {
+                    withTimeout(FALLBACK_TIMEOUT_MS) {
+                        GeminiDirectRestClient.streamGenerateContent(
+                            apiKey = customApiKey,
+                            modelCandidates = liteCandidates,
+                            inlineParts = compact,
+                            textPrompt = textPrompt,
+                            onCompleted = { usedModel, usage ->
+                                emitUsageValues(usedModel, taskLabel, usage.promptTokens, usage.outputTokens, usage.totalTokens)
+                            }
+                        ).collect { partial ->
+                            accumulatedRest.clear()
+                            accumulatedRest.append(partial)
+                            emit(partial)
+                        }
+                    }
+                } catch (fbErr: Exception) {
+                    if (fbErr is CancellationException && fbErr !is TimeoutCancellationException) throw fbErr
+                    throw IllegalStateException(
+                        fbErr.localizedMessage ?: restError?.localizedMessage ?: "Gemini API request failed.",
+                        fbErr
+                    )
+                }
+            }
+            if (accumulatedRest.isBlank()) {
+                throw IllegalStateException("Gemini API returned an empty response.")
+            }
+            return@flow
+        }
+
         val primaryModelId = selectedModel.modelId
         val primaryModel = getGeneralModel(primaryModelId)
         val fallbackModel = getGeneralModel(FALLBACK_MODEL_NAME)
@@ -504,6 +699,30 @@ class StudyAiService(
         val jpegBytes = ByteArrayOutputStream().use { out ->
             bitmap.compress(Bitmap.CompressFormat.JPEG, 75, out)
             out.toByteArray()
+        }
+
+        val customApiKey = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
+        if (customApiKey.isNotEmpty()) {
+            return@withContext try {
+                val res = withTimeout(timeoutMs) {
+                    GeminiDirectRestClient.generateContent(
+                        apiKey = customApiKey,
+                        modelCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel),
+                        inlineParts = listOf(RestInlinePart(mimeType = "image/jpeg", bytes = jpegBytes)),
+                        textPrompt = prompt,
+                        responseSchemaKey = null
+                    )
+                }
+                emitUsageValues(res.modelUsed, "VisionOCR", res.usage.promptTokens, res.usage.outputTokens, res.usage.totalTokens)
+                val text = res.text.trim()
+                val hasDiagram = text.contains("[DIAGRAM_DETECTED]", ignoreCase = true)
+                text.replace("[DIAGRAM_DETECTED]", "📊 ").trim() to hasDiagram
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(AI_TAG, "Custom API Vision OCR failed for $fileName p.$pageNumber", e)
+                throw e
+            }
         }
 
         val ocrModelId = selectedModel.modelId

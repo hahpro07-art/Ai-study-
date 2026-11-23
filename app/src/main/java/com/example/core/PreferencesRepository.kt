@@ -10,6 +10,7 @@ import com.example.data.ai.AiUsageEvent
 import com.example.data.ai.AiUsageStats
 import com.example.data.ai.GeminiModelOption
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.studyPrefsDataStore by preferencesDataStore(name = "study_companion_prefs")
@@ -30,7 +31,8 @@ enum class ThemePreference(val key: String) {
 data class AppPreferences(
     val language: AppLanguage = AppLanguage.AR,
     val theme: ThemePreference = ThemePreference.SYSTEM,
-    val selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
+    val selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+    val customGeminiApiKey: String = ""
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -38,6 +40,7 @@ class PreferencesRepository(private val context: Context) {
         val LANGUAGE = stringPreferencesKey("app_language")
         val THEME = stringPreferencesKey("theme_preference")
         val SELECTED_MODEL = stringPreferencesKey("selected_gemini_model")
+        val CUSTOM_GEMINI_API_KEY = stringPreferencesKey("custom_gemini_api_key")
 
         val TOTAL_REQUESTS = longPreferencesKey("ai_total_requests")
         val TOTAL_PROMPT_TOKENS = longPreferencesKey("ai_total_prompt_tokens")
@@ -59,7 +62,13 @@ class PreferencesRepository(private val context: Context) {
         val theme = ThemePreference.entries.firstOrNull { it.key == prefs[Keys.THEME] }
             ?: ThemePreference.SYSTEM
         val model = GeminiModelOption.fromModelId(prefs[Keys.SELECTED_MODEL])
-        AppPreferences(language = lang, theme = theme, selectedModel = model)
+        val customKey = prefs[Keys.CUSTOM_GEMINI_API_KEY].orEmpty().trim()
+        AppPreferences(
+            language = lang,
+            theme = theme,
+            selectedModel = model,
+            customGeminiApiKey = customKey
+        )
     }
 
     val usageStatsFlow: Flow<AiUsageStats> = context.studyPrefsDataStore.data.map { prefs ->
@@ -98,6 +107,21 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setSelectedModel(model: GeminiModelOption) {
         context.studyPrefsDataStore.edit { it[Keys.SELECTED_MODEL] = model.modelId }
+    }
+
+    suspend fun setCustomGeminiApiKey(apiKey: String) {
+        val trimmed = apiKey.trim()
+        context.studyPrefsDataStore.edit { prefs ->
+            if (trimmed.isEmpty()) {
+                prefs.remove(Keys.CUSTOM_GEMINI_API_KEY)
+            } else {
+                prefs[Keys.CUSTOM_GEMINI_API_KEY] = trimmed
+            }
+        }
+    }
+
+    suspend fun getCustomGeminiApiKeyNow(): String {
+        return context.studyPrefsDataStore.data.first()[Keys.CUSTOM_GEMINI_API_KEY].orEmpty().trim()
     }
 
     suspend fun recordAiUsage(event: AiUsageEvent) {

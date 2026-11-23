@@ -201,6 +201,16 @@ class StudyAppViewModel(
         }
     }
 
+    fun saveCustomGeminiApiKey(apiKey: String) {
+        viewModelScope.launch {
+            prefsRepo.setCustomGeminiApiKey(apiKey)
+        }
+    }
+
+    suspend fun testCustomGeminiApiKey(apiKey: String): Result<List<String>> {
+        return aiService.testCustomApiKey(apiKey)
+    }
+
     fun resetAiUsageStats() {
         viewModelScope.launch {
             prefsRepo.resetAiUsage()
