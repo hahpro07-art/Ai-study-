@@ -608,46 +608,51 @@ class StudyAiService(
                     )
                 }
                 emitUsageValues(res.modelUsed, taskLabel, res.usage.promptTokens, res.usage.outputTokens, res.usage.totalTokens)
-                return@withContext res.text.trim()
+                return@withContext extractJsonObject(res.text.trim())
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
                 customKeyError = e
                 Log.w(AI_TAG, "$taskLabel timed out via custom API key; retrying compact payload", e)
-                val compactRes = runCatching {
-                    val compact = buildCompactRestParts(pageSnapshots)
-                    withTimeout(FALLBACK_TIMEOUT_MS) {
-                        GeminiDirectRestClient.generateContent(
-                            apiKey = customApiKey,
-                            modelCandidates = GeminiDirectRestClient.candidateRestModels(GeminiModelOption.GEMINI_3_5_FLASH_LITE),
-                            inlineParts = compact,
-                            textPrompt = textPrompt,
-                            responseSchemaKey = schemaKey
-                        )
+                if (pdfSources.isNotEmpty() || pageSnapshots.size > 2) {
+                    val compactRes = runCatching {
+                        val compact = buildCompactRestParts(pageSnapshots)
+                        withTimeout(FALLBACK_TIMEOUT_MS) {
+                            GeminiDirectRestClient.generateContent(
+                                apiKey = customApiKey,
+                                modelCandidates = GeminiDirectRestClient.candidateRestModels(GeminiModelOption.GEMINI_3_5_FLASH_LITE),
+                                inlineParts = compact,
+                                textPrompt = textPrompt,
+                                responseSchemaKey = schemaKey
+                            )
+                        }
+                    }.getOrNull()
+                    if (compactRes != null) {
+                        emitUsageValues(compactRes.modelUsed, taskLabel, compactRes.usage.promptTokens, compactRes.usage.outputTokens, compactRes.usage.totalTokens)
+                        return@withContext extractJsonObject(compactRes.text.trim())
                     }
-                }.getOrNull()
-                if (compactRes != null) {
-                    emitUsageValues(compactRes.modelUsed, taskLabel, compactRes.usage.promptTokens, compactRes.usage.outputTokens, compactRes.usage.totalTokens)
-                    return@withContext compactRes.text.trim()
                 }
             } catch (e: GeminiApiHttpException) {
                 if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 403) throw e
                 customKeyError = e
-                Log.w(AI_TAG, "$taskLabel REST error (${e.message}); retrying compact payload", e)
-                val compactRes = runCatching {
-                    val compact = buildCompactRestParts(pageSnapshots)
-                    withTimeout(FALLBACK_TIMEOUT_MS) {
-                        GeminiDirectRestClient.generateContent(
-                            apiKey = customApiKey,
-                            modelCandidates = GeminiDirectRestClient.candidateRestModels(GeminiModelOption.GEMINI_3_5_FLASH_LITE),
-                            inlineParts = compact,
-                            textPrompt = textPrompt,
-                            responseSchemaKey = schemaKey
-                        )
+                Log.w(AI_TAG, "$taskLabel REST error (${e.message}); backing off before fallback", e)
+                kotlinx.coroutines.delay(900L)
+                if (pdfSources.isNotEmpty()) {
+                    val compactRes = runCatching {
+                        val compact = buildCompactRestParts(pageSnapshots)
+                        withTimeout(FALLBACK_TIMEOUT_MS) {
+                            GeminiDirectRestClient.generateContent(
+                                apiKey = customApiKey,
+                                modelCandidates = GeminiDirectRestClient.candidateRestModels(GeminiModelOption.GEMINI_3_5_FLASH_LITE),
+                                inlineParts = compact,
+                                textPrompt = textPrompt,
+                                responseSchemaKey = schemaKey
+                            )
+                        }
+                    }.getOrNull()
+                    if (compactRes != null) {
+                        emitUsageValues(compactRes.modelUsed, taskLabel, compactRes.usage.promptTokens, compactRes.usage.outputTokens, compactRes.usage.totalTokens)
+                        return@withContext extractJsonObject(compactRes.text.trim())
                     }
-                }.getOrNull()
-                if (compactRes != null) {
-                    emitUsageValues(compactRes.modelUsed, taskLabel, compactRes.usage.promptTokens, compactRes.usage.outputTokens, compactRes.usage.totalTokens)
-                    return@withContext compactRes.text.trim()
                 }
                 Log.w(AI_TAG, "$taskLabel custom key exhausted all REST candidates; rescuing via Firebase AI Logic")
             }
@@ -656,6 +661,8 @@ class StudyAiService(
         val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
         val primaryInput = buildPrimaryContent(pdfSources, pageSnapshots, textPrompt)
         val compactInput by lazy { buildCompactFallbackContent(pageSnapshots, textPrompt) }
+        val contractPrompt by lazy { GeminiDirectRestClient.appendJsonContractToPrompt(textPrompt, schemaKey) }
+        val schemaFreeCompactInput by lazy { buildCompactFallbackContent(pageSnapshots, contractPrompt) }
         var lastError: Throwable? = customKeyError
 
         candidateIds.forEachIndexed { idx, modelId ->
@@ -669,7 +676,7 @@ class StudyAiService(
                 val text = response.text?.trim()
                 if (!text.isNullOrBlank()) {
                     emitUsage(modelId, taskLabel, response.usageMetadata)
-                    return@withContext text
+                    return@withContext extractJsonObject(text)
                 }
                 lastError = IllegalStateException("Empty response from Gemini ($taskLabel on $modelId).")
             } catch (e: TimeoutCancellationException) {
@@ -678,8 +685,26 @@ class StudyAiService(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(AI_TAG, "$taskLabel failed on $modelId (${e.message}); cascading to next active model", e)
+                Log.w(AI_TAG, "$taskLabel failed on $modelId (${e.message}); trying schema-free JSON rescue or next model", e)
                 lastError = e
+                if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
+                    return@forEachIndexed
+                }
+                if (StudyErrorFormatter.isTransientOverloadOrRateLimit(e)) {
+                    kotlinx.coroutines.delay(950L)
+                }
+                // Rescue attempt without heavy responseSchema grammar constraint on the same or lite model
+                val rescueResult = runCatching {
+                    val generalModel = getGeneralModel(modelId)
+                    withTimeout(FALLBACK_TIMEOUT_MS) {
+                        generalModel.generateContent(schemaFreeCompactInput)
+                    }
+                }.getOrNull()
+                val rescueText = rescueResult?.text?.trim()
+                if (!rescueText.isNullOrBlank()) {
+                    emitUsage(modelId, taskLabel, rescueResult.usageMetadata)
+                    return@withContext extractJsonObject(rescueText)
+                }
             }
         }
 
@@ -819,6 +844,22 @@ class StudyAiService(
                 if (accumulated.isBlank()) {
                     lastError = e
                     Log.w(AI_TAG, "Streaming $taskLabel failed on $modelId (${e.message}); cascading to next active model", e)
+                    if (StudyErrorFormatter.isTransientOverloadOrRateLimit(e)) {
+                        kotlinx.coroutines.delay(900L)
+                    }
+                    // Try unary generateContent fallback on the same model before giving up
+                    val unaryRescue = runCatching {
+                        withTimeout(FALLBACK_TIMEOUT_MS) {
+                            model.generateContent(compactInput)
+                        }
+                    }.getOrNull()
+                    val rescueText = unaryRescue?.text?.trim().orEmpty()
+                    if (rescueText.isNotEmpty()) {
+                        latestMeta = unaryRescue?.usageMetadata
+                        accumulated.append(rescueText)
+                        emit(rescueText)
+                        break
+                    }
                 } else {
                     throw e
                 }

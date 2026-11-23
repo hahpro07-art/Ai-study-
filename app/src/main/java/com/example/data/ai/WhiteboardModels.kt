@@ -293,12 +293,17 @@ internal fun parsePrimitivesArray(arr: JSONArray?): List<WhiteboardDrawingPrimit
             }
         } else emptyList()
 
+        val fallbackX1 = pts.getOrNull(0)?.x?.toDouble() ?: 0.12
+        val fallbackY1 = pts.getOrNull(0)?.y?.toDouble() ?: 0.5
+        val fallbackX2 = pts.getOrNull(1)?.x?.toDouble() ?: 0.88
+        val fallbackY2 = pts.getOrNull(1)?.y?.toDouble() ?: 0.5
+
         WhiteboardDrawingPrimitive(
             type = type,
-            x1 = p.optDouble("x1", 0.12).toFloat().coerceIn(0.02f, 0.98f),
-            y1 = p.optDouble("y1", 0.5).toFloat().coerceIn(0.02f, 0.98f),
-            x2 = p.optDouble("x2", 0.88).toFloat().coerceIn(0.02f, 0.98f),
-            y2 = p.optDouble("y2", 0.5).toFloat().coerceIn(0.02f, 0.98f),
+            x1 = p.optDouble("x1", fallbackX1).toFloat().coerceIn(0.02f, 0.98f),
+            y1 = p.optDouble("y1", fallbackY1).toFloat().coerceIn(0.02f, 0.98f),
+            x2 = p.optDouble("x2", fallbackX2).toFloat().coerceIn(0.02f, 0.98f),
+            y2 = p.optDouble("y2", fallbackY2).toFloat().coerceIn(0.02f, 0.98f),
             radius = p.optDouble("radius", 0.12).toFloat().coerceIn(0.03f, 0.44f),
             points = pts,
             label = p.optString("label").trim(),

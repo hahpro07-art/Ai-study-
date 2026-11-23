@@ -655,4 +655,71 @@ class HybridAudioEngineUnitTest {
         assertEquals(MouthViseme.CLOSED, engine.activeViseme.value)
         engine.release()
     }
+
+    @Test
+    fun wavPcmExtractorExtractsSampleRateAndDataChunkForHuaweiInProcessAudioTrackFallback() {
+        val sampleRate = 24_000
+        val originalSamples = ShortArray(400) { idx -> ((idx * 37) - 3000).toShort() }
+        val wavBytes = buildSyntheticWav(sampleRateHz = sampleRate, samples = originalSamples)
+
+        val extracted = AudioPayloadClassifier.extractWavPcmData(wavBytes)
+        assertNotNull(extracted)
+        val (pcmBytes, parsedRate) = extracted!!
+        assertEquals(sampleRate, parsedRate)
+        assertEquals(originalSamples.size * 2, pcmBytes.size)
+        // Verify first sample little-endian bytes match
+        val firstSample = ((pcmBytes[0].toInt() and 0xFF) or (pcmBytes[1].toInt() shl 8)).toShort()
+        assertEquals(originalSamples[0], firstSample)
+    }
+
+    @Test
+    fun huaweiSilentLocalTtsWatchdogSwitchesToCloudGeminiTtsWhenCallbacksNeverFire() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val driver = FakeHardwareDriver(
+            localReady = true,
+            localArabic = true,
+            localEnglish = true,
+            localEnginePkg = "com.huawei.hiai.tts"
+        )
+        // Simulate Huawei silent TTS bug: speakLocal returns succeeded=true but NEVER invokes onStarted, onDone, or onError!
+        driver.localSpeakBehavior = { _, _, _, _, _ ->
+            AudioPlaybackOutcome(succeeded = true, initStatus = "Huawei TTS queued silently")
+        }
+
+        val wav = fakeWavBytes(640)
+        var cloudFallbackInvoked = false
+        val engine = HybridProfessorAudioEngine(
+            driver = driver,
+            isOnlineProvider = { true },
+            cloudTtsProvider = { _, _ ->
+                cloudFallbackInvoked = true
+                CloudTtsResult.Success(
+                    CloudAudioPayload(
+                        bytes = wav,
+                        mimeType = "audio/wav",
+                        modelUsed = "gemini-3.8-flash-tts",
+                        transport = "Gemini REST API"
+                    )
+                )
+            },
+            dispatcher = dispatcher
+        )
+
+        var completed = false
+        engine.speakSegments(
+            segments = listOf(SpokenBoardSegment("s1", "مرحباً بك على جهاز هواوي ميت باد.", "مرحباً")),
+            language = AppLanguage.AR,
+            onComplete = { completed = true }
+        )
+
+        // Advance past the 2.2s Huawei silent-TTS start watchdog
+        advanceUntilIdle()
+
+        assertTrue("Expected Huawei silent local TTS watchdog to trigger Cloud Gemini TTS", cloudFallbackInvoked)
+        assertTrue("Expected segment to complete via Cloud Gemini TTS", completed)
+        assertFalse("Expected localArabicSupported to be disabled after silent hang", engine.diagnostics.value.localArabicSupported)
+        assertEquals(AudioEngineBackend.CLOUD_GEMINI_TTS, engine.diagnostics.value.activeBackend)
+        assertEquals(AudioPlaybackState.IDLE, engine.playbackState.value)
+        engine.release()
+    }
 }

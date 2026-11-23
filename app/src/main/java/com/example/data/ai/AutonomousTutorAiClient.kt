@@ -570,6 +570,9 @@ class AutonomousTutorAiClient(
                     modelAttempted = modelId,
                     transport = "Firebase AI Logic"
                 )
+                if (extractedCode == 503 || extractedCode == 429 || extractedCode == 500) {
+                    kotlinx.coroutines.delay(950L)
+                }
             }
         }
 
@@ -614,7 +617,7 @@ class AutonomousTutorAiClient(
                         totalTokens = res.usage.totalTokens
                     )
                 )
-                return res.text
+                return extractJsonObject(res.text)
             } catch (e: CancellationException) {
                 if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
                 customKeyError = e
@@ -658,7 +661,7 @@ class AutonomousTutorAiClient(
                             totalTokens = meta?.totalTokenCount ?: 0
                         )
                     )
-                    return text
+                    return extractJsonObject(text)
                 }
                 lastError = IllegalStateException("AI returned an empty JSON response ($modelId).")
             } catch (e: CancellationException) {
@@ -668,6 +671,9 @@ class AutonomousTutorAiClient(
             } catch (e: Exception) {
                 lastError = e
                 Log.w(AUTO_AI_TAG, "$taskLabel failed on $modelId (${e.message}); trying next model...")
+                if (StudyErrorFormatter.isTransientOverloadOrRateLimit(e)) {
+                    kotlinx.coroutines.delay(950L)
+                }
             }
         }
         // Final safety net: retry once without responseMimeType constraint on Flash-Lite,
@@ -690,7 +696,7 @@ class AutonomousTutorAiClient(
                         totalTokens = meta?.totalTokenCount ?: 0
                     )
                 )
-                return text
+                return extractJsonObject(text)
             }
         } catch (e: CancellationException) {
             if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e

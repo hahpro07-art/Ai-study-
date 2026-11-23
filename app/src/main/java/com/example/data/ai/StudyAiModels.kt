@@ -106,7 +106,7 @@ data class KnowledgeBaseData(
 
     companion object {
         fun fromJsonString(jsonStr: String): KnowledgeBaseData? = runCatching {
-            val obj = JSONObject(jsonStr)
+            val obj = JSONObject(extractJsonObject(jsonStr))
             val unitsArr = obj.optJSONArray("units") ?: JSONArray()
             val units = (0 until unitsArr.length()).map { i ->
                 val u = unitsArr.getJSONObject(i)
@@ -180,7 +180,7 @@ data class QaItem(
 ) {
     companion object {
         fun listFromJson(jsonStr: String): List<QaItem> = runCatching {
-            val root = JSONObject(jsonStr)
+            val root = JSONObject(extractJsonObject(jsonStr))
             val arr = root.optJSONArray("items") ?: JSONArray()
             (0 until arr.length()).map { i ->
                 val o = arr.getJSONObject(i)
@@ -231,7 +231,7 @@ data class ComparisonTableData(
 ) {
     companion object {
         fun fromJson(jsonStr: String): ComparisonTableData? = runCatching {
-            val root = JSONObject(jsonStr)
+            val root = JSONObject(extractJsonObject(jsonStr))
             val colsArr = root.optJSONArray("columns") ?: JSONArray()
             val cols = (0 until colsArr.length()).map { colsArr.optString(it) }
             val rowsArr = root.optJSONArray("rows") ?: JSONArray()

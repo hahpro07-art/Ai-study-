@@ -74,9 +74,25 @@ enum class StudyErrorCategory {
     APP_CHECK_OR_FIREBASE_TOKEN,
     INVALID_CUSTOM_API_KEY,
     QUOTA_LIMIT,
+    SERVER_OVERLOAD,
     TIMEOUT,
     NETWORK,
     GENERAL
+}
+
+/**
+ * Huawei / HarmonyOS / EMUI hardware & GMS compatibility utilities.
+ */
+object HuaweiDeviceCompat {
+    fun isHuaweiOrHonorDevice(
+        manufacturer: String = android.os.Build.MANUFACTURER.orEmpty(),
+        brand: String = android.os.Build.BRAND.orEmpty()
+    ): Boolean {
+        val combined = "$manufacturer $brand".lowercase()
+        return combined.contains("huawei") ||
+            combined.contains("honor") ||
+            combined.contains("hisilicon")
+    }
 }
 
 /**
@@ -115,6 +131,11 @@ object StudyErrorFormatter {
             combined.contains("http 403")
     }
 
+    fun isTransientOverloadOrRateLimit(error: Throwable): Boolean {
+        val combined = collectCauseChainMessages(error).joinToString(" ").lowercase()
+        return containsServerOverloadSignature(combined) || containsQuotaSignature(combined)
+    }
+
     fun classifyError(error: Throwable, hasCustomApiKey: Boolean): StudyErrorCategory {
         val chain = generateSequence(error) { it.cause }.take(6).toList()
         val combined = collectCauseChainMessages(error).joinToString(" ").lowercase()
@@ -122,6 +143,10 @@ object StudyErrorFormatter {
         // Explicit Firebase App Check / "firebase token" / placeholder token always points to App Check
         if (containsAppCheckSignature(combined)) {
             return StudyErrorCategory.APP_CHECK_OR_FIREBASE_TOKEN
+        }
+
+        if (containsServerOverloadSignature(combined)) {
+            return StudyErrorCategory.SERVER_OVERLOAD
         }
 
         if (containsQuotaSignature(combined)) {
@@ -187,9 +212,9 @@ object StudyErrorFormatter {
         return when (classifyError(error, hasCustomApiKey)) {
             StudyErrorCategory.APP_CHECK_OR_FIREBASE_TOKEN -> {
                 val hint = if (isArabic) {
-                    "تعذّر التحقق من رمز أمان Firebase App Check على هذا الجهاز (غالباً لأن التطبيق مثبّت كـ APK مباشر). للعمل فوراً: افتح «محرك Gemini / مفتاح API» والصق مفتاح Google AI Studio المجاني الخاص بك."
+                    "تعذّر التحقق من رمز أمان Firebase App Check على هذا الجهاز (غالباً لأن التطبيق مثبّت كـ APK مباشر أو على جهاز Huawei). للعمل فوراً: افتح «محرك Gemini / مفتاح API» والصق مفتاح Google AI Studio المجاني الخاص بك."
                 } else {
-                    "Firebase App Check token verification is inactive on this device (common on direct APK installs). To connect immediately, open \"AI Engine / API Key\" and paste your free Google AI Studio key."
+                    "Firebase App Check token verification is inactive on this device (common on direct APK installs or Huawei devices). To connect immediately, open \"AI Engine / API Key\" and paste your free Google AI Studio key."
                 }
                 "$base\n$hint"
             }
@@ -208,6 +233,15 @@ object StudyErrorFormatter {
                     "تم تجاوز الحصة المجانية المؤقتة لهذا النموذج. بدّل النموذج إلى «Gemini 3.8 Flash» أو «3.5 Flash-Lite» أو أدخل مفتاح AI Studio من «محرك Gemini»."
                 } else {
                     "Temporary Gemini quota limit reached on this model. Switch to Gemini 3.8 Flash / 3.5 Flash-Lite or add an AI Studio key via AI Engine settings."
+                }
+                "$base\n$hint"
+            }
+
+            StudyErrorCategory.SERVER_OVERLOAD -> {
+                val hint = if (isArabic) {
+                    "خوادم Gemini تشهد ضغطاً مؤقتاً عالياً (HTTP 503). اضغط «إعادة المحاولة» الآن أو بدّل النموذج إلى «Gemini 3.5 Flash-Lite» للاستجابة السريعة."
+                } else {
+                    "Gemini servers are experiencing temporary high demand (HTTP 503). Tap \"Retry\" now or switch to Gemini 3.5 Flash-Lite for immediate response."
                 }
                 "$base\n$hint"
             }
@@ -278,6 +312,19 @@ object StudyErrorFormatter {
         combinedLower.contains("api key not valid") ||
             combinedLower.contains("api_key_invalid") ||
             combinedLower.contains("invalid api key")
+
+    private fun containsServerOverloadSignature(combinedLower: String): Boolean =
+        combinedLower.contains("http 503") ||
+            combinedLower.contains("status 503") ||
+            combinedLower.contains("http 502") ||
+            combinedLower.contains("http 504") ||
+            combinedLower.contains("http 500") ||
+            combinedLower.contains("high demand") ||
+            combinedLower.contains("experiencing high demand") ||
+            combinedLower.contains("model is overloaded") ||
+            combinedLower.contains("overloaded") ||
+            combinedLower.contains("service unavailable") ||
+            combinedLower.contains("temporarily unavailable")
 
     private fun containsQuotaSignature(combinedLower: String): Boolean =
         combinedLower.contains("quota exceeded") ||

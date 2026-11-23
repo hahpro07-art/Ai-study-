@@ -171,6 +171,49 @@ object AudioPayloadClassifier {
         return parsed?.coerceIn(8_000, 96_000) ?: 24_000
     }
 
+    /**
+     * Parses a RIFF/WAVE header in-memory to extract the raw 16-bit PCM `"data"` chunk and sample rate.
+     * Used as a 100% reliable in-process `AudioTrack` fallback if Huawei / HarmonyOS `MediaPlayer`
+     * rejects or fails to play a temporary `.wav` file from `cacheDir`.
+     */
+    fun extractWavPcmData(bytes: ByteArray): Pair<ByteArray, Int>? {
+        if (!hasWavHeader(bytes) || bytes.size <= 44) return null
+        val sampleRate = (
+            (bytes[24].toInt() and 0xFF) or
+                ((bytes[25].toInt() and 0xFF) shl 8) or
+                ((bytes[26].toInt() and 0xFF) shl 16) or
+                ((bytes[27].toInt() and 0xFF) shl 24)
+            ).takeIf { it in 8_000..96_000 } ?: 24_000
+
+        var offset = 12
+        while (offset + 8 <= bytes.size) {
+            val isDataChunk = bytes[offset] == 'd'.code.toByte() &&
+                bytes[offset + 1] == 'a'.code.toByte() &&
+                bytes[offset + 2] == 't'.code.toByte() &&
+                bytes[offset + 3] == 'a'.code.toByte()
+            val chunkSize = (bytes[offset + 4].toInt() and 0xFF) or
+                ((bytes[offset + 5].toInt() and 0xFF) shl 8) or
+                ((bytes[offset + 6].toInt() and 0xFF) shl 16) or
+                ((bytes[offset + 7].toInt() and 0xFF) shl 24)
+            val dataStart = offset + 8
+            if (isDataChunk && dataStart < bytes.size) {
+                val safeEnd = if (chunkSize > 0) {
+                    (dataStart + chunkSize).coerceAtMost(bytes.size)
+                } else {
+                    bytes.size
+                }
+                if (safeEnd > dataStart) {
+                    return bytes.copyOfRange(dataStart, safeEnd) to sampleRate
+                }
+            }
+            if (chunkSize < 0) break
+            val paddedAdvance = chunkSize + (chunkSize and 1)
+            if (paddedAdvance <= 0 || dataStart + paddedAdvance > bytes.size) break
+            offset = dataStart + paddedAdvance
+        }
+        return bytes.copyOfRange(44, bytes.size) to sampleRate
+    }
+
     fun classify(bytes: ByteArray, rawMimeType: String): ClassifiedAudioPayload {
         val mime = rawMimeType.trim().lowercase(Locale.ROOT)
 
@@ -373,6 +416,12 @@ private class AndroidProfessorAudioDriver(
     @Volatile private var onUtteranceDone: (() -> Unit)? = null
     @Volatile private var onUtteranceError: ((String) -> Unit)? = null
 
+    private val preferredMultiLangEngines = listOf(
+        "com.google.android.tts",
+        "com.samsung.SMT",
+        "com.microsoft.tts"
+    )
+
     override fun initialize(
         onInitialized: (localReady: Boolean, pkg: String, arSupported: Boolean, enSupported: Boolean, error: String?) -> Unit
     ) {
@@ -381,27 +430,47 @@ private class AndroidProfessorAudioDriver(
                 if (status == TextToSpeech.SUCCESS) {
                     val engine = tts ?: return@OnInitListener
                     runCatching { engine.setAudioAttributes(speechAudioAttributes) }
+                    val defaultPkg = runCatching { engine.defaultEngine.orEmpty() }.getOrDefault("")
                     val arAvail = probeLocaleAvailable(
                         engine = engine,
+                        enginePkg = defaultPkg,
                         langCode = "ar",
                         locales = listOf(Locale.forLanguageTag("ar-SA"), Locale.forLanguageTag("ar-EG"), Locale.forLanguageTag("ar"))
                     )
                     val enAvail = probeLocaleAvailable(
                         engine = engine,
+                        enginePkg = defaultPkg,
                         langCode = "en",
                         locales = listOf(Locale.US, Locale.UK, Locale.ENGLISH)
                     )
-                    val pkg = runCatching { engine.defaultEngine.orEmpty() }.getOrDefault("")
+
+                    // On Huawei MatePad / HarmonyOS / EMUI, the default system engine (e.g. com.huawei.hiai / com.iflytek / com.svox.pico)
+                    // often lacks Arabic or English voices while Google Speech Services or another engine is installed.
+                    if (!arAvail) {
+                        val installedEngines = runCatching { engine.engines?.mapNotNull { it.name }.orEmpty() }.getOrDefault(emptyList())
+                        val alternatePkg = preferredMultiLangEngines.firstOrNull { it in installedEngines && it != defaultPkg }
+                            ?: installedEngines.firstOrNull { it != defaultPkg && !it.contains("pico", ignoreCase = true) }
+
+                        if (!alternatePkg.isNullOrBlank()) {
+                            safeLogI("Default TTS ($defaultPkg) lacks Arabic; probing alternate installed TTS engine: $alternatePkg")
+                            trySwitchToAlternateTtsEngine(
+                                alternatePkg = alternatePkg,
+                                fallbackPkg = defaultPkg,
+                                fallbackAr = arAvail,
+                                fallbackEn = enAvail,
+                                onInitialized = onInitialized
+                            )
+                            return@OnInitListener
+                        }
+                    }
+
                     configureUtteranceListener(engine)
-                    Log.i(
-                        HYBRID_AUDIO_TAG,
-                        "Local Android TTS ready (engine=$pkg, arSupported=$arAvail, enSupported=$enAvail)"
-                    )
+                    safeLogI("Local Android TTS ready (engine=$defaultPkg, arSupported=$arAvail, enSupported=$enAvail)")
                     mainHandler.post {
-                        onInitialized(true, pkg, arAvail, enAvail, null)
+                        onInitialized(true, defaultPkg, arAvail, enAvail, null)
                     }
                 } else {
-                    Log.w(HYBRID_AUDIO_TAG, "Local Android TTS init failed (status=$status)")
+                    safeLogW("Local Android TTS init failed (status=$status)")
                     mainHandler.post {
                         onInitialized(false, "", false, false, "Android TTS initialization returned status $status")
                     }
@@ -409,9 +478,62 @@ private class AndroidProfessorAudioDriver(
             }
             tts = TextToSpeech(appContext, initListener)
         }.onFailure { err ->
-            Log.e(HYBRID_AUDIO_TAG, "Failed constructing Android TextToSpeech", err)
+            safeLogE("Failed constructing Android TextToSpeech", err)
             mainHandler.post {
                 onInitialized(false, "", false, false, err.localizedMessage ?: "TextToSpeech constructor failed")
+            }
+        }
+    }
+
+    private fun trySwitchToAlternateTtsEngine(
+        alternatePkg: String,
+        fallbackPkg: String,
+        fallbackAr: Boolean,
+        fallbackEn: Boolean,
+        onInitialized: (localReady: Boolean, pkg: String, arSupported: Boolean, enSupported: Boolean, error: String?) -> Unit
+    ) {
+        var altTts: TextToSpeech? = null
+        val altListener = TextToSpeech.OnInitListener { altStatus ->
+            val candidate = altTts
+            if (altStatus == TextToSpeech.SUCCESS && candidate != null) {
+                runCatching { candidate.setAudioAttributes(speechAudioAttributes) }
+                val altAr = probeLocaleAvailable(
+                    engine = candidate,
+                    enginePkg = alternatePkg,
+                    langCode = "ar",
+                    locales = listOf(Locale.forLanguageTag("ar-SA"), Locale.forLanguageTag("ar-EG"), Locale.forLanguageTag("ar"))
+                )
+                val altEn = probeLocaleAvailable(
+                    engine = candidate,
+                    enginePkg = alternatePkg,
+                    langCode = "en",
+                    locales = listOf(Locale.US, Locale.UK, Locale.ENGLISH)
+                )
+                if (altAr || (altEn && !fallbackEn)) {
+                    val old = tts
+                    tts = candidate
+                    runCatching { old?.shutdown() }
+                    configureUtteranceListener(candidate)
+                    safeLogI("Switched to alternate Android TTS ($alternatePkg, arSupported=$altAr, enSupported=$altEn)")
+                    mainHandler.post {
+                        onInitialized(true, alternatePkg, altAr, altEn, null)
+                    }
+                    return@OnInitListener
+                }
+            }
+            // Keep original engine if alternate didn't improve language support
+            runCatching { candidate?.shutdown() }
+            tts?.let { configureUtteranceListener(it) }
+            mainHandler.post {
+                onInitialized(true, fallbackPkg, fallbackAr, fallbackEn, null)
+            }
+        }
+        runCatching {
+            altTts = TextToSpeech(appContext, altListener, alternatePkg)
+        }.onFailure {
+            tts?.let { configureUtteranceListener(it) }
+            mainHandler.post {
+                onInitialized(true, fallbackPkg, fallbackAr, fallbackEn, null)
             }
         }
     }
@@ -487,6 +609,7 @@ private class AndroidProfessorAudioDriver(
         val params = Bundle().apply {
             putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, uttId)
             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+            putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
         }
         val res = runCatching {
             engine.speak(text, TextToSpeech.QUEUE_FLUSH, params, uttId)
@@ -515,9 +638,37 @@ private class AndroidProfessorAudioDriver(
         onPlaybackProgress: (progress: Float, amplitude: Float) -> Unit
     ): AudioPlaybackOutcome = withContext(Dispatchers.IO) {
         when (classified.strategy) {
-            AudioPlaybackStrategy.MEDIA_PLAYER -> playViaMediaPlayer(
-                payload, classified, speechRate, onPlaybackStarted, onPlaybackProgress
-            )
+            AudioPlaybackStrategy.MEDIA_PLAYER -> {
+                val mpOutcome = playViaMediaPlayer(
+                    payload, classified, speechRate, onPlaybackStarted, onPlaybackProgress
+                )
+                if (mpOutcome.succeeded) {
+                    mpOutcome
+                } else {
+                    // On Huawei MatePad 11.5 / HarmonyOS, MediaPlayer can occasionally reject WAV files
+                    // or fail to start. Extract the 16-bit PCM data from the WAV container in-memory
+                    // and play it directly in-process via AudioTrack!
+                    val extractedWav = AudioPayloadClassifier.extractWavPcmData(payload.bytes)
+                    if (extractedWav != null && extractedWav.first.isNotEmpty()) {
+                        safeLogW("MediaPlayer failed on WAV (${mpOutcome.initStatus}); rescuing in-process via WAV-to-PCM AudioTrack (${extractedWav.second}Hz)")
+                        val pcmPayload = payload.copy(
+                            bytes = extractedWav.first,
+                            mimeType = "audio/L16;codec=pcm;rate=${extractedWav.second}"
+                        )
+                        val pcmClassified = ClassifiedAudioPayload(
+                            strategy = AudioPlaybackStrategy.RAW_PCM_AUDIO_TRACK,
+                            fileExtension = "pcm",
+                            effectiveMimeType = pcmPayload.mimeType,
+                            pcmSampleRateHz = extractedWav.second
+                        )
+                        playRawPcmViaAudioTrack(
+                            pcmPayload, pcmClassified, speechRate, onPlaybackStarted, onPlaybackProgress
+                        )
+                    } else {
+                        mpOutcome
+                    }
+                }
+            }
             AudioPlaybackStrategy.RAW_PCM_AUDIO_TRACK -> playRawPcmViaAudioTrack(
                 payload, classified, speechRate, onPlaybackStarted, onPlaybackProgress
             )
@@ -536,12 +687,12 @@ private class AndroidProfessorAudioDriver(
             audioFile.writeBytes(payload.bytes)
         } catch (e: Exception) {
             val msg = "Failed writing temp audio file (${classified.fileExtension}): ${e.localizedMessage}"
-            Log.e(HYBRID_AUDIO_TAG, msg, e)
+            safeLogE(msg, e)
             return AudioPlaybackOutcome(succeeded = false, initStatus = msg, errorMessage = msg)
         }
         if (!audioFile.exists() || audioFile.length() != payload.bytes.size.toLong()) {
             val msg = "Temp audio file verification failed (written=${audioFile.length()} vs expected=${payload.bytes.size})"
-            Log.e(HYBRID_AUDIO_TAG, msg)
+            safeLogE(msg)
             audioFile.delete()
             return AudioPlaybackOutcome(succeeded = false, initStatus = msg, errorMessage = msg)
         }
@@ -556,7 +707,11 @@ private class AndroidProfessorAudioDriver(
         try {
             mp.setAudioAttributes(speechAudioAttributes)
             mp.setVolume(1.0f, 1.0f)
-            mp.setDataSource(audioFile.absolutePath)
+            // Use FileInputStream FileDescriptor instead of absolutePath string so Huawei HarmonyOS/EMUI
+            // mediaserver never fails with permission denied on private app cacheDir paths.
+            java.io.FileInputStream(audioFile).use { fis ->
+                mp.setDataSource(fis.fd)
+            }
             mp.setOnCompletionListener {
                 if (!completionDeferred.isCompleted) {
                     completionDeferred.complete(
@@ -569,7 +724,7 @@ private class AndroidProfessorAudioDriver(
             }
             mp.setOnErrorListener { _, what, extra ->
                 val errMsg = "MediaPlayer playback error (what=$what, extra=$extra, mime=${classified.effectiveMimeType}, bytes=${payload.bytes.size})"
-                Log.e(HYBRID_AUDIO_TAG, errMsg)
+                safeLogE(errMsg)
                 if (!completionDeferred.isCompleted) {
                     completionDeferred.complete(
                         AudioPlaybackOutcome(
@@ -591,7 +746,7 @@ private class AndroidProfessorAudioDriver(
                 runCatching {
                     mp.playbackParams = PlaybackParams().setSpeed(speechRate)
                 }.onFailure { err ->
-                    Log.w(HYBRID_AUDIO_TAG, "MediaPlayer setSpeed($speechRate) ignored on this OEM: ${err.message}")
+                    safeLogW("MediaPlayer setSpeed($speechRate) ignored on this OEM: ${err.message}")
                 }
             }
 
@@ -601,13 +756,13 @@ private class AndroidProfessorAudioDriver(
 
             var started = runCatching { mp.isPlaying }.getOrDefault(false)
             if (!started && !completionDeferred.isCompleted) {
-                delay(60L)
+                delay(65L)
                 started = runCatching { mp.isPlaying }.getOrDefault(false)
             }
 
             if (!started && !completionDeferred.isCompleted) {
                 val failMsg = "MediaPlayer.start() did not enter playing state (duration=${preparedDurationMs}ms, mime=${classified.effectiveMimeType})"
-                Log.e(HYBRID_AUDIO_TAG, failMsg)
+                safeLogE(failMsg)
                 return AudioPlaybackOutcome(succeeded = false, initStatus = failMsg, errorMessage = failMsg)
             }
 
@@ -617,7 +772,7 @@ private class AndroidProfessorAudioDriver(
                 bucketDurationMs = 50
             )
             val startedStatus = "MediaPlayer (${classified.fileExtension}) prepared (duration=${preparedDurationMs}ms), started=$started"
-            Log.i(HYBRID_AUDIO_TAG, startedStatus)
+            safeLogI(startedStatus)
             onPlaybackStarted(startedStatus)
 
             // Stream live 20 Hz RMS amplitude + playback progress from the actual MediaPlayer clock
@@ -648,7 +803,7 @@ private class AndroidProfessorAudioDriver(
             throw e
         } catch (e: Exception) {
             val errMsg = "MediaPlayer init/start failed (${e.javaClass.simpleName}: ${e.localizedMessage}, mime=${classified.effectiveMimeType}, bytes=${payload.bytes.size})"
-            Log.e(HYBRID_AUDIO_TAG, errMsg, e)
+            safeLogE(errMsg, e)
             return AudioPlaybackOutcome(succeeded = false, initStatus = errMsg, errorMessage = errMsg)
         } finally {
             runCatching {
@@ -875,7 +1030,16 @@ private class AndroidProfessorAudioDriver(
      * reported by the engine) so OEM phones with uninstalled voice packs are accurately detected
      * instead of silently failing on `speak()`.
      */
-    private fun probeLocaleAvailable(engine: TextToSpeech, langCode: String, locales: List<Locale>): Boolean {
+    private fun probeLocaleAvailable(
+        engine: TextToSpeech,
+        enginePkg: String,
+        langCode: String,
+        locales: List<Locale>
+    ): Boolean {
+        // com.svox.pico is a legacy Latin-only fallback engine that never supports Arabic speech
+        if (langCode.equals("ar", ignoreCase = true) && enginePkg.contains("pico", ignoreCase = true)) {
+            return false
+        }
         val langAvailable = locales.any { loc ->
             val res = runCatching { engine.isLanguageAvailable(loc) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
             res >= TextToSpeech.LANG_AVAILABLE
@@ -947,6 +1111,7 @@ class HybridProfessorAudioEngine internal constructor(
     private val engineScope = CoroutineScope(SupervisorJob() + dispatcher)
     private var cloudPlaybackJob: Job? = null
     private var localSpeechMotionJob: Job? = null
+    private var localStartWatchdogJob: Job? = null
 
     private val _diagnostics = MutableStateFlow(AudioDiagnostics())
     val diagnostics: StateFlow<AudioDiagnostics> = _diagnostics.asStateFlow()
@@ -1112,18 +1277,28 @@ class HybridProfessorAudioEngine internal constructor(
             handleLocalTtsFailure("Local Android TTS does not support ${language.name}", language)
             return
         }
+        localStartWatchdogJob?.cancel()
+        localStartWatchdogJob = null
+        var localStartedConfirmed = false
         var localCompletedOrErrored = false
         var lastObservedChunkFrac = 0f
+
         val outcome = driver.speakLocal(
             text = text,
             language = language,
             speechRate = _speechRate.value,
             onStarted = {
+                localStartedConfirmed = true
+                localStartWatchdogJob?.cancel()
+                localStartWatchdogJob = null
                 if (isSelfTestActive) selfTestPlaybackConfirmedStarted = true
                 _playbackState.value = AudioPlaybackState.PLAYING
                 startLocalSpeechMotionTicker(text) { lastObservedChunkFrac }
             },
             onRangeProgress = { chunkFrac ->
+                localStartedConfirmed = true
+                localStartWatchdogJob?.cancel()
+                localStartWatchdogJob = null
                 lastObservedChunkFrac = chunkFrac
                 val totalChunks = activeChunks.size.coerceAtLeast(1)
                 _segmentProgress.value = ((activeChunkIndex + chunkFrac) / totalChunks).coerceIn(0.02f, 1f)
@@ -1132,13 +1307,18 @@ class HybridProfessorAudioEngine internal constructor(
                 _activeViseme.value = AudioSpeechEnvelope.estimateVisemeForTextPosition(text, chunkFrac, amp)
             },
             onDone = {
+                localStartedConfirmed = true
                 localCompletedOrErrored = true
+                localStartWatchdogJob?.cancel()
+                localStartWatchdogJob = null
                 stopSpeechTelemetry()
                 if (isSelfTestActive) selfTestPlaybackConfirmedStarted = true
                 advanceChunkOrSegment()
             },
             onError = { reason ->
                 localCompletedOrErrored = true
+                localStartWatchdogJob?.cancel()
+                localStartWatchdogJob = null
                 stopSpeechTelemetry()
                 handleLocalTtsFailure(reason, language)
             }
@@ -1155,8 +1335,39 @@ class HybridProfessorAudioEngine internal constructor(
                 if (localSpeechMotionJob == null) {
                     startLocalSpeechMotionTicker(text) { lastObservedChunkFrac }
                 }
+                // Huawei HarmonyOS / EMUI Silent-TTS Watchdog:
+                // Some Huawei TTS engines return TextToSpeech.SUCCESS (0) from speak() even when the voice pack
+                // is missing or uninitialized, never firing onStart / onDone / onError. If no utterance callback
+                // fires within 2.2 seconds, abort silent local TTS, mark this language unsupported locally,
+                // and switch immediately to Cloud Gemini TTS!
+                if (!localStartedConfirmed) {
+                    localStartWatchdogJob = engineScope.launch {
+                        delay(2_200L)
+                        if (!localStartedConfirmed && !localCompletedOrErrored && _playbackState.value == AudioPlaybackState.PLAYING) {
+                            localCompletedOrErrored = true
+                            stopSpeechTelemetry()
+                            driver.stopActivePlayback()
+                            _diagnostics.value = when (language) {
+                                AppLanguage.AR -> _diagnostics.value.copy(
+                                    localArabicSupported = false,
+                                    lastPlayerInitStatus = "Local TTS silent timeout (2.2s) -> switching to Cloud Gemini TTS"
+                                )
+                                AppLanguage.EN -> _diagnostics.value.copy(
+                                    localEnglishSupported = false,
+                                    lastPlayerInitStatus = "Local TTS silent timeout (2.2s) -> switching to Cloud Gemini TTS"
+                                )
+                            }
+                            handleLocalTtsFailure(
+                                reason = "Local Android TTS timed out without audio start callback (Huawei/OEM silent TTS)",
+                                language = language
+                            )
+                        }
+                    }
+                }
             }
         } else if (!localCompletedOrErrored) {
+            localStartWatchdogJob?.cancel()
+            localStartWatchdogJob = null
             stopSpeechTelemetry()
             _diagnostics.value = _diagnostics.value.copy(lastPlayerInitStatus = outcome.initStatus)
             handleLocalTtsFailure(outcome.errorMessage ?: outcome.initStatus, language)
@@ -1170,9 +1381,16 @@ class HybridProfessorAudioEngine internal constructor(
             val estDurationMs = ((words / 2.4f) * 1000f / _speechRate.value.coerceAtLeast(0.6f))
                 .toLong()
                 .coerceIn(700L, 18_000L)
+            val maxCompletionDeadlineMs = estDurationMs + 4_500L
             val startMs = System.currentTimeMillis()
             while (isActive && _playbackState.value == AudioPlaybackState.PLAYING) {
                 val elapsed = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
+                // Safety guard in case an OEM TTS engine fires onStart() but drops onDone()
+                if (elapsed >= maxCompletionDeadlineMs) {
+                    stopSpeechTelemetry()
+                    advanceChunkOrSegment()
+                    break
+                }
                 val estFrac = (elapsed.toFloat() / estDurationMs.toFloat()).coerceIn(0.02f, 0.96f)
                 val observed = observedFracProvider()
                 val effectiveFrac = if (observed > 0.02f) {
@@ -1195,6 +1413,8 @@ class HybridProfessorAudioEngine internal constructor(
     }
 
     private fun stopSpeechTelemetry() {
+        localStartWatchdogJob?.cancel()
+        localStartWatchdogJob = null
         localSpeechMotionJob?.cancel()
         localSpeechMotionJob = null
         _audioAmplitude.value = 0f

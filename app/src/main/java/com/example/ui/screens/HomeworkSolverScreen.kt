@@ -371,7 +371,10 @@ fun HomeworkSolverScreen(
                     AiActionableErrorCard(
                         message = solverState.solverError,
                         language = language,
-                        onOpenAiEngineClick = onOpenAiEngineClick
+                        onOpenAiEngineClick = onOpenAiEngineClick,
+                        onRetry = if (problemText.isNotBlank() || attachedImageUri != null) {
+                            { onSolveProblem(problemText, attachedImageUri, selectedSubject) }
+                        } else null
                     )
                 }
             }

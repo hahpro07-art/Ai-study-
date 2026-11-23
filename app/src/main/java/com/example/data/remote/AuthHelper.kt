@@ -171,7 +171,18 @@ fun onGoogleSignInClicked(
             )
         } catch (e: GetCredentialException) {
             Log.e(AUTH_TAG, "Credential Manager Sign-In failed: ${e.type}", e)
-            onAuthError(e.localizedMessage ?: "Google Sign-In error (${e.type})")
+            val msg = e.localizedMessage.orEmpty()
+            val isMissingGmsProvider = e.type.contains("ProviderConfiguration", ignoreCase = true) ||
+                e.type.contains("Unsupported", ignoreCase = true) ||
+                msg.contains("no provider", ignoreCase = true) ||
+                com.example.core.HuaweiDeviceCompat.isHuaweiOrHonorDevice()
+            if (isMissingGmsProvider) {
+                onAuthError(
+                    "خدمات Google Play لتسجيل الدخول غير متوفرة على هذا الجهاز (Huawei / HarmonyOS). يمكنك استخدام التطبيق بالكامل 100% في الوضع المحلي مع مفتاح Google AI Studio من زر «محرك Gemini»."
+                )
+            } else {
+                onAuthError(msg.ifBlank { "Google Sign-In error (${e.type})" })
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

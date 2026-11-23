@@ -483,6 +483,108 @@ class StudyEngineUnitTest {
         val allModels = argonCascade + flashCascade + liteCascade
         assertTrue(allModels.none { it.startsWith("gemini-2.") || it.startsWith("gemini-3.1-") })
     }
+
+    @Test
+    fun studyErrorFormatterClassifiesHttp503HighDemandAsServerOverload() {
+        val highDemand503 = RuntimeException(
+            "HTTP 503: This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later."
+        )
+        assertEquals(
+            com.example.core.StudyErrorCategory.SERVER_OVERLOAD,
+            com.example.core.StudyErrorFormatter.classifyError(highDemand503, hasCustomApiKey = true)
+        )
+        assertTrue(com.example.core.StudyErrorFormatter.isTransientOverloadOrRateLimit(highDemand503))
+
+        val formattedAr = com.example.core.StudyErrorFormatter.formatDetailedError(
+            error = highDemand503,
+            isArabic = true,
+            hasCustomApiKey = true,
+            fallbackAr = "تعذّر حل المسألة عبر Gemini.",
+            fallbackEn = "Could not solve problem."
+        )
+        assertTrue(formattedAr.contains("503"))
+        assertTrue(formattedAr.contains("إعادة المحاولة"))
+        assertTrue(formattedAr.contains("Flash-Lite"))
+    }
+
+    @Test
+    fun homeworkSolutionParserAcceptsBothDetectedSubjectAndSubjectTagAndDiagramScene() {
+        val rawWithSchemaKeys = """
+            ```json
+            {
+              "recognizedProblem": "2x + 1 = 0",
+              "subjectTag": "Mathematics",
+              "conceptSummary": "Linear equation in one variable",
+              "keyFormula": "ax + b = 0 => x = -b/a",
+              "steps": [
+                {
+                  "stepNumber": 1,
+                  "title": "Isolate 2x",
+                  "equation": "2x = -1",
+                  "reasoning": "Subtract 1 from both sides"
+                },
+                {
+                  "stepNumber": 2,
+                  "title": "Divide by 2",
+                  "equation": "x = -1/2",
+                  "explanation": "Divide both sides by 2"
+                }
+              ],
+              "finalAnswer": "x = -0.5",
+              "alternativeMethod": "Substitute x = -0.5 back into 2x + 1",
+              "diagramScene": {
+                "sceneKind": "GRAPH",
+                "caption": "Root at x = -0.5",
+                "primitives": [
+                  {
+                    "type": "LINE",
+                    "points": [{"x": 0.2, "y": 0.8}, {"x": 0.8, "y": 0.2}],
+                    "label": "y = 2x + 1",
+                    "colorRole": "CHALK_CYAN"
+                  }
+                ]
+              }
+            }
+            ```
+        """.trimIndent()
+
+        val parsed = com.example.data.ai.HomeworkSolutionData.fromJson(rawWithSchemaKeys)
+        org.junit.Assert.assertNotNull(parsed)
+        assertEquals("Mathematics", parsed!!.detectedSubject)
+        assertEquals("2x + 1 = 0", parsed.recognizedProblem)
+        assertEquals(2, parsed.steps.size)
+        assertEquals("Subtract 1 from both sides", parsed.steps[0].explanation)
+        assertEquals("x = -0.5", parsed.finalAnswer)
+        assertEquals(1, parsed.visualPrimitives.size)
+        assertEquals(0.2f, parsed.visualPrimitives[0].x1, 0.01f)
+        assertEquals(0.8f, parsed.visualPrimitives[0].x2, 0.01f)
+    }
+
+    @Test
+    fun restClientResolvesLiveModelCandidatesAndExcludesDeprecatedAndNonTextModels() {
+        val liveFromApi = listOf(
+            "gemini-2.5-flash-lite",
+            "gemini-3.1-flash-tts-preview",
+            "gemini-3.5-flash-lite",
+            "gemini-3.8-flash",
+            "gemini-3.8-flash-tts",
+            "gemini-nano-banana-2.1",
+            "text-embedding-004"
+        )
+        val resolvedText = com.example.data.ai.GeminiDirectRestClient.resolveTextModelCandidates(
+            cleanKey = "dummy",
+            primaryCandidates = listOf("gemini-3.8-flash"),
+            liveModelsOverride = liveFromApi
+        )
+        assertEquals(listOf("gemini-3.8-flash", "gemini-3.5-flash-lite"), resolvedText)
+
+        val resolvedTts = com.example.data.ai.GeminiDirectRestClient.resolveTtsModelCandidates(
+            cleanKey = "dummy",
+            primaryCandidates = listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"),
+            liveModelsOverride = liveFromApi
+        )
+        assertEquals(listOf("gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"), resolvedTts)
+    }
 }
 
 

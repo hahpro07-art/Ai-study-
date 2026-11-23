@@ -48,9 +48,11 @@ class GeminiApiHttpException(
  */
 object GeminiDirectRestClient {
 
+    private val cachedLiveModelsByKeyHash = java.util.concurrent.ConcurrentHashMap<Int, List<String>>()
+
     /**
      * Tests the user's Gemini API key by querying the available models endpoint.
-     * Returns the list of available Gemini model IDs on success.
+     * Caches and returns the list of available Gemini model IDs on success.
      */
     suspend fun testApiKey(apiKey: String): Result<List<String>> = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
@@ -59,11 +61,11 @@ object GeminiDirectRestClient {
         }
         var conn: HttpURLConnection? = null
         try {
-            val url = URL("$GEMINI_BASE_URL/models?pageSize=50")
+            val url = URL("$GEMINI_BASE_URL/models?pageSize=100")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 15_000
-                readTimeout = 20_000
+                connectTimeout = 12_000
+                readTimeout = 15_000
                 setRequestProperty("x-goog-api-key", cleanKey)
                 setRequestProperty("Accept", "application/json")
             }
@@ -73,25 +75,9 @@ object GeminiDirectRestClient {
                 val errMsg = parseErrorMessage(body, code)
                 return@withContext Result.failure(GeminiApiHttpException(code, errMsg))
             }
-            val root = JSONObject(body)
-            val arr = root.optJSONArray("models") ?: JSONArray()
-            val models = mutableListOf<String>()
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val name = obj.optString("name").removePrefix("models/")
-                val methods = obj.optJSONArray("supportedGenerationMethods")
-                var supportsGenerate = false
-                if (methods != null) {
-                    for (m in 0 until methods.length()) {
-                        if (methods.optString(m) == "generateContent") {
-                            supportsGenerate = true
-                            break
-                        }
-                    }
-                }
-                if (supportsGenerate && name.contains("gemini", ignoreCase = true)) {
-                    models.add(name)
-                }
+            val models = parseGenerateContentModelList(body)
+            if (models.isNotEmpty()) {
+                cachedLiveModelsByKeyHash[cleanKey.hashCode()] = models
             }
             Result.success(models)
         } catch (e: CancellationException) {
@@ -103,22 +89,138 @@ object GeminiDirectRestClient {
         }
     }
 
+    private fun parseGenerateContentModelList(body: String): List<String> {
+        val root = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
+        val arr = root.optJSONArray("models") ?: JSONArray()
+        val models = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val name = obj.optString("name").removePrefix("models/").trim()
+            val methods = obj.optJSONArray("supportedGenerationMethods")
+            var supportsGenerate = false
+            if (methods != null) {
+                for (m in 0 until methods.length()) {
+                    if (methods.optString(m) == "generateContent") {
+                        supportsGenerate = true
+                        break
+                    }
+                }
+            }
+            if (supportsGenerate && name.contains("gemini", ignoreCase = true)) {
+                models.add(name)
+            }
+        }
+        return models.distinct()
+    }
+
     /**
-     * Candidate model IDs for a given GeminiModelOption on the direct Gemini REST API.
-     * Tries the exact selected ID first, then falls back cleanly to standard public AI Studio model IDs
-     * if the selected ID returns 404 Not Found on the user's API key.
+     * Lazily discovers and caches the live `generateContent` models enabled on the user's API key.
      */
+    private fun discoverLiveModelsSync(cleanKey: String): List<String> {
+        if (cleanKey.isEmpty()) return emptyList()
+        cachedLiveModelsByKeyHash[cleanKey.hashCode()]?.takeIf { it.isNotEmpty() }?.let { return it }
+
+        var conn: HttpURLConnection? = null
+        return try {
+            val url = URL("$GEMINI_BASE_URL/models?pageSize=100")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 7_500
+                readTimeout = 8_500
+                setRequestProperty("x-goog-api-key", cleanKey)
+                setRequestProperty("Accept", "application/json")
+            }
+            val code = conn.responseCode
+            if (code in 200..299) {
+                val body = readStreamText(conn.inputStream)
+                val models = parseGenerateContentModelList(body)
+                if (models.isNotEmpty()) {
+                    cachedLiveModelsByKeyHash[cleanKey.hashCode()] = models
+                }
+                models
+            } else {
+                emptyList()
+            }
+        } catch (_: Exception) {
+            emptyList()
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    /**
+     * Merges the caller's primary model candidates with live text/multimodal Gemini models
+     * discovered on the user's API key (excluding TTS-only, image-only, embedding, and retired models).
+     */
+    internal fun resolveTextModelCandidates(
+        cleanKey: String,
+        primaryCandidates: List<String>,
+        liveModelsOverride: List<String>? = null
+    ): List<String> {
+        val discovered = liveModelsOverride ?: discoverLiveModelsSync(cleanKey)
+        val eligibleDiscovered = discovered.filter { id ->
+            val lower = id.lowercase()
+            lower.startsWith("gemini-") &&
+                !lower.contains("tts") &&
+                !lower.contains("image") &&
+                !lower.contains("banana") &&
+                !lower.contains("embedding") &&
+                !lower.contains("aqa") &&
+                !lower.contains("veo") &&
+                !lower.contains("imagen") &&
+                !lower.contains("live") &&
+                !lower.contains("thinking") &&
+                !lower.startsWith("gemini-1.") &&
+                !lower.startsWith("gemini-2.") &&
+                !lower.startsWith("gemini-3.1-")
+        }.sortedWith(
+            compareBy<String> { id ->
+                val lower = id.lowercase()
+                when {
+                    lower.contains("flash-lite") && !lower.contains("preview") && !lower.contains("exp") -> 0
+                    lower.contains("flash") && !lower.contains("preview") && !lower.contains("exp") -> 1
+                    lower.contains("flash-lite") -> 2
+                    lower.contains("flash") -> 3
+                    !lower.contains("preview") && !lower.contains("exp") -> 4
+                    else -> 5
+                }
+            }
+        )
+        return (primaryCandidates + eligibleDiscovered).distinct()
+    }
+
+    internal fun resolveTtsModelCandidates(
+        cleanKey: String,
+        primaryCandidates: List<String>,
+        liveModelsOverride: List<String>? = null
+    ): List<String> {
+        val discovered = liveModelsOverride ?: discoverLiveModelsSync(cleanKey)
+        val liveTts = discovered.filter { id ->
+            val lower = id.lowercase()
+            lower.contains("tts") &&
+                !lower.startsWith("gemini-1.") &&
+                !lower.startsWith("gemini-2.") &&
+                !lower.startsWith("gemini-3.1-")
+        }
+        return (primaryCandidates + liveTts).distinct()
+    }
+
     private fun isFallbackableHttpStatus(code: Int): Boolean =
-        code == 404 || code == 429 || code == 500 || code == 503
+        code == 404 || code == 408 || code == 429 || code == 500 || code == 502 || code == 503 || code == 504
+
+    private fun isTransientOverloadStatus(code: Int): Boolean =
+        code == 429 || code == 500 || code == 502 || code == 503 || code == 504
 
     fun candidateRestModels(option: GeminiModelOption): List<String> = when (option) {
         GeminiModelOption.GEMINI_3_8_FLASH -> listOf(
             GeminiModelOption.GEMINI_3_8_FLASH.modelId,
-            GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
+            GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId,
+            GeminiModelOption.GEMINI_4_ARGON.modelId
         )
         GeminiModelOption.GEMINI_3_5_FLASH_LITE -> listOf(
             GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId,
-            GeminiModelOption.GEMINI_3_8_FLASH.modelId
+            GeminiModelOption.GEMINI_3_8_FLASH.modelId,
+            GeminiModelOption.GEMINI_4_ARGON.modelId
         )
         GeminiModelOption.GEMINI_4_ARGON -> listOf(
             GeminiModelOption.GEMINI_4_ARGON.modelId,
@@ -126,6 +228,91 @@ object GeminiDirectRestClient {
             GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
         )
     }.distinct()
+
+    /**
+     * Appends a compact, unambiguous JSON structure contract to the prompt when a `responseSchemaKey`
+     * is specified. This allows us to use lightweight `responseMimeType = "application/json"` without
+     * attaching a massive recursive `responseSchema` object that triggers constrained-decoding HTTP 503
+     * overload errors on Gemini `v1beta`.
+     */
+    internal fun appendJsonContractToPrompt(
+        textPrompt: String,
+        responseSchemaKey: String?
+    ): String {
+        if (responseSchemaKey.isNullOrBlank()) return textPrompt
+        val contract = when (responseSchemaKey) {
+            "homework_solver" -> """
+                RETURN ONLY VALID RAW JSON (no markdown code fences) matching this exact structure:
+                {
+                  "detectedSubject": "Mathematics|Physics|Chemistry|Biology|General",
+                  "subjectTag": "Mathematics|Physics|Chemistry|Biology|General",
+                  "recognizedProblem": "string",
+                  "conceptSummary": "string",
+                  "keyFormula": "string",
+                  "steps": [
+                    {
+                      "stepNumber": 1,
+                      "title": "string",
+                      "equation": "string",
+                      "explanation": "string",
+                      "reasoning": "string"
+                    }
+                  ],
+                  "finalAnswer": "string",
+                  "alternativeMethod": "string",
+                  "visualPrimitives": [
+                    {
+                      "type": "AXES|CURVE|LINE|ARROW|RECT|CIRCLE|ELLIPSE|TRIANGLE|LABEL",
+                      "x1": 0.15,
+                      "y1": 0.5,
+                      "x2": 0.85,
+                      "y2": 0.5,
+                      "radius": 0.12,
+                      "points": [{"x": 0.2, "y": 0.7}, {"x": 0.8, "y": 0.3}],
+                      "label": "string",
+                      "colorRole": "CHALK_CYAN|CHALK_YELLOW|CHALK_GREEN|CHALK_CORAL|CHALK_WHITE",
+                      "dashed": false,
+                      "filled": false
+                    }
+                  ]
+                }
+            """.trimIndent()
+            "kb" -> """
+                RETURN ONLY VALID RAW JSON (no markdown fences) with keys:
+                {"overview":"string","units":[{"unitTitle":"string","summary":"string","topics":["string"],"fileName":"string","pageNumber":1}],"concepts":[{"term":"string","definition":"string","fileName":"string","pageNumber":1}],"crossFileRelations":[{"title":"string","explanation":"string","sourceFiles":["string"]}],"conflictsAndDuplicates":[{"kind":"DUPLICATE|CONFLICT","topic":"string","details":"string","references":"string"}],"glossary":[{"termArabic":"string","termEnglish":"string","meaning":"string","fileName":"string","pageNumber":1}]}
+            """.trimIndent()
+            "qa" -> """
+                RETURN ONLY VALID RAW JSON (no markdown fences) with keys:
+                {"items":[{"question":"string","answer":"string","fileName":"string","pageNumber":1}]}
+            """.trimIndent()
+            "quiz" -> """
+                RETURN ONLY VALID RAW JSON (no markdown fences) with keys:
+                {"quizTitle":"string","questions":[{"type":"MCQ|TRUE_FALSE|FILL_BLANK|SHORT_ANSWER|MATCHING","question":"string","options":["string"],"correctAnswer":"string","explanation":"string","topicTag":"string","matchingPairs":[{"left":"string","right":"string"}],"fileName":"string","pageNumber":1}]}
+            """.trimIndent()
+            "flashcards" -> """
+                RETURN ONLY VALID RAW JSON (no markdown fences) with keys:
+                {"cards":[{"front":"string","back":"string","fileName":"string","pageNumber":1}]}
+            """.trimIndent()
+            "comparison" -> """
+                RETURN ONLY VALID RAW JSON (no markdown fences) with keys:
+                {"title":"string","columns":["string"],"rows":[{"cells":["string"]}],"takeaway":"string","citations":["string"]}
+            """.trimIndent()
+            "whiteboard_lesson" -> """
+                RETURN ONLY VALID RAW JSON (no markdown fences) with keys:
+                {"lessonTitle":"string","professorIntro":"string","slides":[{"slideNumber":1,"title":"string","spokenScript":"string","boardItems":[{"kind":"HEADING|BULLET|FORMULA|CALLOUT|STEP","text":"string","subtext":"string","colorRole":"CHALK_WHITE|CHALK_YELLOW|CHALK_CYAN|CHALK_GREEN|CHALK_CORAL"}],"diagramLinks":[{"fromLabel":"string","toLabel":"string","relation":"string"}],"canvasScene":{"sceneKind":"DIAGRAM","caption":"string","primitives":[{"type":"AXES|CURVE|LINE|ARROW|RECT|CIRCLE|ELLIPSE|TRIANGLE|LABEL","x1":0.15,"y1":0.5,"x2":0.85,"y2":0.5,"points":[{"x":0.2,"y":0.5}],"label":"string","colorRole":"CHALK_CYAN","dashed":false,"filled":false}]},"checkpointQuestion":{"prompt":"string","quickOptions":["string"],"expectedKeyPoints":"string","hint":"string","difficulty":"EASY|MEDIUM|CHALLENGE"},"fileName":"string","pageNumber":1}],"summaryTakeaway":"string"}
+            """.trimIndent()
+            "whiteboard_feedback" -> """
+                RETURN ONLY VALID RAW JSON (no markdown fences) with keys:
+                {"verdict":"CORRECT|PARTIAL|NEEDS_CORRECTION|QUESTION_ANSWERED","spokenReply":"string","boardAdditions":[{"kind":"HEADING|BULLET|FORMULA|CALLOUT|STEP|PROFESSOR_NOTE","text":"string","subtext":"string","colorRole":"CHALK_GREEN"}],"drawingAdditions":[],"followUpQuestion":"string","readyToAdvance":true,"fileName":"string","pageNumber":1}
+            """.trimIndent()
+            "explain3d" -> """
+                RETURN ONLY VALID RAW JSON (no markdown fences) with keys:
+                {"sceneTitle":"string","overview":"string","domain":"BIOLOGY|ANATOMY|CHEMISTRY|PHYSICS|ENGINEERING_GEOMETRY|CONCEPTUAL","recommendedModality":"MODEL_3D|DIAGRAM_2D|TEXT_EQUATION","modalityRationale":"string","educationalObjective":"string","fidelityLevel":"SCIENTIFIC_STRUCTURAL|SCHEMATIC_APPROXIMATION","fidelityDisclaimer":"string","nodes":[{"id":"node_1","label":"string","x":0.0,"y":0.0,"z":0.0,"radius":0.25,"shape":"SPHERE","layer":"INTERNAL","scaleX":1.0,"scaleY":1.0,"scaleZ":1.0,"opacity":1.0,"internalDetail":"string","motionType":"NONE","colorRole":"PRIMARY","explanation":"string","fileName":"string","pageNumber":1}],"connections":[{"fromId":"node_1","toId":"node_2","label":"string","animatedFlow":true,"bondOrder":1,"style":"FLOW"}],"guidedSteps":[{"stepTitle":"string","narration":"string","focusNodeId":"node_1","cameraYaw":0.0,"cameraPitch":18.0,"crossSectionTarget":0.0,"motionDescription":"string","fileName":"string","pageNumber":1}],"fallback2DStrokes":[]}
+            """.trimIndent()
+            else -> return textPrompt
+        }
+        return "$textPrompt\n\n$contract"
+    }
 
     suspend fun generateContent(
         apiKey: String,
@@ -136,56 +323,101 @@ object GeminiDirectRestClient {
         readTimeoutMs: Int = 55_000
     ): RestGenerateResult = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
-        val requestBody = buildRequestBodyJson(inlineParts, textPrompt, responseSchemaKey).toString()
+        val effectivePrompt = appendJsonContractToPrompt(textPrompt, responseSchemaKey)
+        val jsonModeBody = buildRequestBodyJson(
+            inlineParts = inlineParts,
+            textPrompt = effectivePrompt,
+            useJsonMimeType = !responseSchemaKey.isNullOrBlank()
+        ).toString()
+        val plainModeBody by lazy {
+            buildRequestBodyJson(
+                inlineParts = inlineParts,
+                textPrompt = effectivePrompt,
+                useJsonMimeType = false
+            ).toString()
+        }
 
+        val resolvedCandidates = resolveTextModelCandidates(cleanKey, modelCandidates)
         var lastError: Throwable? = null
-        for (modelId in modelCandidates) {
-            var conn: HttpURLConnection? = null
-            try {
-                val url = URL("$GEMINI_BASE_URL/models/$modelId:generateContent")
-                conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    doOutput = true
-                    connectTimeout = 20_000
-                    readTimeout = readTimeoutMs
-                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                    setRequestProperty("x-goog-api-key", cleanKey)
-                }
-                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                    writer.write(requestBody)
-                    writer.flush()
-                }
-                val code = conn.responseCode
-                val body = readStreamText(if (code in 200..299) conn.inputStream else conn.errorStream)
-                if (code !in 200..299) {
-                    val errMsg = parseErrorMessage(body, code)
-                    val httpEx = GeminiApiHttpException(code, errMsg)
-                    lastError = httpEx
-                    if (isFallbackableHttpStatus(code)) {
-                        Log.w(REST_TAG, "Model $modelId returned HTTP $code on direct API key; falling back to next candidate...")
+
+        for ((index, modelId) in resolvedCandidates.withIndex()) {
+            // Try up to 2 attempts per model when transient HTTP 503 / 500 high demand occurs
+            for (attempt in 0..1) {
+                var conn: HttpURLConnection? = null
+                try {
+                    val bodyToSend = if (attempt == 1 && !responseSchemaKey.isNullOrBlank()) {
+                        plainModeBody
+                    } else {
+                        jsonModeBody
+                    }
+                    val url = URL("$GEMINI_BASE_URL/models/$modelId:generateContent")
+                    conn = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        doOutput = true
+                        connectTimeout = 18_000
+                        readTimeout = readTimeoutMs
+                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                        setRequestProperty("x-goog-api-key", cleanKey)
+                    }
+                    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                        writer.write(bodyToSend)
+                        writer.flush()
+                    }
+                    val code = conn.responseCode
+                    val body = readStreamText(if (code in 200..299) conn.inputStream else conn.errorStream)
+                    if (code !in 200..299) {
+                        val errMsg = parseErrorMessage(body, code)
+                        val httpEx = GeminiApiHttpException(code, errMsg)
+                        lastError = httpEx
+                        // If HTTP 400 on jsonModeBody (e.g. model doesn't support responseMimeType), retry once with plainModeBody
+                        if (code == 400 && attempt == 0 && !responseSchemaKey.isNullOrBlank()) {
+                            Log.w(REST_TAG, "Model $modelId rejected JSON mimeConfig (HTTP 400); retrying plain prompt JSON mode...")
+                            continue
+                        }
+                        if (isTransientOverloadStatus(code) && attempt == 0) {
+                            Log.w(REST_TAG, "Model $modelId returned transient HTTP $code (attempt 1); backing off 1.1s and retrying...")
+                            kotlinx.coroutines.delay(1_100L)
+                            continue
+                        }
+                        if (isFallbackableHttpStatus(code)) {
+                            Log.w(REST_TAG, "Model $modelId returned HTTP $code; cascading to next candidate (${index + 1}/${resolvedCandidates.size})...")
+                            if (isTransientOverloadStatus(code)) {
+                                kotlinx.coroutines.delay(650L)
+                            }
+                            break
+                        }
+                        throw httpEx
+                    }
+
+                    val root = JSONObject(body)
+                    val rawText = extractTextFromResponse(root)
+                    val text = if (!responseSchemaKey.isNullOrBlank()) {
+                        extractJsonObject(rawText)
+                    } else {
+                        rawText
+                    }
+                    if (text.isBlank()) {
+                        lastError = IllegalStateException("Gemini API returned an empty response for $modelId.")
+                        break
+                    }
+                    val usage = parseUsageMetadata(root.optJSONObject("usageMetadata"))
+                    return@withContext RestGenerateResult(text = text, modelUsed = modelId, usage = usage)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: GeminiApiHttpException) {
+                    lastError = e
+                    if (!isFallbackableHttpStatus(e.statusCode)) throw e
+                    break
+                } catch (e: Exception) {
+                    lastError = e
+                    if (attempt == 0) {
+                        kotlinx.coroutines.delay(600L)
                         continue
                     }
-                    throw httpEx
+                    break
+                } finally {
+                    conn?.disconnect()
                 }
-
-                val root = JSONObject(body)
-                val text = extractTextFromResponse(root)
-                if (text.isBlank()) {
-                    lastError = IllegalStateException("Gemini API returned an empty response for $modelId.")
-                    continue
-                }
-                val usage = parseUsageMetadata(root.optJSONObject("usageMetadata"))
-                return@withContext RestGenerateResult(text = text, modelUsed = modelId, usage = usage)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: GeminiApiHttpException) {
-                lastError = e
-                if (!isFallbackableHttpStatus(e.statusCode)) throw e
-            } catch (e: Exception) {
-                lastError = e
-                throw e
-            } finally {
-                conn?.disconnect()
             }
         }
         throw lastError ?: IllegalStateException("All Gemini REST model candidates failed.")
@@ -206,10 +438,56 @@ object GeminiDirectRestClient {
         ) : RestBinaryOutcome
     }
 
+    private fun buildBinaryModalityBody(
+        textPrompt: String,
+        responseModalities: List<String>,
+        speechVoiceName: String?,
+        speechLanguageCode: String?,
+        speechStyle: String?,
+        includeExtendedSpeechFields: Boolean
+    ): String {
+        val genCfg = JSONObject().apply {
+            val modArr = JSONArray()
+            responseModalities.forEach { modArr.put(it) }
+            put("responseModalities", modArr)
+            if (!speechVoiceName.isNullOrBlank()) {
+                val speechCfg = JSONObject().put(
+                    "voiceConfig",
+                    JSONObject().put(
+                        "prebuiltVoiceConfig",
+                        JSONObject().put("voiceName", speechVoiceName)
+                    )
+                )
+                if (includeExtendedSpeechFields && !speechLanguageCode.isNullOrBlank()) {
+                    speechCfg.put("languageCode", speechLanguageCode)
+                }
+                put("speechConfig", speechCfg)
+            }
+        }
+        val textPartObj = JSONObject().put("text", textPrompt).apply {
+            if (includeExtendedSpeechFields && !speechStyle.isNullOrBlank()) {
+                put("speechMetadata", JSONObject().put("style", speechStyle))
+            }
+        }
+        return JSONObject().apply {
+            put(
+                "contents",
+                JSONArray().put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("parts", JSONArray().put(textPartObj))
+                )
+            )
+            put("generationConfig", genCfg)
+        }.toString()
+    }
+
     /**
      * Calls Gemini REST API requesting a binary response modality (e.g. AUDIO for Cloud TTS
      * or IMAGE for scientific illustration) and returns full diagnostic outcome (bytes + mimeType
-     * or exact HTTP status code + error reason). Never logs the API key.
+     * or exact HTTP status code + error reason).
+     * Automatically falls back to a universal standard TTS payload if the endpoint rejects
+     * `speechMetadata` or `languageCode` with HTTP 400, and backs off on HTTP 503 high demand.
      */
     suspend fun generateBinaryModalityDetailed(
         apiKey: String,
@@ -226,115 +504,133 @@ object GeminiDirectRestClient {
             return@withContext RestBinaryOutcome.Failure("Custom Gemini API key is empty")
         }
 
-        val genCfg = JSONObject().apply {
-            val modArr = JSONArray()
-            responseModalities.forEach { modArr.put(it) }
-            put("responseModalities", modArr)
-            if (!speechVoiceName.isNullOrBlank()) {
-                val speechCfg = JSONObject().put(
-                    "voiceConfig",
-                    JSONObject().put(
-                        "prebuiltVoiceConfig",
-                        JSONObject().put("voiceName", speechVoiceName)
-                    )
-                )
-                if (!speechLanguageCode.isNullOrBlank()) {
-                    speechCfg.put("languageCode", speechLanguageCode)
-                }
-                put("speechConfig", speechCfg)
-            }
+        val isAudioRequest = responseModalities.any { it.equals("AUDIO", ignoreCase = true) }
+        val resolvedModels = if (isAudioRequest) {
+            resolveTtsModelCandidates(cleanKey, modelCandidates)
+        } else {
+            modelCandidates.distinct()
         }
-        val textPartObj = JSONObject().put("text", textPrompt).apply {
-            if (!speechStyle.isNullOrBlank()) {
-                put("speechMetadata", JSONObject().put("style", speechStyle))
-            }
-        }
-        val requestBody = JSONObject().apply {
-            put(
-                "contents",
-                JSONArray().put(
-                    JSONObject()
-                        .put("role", "user")
-                        .put("parts", JSONArray().put(textPartObj))
-                )
+
+        val fullBody = buildBinaryModalityBody(
+            textPrompt = textPrompt,
+            responseModalities = responseModalities,
+            speechVoiceName = speechVoiceName,
+            speechLanguageCode = speechLanguageCode,
+            speechStyle = speechStyle,
+            includeExtendedSpeechFields = true
+        )
+        val minimalBody by lazy {
+            buildBinaryModalityBody(
+                textPrompt = textPrompt,
+                responseModalities = responseModalities,
+                speechVoiceName = speechVoiceName,
+                speechLanguageCode = null,
+                speechStyle = null,
+                includeExtendedSpeechFields = false
             )
-            put("generationConfig", genCfg)
-        }.toString()
+        }
 
         var lastFailure: RestBinaryOutcome.Failure? = null
-        for (modelId in modelCandidates) {
-            var conn: HttpURLConnection? = null
-            try {
-                val url = URL("$GEMINI_BASE_URL/models/$modelId:generateContent")
-                conn = (url.openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    doOutput = true
-                    connectTimeout = 20_000
-                    readTimeout = readTimeoutMs
-                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                    setRequestProperty("x-goog-api-key", cleanKey)
-                }
-                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                    writer.write(requestBody)
-                    writer.flush()
-                }
-                val code = conn.responseCode
-                val body = readStreamText(if (code in 200..299) conn.inputStream else conn.errorStream)
-                if (code !in 200..299) {
-                    val errMsg = parseErrorMessage(body, code)
-                    Log.e(REST_TAG, "Binary modality $modelId failed ($errMsg)")
-                    lastFailure = RestBinaryOutcome.Failure(
-                        reason = errMsg,
-                        httpStatusCode = code,
-                        modelAttempted = modelId
-                    )
-                    if (isFallbackableHttpStatus(code)) continue
-                    return@withContext lastFailure
-                }
-                val root = JSONObject(body)
-                val candidates = root.optJSONArray("candidates")
-                if (candidates == null || candidates.length() == 0) {
-                    val msg = "Gemini REST ($modelId) returned no candidates"
-                    Log.w(REST_TAG, msg)
-                    lastFailure = RestBinaryOutcome.Failure(reason = msg, httpStatusCode = code, modelAttempted = modelId)
-                    continue
-                }
-                for (c in 0 until candidates.length()) {
-                    val parts = candidates.optJSONObject(c)
-                        ?.optJSONObject("content")
-                        ?.optJSONArray("parts") ?: continue
-                    for (p in 0 until parts.length()) {
-                        val partObj = parts.optJSONObject(p) ?: continue
-                        val inline = partObj.optJSONObject("inlineData")
-                            ?: partObj.optJSONObject("inline_data")
-                            ?: continue
-                        val b64 = inline.optString("data").trim()
-                        val mime = inline.optString("mimeType").ifBlank { inline.optString("mime_type") }.trim()
-                        if (b64.isNotEmpty()) {
-                            val bytes = Base64.decode(b64, Base64.DEFAULT)
-                            if (bytes.isNotEmpty()) {
-                                return@withContext RestBinaryOutcome.Success(
-                                    RestBinaryResult(
-                                        bytes = bytes,
-                                        mimeType = mime,
-                                        modelUsed = modelId
+        for (modelId in resolvedModels) {
+            val payloadVariants = if (!speechLanguageCode.isNullOrBlank() || !speechStyle.isNullOrBlank()) {
+                listOf(fullBody, minimalBody).distinct()
+            } else {
+                listOf(fullBody)
+            }
+
+            var variantIndex = 0
+            var transientRetried = false
+            while (variantIndex < payloadVariants.size) {
+                val requestBody = payloadVariants[variantIndex]
+                var conn: HttpURLConnection? = null
+                try {
+                    val url = URL("$GEMINI_BASE_URL/models/$modelId:generateContent")
+                    conn = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        doOutput = true
+                        connectTimeout = 18_000
+                        readTimeout = readTimeoutMs
+                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                        setRequestProperty("x-goog-api-key", cleanKey)
+                    }
+                    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                        writer.write(requestBody)
+                        writer.flush()
+                    }
+                    val code = conn.responseCode
+                    val body = readStreamText(if (code in 200..299) conn.inputStream else conn.errorStream)
+                    if (code !in 200..299) {
+                        val errMsg = parseErrorMessage(body, code)
+                        Log.w(REST_TAG, "Binary modality $modelId (variant=$variantIndex) returned HTTP $code: $errMsg")
+                        lastFailure = RestBinaryOutcome.Failure(
+                            reason = errMsg,
+                            httpStatusCode = code,
+                            modelAttempted = modelId
+                        )
+                        // If HTTP 400 on full TTS payload, immediately retry the universal minimal TTS payload on the same model
+                        if (code == 400 && variantIndex + 1 < payloadVariants.size) {
+                            variantIndex++
+                            continue
+                        }
+                        // If HTTP 503/429/500 transient overload, wait 1.0s and retry once on the same model
+                        if (isTransientOverloadStatus(code) && !transientRetried) {
+                            transientRetried = true
+                            kotlinx.coroutines.delay(1_000L)
+                            continue
+                        }
+                        if (isFallbackableHttpStatus(code) || code == 400) {
+                            break
+                        }
+                        return@withContext lastFailure
+                    }
+
+                    val root = JSONObject(body)
+                    val candidates = root.optJSONArray("candidates")
+                    if (candidates == null || candidates.length() == 0) {
+                        val msg = "Gemini REST ($modelId) returned no candidates"
+                        Log.w(REST_TAG, msg)
+                        lastFailure = RestBinaryOutcome.Failure(reason = msg, httpStatusCode = code, modelAttempted = modelId)
+                        break
+                    }
+                    for (c in 0 until candidates.length()) {
+                        val parts = candidates.optJSONObject(c)
+                            ?.optJSONObject("content")
+                            ?.optJSONArray("parts") ?: continue
+                        for (p in 0 until parts.length()) {
+                            val partObj = parts.optJSONObject(p) ?: continue
+                            val inline = partObj.optJSONObject("inlineData")
+                                ?: partObj.optJSONObject("inline_data")
+                                ?: continue
+                            val b64 = inline.optString("data").trim()
+                            val mime = inline.optString("mimeType").ifBlank { inline.optString("mime_type") }.trim()
+                            if (b64.isNotEmpty()) {
+                                val bytes = Base64.decode(b64, Base64.DEFAULT)
+                                if (bytes.isNotEmpty()) {
+                                    return@withContext RestBinaryOutcome.Success(
+                                        RestBinaryResult(
+                                            bytes = bytes,
+                                            mimeType = mime,
+                                            modelUsed = modelId
+                                        )
                                     )
-                                )
+                                }
                             }
                         }
                     }
+                    val noPartMsg = "Gemini REST ($modelId) returned HTTP $code without inlineData audio/image bytes"
+                    Log.w(REST_TAG, noPartMsg)
+                    lastFailure = RestBinaryOutcome.Failure(reason = noPartMsg, httpStatusCode = code, modelAttempted = modelId)
+                    break
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val msg = "${e.javaClass.simpleName}: ${e.localizedMessage ?: "network/IO error"}"
+                    Log.e(REST_TAG, "Binary modality $modelId error: $msg", e)
+                    lastFailure = RestBinaryOutcome.Failure(reason = msg, httpStatusCode = null, modelAttempted = modelId)
+                    break
+                } finally {
+                    conn?.disconnect()
                 }
-                val noPartMsg = "Gemini REST ($modelId) returned HTTP $code without inlineData audio/image bytes"
-                Log.w(REST_TAG, noPartMsg)
-                lastFailure = RestBinaryOutcome.Failure(reason = noPartMsg, httpStatusCode = code, modelAttempted = modelId)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                val msg = "${e.javaClass.simpleName}: ${e.localizedMessage ?: "network/IO error"}"
-                Log.e(REST_TAG, "Binary modality $modelId error: $msg", e)
-                lastFailure = RestBinaryOutcome.Failure(reason = msg, httpStatusCode = null, modelAttempted = modelId)
-            } finally {
-                conn?.disconnect()
             }
         }
         lastFailure ?: RestBinaryOutcome.Failure("All Gemini REST binary modality models failed")
@@ -372,12 +668,17 @@ object GeminiDirectRestClient {
         onCompleted: (modelUsed: String, usage: RestUsage) -> Unit
     ): Flow<String> = flow {
         val cleanKey = apiKey.trim()
-        val requestBody = buildRequestBodyJson(inlineParts, textPrompt, responseSchemaKey = null).toString()
+        val requestBody = buildRequestBodyJson(
+            inlineParts = inlineParts,
+            textPrompt = textPrompt,
+            useJsonMimeType = false
+        ).toString()
 
+        val resolvedCandidates = resolveTextModelCandidates(cleanKey, modelCandidates)
         var lastError: Throwable? = null
         var succeeded = false
 
-        for (modelId in modelCandidates) {
+        for (modelId in resolvedCandidates) {
             var conn: HttpURLConnection? = null
             val accumulated = StringBuilder()
             var latestUsage = RestUsage()
@@ -387,8 +688,8 @@ object GeminiDirectRestClient {
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     doOutput = true
-                    connectTimeout = 20_000
-                    readTimeout = 60_000
+                    connectTimeout = 18_000
+                    readTimeout = 55_000
                     setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                     setRequestProperty("Accept", "text/event-stream")
                     setRequestProperty("x-goog-api-key", cleanKey)
@@ -404,7 +705,10 @@ object GeminiDirectRestClient {
                     val httpEx = GeminiApiHttpException(code, errMsg)
                     lastError = httpEx
                     if (isFallbackableHttpStatus(code)) {
-                        Log.w(REST_TAG, "Streaming model $modelId returned HTTP $code; trying next candidate...")
+                        Log.w(REST_TAG, "Streaming model $modelId returned HTTP $code; backing off and trying next candidate...")
+                        if (isTransientOverloadStatus(code)) {
+                            kotlinx.coroutines.delay(900L)
+                        }
                         continue
                     }
                     throw httpEx
@@ -443,9 +747,28 @@ object GeminiDirectRestClient {
                 if (!isFallbackableHttpStatus(e.statusCode) || accumulated.isNotBlank()) throw e
             } catch (e: Exception) {
                 lastError = e
-                throw e
+                if (accumulated.isNotBlank()) throw e
             } finally {
                 conn?.disconnect()
+            }
+        }
+
+        // If SSE streaming encountered 503/network buffering issues across candidates, rescue via unary generateContent
+        if (!succeeded) {
+            val unaryRescue = runCatching {
+                generateContent(
+                    apiKey = cleanKey,
+                    modelCandidates = resolvedCandidates,
+                    inlineParts = inlineParts,
+                    textPrompt = textPrompt,
+                    responseSchemaKey = null,
+                    readTimeoutMs = 45_000
+                )
+            }.getOrNull()
+            if (unaryRescue != null && unaryRescue.text.isNotBlank()) {
+                emit(unaryRescue.text)
+                onCompleted(unaryRescue.modelUsed, unaryRescue.usage)
+                succeeded = true
             }
         }
 
@@ -457,7 +780,7 @@ object GeminiDirectRestClient {
     private fun buildRequestBodyJson(
         inlineParts: List<RestInlinePart>,
         textPrompt: String,
-        responseSchemaKey: String?
+        useJsonMimeType: Boolean
     ): JSONObject {
         val parts = JSONArray()
         inlineParts.forEach { part ->
@@ -482,12 +805,8 @@ object GeminiDirectRestClient {
 
         val root = JSONObject().put("contents", JSONArray().put(contentObj))
 
-        if (!responseSchemaKey.isNullOrBlank()) {
-            val schemaJson = schemaJsonForKey(responseSchemaKey)
+        if (useJsonMimeType) {
             val genConfig = JSONObject().put("responseMimeType", "application/json")
-            if (schemaJson != null) {
-                genConfig.put("responseSchema", schemaJson)
-            }
             root.put("generationConfig", genConfig)
         }
         return root

@@ -52,59 +52,98 @@ class ProfessorTtsEngine(context: Context) {
     private var onCurrentDoneCallback: (() -> Unit)? = null
     private var pendingSpeech: Triple<String, AppLanguage, (() -> Unit)?>? = null
 
+    private val speechAudioAttributes: android.media.AudioAttributes = android.media.AudioAttributes.Builder()
+        .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+
     init {
         tts = TextToSpeech(appContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        if (utteranceId == activeUtteranceId) {
-                            _isSpeaking.value = true
-                            _spokenProgress.value = 0.02f
-                        }
-                    }
+                val engine = tts ?: return@TextToSpeech
+                runCatching { engine.setAudioAttributes(speechAudioAttributes) }
+                val defaultPkg = runCatching { engine.defaultEngine.orEmpty() }.getOrDefault("")
+                val arAvail = runCatching {
+                    engine.isLanguageAvailable(Locale.forLanguageTag("ar-SA")) >= TextToSpeech.LANG_AVAILABLE ||
+                        engine.isLanguageAvailable(Locale.forLanguageTag("ar")) >= TextToSpeech.LANG_AVAILABLE
+                }.getOrDefault(false) && !defaultPkg.contains("pico", ignoreCase = true)
 
-                    override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
-                        if (utteranceId == activeUtteranceId && activeTotalChars > 0) {
-                            val ratio = (end.toFloat() / activeTotalChars.toFloat()).coerceIn(0.02f, 1f)
-                            _spokenProgress.value = ratio
-                        }
+                if (!arAvail) {
+                    val installed = runCatching { engine.engines?.mapNotNull { it.name }.orEmpty() }.getOrDefault(emptyList())
+                    val altPkg = listOf("com.google.android.tts", "com.samsung.SMT", "com.microsoft.tts")
+                        .firstOrNull { it in installed && it != defaultPkg }
+                    if (!altPkg.isNullOrBlank()) {
+                        var altEngine: TextToSpeech? = null
+                        altEngine = TextToSpeech(appContext, { altStatus ->
+                            val candidate = altEngine
+                            if (altStatus == TextToSpeech.SUCCESS && candidate != null) {
+                                runCatching { candidate.setAudioAttributes(speechAudioAttributes) }
+                                val old = tts
+                                tts = candidate
+                                runCatching { old?.shutdown() }
+                                attachProgressListener(candidate)
+                            } else {
+                                runCatching { candidate?.shutdown() }
+                                attachProgressListener(engine)
+                            }
+                        }, altPkg)
+                        return@TextToSpeech
                     }
-
-                    override fun onDone(utteranceId: String?) {
-                        if (utteranceId == activeUtteranceId) {
-                            _isSpeaking.value = false
-                            _spokenProgress.value = 1f
-                            val cb = onCurrentDoneCallback
-                            onCurrentDoneCallback = null
-                            if (cb != null) mainHandler.post { cb() }
-                        }
-                    }
-
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        if (utteranceId == activeUtteranceId) {
-                            _isSpeaking.value = false
-                            onCurrentDoneCallback = null
-                        }
-                    }
-
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        if (utteranceId == activeUtteranceId) {
-                            Log.w(VOICE_TAG, "TTS error code: $errorCode")
-                            _isSpeaking.value = false
-                            onCurrentDoneCallback = null
-                        }
-                    }
-                })
-                _isReady.value = true
-                pendingSpeech?.let { (text, lang, cb) ->
-                    pendingSpeech = null
-                    speak(text, lang, cb)
                 }
+                attachProgressListener(engine)
             } else {
                 Log.w(VOICE_TAG, "TextToSpeech init failed with status $status")
                 _isReady.value = false
             }
+        }
+    }
+
+    private fun attachProgressListener(engine: TextToSpeech) {
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {
+                if (utteranceId == activeUtteranceId) {
+                    _isSpeaking.value = true
+                    _spokenProgress.value = 0.02f
+                }
+            }
+
+            override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                if (utteranceId == activeUtteranceId && activeTotalChars > 0) {
+                    val ratio = (end.toFloat() / activeTotalChars.toFloat()).coerceIn(0.02f, 1f)
+                    _spokenProgress.value = ratio
+                }
+            }
+
+            override fun onDone(utteranceId: String?) {
+                if (utteranceId == activeUtteranceId) {
+                    _isSpeaking.value = false
+                    _spokenProgress.value = 1f
+                    val cb = onCurrentDoneCallback
+                    onCurrentDoneCallback = null
+                    if (cb != null) mainHandler.post { cb() }
+                }
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                if (utteranceId == activeUtteranceId) {
+                    _isSpeaking.value = false
+                    onCurrentDoneCallback = null
+                }
+            }
+
+            override fun onError(utteranceId: String?, errorCode: Int) {
+                if (utteranceId == activeUtteranceId) {
+                    Log.w(VOICE_TAG, "TTS error code: $errorCode")
+                    _isSpeaking.value = false
+                    onCurrentDoneCallback = null
+                }
+            }
+        })
+        _isReady.value = true
+        pendingSpeech?.let { (text, lang, cb) ->
+            pendingSpeech = null
+            speak(text, lang, cb)
         }
     }
 
@@ -125,7 +164,11 @@ class ProfessorTtsEngine(context: Context) {
         }
 
         val targetLocale = detectBestLocale(cleanText, preferredLanguage)
-        applyBestAvailableLocale(engine, targetLocale)
+        if (!applyBestAvailableLocale(engine, targetLocale)) {
+            _isSpeaking.value = false
+            onDone?.invoke()
+            return
+        }
         engine.setSpeechRate(_speechRate.value)
         engine.setPitch(0.98f)
 
@@ -137,6 +180,8 @@ class ProfessorTtsEngine(context: Context) {
 
         val params = Bundle().apply {
             putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, uttId)
+            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+            putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, android.media.AudioManager.STREAM_MUSIC)
         }
         val result = engine.speak(cleanText, TextToSpeech.QUEUE_FLUSH, params, uttId)
         if (result == TextToSpeech.SUCCESS) {
@@ -183,16 +228,16 @@ class ProfessorTtsEngine(context: Context) {
             else if (ch in 'A'..'Z' || ch in 'a'..'z') latinChars++
         }
         return when {
-            arabicChars > latinChars / 3 && arabicChars >= 4 -> Locale("ar")
+            arabicChars > latinChars / 3 && arabicChars >= 4 -> Locale.forLanguageTag("ar")
             latinChars > arabicChars && latinChars >= 6 -> Locale.US
-            preferred == AppLanguage.AR -> Locale("ar")
+            preferred == AppLanguage.AR -> Locale.forLanguageTag("ar")
             else -> Locale.US
         }
     }
 
-    private fun applyBestAvailableLocale(engine: TextToSpeech, target: Locale) {
+    private fun applyBestAvailableLocale(engine: TextToSpeech, target: Locale): Boolean {
         val candidates = if (target.language == "ar") {
-            listOf(Locale("ar", "SA"), Locale("ar", "EG"), Locale("ar"), Locale.US)
+            listOf(Locale.forLanguageTag("ar-SA"), Locale.forLanguageTag("ar-EG"), Locale.forLanguageTag("ar"))
         } else {
             listOf(Locale.US, Locale.UK, Locale.ENGLISH)
         }
@@ -200,10 +245,10 @@ class ProfessorTtsEngine(context: Context) {
             val availability = runCatching { engine.isLanguageAvailable(loc) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
             if (availability >= TextToSpeech.LANG_AVAILABLE) {
                 engine.language = loc
-                return
+                return true
             }
         }
-        runCatching { engine.language = Locale.getDefault() }
+        return false
     }
 
     private fun sanitizeForSpeech(raw: String): String =
