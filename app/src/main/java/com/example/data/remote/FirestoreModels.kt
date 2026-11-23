@@ -8,6 +8,7 @@ import com.google.firebase.firestore.ServerTimestamp
 
 enum class StudyMode(val key: String) {
     EXPLAIN("EXPLAIN"),
+    WHITEBOARD("WHITEBOARD"),
     EXPLAIN_3D("EXPLAIN_3D"),
     SUMMARY("SUMMARY"),
     SIMPLIFIED("SIMPLIFIED"),

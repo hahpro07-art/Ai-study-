@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.Quiz
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Style
@@ -67,12 +68,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.ai.ComparisonTableData
 import com.example.data.ai.Explanation3DScene
 import com.example.data.ai.GeminiModelOption
 import com.example.data.ai.QaItem
 import com.example.data.ai.QuizQuestionType
+import com.example.data.ai.WhiteboardInteractionEntry
+import com.example.data.ai.WhiteboardLesson
+import com.example.data.ai.WhiteboardSlide
 import com.example.data.local.PdfFileEntity
 import com.example.data.remote.QuizResult
 import com.example.data.remote.StudyArtifact
@@ -88,6 +93,7 @@ import com.example.ui.viewmodel.ActiveQuizUiState
 @Composable
 fun StudyModesPane(
     strings: StudyStrings,
+    language: AppLanguage = AppLanguage.AR,
     activeMode: StudyMode,
     selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
     pdfFiles: List<PdfFileEntity>,
@@ -96,6 +102,10 @@ fun StudyModesPane(
     flashcards: List<StudyFlashcard>,
     quizResults: List<QuizResult>,
     activeQuiz: ActiveQuizUiState,
+    whiteboardTurns: Map<Int, List<WhiteboardInteractionEntry>> = emptyMap(),
+    isProfessorEvaluating: Boolean = false,
+    whiteboardFeedbackError: String? = null,
+    latestProfessorReplyEventId: String? = null,
     streamingText: String?,
     isGenerating: Boolean,
     errorMessage: String?,
@@ -103,6 +113,8 @@ fun StudyModesPane(
     onSelectMode: (StudyMode) -> Unit,
     onSelectScopeFile: (String?) -> Unit,
     onGenerateMode: (comparisonFocus: String, quizCount: Int) -> Unit,
+    onSubmitWhiteboardTurn: (slideIndex: Int, slide: WhiteboardSlide, input: String, isStudentQuestion: Boolean) -> Unit = { _, _, _, _ -> },
+    onConsumeLatestProfessorReplyEvent: () -> Unit = {},
     onSelectQuizAnswer: (Int, String) -> Unit,
     onSubmitQuiz: () -> Unit,
     onResetQuiz: () -> Unit,
@@ -112,6 +124,7 @@ fun StudyModesPane(
 ) {
     val modeLabels = listOf(
         StudyMode.EXPLAIN to strings.modeExplain,
+        StudyMode.WHITEBOARD to strings.modeWhiteboard,
         StudyMode.EXPLAIN_3D to strings.modeExplain3D,
         StudyMode.SUMMARY to strings.modeSummary,
         StudyMode.SIMPLIFIED to strings.modeSimplified,
@@ -140,10 +153,14 @@ fun StudyModesPane(
         if (activeMode == StudyMode.EXPLAIN_3D) savedArtifact?.content?.let { Explanation3DScene.fromJson(it) }
         else null
     }
+    val whiteboardLesson = remember(savedArtifact?.content, activeMode) {
+        if (activeMode == StudyMode.WHITEBOARD) savedArtifact?.content?.let { WhiteboardLesson.fromJson(it) }
+        else null
+    }
     val hasFiles = pdfFiles.isNotEmpty()
 
     Column(modifier = modifier.fillMaxSize()) {
-        // 10 Study Modes Horizontal Selector (including Interactive 3D Explanation)
+        // 11 Study Modes Horizontal Selector (including Interactive Professor Smartboard & 3D Explanation)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -155,9 +172,15 @@ fun StudyModesPane(
                 FilterChip(
                     selected = activeMode == mode,
                     onClick = { onSelectMode(mode) },
-                    leadingIcon = if (mode == StudyMode.EXPLAIN_3D) {
-                        { Icon(Icons.Rounded.ViewInAr, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                    } else null,
+                    leadingIcon = when (mode) {
+                        StudyMode.WHITEBOARD -> {
+                            { Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        }
+                        StudyMode.EXPLAIN_3D -> {
+                            { Icon(Icons.Rounded.ViewInAr, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        }
+                        else -> null
+                    },
                     label = { Text(label, style = MaterialTheme.typography.labelMedium) },
                     modifier = Modifier.testTag("study_mode_${mode.key.lowercase()}")
                 )
@@ -236,7 +259,11 @@ fun StudyModesPane(
                                 )
                             } else {
                                 Icon(
-                                    imageVector = if (activeMode == StudyMode.EXPLAIN_3D) Icons.Rounded.ViewInAr else Icons.Rounded.AutoAwesome,
+                                    imageVector = when (activeMode) {
+                                        StudyMode.WHITEBOARD -> Icons.Rounded.RecordVoiceOver
+                                        StudyMode.EXPLAIN_3D -> Icons.Rounded.ViewInAr
+                                        else -> Icons.Rounded.AutoAwesome
+                                    },
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -244,6 +271,7 @@ fun StudyModesPane(
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 when (activeMode) {
+                                    StudyMode.WHITEBOARD -> if (savedArtifact != null) strings.regenerate else strings.whiteboardStartLecture
                                     StudyMode.QUIZ -> strings.generateQuiz
                                     StudyMode.FLASHCARDS -> strings.generateFlashcards
                                     else -> if (savedArtifact != null) strings.regenerate else strings.generateNow
@@ -252,20 +280,27 @@ fun StudyModesPane(
                         }
                     }
 
-                    if (activeMode == StudyMode.COMPARISON || activeMode == StudyMode.EXPLAIN_3D) {
+                    if (activeMode == StudyMode.COMPARISON || activeMode == StudyMode.EXPLAIN_3D || activeMode == StudyMode.WHITEBOARD) {
                         OutlinedTextField(
                             value = focusTopic,
                             onValueChange = { focusTopic = it },
                             placeholder = {
                                 Text(
-                                    if (activeMode == StudyMode.EXPLAIN_3D) strings.explain3DFocusHint
-                                    else strings.comparisonFocusHint
+                                    when (activeMode) {
+                                        StudyMode.WHITEBOARD -> strings.whiteboardFocusHint
+                                        StudyMode.EXPLAIN_3D -> strings.explain3DFocusHint
+                                        else -> strings.comparisonFocusHint
+                                    }
                                 )
                             },
                             singleLine = true,
                             leadingIcon = {
                                 Icon(
-                                    imageVector = if (activeMode == StudyMode.EXPLAIN_3D) Icons.Rounded.ViewInAr else Icons.Rounded.CompareArrows,
+                                    imageVector = when (activeMode) {
+                                        StudyMode.WHITEBOARD -> Icons.Rounded.RecordVoiceOver
+                                        StudyMode.EXPLAIN_3D -> Icons.Rounded.ViewInAr
+                                        else -> Icons.Rounded.CompareArrows
+                                    },
                                     contentDescription = null
                                 )
                             },
@@ -331,6 +366,28 @@ fun StudyModesPane(
 
             // Mode-specific renderer
             when (activeMode) {
+                StudyMode.WHITEBOARD -> {
+                    val lesson = whiteboardLesson
+                    if (lesson != null && lesson.slides.isNotEmpty()) {
+                        item {
+                            ProfessorWhiteboardPane(
+                                lesson = lesson,
+                                language = language,
+                                strings = strings,
+                                turnsBySlide = whiteboardTurns,
+                                isProfessorEvaluating = isProfessorEvaluating,
+                                feedbackError = whiteboardFeedbackError,
+                                latestProfessorReplyEventId = latestProfessorReplyEventId,
+                                onConsumeLatestReplyEvent = onConsumeLatestProfessorReplyEvent,
+                                onSubmitStudentTurn = onSubmitWhiteboardTurn,
+                                onJumpToCitation = onJumpToCitation
+                            )
+                        }
+                    } else if (!isGenerating) {
+                        item { ModeEmptyHintCard(strings, hasFiles) }
+                    }
+                }
+
                 StudyMode.EXPLAIN_3D -> {
                     val scene = scene3D
                     if (scene != null && scene.nodes.isNotEmpty()) {

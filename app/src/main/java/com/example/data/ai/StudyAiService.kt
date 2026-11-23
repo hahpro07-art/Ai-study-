@@ -297,6 +297,78 @@ class StudyAiService(
         )
     }
 
+    private val whiteboardLessonSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "lessonTitle" to Schema.string(description = "Engaging academic title for the smartboard lecture"),
+                "professorIntro" to Schema.string(description = "Warm spoken opening by the university professor welcoming the student to the board"),
+                "slides" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "slideNumber" to Schema.integer(),
+                            "title" to Schema.string(description = "Chalkboard slide title"),
+                            "spokenScript" to Schema.string(description = "Natural, vivid, conversational professor voice lecture script with zero markdown symbols"),
+                            "boardItems" to Schema.array(
+                                items = Schema.obj(
+                                    properties = mapOf(
+                                        "kind" to Schema.enumeration(listOf("HEADING", "BULLET", "FORMULA", "CALLOUT", "STEP")),
+                                        "text" to Schema.string(description = "Crisp line written on the chalkboard"),
+                                        "subtext" to Schema.string(description = "Optional compact annotation or English scientific term"),
+                                        "colorRole" to Schema.enumeration(listOf("CHALK_WHITE", "CHALK_YELLOW", "CHALK_CYAN", "CHALK_GREEN", "CHALK_CORAL"))
+                                    )
+                                )
+                            ),
+                            "diagramLinks" to Schema.array(
+                                items = Schema.obj(
+                                    properties = mapOf(
+                                        "fromLabel" to Schema.string(),
+                                        "toLabel" to Schema.string(),
+                                        "relation" to Schema.string()
+                                    )
+                                )
+                            ),
+                            "checkpointQuestion" to Schema.obj(
+                                properties = mapOf(
+                                    "prompt" to Schema.string(description = "Thoughtful interactive question the professor asks the student at the end of this board"),
+                                    "quickOptions" to Schema.array(items = Schema.string()),
+                                    "expectedKeyPoints" to Schema.string(),
+                                    "hint" to Schema.string(),
+                                    "difficulty" to Schema.enumeration(listOf("EASY", "MEDIUM", "CHALLENGE"))
+                                )
+                            ),
+                            "fileName" to Schema.string(),
+                            "pageNumber" to Schema.integer()
+                        )
+                    )
+                ),
+                "summaryTakeaway" to Schema.string(description = "Closing professor recap of the whole lecture")
+            )
+        )
+    }
+
+    private val whiteboardFeedbackSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "verdict" to Schema.enumeration(listOf("CORRECT", "PARTIAL", "NEEDS_CORRECTION", "QUESTION_ANSWERED")),
+                "spokenReply" to Schema.string(description = "Warm, clear, natural professor spoken reply ready for text-to-speech with zero markdown asterisks"),
+                "boardAdditions" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "kind" to Schema.enumeration(listOf("HEADING", "BULLET", "FORMULA", "CALLOUT", "STEP", "PROFESSOR_NOTE")),
+                            "text" to Schema.string(description = "Short chalk note, formula, or worked correction written live on the chalkboard"),
+                            "subtext" to Schema.string(),
+                            "colorRole" to Schema.enumeration(listOf("CHALK_WHITE", "CHALK_YELLOW", "CHALK_CYAN", "CHALK_GREEN", "CHALK_CORAL"))
+                        )
+                    )
+                ),
+                "followUpQuestion" to Schema.string(description = "Optional quick deepening or check question from the professor, or empty string if ready to move on"),
+                "readyToAdvance" to Schema.boolean(description = "True when the student understood the concept well enough to continue to the next board"),
+                "fileName" to Schema.string(),
+                "pageNumber" to Schema.integer()
+            )
+        )
+    }
+
     /**
      * Builds primary multimodal payload (attaches raw PDFs up to 4 MB total for fast full-document fidelity;
      * falls back to lightweight rendered page JPEG snapshots when PDFs exceed 4 MB).
@@ -1017,6 +1089,136 @@ class StudyAiService(
         """.trimIndent()
 
         return generateWithResilientFallback(selectedModel, "comparison", comparisonSchema, pdfSources, pageSnapshots, prompt, "Comparison")
+    }
+
+    suspend fun generateWhiteboardLessonJson(
+        subjectTitle: String,
+        scopeLabel: String,
+        pdfSources: List<PdfInlineSource>,
+        pageSnapshots: List<PdfPageSnapshot>,
+        chunks: List<PdfChunkEntity>,
+        focusTopic: String,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
+    ): String {
+        val sources = formatOptionalSources(chunks, pdfSources)
+        val focusClause = if (focusTopic.isNotBlank()) {
+            "Deliver a complete, deep interactive chalkboard lecture specifically focused on: \"$focusTopic\"."
+        } else {
+            "Deliver a complete, start-to-finish interactive university chalkboard lecture covering the ENTIRE uploaded material cleanly across progressive boards."
+        }
+
+        val prompt = """
+            You are an inspiring, master university professor teaching "$subjectTitle" ($scopeLabel) live in front of an interactive smart chalkboard.
+            ${languagePrompt(language)}
+            $focusClause
+
+            PROFESSOR SMARTBOARD DESIGN RULES:
+            1. Structure the lecture into 4 to 6 progressive boards (slides[]) that build intuition step by step from fundamentals to mastery.
+            2. For EVERY slide:
+               - 'title': crisp lecture board heading.
+               - 'spokenScript': 3 to 5 warm, natural, spoken sentences as if you are speaking aloud while writing on the board (use natural teaching cues like "انظروا معي على اللوح..." or "Notice here on the board..."). NEVER include markdown symbols like **, ##, or raw brackets in spokenScript because it is spoken aloud via Text-to-Speech!
+               - 'boardItems': 4 to 6 concise, high-impact chalkboard lines (mix HEADING, STEP, BULLET, FORMULA for laws/equations/relationships, and CALLOUT for exam traps or key takeaways) with distinct chalk colors (CHALK_YELLOW for headings/key terms, CHALK_CYAN for formulas/mechanisms, CHALK_GREEN for takeaways, CHALK_CORAL for warnings/traps, CHALK_WHITE for concise points).
+               - 'diagramLinks': 2 to 3 causal/process arrows (fromLabel -> toLabel with short relation) to draw a live chalkboard sketch diagram whenever the topic involves steps, pathways, cause-effect, or structure (use short labels 2-4 words each).
+               - 'checkpointQuestion': an engaging interactive question where you pause the lecture to check the student's understanding! Provide 3 short 'quickOptions' (1 correct + 2 plausible distractors), 'expectedKeyPoints', a gentle 'hint', and 'difficulty'.
+               - 'fileName' and 1-based 'pageNumber': exact citation from the student's PDFs.
+            3. Ground EVERY concept strictly in the provided PDF documents and excerpts. Never invent facts not in the sources.
+
+            $sources
+        """.trimIndent()
+
+        return generateWithResilientFallback(
+            selectedModel = selectedModel,
+            schemaKey = "whiteboard_lesson",
+            schema = whiteboardLessonSchema,
+            pdfSources = pdfSources,
+            pageSnapshots = pageSnapshots,
+            textPrompt = prompt,
+            taskLabel = "WhiteboardLesson"
+        )
+    }
+
+    suspend fun evaluateWhiteboardStudentTurn(
+        subjectTitle: String,
+        slide: WhiteboardSlide,
+        studentInput: String,
+        isStudentQuestion: Boolean,
+        recentTurns: List<WhiteboardInteractionEntry>,
+        pdfSources: List<PdfInlineSource>,
+        pageSnapshots: List<PdfPageSnapshot>,
+        chunks: List<PdfChunkEntity>,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
+    ): ProfessorFeedbackResponse {
+        val sources = formatOptionalSources(chunks, pdfSources)
+        val boardSummary = slide.boardItems.joinToString("\n") { "- [${it.kind.name}] ${it.text} ${it.subtext}" }
+        val checkpointBlock = slide.checkpointQuestion?.let { q ->
+            "CURRENT PROFESSOR QUESTION: ${q.prompt}\nEXPECTED KEY POINTS: ${q.expectedKeyPoints}"
+        }.orEmpty()
+        val turnsBlock = recentTurns.takeLast(4).joinToString("\n") { t ->
+            "Student (${if (t.isStudentQuestion) "Question" else "Answer"}): ${t.studentInput}\nProfessor (${t.feedback.verdict.name}): ${t.feedback.spokenReply}"
+        }
+        val modeInstruction = if (isStudentQuestion) {
+            """
+            The student raised their hand during this board to ask a QUESTION.
+            - Set verdict = "QUESTION_ANSWERED".
+            - Answer clearly, warmly, and accurately grounded in the PDFs.
+            - Write 1 to 2 crisp new chalk notes in 'boardAdditions' (like an extra example, formula breakdown, or visual comparison) that will appear live on the chalkboard!
+            - Optionally add a brief 'followUpQuestion' to make sure they understood before continuing.
+            """.trimIndent()
+        } else {
+            """
+            The student is ANSWERING your checkpoint or follow-up question on this board.
+            - Carefully evaluate their answer against the PDF facts and expected key points.
+            - Set verdict = "CORRECT" if accurate, "PARTIAL" if mostly right but missing a detail, or "NEEDS_CORRECTION" if incorrect or confused.
+            - In 'spokenReply': praise what is right, gently correct any misconception with a crystal-clear explanation like a caring university professor.
+            - Write 1 to 2 concise chalk notes in 'boardAdditions' (e.g., checkmark summary, corrected rule, or worked mini-example) to write directly on the chalkboard!
+            - If PARTIAL or NEEDS_CORRECTION, ask a friendly guiding 'followUpQuestion' and set readyToAdvance = false (or true if they already got the core idea). If CORRECT, set readyToAdvance = true and optionally ask a quick bonus thought question or leave followUpQuestion empty.
+            """.trimIndent()
+        }
+
+        val prompt = """
+            You are the live university professor at the interactive chalkboard teaching "$subjectTitle".
+            ${languagePrompt(language)}
+
+            ACTIVE CHALKBOARD SLIDE #${slide.slideNumber}: ${slide.title}
+            BOARD CONTENT:
+            $boardSummary
+            $checkpointBlock
+
+            PRIOR DIALOGUE ON THIS BOARD:
+            $turnsBlock
+
+            STUDENT JUST SAID:
+            "$studentInput"
+
+            INSTRUCTIONS:
+            $modeInstruction
+            - 'spokenReply' MUST be natural spoken speech ready for Text-to-Speech (NO markdown symbols like **, ##, or bullets).
+            - Ground everything strictly in the PDF sources below and include exact 'fileName' and 1-based 'pageNumber'.
+
+            $sources
+        """.trimIndent()
+
+        val raw = generateWithResilientFallback(
+            selectedModel = selectedModel,
+            schemaKey = "whiteboard_feedback",
+            schema = whiteboardFeedbackSchema,
+            pdfSources = pdfSources,
+            pageSnapshots = pageSnapshots,
+            textPrompt = prompt,
+            taskLabel = "WhiteboardProfessor"
+        )
+        return ProfessorFeedbackResponse.fromJson(raw)
+            ?: ProfessorFeedbackResponse(
+                verdict = if (isStudentQuestion) ProfessorVerdict.QUESTION_ANSWERED else ProfessorVerdict.PARTIAL,
+                spokenReply = raw.take(600),
+                boardAdditions = emptyList(),
+                followUpQuestion = "",
+                readyToAdvance = true,
+                fileName = slide.fileName,
+                pageNumber = slide.pageNumber
+            )
     }
 
     fun streamTutorReply(

@@ -49,7 +49,7 @@ service cloud.firestore {
     function isValidArtifact(data, userId) {
       return data.userId == userId &&
              isValidId(data.subjectId) &&
-             data.mode in ['KNOWLEDGE_BASE', 'EXPLAIN', 'EXPLAIN_3D', 'SUMMARY', 'SIMPLIFIED', 'DETAILED', 'QA', 'COMPARISON', 'EXAM_REVIEW'] &&
+             data.mode in ['KNOWLEDGE_BASE', 'EXPLAIN', 'WHITEBOARD', 'EXPLAIN_3D', 'SUMMARY', 'SIMPLIFIED', 'DETAILED', 'QA', 'COMPARISON', 'EXAM_REVIEW'] &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
              data.content is string && data.content.size() >= 1 && data.content.size() <= 160000 &&
              data.scopeLabel is string && data.scopeLabel.size() <= 240 &&

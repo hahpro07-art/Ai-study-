@@ -258,6 +258,7 @@ private fun StudyAppShell(
         SubjectWorkspaceScreen(
             subject = activeSubject,
             strings = strings,
+            language = prefs.language,
             workspace = workspace,
             pdfFiles = subjectPdfFiles,
             artifacts = mergedArtifacts,
@@ -288,6 +289,10 @@ private fun StudyAppShell(
             onBuildKnowledgeBase = { viewModel.buildSubjectKnowledgeBase() },
             onSelectStudyMode = { viewModel.selectStudyMode(it) },
             onGenerateStudyMode = { focus, count -> viewModel.generateActiveStudyMode(focus, count) },
+            onSubmitWhiteboardTurn = { idx, slide, input, isQ ->
+                viewModel.submitWhiteboardStudentTurn(idx, slide, input, isQ)
+            },
+            onConsumeLatestProfessorReplyEvent = { viewModel.consumeLatestProfessorReplyEvent() },
             onSelectQuizAnswer = { qid, ans -> viewModel.setQuizAnswer(qid, ans) },
             onSubmitQuiz = { viewModel.submitActiveQuiz() },
             onResetQuiz = { viewModel.resetQuiz() },

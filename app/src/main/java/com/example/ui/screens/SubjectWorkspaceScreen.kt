@@ -72,8 +72,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.StudyStrings
 import com.example.data.ai.AiUsageStats
+import com.example.core.AppLanguage
 import com.example.data.ai.GeminiModelOption
 import com.example.data.ai.KnowledgeBaseData
+import com.example.data.ai.WhiteboardSlide
 import com.example.data.local.PdfFileEntity
 import com.example.data.remote.QuizResult
 import com.example.data.remote.StudyArtifact
@@ -99,6 +101,7 @@ private enum class PhoneTab { PDF, STUDY, TUTOR, KNOWLEDGE }
 fun SubjectWorkspaceScreen(
     subject: StudySubject,
     strings: StudyStrings,
+    language: AppLanguage = AppLanguage.AR,
     workspace: WorkspaceUiState,
     pdfFiles: List<PdfFileEntity>,
     artifacts: List<StudyArtifact>,
@@ -123,6 +126,8 @@ fun SubjectWorkspaceScreen(
     onBuildKnowledgeBase: () -> Unit,
     onSelectStudyMode: (StudyMode) -> Unit,
     onGenerateStudyMode: (String, Int) -> Unit,
+    onSubmitWhiteboardTurn: (Int, WhiteboardSlide, String, Boolean) -> Unit = { _, _, _, _ -> },
+    onConsumeLatestProfessorReplyEvent: () -> Unit = {},
     onSelectQuizAnswer: (Int, String) -> Unit,
     onSubmitQuiz: () -> Unit,
     onResetQuiz: () -> Unit,
@@ -376,6 +381,7 @@ fun SubjectWorkspaceScreen(
                                     when (rightTab) {
                                         WorkspaceRightTab.STUDY -> StudyModesPane(
                                             strings = strings,
+                                            language = language,
                                             activeMode = workspace.activeStudyMode,
                                             selectedModel = selectedModel,
                                             pdfFiles = pdfFiles,
@@ -384,6 +390,10 @@ fun SubjectWorkspaceScreen(
                                             flashcards = flashcards,
                                             quizResults = quizResults,
                                             activeQuiz = workspace.activeQuiz,
+                                            whiteboardTurns = workspace.whiteboardTurns,
+                                            isProfessorEvaluating = workspace.isProfessorEvaluating,
+                                            whiteboardFeedbackError = workspace.whiteboardFeedbackError,
+                                            latestProfessorReplyEventId = workspace.latestProfessorReplyEventId,
                                             streamingText = workspace.streamingStudyText,
                                             isGenerating = workspace.isGeneratingStudy,
                                             errorMessage = workspace.studyError,
@@ -391,6 +401,8 @@ fun SubjectWorkspaceScreen(
                                             onSelectMode = onSelectStudyMode,
                                             onSelectScopeFile = onSelectScopeFile,
                                             onGenerateMode = onGenerateStudyMode,
+                                            onSubmitWhiteboardTurn = onSubmitWhiteboardTurn,
+                                            onConsumeLatestProfessorReplyEvent = onConsumeLatestProfessorReplyEvent,
                                             onSelectQuizAnswer = onSelectQuizAnswer,
                                             onSubmitQuiz = onSubmitQuiz,
                                             onResetQuiz = onResetQuiz,
@@ -476,6 +488,7 @@ fun SubjectWorkspaceScreen(
                             }
                             PhoneTab.STUDY -> StudyModesPane(
                                 strings = strings,
+                                language = language,
                                 activeMode = workspace.activeStudyMode,
                                 selectedModel = selectedModel,
                                 pdfFiles = pdfFiles,
@@ -484,6 +497,10 @@ fun SubjectWorkspaceScreen(
                                 flashcards = flashcards,
                                 quizResults = quizResults,
                                 activeQuiz = workspace.activeQuiz,
+                                whiteboardTurns = workspace.whiteboardTurns,
+                                isProfessorEvaluating = workspace.isProfessorEvaluating,
+                                whiteboardFeedbackError = workspace.whiteboardFeedbackError,
+                                latestProfessorReplyEventId = workspace.latestProfessorReplyEventId,
                                 streamingText = workspace.streamingStudyText,
                                 isGenerating = workspace.isGeneratingStudy,
                                 errorMessage = workspace.studyError,
@@ -491,6 +508,8 @@ fun SubjectWorkspaceScreen(
                                 onSelectMode = onSelectStudyMode,
                                 onSelectScopeFile = onSelectScopeFile,
                                 onGenerateMode = onGenerateStudyMode,
+                                onSubmitWhiteboardTurn = onSubmitWhiteboardTurn,
+                                onConsumeLatestProfessorReplyEvent = onConsumeLatestProfessorReplyEvent,
                                 onSelectQuizAnswer = onSelectQuizAnswer,
                                 onSubmitQuiz = onSubmitQuiz,
                                 onResetQuiz = onResetQuiz,

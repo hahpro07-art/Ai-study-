@@ -18,6 +18,8 @@ import com.example.data.ai.PdfInlineSource
 import com.example.data.ai.PdfPageSnapshot
 import com.example.data.ai.QuizQuestionType
 import com.example.data.ai.StudyAiService
+import com.example.data.ai.WhiteboardInteractionEntry
+import com.example.data.ai.WhiteboardSlide
 import com.example.data.HybridStudyRepository
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
@@ -93,6 +95,10 @@ data class WorkspaceUiState(
     val ingestionProgress: IngestionProgress? = null,
     val activeQuiz: ActiveQuizUiState = ActiveQuizUiState(),
     val localArtifactsCache: Map<String, StudyArtifact> = emptyMap(),
+    val whiteboardTurns: Map<Int, List<WhiteboardInteractionEntry>> = emptyMap(),
+    val isProfessorEvaluating: Boolean = false,
+    val whiteboardFeedbackError: String? = null,
+    val latestProfessorReplyEventId: String? = null,
     val statusBannerMessage: String? = null
 )
 
@@ -660,7 +666,7 @@ class StudyAppViewModel(
                     return@launch
                 }
 
-                val selectedChunks = if (comparisonFocus.isNotBlank() && (mode == StudyMode.COMPARISON || mode == StudyMode.EXPLAIN_3D)) {
+                val selectedChunks = if (comparisonFocus.isNotBlank() && (mode == StudyMode.COMPARISON || mode == StudyMode.EXPLAIN_3D || mode == StudyMode.WHITEBOARD)) {
                     RagRetriever.retrieveRelevantChunks(allChunks, comparisonFocus, scopeId, topK = 10)
                 } else {
                     RagRetriever.selectRepresentativeChunks(allChunks, scopeId, maxTotalChars = 14_000)
@@ -705,6 +711,44 @@ class StudyAppViewModel(
                             existingArtifactId = existingId
                         )
                         recordStudyProgress(subject, "STUDY_MODE", mode.key)
+                    }
+
+                    StudyMode.WHITEBOARD -> {
+                        val boardJson = aiService.generateWhiteboardLessonJson(
+                            subjectTitle = subject.title,
+                            scopeLabel = scopeLabel,
+                            pdfSources = pdfSources,
+                            pageSnapshots = pageSnapshots,
+                            chunks = selectedChunks,
+                            focusTopic = comparisonFocus,
+                            language = lang,
+                            selectedModel = activeModel
+                        )
+                        val title = comparisonFocus.ifBlank { "Smartboard - $scopeLabel" }
+                        cacheLocalArtifact(
+                            subjectId = subjectId,
+                            mode = mode.key,
+                            title = title,
+                            content = boardJson,
+                            scopeLabel = scopeLabel
+                        )
+                        val existingId = subjectArtifacts.value.firstOrNull { it.mode == mode.key }?.id
+                        cloudRepo.saveArtifact(
+                            subjectId = subjectId,
+                            mode = mode.key,
+                            title = title,
+                            content = boardJson,
+                            scopeLabel = scopeLabel,
+                            existingArtifactId = existingId
+                        )
+                        _workspace.update {
+                            it.copy(
+                                whiteboardTurns = emptyMap(),
+                                whiteboardFeedbackError = null,
+                                latestProfessorReplyEventId = null
+                            )
+                        }
+                        recordStudyProgress(subject, "STUDY_MODE", "Professor Smartboard")
                     }
 
                     StudyMode.EXPLAIN_3D -> {
@@ -863,6 +907,84 @@ class StudyAppViewModel(
                 }
             }
         }
+    }
+
+    // --- INTERACTIVE PROFESSOR SMARTBOARD DIALOGUE ---
+    fun submitWhiteboardStudentTurn(
+        slideIndex: Int,
+        slide: WhiteboardSlide,
+        studentInput: String,
+        isStudentQuestion: Boolean
+    ) {
+        val trimmed = studentInput.trim()
+        if (trimmed.isEmpty()) return
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val scopeId = _workspace.value.scopeFileId
+
+        viewModelScope.launch {
+            _workspace.update {
+                it.copy(
+                    isProfessorEvaluating = true,
+                    whiteboardFeedbackError = null
+                )
+            }
+            try {
+                val allChunks = localDao.getChunksForSubject(subjectId)
+                val pdfSources = resolvePdfSources(subjectId, scopeFileId = scopeId)
+                val queryForRag = "${slide.title} $trimmed"
+                val relevantChunks = RagRetriever.retrieveRelevantChunks(allChunks, queryForRag, scopeId, topK = 8)
+                val pageSnapshots = renderCompactPageSnapshots(subjectId, scopeFileId = scopeId, maxPages = 3)
+                val recentTurns = _workspace.value.whiteboardTurns[slideIndex].orEmpty()
+
+                val feedback = aiService.evaluateWhiteboardStudentTurn(
+                    subjectTitle = subject.title,
+                    slide = slide,
+                    studentInput = trimmed,
+                    isStudentQuestion = isStudentQuestion,
+                    recentTurns = recentTurns,
+                    pdfSources = pdfSources,
+                    pageSnapshots = pageSnapshots,
+                    chunks = relevantChunks,
+                    language = preferences.value.language,
+                    selectedModel = preferences.value.selectedModel
+                )
+                val entryId = "wb_${System.currentTimeMillis()}_${slideIndex}"
+                val newEntry = WhiteboardInteractionEntry(
+                    id = entryId,
+                    studentInput = trimmed,
+                    isStudentQuestion = isStudentQuestion,
+                    feedback = feedback
+                )
+                _workspace.update { state ->
+                    val updatedList = state.whiteboardTurns[slideIndex].orEmpty() + newEntry
+                    state.copy(
+                        isProfessorEvaluating = false,
+                        whiteboardTurns = state.whiteboardTurns + (slideIndex to updatedList),
+                        latestProfessorReplyEventId = entryId
+                    )
+                }
+            } catch (e: CancellationException) {
+                _workspace.update { it.copy(isProfessorEvaluating = false) }
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Whiteboard professor evaluation failed", e)
+                _workspace.update {
+                    it.copy(
+                        isProfessorEvaluating = false,
+                        whiteboardFeedbackError = formatDetailedError(
+                            e,
+                            fallbackAr = "تعذّر تواصل الأستاذ مع Gemini الآن. حاول مجدداً.",
+                            fallbackEn = "The professor could not reach Gemini right now. Please try again."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun consumeLatestProfessorReplyEvent() {
+        _workspace.update { it.copy(latestProfessorReplyEventId = null) }
     }
 
     // --- INTERACTIVE QUIZ ---

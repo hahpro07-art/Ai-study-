@@ -535,6 +535,72 @@ object GeminiDirectRestClient {
                 "citations" to jsonArrSchema(jsonStr())
             )
         )
+        "whiteboard_lesson" -> jsonObjSchema(
+            mapOf(
+                "lessonTitle" to jsonStr(),
+                "professorIntro" to jsonStr(),
+                "slides" to jsonArrSchema(
+                    jsonObjSchema(
+                        mapOf(
+                            "slideNumber" to jsonInt(),
+                            "title" to jsonStr(),
+                            "spokenScript" to jsonStr(),
+                            "boardItems" to jsonArrSchema(
+                                jsonObjSchema(
+                                    mapOf(
+                                        "kind" to jsonEnum(listOf("HEADING", "BULLET", "FORMULA", "CALLOUT", "STEP")),
+                                        "text" to jsonStr(),
+                                        "subtext" to jsonStr(),
+                                        "colorRole" to jsonEnum(listOf("CHALK_WHITE", "CHALK_YELLOW", "CHALK_CYAN", "CHALK_GREEN", "CHALK_CORAL"))
+                                    )
+                                )
+                            ),
+                            "diagramLinks" to jsonArrSchema(
+                                jsonObjSchema(
+                                    mapOf(
+                                        "fromLabel" to jsonStr(),
+                                        "toLabel" to jsonStr(),
+                                        "relation" to jsonStr()
+                                    )
+                                )
+                            ),
+                            "checkpointQuestion" to jsonObjSchema(
+                                mapOf(
+                                    "prompt" to jsonStr(),
+                                    "quickOptions" to jsonArrSchema(jsonStr()),
+                                    "expectedKeyPoints" to jsonStr(),
+                                    "hint" to jsonStr(),
+                                    "difficulty" to jsonEnum(listOf("EASY", "MEDIUM", "CHALLENGE"))
+                                )
+                            ),
+                            "fileName" to jsonStr(),
+                            "pageNumber" to jsonInt()
+                        )
+                    )
+                ),
+                "summaryTakeaway" to jsonStr()
+            )
+        )
+        "whiteboard_feedback" -> jsonObjSchema(
+            mapOf(
+                "verdict" to jsonEnum(listOf("CORRECT", "PARTIAL", "NEEDS_CORRECTION", "QUESTION_ANSWERED")),
+                "spokenReply" to jsonStr(),
+                "boardAdditions" to jsonArrSchema(
+                    jsonObjSchema(
+                        mapOf(
+                            "kind" to jsonEnum(listOf("HEADING", "BULLET", "FORMULA", "CALLOUT", "STEP", "PROFESSOR_NOTE")),
+                            "text" to jsonStr(),
+                            "subtext" to jsonStr(),
+                            "colorRole" to jsonEnum(listOf("CHALK_WHITE", "CHALK_YELLOW", "CHALK_CYAN", "CHALK_GREEN", "CHALK_CORAL"))
+                        )
+                    )
+                ),
+                "followUpQuestion" to jsonStr(),
+                "readyToAdvance" to jsonBool(),
+                "fileName" to jsonStr(),
+                "pageNumber" to jsonInt()
+            )
+        )
         else -> null
     }
 }
