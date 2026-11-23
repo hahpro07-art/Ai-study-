@@ -5,14 +5,22 @@ import android.graphics.BitmapFactory
 import android.graphics.Paint
 import android.graphics.PathMeasure
 import android.graphics.Typeface
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -51,6 +59,8 @@ import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.CircularProgressIndicator
@@ -95,11 +105,14 @@ import androidx.compose.ui.unit.sp
 import com.example.core.AppLanguage
 import com.example.data.ai.BoardElementType
 import com.example.data.ai.SmartboardElement
+import com.example.data.ai.SpokenBoardSegment
 import com.example.data.ai.SvgPathStroke
 import com.example.domain.tutor.SmartboardValidator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.ceil
+import kotlin.math.hypot
 
 private val ChalkboardOuter = Color(0xFF0A1B18)
 private val ChalkboardCardBg = Color(0xFF102823)
@@ -130,11 +143,39 @@ fun DynamicSmartboardCanvas(
     onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit,
     onRetryScientificImage: (elementId: String) -> Unit,
     onClearBoard: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    segments: List<SpokenBoardSegment> = emptyList(),
+    activeSegmentIndex: Int = -1,
+    segmentProgress: Float = 1f
 ) {
     val isAr = language == AppLanguage.AR
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
+    var showAllElements by remember { mutableStateOf(false) }
+
+    // Map each board element to the FIRST segment index that introduces/explains it
+    val firstSegmentIndexById = remember(segments) {
+        val map = mutableMapOf<String, Int>()
+        segments.forEachIndexed { idx, seg ->
+            seg.linkedElementIds.forEach { elId ->
+                if (elId !in map) map[elId] = idx
+            }
+        }
+        map
+    }
+
+    // Reset "Show All" override whenever a fresh set of segments arrives so choreography plays cleanly
+    LaunchedEffect(segments) {
+        showAllElements = false
+    }
+
+    val queuedFutureCount = remember(elements, firstSegmentIndexById, activeSegmentIndex, showAllElements) {
+        if (showAllElements || activeSegmentIndex < 0) 0
+        else elements.count { el ->
+            val firstIdx = firstSegmentIndexById[el.id]
+            firstIdx != null && firstIdx > activeSegmentIndex
+        }
+    }
 
     Surface(
         color = ChalkboardOuter,
@@ -177,6 +218,21 @@ fun DynamicSmartboardCanvas(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (queuedFutureCount > 0 || showAllElements) {
+                        IconButton(
+                            onClick = { showAllElements = !showAllElements },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("smartboard_toggle_reveal_all")
+                        ) {
+                            Icon(
+                                imageVector = if (showAllElements) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (isAr) "إظهار جميع العناصر" else "Show all elements",
+                                tint = ChalkboardActiveBorder,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = { zoomScale = (zoomScale - 0.2f).coerceIn(0.6f, 3.0f) },
                         modifier = Modifier
@@ -276,6 +332,7 @@ fun DynamicSmartboardCanvas(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .animateContentSize(animationSpec = tween(300))
                             .graphicsLayer(
                                 scaleX = zoomScale,
                                 scaleY = zoomScale,
@@ -284,18 +341,80 @@ fun DynamicSmartboardCanvas(
                             )
                     ) {
                         elements.forEach { element ->
+                            val firstSegIdx = firstSegmentIndexById[element.id]
+                            val isQueuedForFuture = !showAllElements &&
+                                activeSegmentIndex >= 0 &&
+                                firstSegIdx != null &&
+                                firstSegIdx > activeSegmentIndex
                             val isActive = element.id in activeLinkedElementIds || element.highlighted
-                            SmartboardElementCard(
-                                element = element,
-                                isActive = isActive,
-                                isProfessorSpeaking = isProfessorSpeaking,
-                                isGeneratingImage = element.id in generatingImageElementIds,
-                                imageError = imageErrorsByElementId[element.id],
-                                isAr = isAr,
-                                onLoadSourcePageBitmap = onLoadSourcePageBitmap,
-                                onJumpToCitation = onJumpToCitation,
-                                onRetryScientificImage = onRetryScientificImage
+                            val isBeingIntroducedNow = isProfessorSpeaking &&
+                                !showAllElements &&
+                                activeSegmentIndex >= 0 &&
+                                firstSegIdx == activeSegmentIndex
+
+                            // Map narration progress (0.04..0.92) -> smooth live drawing/writing (0.08..1.0)
+                            val targetReveal = when {
+                                isBeingIntroducedNow -> ((segmentProgress - 0.02f) / 0.88f).coerceIn(0.08f, 1f)
+                                else -> 1f
+                            }
+                            val smoothReveal by animateFloatAsState(
+                                targetValue = targetReveal,
+                                animationSpec = tween(durationMillis = 120, easing = LinearEasing),
+                                label = "reveal_${element.id}"
                             )
+
+                            AnimatedVisibility(
+                                visible = !isQueuedForFuture,
+                                enter = fadeIn(tween(260)) + expandVertically(tween(280)),
+                                exit = fadeOut(tween(200)) + shrinkVertically(tween(220))
+                            ) {
+                                SmartboardElementCard(
+                                    element = element,
+                                    isActive = isActive,
+                                    isProfessorSpeaking = isProfessorSpeaking,
+                                    revealProgress = smoothReveal,
+                                    isActivelyWriting = isBeingIntroducedNow && smoothReveal < 0.99f,
+                                    isGeneratingImage = element.id in generatingImageElementIds,
+                                    imageError = imageErrorsByElementId[element.id],
+                                    isAr = isAr,
+                                    onLoadSourcePageBitmap = onLoadSourcePageBitmap,
+                                    onJumpToCitation = onJumpToCitation,
+                                    onRetryScientificImage = onRetryScientificImage
+                                )
+                            }
+                        }
+
+                        if (queuedFutureCount > 0) {
+                            Surface(
+                                color = Color(0xFF132D27),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(0.8.dp, ChalkboardActiveBorder.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showAllElements = true }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = if (isAr)
+                                            "سيتم رسم/كتابة $queuedFutureCount عنصر قادم بالتزامن مع صوت المدرّس..."
+                                        else
+                                            "$queuedFutureCount upcoming board item(s) synced to tutor narration...",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFFB2DFDB),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = if (isAr) "عرض الكل" else "Show All",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ChalkboardActiveBorder
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -336,6 +455,8 @@ private fun SmartboardElementCard(
     element: SmartboardElement,
     isActive: Boolean,
     isProfessorSpeaking: Boolean,
+    revealProgress: Float,
+    isActivelyWriting: Boolean,
     isGeneratingImage: Boolean,
     imageError: String?,
     isAr: Boolean,
@@ -440,13 +561,17 @@ private fun SmartboardElementCard(
                     SvgFreeformChalkCanvas(
                         elementId = element.id,
                         strokes = element.svgStrokes,
+                        syncedProgress = if (isActivelyWriting) revealProgress else null,
                         isActivelyDrawing = isActive && isProfessorSpeaking
                     )
                     if (element.content.isNotBlank()) {
-                        Text(
-                            text = element.content,
+                        ProgressiveChalkText(
+                            fullText = element.content,
+                            revealProgress = revealProgress,
+                            isActivelyWriting = isActivelyWriting,
+                            accentColor = accentColor,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFE0F2F1)
+                            textColor = Color(0xFFE0F2F1)
                         )
                     }
                 }
@@ -455,14 +580,17 @@ private fun SmartboardElementCard(
                     WhiteboardVectorCanvas(
                         primitives = element.primitives,
                         caption = "",
-                        drawProgress = 1f,
+                        drawProgress = revealProgress,
                         isActivelyDrawing = isActive && isProfessorSpeaking
                     )
                     if (element.content.isNotBlank()) {
-                        Text(
-                            text = element.content,
+                        ProgressiveChalkText(
+                            fullText = element.content,
+                            revealProgress = revealProgress,
+                            isActivelyWriting = isActivelyWriting,
+                            accentColor = accentColor,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFE0F2F1)
+                            textColor = Color(0xFFE0F2F1)
                         )
                     }
                 }
@@ -471,24 +599,54 @@ private fun SmartboardElementCard(
                     val formatted = remember(element.content) {
                         SmartboardValidator.formatScientificFormula(element.content)
                     }
+                    val shownChars = if (revealProgress >= 0.99f) formatted.length
+                    else ceil(formatted.length * revealProgress).toInt().coerceIn(1, formatted.length.coerceAtLeast(1))
+                    val displayEquation = remember(formatted, shownChars, isActivelyWriting) {
+                        val slice = formatted.take(shownChars)
+                        if (isActivelyWriting && shownChars < formatted.length) "$slice▍" else slice
+                    }
                     Surface(
                         color = Color(0xFF091714),
                         shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
+                        border = BorderStroke(
+                            width = if (isActive) 1.4.dp else 1.dp,
+                            color = accentColor.copy(alpha = if (isActive) 0.80f else 0.45f)
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = formatted,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 18.sp,
-                            lineHeight = 26.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = accentColor,
-                            textAlign = TextAlign.Center,
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 14.dp)
-                        )
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = displayEquation,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 18.sp,
+                                lineHeight = 26.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = accentColor,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            // Chalk highlight underline sweeps across beneath active equation
+                            Canvas(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.75f)
+                                    .height(4.dp)
+                            ) {
+                                val sweepW = size.width * revealProgress.coerceIn(0.05f, 1f)
+                                drawLine(
+                                    color = accentColor.copy(alpha = if (isActive) 0.65f else 0.28f),
+                                    start = Offset(0f, size.height / 2f),
+                                    end = Offset(sweepW, size.height / 2f),
+                                    strokeWidth = 3.dp.toPx(),
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -496,23 +654,27 @@ private fun SmartboardElementCard(
                     SmartboardTableRenderer(
                         headers = element.tableHeaders,
                         rows = element.tableRows,
-                        accentColor = accentColor
+                        accentColor = accentColor,
+                        revealProgress = revealProgress
                     )
                 }
 
                 BoardElementType.FLOWCHART -> {
                     SmartboardFlowchartRenderer(
                         steps = element.flowSteps,
-                        accentColor = accentColor
+                        accentColor = accentColor,
+                        revealProgress = revealProgress
                     )
                 }
 
                 BoardElementType.TEXT_NOTE -> {
-                    Text(
-                        text = element.content,
+                    ProgressiveChalkText(
+                        fullText = element.content,
+                        revealProgress = revealProgress,
+                        isActivelyWriting = isActivelyWriting,
+                        accentColor = accentColor,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFFECEFF1),
-                        lineHeight = 22.sp
+                        textColor = Color(0xFFECEFF1)
                     )
                 }
 
@@ -542,9 +704,50 @@ private fun SmartboardElementCard(
 }
 
 @Composable
+private fun ProgressiveChalkText(
+    fullText: String,
+    revealProgress: Float,
+    isActivelyWriting: Boolean,
+    accentColor: Color,
+    style: androidx.compose.ui.text.TextStyle,
+    textColor: Color
+) {
+    val shownChars = if (revealProgress >= 0.99f) fullText.length
+    else ceil(fullText.length * revealProgress).toInt().coerceIn(1, fullText.length.coerceAtLeast(1))
+    val display = remember(fullText, shownChars, isActivelyWriting) {
+        val slice = fullText.take(shownChars)
+        if (isActivelyWriting && shownChars < fullText.length) "$slice ✎" else slice
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = display,
+            style = style,
+            color = textColor,
+            lineHeight = 22.sp
+        )
+        if (isActivelyWriting && revealProgress < 0.99f) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp)
+            ) {
+                drawLine(
+                    color = accentColor.copy(alpha = 0.5f),
+                    start = Offset(0f, 1f),
+                    end = Offset(size.width * revealProgress.coerceIn(0.05f, 1f), 1f),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SvgFreeformChalkCanvas(
     elementId: String,
     strokes: List<SvgPathStroke>,
+    syncedProgress: Float?,
     isActivelyDrawing: Boolean
 ) {
     if (strokes.isEmpty()) return
@@ -557,6 +760,8 @@ private fun SvgFreeformChalkCanvas(
             animationSpec = tween(durationMillis = (strokes.size * 520).coerceIn(900, 3200), easing = FastOutSlowInEasing)
         )
     }
+
+    val effectiveProgress = syncedProgress?.coerceIn(0.04f, 1f) ?: progressAnim.value
 
     val pulseTransition = rememberInfiniteTransition(label = "svg_stylus_pulse")
     val pulse by pulseTransition.animateFloat(
@@ -611,8 +816,10 @@ private fun SvgFreeformChalkCanvas(
             fun sy(y: Float): Float = pad + (y / coordH).coerceIn(0f, 1f) * innerH
 
             val total = parsedStrokes.size.coerceAtLeast(1)
-            val scaled = progressAnim.value * total
+            val scaled = effectiveProgress * total
             var tipOffset: Offset? = null
+            var tipTangent = Offset(1f, -0.6f)
+            var tipColor = Color(0xFFFFEE58)
             labelPaint.textSize = 11.5.dp.toPx()
 
             parsedStrokes.forEachIndexed { idx, (stroke, ops) ->
@@ -647,12 +854,27 @@ private fun SvgFreeformChalkCanvas(
                 if (len > 0.5f) {
                     val seg = android.graphics.Path()
                     pm.getSegment(0f, len * localProg, seg, true)
+                    val composeSeg = seg.asComposePath()
                     val dash = if (stroke.dashed) PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f) else null
+                    val pxStrokeW = stroke.strokeWidth.dp.toPx() * 0.85f
+
+                    // Soft outer chalk bloom for tactile blackboard realism
                     drawPath(
-                        path = seg.asComposePath(),
+                        path = composeSeg,
+                        color = strokeColor.copy(alpha = 0.22f),
+                        style = Stroke(
+                            width = pxStrokeW * 2.15f,
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                            pathEffect = dash
+                        )
+                    )
+                    // Crisp primary chalk stroke
+                    drawPath(
+                        path = composeSeg,
                         color = strokeColor,
                         style = Stroke(
-                            width = stroke.strokeWidth.dp.toPx() * 0.85f,
+                            width = pxStrokeW,
                             cap = StrokeCap.Round,
                             join = StrokeJoin.Round,
                             pathEffect = dash
@@ -660,8 +882,11 @@ private fun SvgFreeformChalkCanvas(
                     )
                     if (localProg < 0.995f) {
                         val pos = FloatArray(2)
-                        pm.getPosTan(len * localProg, pos, null)
+                        val tan = FloatArray(2)
+                        pm.getPosTan(len * localProg, pos, tan)
                         tipOffset = Offset(pos[0], pos[1])
+                        tipTangent = Offset(tan[0], tan[1])
+                        tipColor = strokeColor
                     }
                 }
 
@@ -674,10 +899,35 @@ private fun SvgFreeformChalkCanvas(
                 }
             }
 
-            if ((isActivelyDrawing || progressAnim.value < 0.99f) && tipOffset != null) {
+            // Realistic angled chalk/stylus pen drawing along the live stroke trajectory
+            if ((isActivelyDrawing || effectiveProgress < 0.99f) && tipOffset != null) {
                 val t = tipOffset!!
-                drawCircle(Color(0xFFFFEE58).copy(alpha = 0.3f), 11.dp.toPx() * pulse, t)
-                drawCircle(Color.White, 4.dp.toPx(), t)
+                val norm = hypot(tipTangent.x.toDouble(), tipTangent.y.toDouble()).toFloat().coerceAtLeast(0.01f)
+                // Angle stylus naturally upward-right like a hand holding chalk
+                val penDirX = (0.62f - (tipTangent.x / norm) * 0.25f)
+                val penDirY = (-0.78f - (tipTangent.y / norm) * 0.15f)
+                val penLen = 28.dp.toPx()
+                val penEnd = Offset(t.x + penDirX * penLen, t.y + penDirY * penLen)
+
+                drawCircle(tipColor.copy(alpha = 0.28f), 11.dp.toPx() * pulse, t)
+                // Stylus shaft
+                drawLine(
+                    color = Color(0xFFECEFF1),
+                    start = t,
+                    end = penEnd,
+                    strokeWidth = 5.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                // Colored grip band
+                drawLine(
+                    color = tipColor,
+                    start = Offset(t.x + penDirX * (penLen * 0.18f), t.y + penDirY * (penLen * 0.18f)),
+                    end = Offset(t.x + penDirX * (penLen * 0.45f), t.y + penDirY * (penLen * 0.45f)),
+                    strokeWidth = 5.4.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                // Glowing chalk nib point
+                drawCircle(Color.White, 3.5.dp.toPx(), t)
             }
         }
     }
@@ -687,14 +937,19 @@ private fun SvgFreeformChalkCanvas(
 private fun SmartboardTableRenderer(
     headers: List<String>,
     rows: List<List<String>>,
-    accentColor: Color
+    accentColor: Color,
+    revealProgress: Float = 1f
 ) {
+    val visibleRowCount = if (revealProgress >= 0.98f || rows.isEmpty()) rows.size
+    else ceil(rows.size * revealProgress).toInt().coerceIn(1, rows.size)
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
             .clip(RoundedCornerShape(10.dp))
             .background(Color(0xFF0A1A17))
+            .animateContentSize(tween(220))
     ) {
         if (headers.isNotEmpty()) {
             Row(modifier = Modifier.background(accentColor.copy(alpha = 0.2f))) {
@@ -711,7 +966,7 @@ private fun SmartboardTableRenderer(
                 }
             }
         }
-        rows.forEachIndexed { idx, row ->
+        rows.take(visibleRowCount).forEachIndexed { idx, row ->
             Row(
                 modifier = Modifier.background(
                     if (idx % 2 == 0) Color(0xFF0E221E) else Color(0xFF132C27)
@@ -737,18 +992,28 @@ private fun SmartboardTableRenderer(
 @Composable
 private fun SmartboardFlowchartRenderer(
     steps: List<String>,
-    accentColor: Color
+    accentColor: Color,
+    revealProgress: Float = 1f
 ) {
+    val visibleStepCount = if (revealProgress >= 0.98f || steps.isEmpty()) steps.size
+    else ceil(steps.size * revealProgress).toInt().coerceIn(1, steps.size)
+
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(tween(220)),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        steps.forEachIndexed { idx, step ->
+        steps.take(visibleStepCount).forEachIndexed { idx, step ->
+            val isLatestStep = idx == visibleStepCount - 1 && revealProgress < 0.98f
             Surface(
-                color = accentColor.copy(alpha = 0.14f),
+                color = accentColor.copy(alpha = if (isLatestStep) 0.24f else 0.14f),
                 shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, accentColor.copy(alpha = 0.55f)),
+                border = BorderStroke(
+                    width = if (isLatestStep) 1.5.dp else 1.dp,
+                    color = accentColor.copy(alpha = if (isLatestStep) 0.90f else 0.55f)
+                ),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -778,7 +1043,7 @@ private fun SmartboardFlowchartRenderer(
                     )
                 }
             }
-            if (idx < steps.lastIndex) {
+            if (idx < visibleStepCount - 1) {
                 Icon(
                     imageVector = Icons.Rounded.ArrowDownward,
                     contentDescription = null,

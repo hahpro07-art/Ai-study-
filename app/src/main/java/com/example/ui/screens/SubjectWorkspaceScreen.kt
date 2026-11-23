@@ -87,7 +87,7 @@ import com.example.data.remote.StudyFlashcard
 import com.example.data.remote.StudyMode
 import com.example.data.remote.StudySubject
 import com.example.data.remote.TutorChatMessage
-import com.example.domain.voice.CloudAudioPayload
+import com.example.domain.voice.CloudTtsResult
 import com.example.ui.components.AiTutorPane
 import com.example.ui.components.GeminiModelUsageChip
 import com.example.ui.components.IngestionProgressCard
@@ -146,7 +146,7 @@ fun SubjectWorkspaceScreen(
     onRetryScientificImage: (String) -> Unit = {},
     onClearSmartboard: () -> Unit = {},
     onLoadSourcePageBitmap: suspend (String, Int) -> Bitmap? = { _, _ -> null },
-    onSynthesizeCloudSpeech: suspend (String, AppLanguage) -> CloudAudioPayload? = { _, _ -> null },
+    onSynthesizeCloudSpeech: suspend (String, AppLanguage) -> CloudTtsResult = { _, _ -> CloudTtsResult.Failure("Cloud TTS provider not connected") },
     onSelectQuizAnswer: (Int, String) -> Unit,
     onSubmitQuiz: () -> Unit,
     onResetQuiz: () -> Unit,

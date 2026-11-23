@@ -31,7 +31,9 @@ import com.example.data.ai.SmartboardElement
 import com.example.data.ai.SpokenBoardSegment
 import com.example.data.ai.StudyAiService
 import com.example.data.ai.TopicCoverageStatus
+import com.example.data.ai.TutorExpression
 import com.example.data.ai.TutorPedagogicalAction
+import com.example.data.ai.TutorStageFocus
 import com.example.data.ai.TutorTeachingStyle
 import com.example.data.ai.WhiteboardInteractionEntry
 import com.example.data.ai.WhiteboardSlide
@@ -63,7 +65,7 @@ import com.example.domain.rag.PdfCitation
 import com.example.domain.rag.RagRetriever
 import com.example.domain.study.RecallQuality
 import com.example.domain.tutor.SmartboardValidator
-import com.example.domain.voice.CloudAudioPayload
+import com.example.domain.voice.CloudTtsResult
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -133,6 +135,9 @@ data class AutonomousTutorUiState(
     val preferredStyle: AutonomousTeachingStyle = AutonomousTeachingStyle.SIMPLE_FROM_ZERO,
     val turnCount: Int = 0,
     val currentHeadline: String = "",
+    val stageFocus: TutorStageFocus = TutorStageFocus.TUTOR_AND_BOARD,
+    val tutorExpression: TutorExpression = TutorExpression.EXPLAINING,
+    val recommended3DConcept: String = "",
     val boardElements: List<SmartboardElement> = emptyList(),
     val segments: List<SpokenBoardSegment> = emptyList(),
     val latestTurnEventId: String? = null,
@@ -2286,6 +2291,9 @@ class StudyAppViewModel(
                 preferredStyle = turn.chosenStyle,
                 turnCount = st.turnCount + 1,
                 currentHeadline = turn.turnHeadline,
+                stageFocus = turn.stageFocus,
+                tutorExpression = turn.tutorExpression,
+                recommended3DConcept = turn.recommended3DConcept,
                 boardElements = nextBoard,
                 segments = turn.segments,
                 latestTurnEventId = eventId,
@@ -2388,7 +2396,7 @@ class StudyAppViewModel(
         }
     }
 
-    suspend fun synthesizeProfessorCloudSpeech(text: String, language: AppLanguage): CloudAudioPayload? {
+    suspend fun synthesizeProfessorCloudSpeech(text: String, language: AppLanguage): CloudTtsResult {
         return aiService.autonomousTutorClient.synthesizeCloudSpeech(text, language)
     }
 

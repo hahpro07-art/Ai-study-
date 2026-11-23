@@ -8,11 +8,18 @@ import com.example.data.local.CourseTopicEntity
 import com.example.data.local.PdfChunkEntity
 import com.example.data.local.PdfPageEntity
 import com.example.domain.voice.CloudAudioPayload
+import com.example.domain.voice.CloudTtsResult
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.ImagePart
 import com.google.firebase.ai.type.InlineDataPart
+import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.ai.type.ResponseModality
+import com.google.firebase.ai.type.SpeechConfig
+import com.google.firebase.ai.type.SpeechMetadata
+import com.google.firebase.ai.type.TextPart
+import com.google.firebase.ai.type.Voice
+import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -22,7 +29,10 @@ import org.json.JSONArray
 
 private const val AUTO_AI_TAG = "AutonomousTutorAi"
 private const val SCIENTIFIC_IMAGE_MODEL = "gemini-nano-banana-2.1"
-private const val CLOUD_TTS_MODEL = "gemini-3.1-flash-tts-preview"
+private const val CLOUD_TTS_MODEL_PRIMARY = "gemini-3.8-flash-tts"
+private const val CLOUD_TTS_MODEL_LITE = "gemini-3.8-flash-lite-tts"
+private const val CLOUD_TTS_VOICE_NAME = "Kore"
+private val CLOUD_TTS_MODELS = listOf(CLOUD_TTS_MODEL_PRIMARY, CLOUD_TTS_MODEL_LITE)
 
 /**
  * Dedicated AI orchestration engine for the Autonomous Private Tutor:
@@ -31,7 +41,8 @@ private const val CLOUD_TTS_MODEL = "gemini-3.1-flash-tts-preview"
  *     equations, tables, flowcharts, source page snapshots, scientific image requests,
  *     checkpoint questions, misconception tracking, and Interrupt/Auto-Resume).
  *  3. Scientific Illustration Generator via `gemini-nano-banana-2.1` (Firebase AI Logic or user API key).
- *  4. Cloud TTS Fallback Synthesizer via `gemini-3.1-flash-tts-preview` for real-device audio safety.
+ *  4. Cloud TTS Synthesizer via `gemini-3.8-flash-tts` (with `gemini-3.8-flash-lite-tts` fallback),
+ *     SpeechConfig(Voice("Kore"), languageCode), and SpeechMetadata delivery style.
  */
 class AutonomousTutorAiClient(
     private val customApiKeyProvider: suspend () -> String,
@@ -255,17 +266,24 @@ class AutonomousTutorAiClient(
 
             $studentDirective
 
-            STRICT SCIENTIFIC ACCURACY, WRITING QUALITY & SMARTBOARD RULES:
+            STRICT SCIENTIFIC ACCURACY, WRITING QUALITY & SMARTBOARD CHOREOGRAPHY RULES:
             1. NEVER invent citations or pretend unread content exists in the file. Distinguish `isFromSource: true` (directly grounded in source below with `[File - p. X]`) vs `isFromSource: false` (helpful analogy or extra context).
-            2. Break your spoken teaching into 2–4 natural, connected `segments` (each 1–3 clear sentences, natural for TTS voice — NO markdown symbols, NO raw JSON/tool names, NO repetitive filler) and link each segment via `linkedElementIds` to the exact board element IDs it explains!
-            3. For `SVG_PATH` elements: provide clean `svgStrokes` using ONLY standard SVG `d` commands (`M`, `L`, `Q`, `C`, `Z`) in a `0..1000` (width) x `0..600` (height) coordinate space with clear non-overlapping labels (`labelX`, `labelY` in `0.08..0.92`). Keep drawings well-spaced, structured, and scientifically accurate!
-            4. For `AI_SCIENTIFIC_IMAGE`: use ONLY when a rich anatomical/biological/scientific illustration genuinely elevates understanding; write a crystal-clear educational diagram prompt in English in `imagePrompt`.
-            5. For `SOURCE_PAGE_SNAPSHOT`: specify exact `sourceFileName` and `sourcePageNumber` from the uploaded source below.
+            2. Break your spoken teaching into 2–4 natural, connected `segments` (each 1–3 clear sentences, natural for TTS voice — NO markdown symbols, NO raw JSON/tool names, NO repetitive filler).
+            3. CHOREOGRAPH SYNCHRONIZED WHITEBOARD DRAWING: Order your `segments` and `boardOperations` in exact teaching sequence so each segment links via `linkedElementIds` to the specific board element(s) being written, drawn, or highlighted DURING that spoken segment (never link all elements randomly to one segment). Use `ERASE` or `CLEAR` when transitioning to a fresh idea so the whiteboard stays clean and uncluttered.
+            4. CHOOSE STAGE FOCUS & EXPRESSIONS AUTONOMOUSLY:
+               - Set `stageFocus` dynamically: `TUTOR_AND_BOARD` (default balanced classroom), `BOARD_FULL_FOCUS` (dense diagrams, equations, or tables needing maximum board width), `TUTOR_SPOTLIGHT` (warm conceptual framing, encouragement, or Socratic questioning with minimal board clutter), `VISUAL_IMAGE_FOCUS` (when showing `AI_SCIENTIFIC_IMAGE` or `SOURCE_PAGE_SNAPSHOT`), or `MODEL_3D_FOCUS` (only when a spatial 3D structure like an organ, molecule, crystal, or geometry genuinely benefits from interactive 3D exploration — set `recommended3DConcept` in that case).
+               - Choose a natural `tutorExpression` for the turn AND for each segment: `EXPLAINING`, `POINTING_BOARD` (when referencing or drawing a board element), `THINKING`, `ENCOURAGING`, `QUESTIONING` (when posing a checkpoint question), or `LISTENING`.
+            5. For `SVG_PATH` elements: provide clean `svgStrokes` using ONLY standard SVG `d` commands (`M`, `L`, `Q`, `C`, `Z`) in a `0..1000` (width) x `0..600` (height) coordinate space with clear non-overlapping labels (`labelX`, `labelY` in `0.08..0.92`). Keep drawings well-spaced, structured, and scientifically accurate — never draw generic filler shapes!
+            6. For `AI_SCIENTIFIC_IMAGE`: use ONLY when a rich anatomical/biological/scientific illustration genuinely elevates understanding; write a crystal-clear educational diagram prompt in English in `imagePrompt`.
+            7. For `SOURCE_PAGE_SNAPSHOT`: specify exact `sourceFileName` and `sourcePageNumber` from the uploaded source below.
 
             RETURN ONLY VALID RAW JSON (no markdown code fences) matching:
             {
               "action": "EXPLAIN|DRAW_VECTOR|SHOW_SOURCE_PAGE|GENERATE_SCIENTIFIC_IMAGE|WRITE_EQUATION|SHOW_TABLE|GIVE_ANALOGY|ASK_CHECKPOINT|RETEACH_ALT_STYLE|COMPLETE_TOPIC",
               "chosenStyle": "DETAILED_ACADEMIC|SIMPLE_FROM_ZERO|ANALOGIES_EXAMPLES|SOCRATIC_QA|CONCEPT_COMPARISON|STEP_BY_STEP_SOLVING",
+              "stageFocus": "TUTOR_AND_BOARD|BOARD_FULL_FOCUS|TUTOR_SPOTLIGHT|VISUAL_IMAGE_FOCUS|MODEL_3D_FOCUS",
+              "tutorExpression": "EXPLAINING|THINKING|LISTENING|ENCOURAGING|POINTING_BOARD|QUESTIONING",
+              "recommended3DConcept": "",
               "turnHeadline": "concise title for this teaching step",
               "segments": [
                 {
@@ -274,7 +292,8 @@ class AutonomousTutorAiClient(
                   "displayCaption": "matching clean text caption shown to student",
                   "linkedElementIds": ["el_1"],
                   "isFromSource": true,
-                  "sourceCitation": "file.pdf - p. 3"
+                  "sourceCitation": "file.pdf - p. 3",
+                  "tutorExpression": "POINTING_BOARD"
                 }
               ],
               "boardOperations": [
@@ -383,64 +402,184 @@ class AutonomousTutorAiClient(
     }
 
     /**
-     * Cloud TTS Fallback using `gemini-3.1-flash-tts-preview` (via Firebase AI Logic or custom API key).
-     * Automatically invoked by HybridProfessorAudioEngine when local Android TTS fails or lacks an Arabic voice.
+     * Cloud TTS using Gemini 3.8 Flash TTS (`gemini-3.8-flash-tts`, fallback `gemini-3.8-flash-lite-tts`)
+     * via custom Gemini REST API (when user configured a key) or Firebase AI Logic SDK.
+     *
+     * Sends ONLY the verbatim spoken transcript in `TextPart.text` and passes delivery style
+     * out-of-band via `SpeechMetadata`, with `SpeechConfig(voice = Voice("Kore"), languageCode = ...)`.
+     * Never hides errors silently — returns full diagnostic details in `CloudTtsResult.Failure`.
      */
+    @OptIn(PublicPreviewAPI::class)
     suspend fun synthesizeCloudSpeech(
         text: String,
         language: AppLanguage
-    ): CloudAudioPayload? = withContext(Dispatchers.IO) {
+    ): CloudTtsResult = withContext(Dispatchers.IO) {
         val cleanText = text.trim()
-        if (cleanText.isEmpty()) return@withContext null
-
-        val ttsPrompt = if (language == AppLanguage.AR) {
-            "اقرأ النص التالي بصوت أستاذ جامعي واضح وهادئ وطبيعي باللغة العربية الفصحى المبسطة بدون إضافة أي كلمات من عندك:\n$cleanText"
-        } else {
-            "Read the following lesson excerpt clearly in a calm, natural university professor voice without adding extra commentary:\n$cleanText"
+        if (cleanText.isEmpty()) {
+            return@withContext CloudTtsResult.Failure(
+                reason = "Cannot synthesize empty speech transcript",
+                modelAttempted = CLOUD_TTS_MODEL_PRIMARY
+            )
         }
+
+        val bcp47Lang = if (language == AppLanguage.AR) "ar-EG" else "en-US"
+        val deliveryStyle = if (language == AppLanguage.AR) {
+            "Calm, articulate university professor speaking clear Modern Standard Arabic with natural academic pacing"
+        } else {
+            "Calm, articulate university professor speaking clear academic English with natural pacing"
+        }
+
+        var lastFailure: CloudTtsResult.Failure? = null
 
         val customKey = customApiKeyProvider().trim()
         if (customKey.isNotEmpty()) {
-            val pair = runCatching {
+            val restOutcome = try {
                 withTimeout(28_000L) {
-                    GeminiDirectRestClient.generateBinaryModality(
+                    GeminiDirectRestClient.generateBinaryModalityDetailed(
                         apiKey = customKey,
-                        modelCandidates = listOf(CLOUD_TTS_MODEL),
-                        textPrompt = ttsPrompt,
+                        modelCandidates = CLOUD_TTS_MODELS,
+                        textPrompt = cleanText,
                         responseModalities = listOf("AUDIO"),
-                        speechVoiceName = "Kore",
+                        speechVoiceName = CLOUD_TTS_VOICE_NAME,
+                        speechLanguageCode = bcp47Lang,
+                        speechStyle = deliveryStyle,
                         readTimeoutMs = 25_000
                     )
                 }
-            }.getOrNull()
-            if (pair != null && pair.first.isNotEmpty()) {
-                return@withContext CloudAudioPayload(bytes = pair.first, mimeType = pair.second.ifBlank { "audio/L16;codec=pcm;rate=24000" })
+            } catch (e: CancellationException) {
+                if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                Log.e(AUTO_AI_TAG, "Gemini REST TTS timed out after 28s", e)
+                GeminiDirectRestClient.RestBinaryOutcome.Failure(
+                    reason = "Gemini REST TTS timed out after 28s",
+                    httpStatusCode = 408,
+                    modelAttempted = CLOUD_TTS_MODEL_PRIMARY
+                )
+            }
+
+            when (restOutcome) {
+                is GeminiDirectRestClient.RestBinaryOutcome.Success -> {
+                    val mime = restOutcome.result.mimeType.ifBlank { "audio/wav" }
+                    Log.i(
+                        AUTO_AI_TAG,
+                        "Gemini REST TTS succeeded (model=${restOutcome.result.modelUsed}, mime=$mime, bytes=${restOutcome.result.bytes.size})"
+                    )
+                    return@withContext CloudTtsResult.Success(
+                        CloudAudioPayload(
+                            bytes = restOutcome.result.bytes,
+                            mimeType = mime,
+                            modelUsed = restOutcome.result.modelUsed,
+                            transport = "Gemini REST API"
+                        )
+                    )
+                }
+                is GeminiDirectRestClient.RestBinaryOutcome.Failure -> {
+                    Log.e(
+                        AUTO_AI_TAG,
+                        "Gemini REST TTS failed (model=${restOutcome.modelAttempted}, http=${restOutcome.httpStatusCode}): ${restOutcome.reason}"
+                    )
+                    lastFailure = CloudTtsResult.Failure(
+                        reason = restOutcome.reason,
+                        httpStatusCode = restOutcome.httpStatusCode,
+                        modelAttempted = restOutcome.modelAttempted,
+                        transport = "Gemini REST API"
+                    )
+                    // Surface explicit 401/403 key errors immediately; for quota/404/5xx continue to Firebase AI Logic
+                    if (restOutcome.httpStatusCode == 401 || restOutcome.httpStatusCode == 403) {
+                        return@withContext lastFailure
+                    }
+                }
             }
         }
 
-        return@withContext runCatching {
-            val ttsModel = Firebase.ai.generativeModel(
-                modelName = CLOUD_TTS_MODEL,
-                generationConfig = generationConfig {
-                    responseModalities = listOf(ResponseModality.AUDIO)
+        // Primary Firebase AI Logic TTS path using Gemini 3.8 Flash TTS -> Gemini 3.8 Flash-Lite TTS
+        for (modelId in CLOUD_TTS_MODELS) {
+            try {
+                val ttsModel = Firebase.ai.generativeModel(
+                    modelName = modelId,
+                    generationConfig = generationConfig {
+                        responseModalities = listOf(ResponseModality.AUDIO)
+                        speechConfig = SpeechConfig(
+                            voice = Voice(CLOUD_TTS_VOICE_NAME),
+                            languageCode = bcp47Lang
+                        )
+                    }
+                )
+                val speechContent = content("user") {
+                    part(
+                        TextPart(
+                            text = cleanText,
+                            speechMetadata = SpeechMetadata(
+                                speaker = null,
+                                style = deliveryStyle
+                            )
+                        )
+                    )
                 }
-            )
-            val response = withTimeout(28_000L) {
-                ttsModel.generateContent(ttsPrompt)
+                val response = withTimeout(28_000L) {
+                    ttsModel.generateContent(speechContent)
+                }
+                val parts = response.candidates.firstOrNull()?.content?.parts.orEmpty()
+                val inlineAudio = parts
+                    .filterIsInstance<InlineDataPart>()
+                    .firstOrNull { it.mimeType.startsWith("audio/", ignoreCase = true) || it.inlineData.isNotEmpty() }
+
+                if (inlineAudio != null && inlineAudio.inlineData.isNotEmpty()) {
+                    val mime = inlineAudio.mimeType.ifBlank { "audio/wav" }
+                    Log.i(
+                        AUTO_AI_TAG,
+                        "Firebase AI Logic TTS succeeded (model=$modelId, lang=$bcp47Lang, mime=$mime, bytes=${inlineAudio.inlineData.size})"
+                    )
+                    return@withContext CloudTtsResult.Success(
+                        CloudAudioPayload(
+                            bytes = inlineAudio.inlineData,
+                            mimeType = mime,
+                            modelUsed = modelId,
+                            transport = "Firebase AI Logic"
+                        )
+                    )
+                } else {
+                    val emptyReason = "Firebase AI Logic ($modelId) returned no inline audio data (parts=${parts.size})"
+                    Log.e(AUTO_AI_TAG, emptyReason)
+                    lastFailure = CloudTtsResult.Failure(
+                        reason = emptyReason,
+                        httpStatusCode = 200,
+                        modelAttempted = modelId,
+                        transport = "Firebase AI Logic"
+                    )
+                }
+            } catch (e: CancellationException) {
+                if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                val timeoutMsg = "Firebase AI Logic ($modelId) TTS timed out after 28s"
+                Log.e(AUTO_AI_TAG, timeoutMsg, e)
+                lastFailure = CloudTtsResult.Failure(
+                    reason = timeoutMsg,
+                    httpStatusCode = 408,
+                    modelAttempted = modelId,
+                    transport = "Firebase AI Logic"
+                )
+            } catch (e: Exception) {
+                val msg = "${e.javaClass.simpleName}: ${e.localizedMessage ?: "unknown Firebase AI error"}"
+                val extractedCode = extractHttpCodeFromError(msg)
+                Log.e(AUTO_AI_TAG, "Firebase AI Logic TTS failed on $modelId (http=$extractedCode): $msg", e)
+                lastFailure = CloudTtsResult.Failure(
+                    reason = msg,
+                    httpStatusCode = extractedCode,
+                    modelAttempted = modelId,
+                    transport = "Firebase AI Logic"
+                )
             }
-            val inlineAudio = response.candidates.firstOrNull()
-                ?.content?.parts
-                ?.filterIsInstance<InlineDataPart>()
-                ?.firstOrNull { it.mimeType.startsWith("audio/", ignoreCase = true) }
-            if (inlineAudio != null && inlineAudio.inlineData.isNotEmpty()) {
-                CloudAudioPayload(bytes = inlineAudio.inlineData, mimeType = inlineAudio.mimeType)
-            } else {
-                null
-            }
-        }.onFailure { err ->
-            if (err is CancellationException) throw err
-            Log.w(AUTO_AI_TAG, "Cloud Gemini TTS fallback unavailable", err)
-        }.getOrNull()
+        }
+
+        lastFailure ?: CloudTtsResult.Failure(
+            reason = "All Gemini 3.8 TTS models failed",
+            modelAttempted = CLOUD_TTS_MODEL_PRIMARY,
+            transport = "Firebase AI Logic"
+        )
+    }
+
+    private fun extractHttpCodeFromError(message: String): Int? {
+        return Regex("\\b(400|401|403|404|408|429|500|502|503|504)\\b")
+            .find(message)?.groupValues?.getOrNull(1)?.toIntOrNull()
     }
 
     private suspend fun callJsonTextModel(

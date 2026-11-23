@@ -88,7 +88,7 @@ import com.example.data.remote.StudyFlashcard
 import com.example.data.remote.StudyMode
 import com.example.domain.rag.PdfCitation
 import com.example.domain.rag.RagRetriever
-import com.example.domain.voice.CloudAudioPayload
+import com.example.domain.voice.CloudTtsResult
 import com.example.ui.theme.ErrorCoral
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.viewmodel.ActiveQuizUiState
@@ -133,7 +133,7 @@ fun StudyModesPane(
     onRetryScientificImage: (String) -> Unit = {},
     onClearSmartboard: () -> Unit = {},
     onLoadSourcePageBitmap: suspend (String, Int) -> Bitmap? = { _, _ -> null },
-    onSynthesizeCloudSpeech: suspend (String, AppLanguage) -> CloudAudioPayload? = { _, _ -> null },
+    onSynthesizeCloudSpeech: suspend (String, AppLanguage) -> CloudTtsResult = { _, _ -> CloudTtsResult.Failure("Cloud TTS provider not connected") },
     onSelectQuizAnswer: (Int, String) -> Unit,
     onSubmitQuiz: () -> Unit,
     onResetQuiz: () -> Unit,
@@ -398,7 +398,8 @@ fun StudyModesPane(
                             onClearSmartboard = onClearSmartboard,
                             onLoadSourcePageBitmap = onLoadSourcePageBitmap,
                             onSynthesizeCloudSpeech = onSynthesizeCloudSpeech,
-                            onJumpToCitation = onJumpToCitation
+                            onJumpToCitation = onJumpToCitation,
+                            onOpen3DLab = { onSelectMode(StudyMode.EXPLAIN_3D) }
                         )
                     }
                 }

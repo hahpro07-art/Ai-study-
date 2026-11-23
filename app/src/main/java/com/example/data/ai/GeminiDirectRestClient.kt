@@ -191,36 +191,62 @@ object GeminiDirectRestClient {
         throw lastError ?: IllegalStateException("All Gemini REST model candidates failed.")
     }
 
+    data class RestBinaryResult(
+        val bytes: ByteArray,
+        val mimeType: String,
+        val modelUsed: String
+    )
+
+    sealed interface RestBinaryOutcome {
+        data class Success(val result: RestBinaryResult) : RestBinaryOutcome
+        data class Failure(
+            val reason: String,
+            val httpStatusCode: Int? = null,
+            val modelAttempted: String = ""
+        ) : RestBinaryOutcome
+    }
+
     /**
      * Calls Gemini REST API requesting a binary response modality (e.g. AUDIO for Cloud TTS
-     * or IMAGE for scientific illustration) and extracts the returned inlineData bytes + mimeType.
+     * or IMAGE for scientific illustration) and returns full diagnostic outcome (bytes + mimeType
+     * or exact HTTP status code + error reason). Never logs the API key.
      */
-    suspend fun generateBinaryModality(
+    suspend fun generateBinaryModalityDetailed(
         apiKey: String,
         modelCandidates: List<String>,
         textPrompt: String,
         responseModalities: List<String>,
         speechVoiceName: String? = null,
+        speechLanguageCode: String? = null,
+        speechStyle: String? = null,
         readTimeoutMs: Int = 55_000
-    ): Pair<ByteArray, String>? = withContext(Dispatchers.IO) {
+    ): RestBinaryOutcome = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
-        if (cleanKey.isEmpty()) return@withContext null
+        if (cleanKey.isEmpty()) {
+            return@withContext RestBinaryOutcome.Failure("Custom Gemini API key is empty")
+        }
 
         val genCfg = JSONObject().apply {
             val modArr = JSONArray()
             responseModalities.forEach { modArr.put(it) }
             put("responseModalities", modArr)
             if (!speechVoiceName.isNullOrBlank()) {
-                put(
-                    "speechConfig",
+                val speechCfg = JSONObject().put(
+                    "voiceConfig",
                     JSONObject().put(
-                        "voiceConfig",
-                        JSONObject().put(
-                            "prebuiltVoiceConfig",
-                            JSONObject().put("voiceName", speechVoiceName)
-                        )
+                        "prebuiltVoiceConfig",
+                        JSONObject().put("voiceName", speechVoiceName)
                     )
                 )
+                if (!speechLanguageCode.isNullOrBlank()) {
+                    speechCfg.put("languageCode", speechLanguageCode)
+                }
+                put("speechConfig", speechCfg)
+            }
+        }
+        val textPartObj = JSONObject().put("text", textPrompt).apply {
+            if (!speechStyle.isNullOrBlank()) {
+                put("speechMetadata", JSONObject().put("style", speechStyle))
             }
         }
         val requestBody = JSONObject().apply {
@@ -229,12 +255,13 @@ object GeminiDirectRestClient {
                 JSONArray().put(
                     JSONObject()
                         .put("role", "user")
-                        .put("parts", JSONArray().put(JSONObject().put("text", textPrompt)))
+                        .put("parts", JSONArray().put(textPartObj))
                 )
             )
             put("generationConfig", genCfg)
         }.toString()
 
+        var lastFailure: RestBinaryOutcome.Failure? = null
         for (modelId in modelCandidates) {
             var conn: HttpURLConnection? = null
             try {
@@ -254,35 +281,87 @@ object GeminiDirectRestClient {
                 val code = conn.responseCode
                 val body = readStreamText(if (code in 200..299) conn.inputStream else conn.errorStream)
                 if (code !in 200..299) {
+                    val errMsg = parseErrorMessage(body, code)
+                    Log.e(REST_TAG, "Binary modality $modelId failed ($errMsg)")
+                    lastFailure = RestBinaryOutcome.Failure(
+                        reason = errMsg,
+                        httpStatusCode = code,
+                        modelAttempted = modelId
+                    )
                     if (isFallbackableHttpStatus(code)) continue
-                    Log.w(REST_TAG, "Binary modality $modelId failed HTTP $code: ${parseErrorMessage(body, code)}")
-                    return@withContext null
+                    return@withContext lastFailure
                 }
                 val root = JSONObject(body)
-                val candidates = root.optJSONArray("candidates") ?: continue
+                val candidates = root.optJSONArray("candidates")
+                if (candidates == null || candidates.length() == 0) {
+                    val msg = "Gemini REST ($modelId) returned no candidates"
+                    Log.w(REST_TAG, msg)
+                    lastFailure = RestBinaryOutcome.Failure(reason = msg, httpStatusCode = code, modelAttempted = modelId)
+                    continue
+                }
                 for (c in 0 until candidates.length()) {
                     val parts = candidates.optJSONObject(c)
                         ?.optJSONObject("content")
                         ?.optJSONArray("parts") ?: continue
                     for (p in 0 until parts.length()) {
-                        val inline = parts.optJSONObject(p)?.optJSONObject("inlineData") ?: continue
+                        val partObj = parts.optJSONObject(p) ?: continue
+                        val inline = partObj.optJSONObject("inlineData")
+                            ?: partObj.optJSONObject("inline_data")
+                            ?: continue
                         val b64 = inline.optString("data").trim()
-                        val mime = inline.optString("mimeType").trim()
+                        val mime = inline.optString("mimeType").ifBlank { inline.optString("mime_type") }.trim()
                         if (b64.isNotEmpty()) {
                             val bytes = Base64.decode(b64, Base64.DEFAULT)
-                            return@withContext bytes to mime
+                            if (bytes.isNotEmpty()) {
+                                return@withContext RestBinaryOutcome.Success(
+                                    RestBinaryResult(
+                                        bytes = bytes,
+                                        mimeType = mime,
+                                        modelUsed = modelId
+                                    )
+                                )
+                            }
                         }
                     }
                 }
+                val noPartMsg = "Gemini REST ($modelId) returned HTTP $code without inlineData audio/image bytes"
+                Log.w(REST_TAG, noPartMsg)
+                lastFailure = RestBinaryOutcome.Failure(reason = noPartMsg, httpStatusCode = code, modelAttempted = modelId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(REST_TAG, "Binary modality $modelId error", e)
+                val msg = "${e.javaClass.simpleName}: ${e.localizedMessage ?: "network/IO error"}"
+                Log.e(REST_TAG, "Binary modality $modelId error: $msg", e)
+                lastFailure = RestBinaryOutcome.Failure(reason = msg, httpStatusCode = null, modelAttempted = modelId)
             } finally {
                 conn?.disconnect()
             }
         }
-        null
+        lastFailure ?: RestBinaryOutcome.Failure("All Gemini REST binary modality models failed")
+    }
+
+    /**
+     * Convenience wrapper for callers that only need bytes + mimeType (e.g. scientific illustrations).
+     */
+    suspend fun generateBinaryModality(
+        apiKey: String,
+        modelCandidates: List<String>,
+        textPrompt: String,
+        responseModalities: List<String>,
+        speechVoiceName: String? = null,
+        readTimeoutMs: Int = 55_000
+    ): Pair<ByteArray, String>? = when (
+        val outcome = generateBinaryModalityDetailed(
+            apiKey = apiKey,
+            modelCandidates = modelCandidates,
+            textPrompt = textPrompt,
+            responseModalities = responseModalities,
+            speechVoiceName = speechVoiceName,
+            readTimeoutMs = readTimeoutMs
+        )
+    ) {
+        is RestBinaryOutcome.Success -> outcome.result.bytes to outcome.result.mimeType
+        is RestBinaryOutcome.Failure -> null
     }
 
     fun streamGenerateContent(

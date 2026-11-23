@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -79,6 +81,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -99,11 +102,13 @@ import com.example.core.AppLanguage
 import com.example.data.ai.AutonomousTeachingStyle
 import com.example.data.ai.SpokenBoardSegment
 import com.example.data.ai.TopicCoverageStatus
+import com.example.data.ai.TutorExpression
+import com.example.data.ai.TutorStageFocus
 import com.example.data.local.CourseTopicEntity
 import com.example.data.local.MaterialExtractionReportEntity
 import com.example.domain.voice.AudioEngineBackend
 import com.example.domain.voice.AudioPlaybackState
-import com.example.domain.voice.CloudAudioPayload
+import com.example.domain.voice.CloudTtsResult
 import com.example.domain.voice.HybridProfessorAudioEngine
 import com.example.domain.voice.StudentSpeechInputController
 import com.example.ui.theme.ErrorCoral
@@ -139,19 +144,24 @@ fun AutonomousTutorStudioPane(
     onRetryScientificImage: (elementId: String) -> Unit,
     onClearSmartboard: () -> Unit,
     onLoadSourcePageBitmap: suspend (fileName: String, pageNumber: Int) -> Bitmap?,
-    onSynthesizeCloudSpeech: suspend (text: String, language: AppLanguage) -> CloudAudioPayload?,
+    onSynthesizeCloudSpeech: suspend (text: String, language: AppLanguage) -> CloudTtsResult,
     onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit,
+    onOpen3DLab: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    // Always read live connectivity & cloud TTS provider without recreating the audio engine
+    val latestIsOnlineState = rememberUpdatedState(isOnline)
+    val latestCloudTtsState = rememberUpdatedState(onSynthesizeCloudSpeech)
+
     val audioEngine = remember(context) {
         HybridProfessorAudioEngine(
             context = context,
-            isOnlineProvider = { isOnline },
-            cloudTtsProvider = { text, lang -> onSynthesizeCloudSpeech(text, lang) }
+            isOnlineProvider = { latestIsOnlineState.value },
+            cloudTtsProvider = { text, lang -> latestCloudTtsState.value(text, lang) }
         )
     }
     val speechController = remember(context) { StudentSpeechInputController(context) }
@@ -180,8 +190,11 @@ fun AutonomousTutorStudioPane(
     val activeSegmentIndex by audioEngine.activeSegmentIndex.collectAsStateWithLifecycle()
     val activeSegment by audioEngine.activeSegment.collectAsStateWithLifecycle()
     val segmentProgress by audioEngine.segmentProgress.collectAsStateWithLifecycle()
+    val audioAmplitude by audioEngine.audioAmplitude.collectAsStateWithLifecycle()
+    val activeViseme by audioEngine.activeViseme.collectAsStateWithLifecycle()
 
     val isListening by speechController.isListening.collectAsStateWithLifecycle()
+    val studentMicRms by speechController.rmsLevel.collectAsStateWithLifecycle()
     val partialSpeech by speechController.partialTranscript.collectAsStateWithLifecycle()
     val speechError by speechController.errorMessage.collectAsStateWithLifecycle()
 
@@ -190,6 +203,7 @@ fun AutonomousTutorStudioPane(
     var showCheckpointHint by rememberSaveable { mutableStateOf(false) }
     var studentInputText by rememberSaveable { mutableStateOf("") }
     var micPermissionError by remember { mutableStateOf<String?>(null) }
+    var userStageOverride by remember { mutableStateOf<TutorStageFocus?>(null) }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -216,11 +230,12 @@ fun AutonomousTutorStudioPane(
         }
     }
 
-    // Auto-speak newly generated tutor turn segments seamlessly
+    // Auto-speak newly generated tutor turn segments seamlessly & let AI lead stage focus
     LaunchedEffect(state.latestTurnEventId) {
         val eventId = state.latestTurnEventId
         if (!eventId.isNullOrBlank() && state.segments.isNotEmpty()) {
             showCheckpointHint = false
+            userStageOverride = null
             audioEngine.speakSegments(state.segments, language, startIndex = 0)
             onConsumeTurnEvent()
         }
@@ -230,6 +245,19 @@ fun AutonomousTutorStudioPane(
         activeSegment?.linkedElementIds?.toSet().orEmpty()
     }
     val isSpeaking = playbackState == AudioPlaybackState.PLAYING
+    val isTutorThinking = state.isGeneratingTurn || playbackState == AudioPlaybackState.LOADING
+    val effectiveStageFocus = userStageOverride ?: state.stageFocus
+    val effectiveExpression = remember(
+        isListening, isTutorThinking, isSpeaking, activeSegment, state.checkpointQuestion, state.tutorExpression
+    ) {
+        when {
+            isListening -> TutorExpression.LISTENING
+            isTutorThinking -> TutorExpression.THINKING
+            isSpeaking && activeSegment != null -> activeSegment!!.tutorExpression
+            state.checkpointQuestion.isNotBlank() -> TutorExpression.QUESTIONING
+            else -> state.tutorExpression
+        }
+    }
 
     Column(
         modifier = modifier
@@ -603,25 +631,205 @@ fun AutonomousTutorStudioPane(
             onToggleMute = { audioEngine.toggleMute() },
             onSelectSpeed = { audioEngine.setSpeechRate(it) },
             onToggleDiagnostics = { showAudioDiagnostics = !showAudioDiagnostics },
-            onRunSelfTest = { audioEngine.runLiveAudioSelfTest(language) },
+            onRunSelfTest = {
+                showAudioDiagnostics = true
+                audioEngine.runLiveAudioSelfTest(language)
+            },
             onInstallTtsData = {
                 runCatching { context.startActivity(HybridProfessorAudioEngine.createInstallTtsDataIntent()) }
             }
         )
 
-        // 6. Dynamic Hybrid Smartboard (Zoomable/Pannable, SVG + Equations + Tables + Flowcharts + Source Pages + AI Scientific Images)
-        DynamicSmartboardCanvas(
-            elements = state.boardElements,
-            activeLinkedElementIds = activeLinkedElementIds,
-            isProfessorSpeaking = isSpeaking,
-            generatingImageElementIds = state.generatingImageElementIds,
-            imageErrorsByElementId = state.imageErrorsByElementId,
-            language = language,
-            onLoadSourcePageBitmap = onLoadSourcePageBitmap,
-            onJumpToCitation = onJumpToCitation,
-            onRetryScientificImage = onRetryScientificImage,
-            onClearBoard = onClearSmartboard
-        )
+        // 6. Adaptive Interactive Visual Teaching Stage: Animated AI Tutor + Live Synchronized Smartboard
+        val onToggleStageFocusAction = {
+            userStageOverride = if (effectiveStageFocus == TutorStageFocus.BOARD_FULL_FOCUS) {
+                TutorStageFocus.TUTOR_AND_BOARD
+            } else {
+                TutorStageFocus.BOARD_FULL_FOCUS
+            }
+        }
+        val onTutorCharacterTapped = {
+            when {
+                isSpeaking -> audioEngine.pause()
+                state.segments.isNotEmpty() -> {
+                    val idx = activeSegmentIndex.coerceIn(0, state.segments.lastIndex)
+                    audioEngine.speakSegments(state.segments, language, startIndex = idx)
+                }
+                state.syllabusTopics.isNotEmpty() && !state.isGeneratingTurn -> {
+                    onRequestNextTurn(null, false)
+                }
+                else -> Unit
+            }
+        }
+
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isWideStage = maxWidth >= 680.dp
+            when {
+                effectiveStageFocus == TutorStageFocus.BOARD_FULL_FOCUS ||
+                    (effectiveStageFocus == TutorStageFocus.VISUAL_IMAGE_FOCUS && !isWideStage) -> {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        CompactTutorPipChip(
+                            expression = effectiveExpression,
+                            viseme = activeViseme,
+                            audioAmplitude = audioAmplitude,
+                            studentMicRms = studentMicRms,
+                            isSpeaking = isSpeaking,
+                            isListening = isListening,
+                            isThinking = isTutorThinking,
+                            language = language,
+                            onExpandTutor = { userStageOverride = TutorStageFocus.TUTOR_AND_BOARD }
+                        )
+                        DynamicSmartboardCanvas(
+                            elements = state.boardElements,
+                            activeLinkedElementIds = activeLinkedElementIds,
+                            isProfessorSpeaking = isSpeaking,
+                            generatingImageElementIds = state.generatingImageElementIds,
+                            imageErrorsByElementId = state.imageErrorsByElementId,
+                            language = language,
+                            onLoadSourcePageBitmap = onLoadSourcePageBitmap,
+                            onJumpToCitation = onJumpToCitation,
+                            onRetryScientificImage = onRetryScientificImage,
+                            onClearBoard = onClearSmartboard,
+                            segments = state.segments,
+                            activeSegmentIndex = activeSegmentIndex,
+                            segmentProgress = segmentProgress
+                        )
+                    }
+                }
+
+                effectiveStageFocus == TutorStageFocus.TUTOR_SPOTLIGHT -> {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        AnimatedTutorStudioCard(
+                            expression = effectiveExpression,
+                            viseme = activeViseme,
+                            audioAmplitude = audioAmplitude,
+                            studentMicRms = studentMicRms,
+                            isSpeaking = isSpeaking,
+                            isListening = isListening,
+                            isThinking = isTutorThinking,
+                            stageFocus = effectiveStageFocus,
+                            language = language,
+                            compactHeight = false,
+                            onToggleStageFocus = onToggleStageFocusAction,
+                            onTutorTapped = onTutorCharacterTapped,
+                            modifier = Modifier.widthIn(max = 360.dp)
+                        )
+                        if (state.boardElements.isNotEmpty()) {
+                            DynamicSmartboardCanvas(
+                                elements = state.boardElements,
+                                activeLinkedElementIds = activeLinkedElementIds,
+                                isProfessorSpeaking = isSpeaking,
+                                generatingImageElementIds = state.generatingImageElementIds,
+                                imageErrorsByElementId = state.imageErrorsByElementId,
+                                language = language,
+                                onLoadSourcePageBitmap = onLoadSourcePageBitmap,
+                                onJumpToCitation = onJumpToCitation,
+                                onRetryScientificImage = onRetryScientificImage,
+                                onClearBoard = onClearSmartboard,
+                                segments = state.segments,
+                                activeSegmentIndex = activeSegmentIndex,
+                                segmentProgress = segmentProgress
+                            )
+                        }
+                    }
+                }
+
+                isWideStage -> {
+                    // Tablet / Foldable Side-by-Side Interactive Classroom (Tutor beside Board without obstructing)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        AnimatedTutorStudioCard(
+                            expression = effectiveExpression,
+                            viseme = activeViseme,
+                            audioAmplitude = audioAmplitude,
+                            studentMicRms = studentMicRms,
+                            isSpeaking = isSpeaking,
+                            isListening = isListening,
+                            isThinking = isTutorThinking,
+                            stageFocus = effectiveStageFocus,
+                            language = language,
+                            compactHeight = false,
+                            onToggleStageFocus = onToggleStageFocusAction,
+                            onTutorTapped = onTutorCharacterTapped,
+                            modifier = Modifier.weight(0.32f)
+                        )
+                        DynamicSmartboardCanvas(
+                            elements = state.boardElements,
+                            activeLinkedElementIds = activeLinkedElementIds,
+                            isProfessorSpeaking = isSpeaking,
+                            generatingImageElementIds = state.generatingImageElementIds,
+                            imageErrorsByElementId = state.imageErrorsByElementId,
+                            language = language,
+                            onLoadSourcePageBitmap = onLoadSourcePageBitmap,
+                            onJumpToCitation = onJumpToCitation,
+                            onRetryScientificImage = onRetryScientificImage,
+                            onClearBoard = onClearSmartboard,
+                            segments = state.segments,
+                            activeSegmentIndex = activeSegmentIndex,
+                            segmentProgress = segmentProgress,
+                            modifier = Modifier.weight(0.68f)
+                        )
+                    }
+                }
+
+                else -> {
+                    // Phone Classroom: Compact Animated Professor Studio above Full-Width Synchronized Smartboard
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        AnimatedTutorStudioCard(
+                            expression = effectiveExpression,
+                            viseme = activeViseme,
+                            audioAmplitude = audioAmplitude,
+                            studentMicRms = studentMicRms,
+                            isSpeaking = isSpeaking,
+                            isListening = isListening,
+                            isThinking = isTutorThinking,
+                            stageFocus = effectiveStageFocus,
+                            language = language,
+                            compactHeight = true,
+                            onToggleStageFocus = onToggleStageFocusAction,
+                            onTutorTapped = onTutorCharacterTapped
+                        )
+                        DynamicSmartboardCanvas(
+                            elements = state.boardElements,
+                            activeLinkedElementIds = activeLinkedElementIds,
+                            isProfessorSpeaking = isSpeaking,
+                            generatingImageElementIds = state.generatingImageElementIds,
+                            imageErrorsByElementId = state.imageErrorsByElementId,
+                            language = language,
+                            onLoadSourcePageBitmap = onLoadSourcePageBitmap,
+                            onJumpToCitation = onJumpToCitation,
+                            onRetryScientificImage = onRetryScientificImage,
+                            onClearBoard = onClearSmartboard,
+                            segments = state.segments,
+                            activeSegmentIndex = activeSegmentIndex,
+                            segmentProgress = segmentProgress
+                        )
+                    }
+                }
+            }
+        }
+
+        // Autonomous 3D Lab recommendation banner whenever the AI Tutor identifies a spatial 3D concept
+        if (state.stageFocus == TutorStageFocus.MODEL_3D_FOCUS || state.recommended3DConcept.isNotBlank()) {
+            Recommended3DLabBanner(
+                conceptName = state.recommended3DConcept.ifBlank { state.activeTopic?.topicTitle.orEmpty() },
+                language = language,
+                onOpen3DLab = onOpen3DLab
+            )
+        }
 
         // 7. Synchronized Spoken Segments / Transcript List (tap any segment to speak & highlight board!)
         if (state.segments.isNotEmpty()) {
@@ -1296,10 +1504,11 @@ private fun HybridAudioControlBar(
                 )
             }
 
-            // Visible Audio Self-Test Result or Error + Install Arabic Voice Data Shortcut
+            // Visible Audio Self-Test Result, Full Diagnostics & Install Arabic Voice Data Shortcut
             if (showDiagnostics || !diagnostics.lastError.isNullOrBlank() || diagnostics.lastTestStatus.isNotBlank()) {
+                val hasFailure = !diagnostics.lastError.isNullOrBlank() || diagnostics.lastTestSucceeded == false
                 Surface(
-                    color = if (!diagnostics.lastError.isNullOrBlank())
+                    color = if (hasFailure)
                         MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)
                     else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                     shape = RoundedCornerShape(10.dp),
@@ -1307,26 +1516,66 @@ private fun HybridAudioControlBar(
                 ) {
                     Column(
                         modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Text(
                             text = if (isAr)
-                                "محرك الجهاز: ${diagnostics.localEnginePackage.ifBlank { "افتراضي" }} • العربية محلياً: ${if (diagnostics.localArabicSupported) "مدعومة" else "غير مثبتة (سيتم استخدام بديل Gemini السحابي تلقائياً)"}"
+                                "المحرك النشط: $backendBadgeText • محرك الجهاز: ${diagnostics.localEnginePackage.ifBlank { "غير متاح" }} • العربية محلياً: ${if (diagnostics.localArabicSupported) "مدعومة" else "غير مثبتة"} • الإنجليزية محلياً: ${if (diagnostics.localEnglishSupported) "مدعومة" else "غير مثبتة"}"
                             else
-                                "Device Engine: ${diagnostics.localEnginePackage.ifBlank { "Default" }} • Local Arabic: ${if (diagnostics.localArabicSupported) "Ready" else "Missing (auto-switches to Gemini Cloud TTS)"}",
+                                "Active Backend: $backendBadgeText • Device Engine: ${diagnostics.localEnginePackage.ifBlank { "None" }} • Local AR: ${if (diagnostics.localArabicSupported) "Ready" else "Missing"} • Local EN: ${if (diagnostics.localEnglishSupported) "Ready" else "Missing"}",
                             style = MaterialTheme.typography.labelSmall
                         )
-                        if (diagnostics.lastTestStatus.isNotBlank()) {
+                        if (diagnostics.lastCloudModelUsed.isNotBlank() || diagnostics.lastAudioMimeType.isNotBlank() || diagnostics.lastHttpStatusCode != null) {
+                            val httpPart = diagnostics.lastHttpStatusCode?.let { "HTTP $it" } ?: "—"
+                            val sizePart = if (diagnostics.lastAudioSizeBytes > 0) "${diagnostics.lastAudioSizeBytes} B" else "0 B"
                             Text(
-                                text = "✓ ${diagnostics.lastTestStatus}",
+                                text = if (isAr)
+                                    "Gemini TTS: ${diagnostics.lastCloudModelUsed.ifBlank { "—" }} (${diagnostics.lastCloudTransport.ifBlank { "—" }}) • الحالة: $httpPart • MIME: ${diagnostics.lastAudioMimeType.ifBlank { "—" }} • الحجم: $sizePart"
+                                else
+                                    "Gemini TTS: ${diagnostics.lastCloudModelUsed.ifBlank { "—" }} (${diagnostics.lastCloudTransport.ifBlank { "—" }}) • Status: $httpPart • MIME: ${diagnostics.lastAudioMimeType.ifBlank { "—" }} • Size: $sizePart",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                        if (diagnostics.lastPlayerInitStatus.isNotBlank()) {
+                            Text(
+                                text = if (isAr)
+                                    "المشغّل: ${diagnostics.lastPlayerInitStatus}"
+                                else
+                                    "Player: ${diagnostics.lastPlayerInitStatus}",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                        if (!diagnostics.lastGeminiFailureReason.isNullOrBlank()) {
+                            Text(
+                                text = if (isAr)
+                                    "سبب فشل Gemini: ${diagnostics.lastGeminiFailureReason}"
+                                else
+                                    "Gemini Failure: ${diagnostics.lastGeminiFailureReason}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = SuccessGreen,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        if (diagnostics.lastTestStatus.isNotBlank()) {
+                            val testColor = when (diagnostics.lastTestSucceeded) {
+                                true -> SuccessGreen
+                                false -> MaterialTheme.colorScheme.error
+                                null -> MaterialTheme.colorScheme.primary
+                            }
+                            val testPrefix = when (diagnostics.lastTestSucceeded) {
+                                true -> "✓ "
+                                false -> "✗ "
+                                null -> "… "
+                            }
+                            Text(
+                                text = "$testPrefix${diagnostics.lastTestStatus}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = testColor,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         if (!diagnostics.lastError.isNullOrBlank()) {
                             Text(
-                                text = diagnostics.lastError,
+                                text = if (isAr) "آخر خطأ: ${diagnostics.lastError}" else "Last Error: ${diagnostics.lastError}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.error
                             )

@@ -82,6 +82,39 @@ enum class TutorPedagogicalAction(val key: String) {
     }
 }
 
+/**
+ * Autonomous visual stage direction decided dynamically by the AI Tutor based on lesson content.
+ */
+enum class TutorStageFocus(val key: String) {
+    TUTOR_AND_BOARD("TUTOR_AND_BOARD"),
+    BOARD_FULL_FOCUS("BOARD_FULL_FOCUS"),
+    TUTOR_SPOTLIGHT("TUTOR_SPOTLIGHT"),
+    VISUAL_IMAGE_FOCUS("VISUAL_IMAGE_FOCUS"),
+    MODEL_3D_FOCUS("MODEL_3D_FOCUS");
+
+    companion object {
+        fun fromKey(raw: String?): TutorStageFocus =
+            entries.firstOrNull { it.key.equals(raw?.trim(), ignoreCase = true) } ?: TUTOR_AND_BOARD
+    }
+}
+
+/**
+ * Dynamic facial expression & posture state of the animated AI Tutor character.
+ */
+enum class TutorExpression(val key: String) {
+    EXPLAINING("EXPLAINING"),
+    THINKING("THINKING"),
+    LISTENING("LISTENING"),
+    ENCOURAGING("ENCOURAGING"),
+    POINTING_BOARD("POINTING_BOARD"),
+    QUESTIONING("QUESTIONING");
+
+    companion object {
+        fun fromKey(raw: String?): TutorExpression =
+            entries.firstOrNull { it.key.equals(raw?.trim(), ignoreCase = true) } ?: EXPLAINING
+    }
+}
+
 enum class BoardOpType(val key: String) {
     ADD("ADD"),
     UPDATE("UPDATE"),
@@ -305,7 +338,8 @@ data class SpokenBoardSegment(
     val displayCaption: String,
     val linkedElementIds: List<String> = emptyList(),
     val isFromSource: Boolean = true,
-    val sourceCitation: String = ""
+    val sourceCitation: String = "",
+    val tutorExpression: TutorExpression = TutorExpression.EXPLAINING
 ) {
     fun toJsonObject(): JSONObject {
         val ids = JSONArray()
@@ -317,6 +351,7 @@ data class SpokenBoardSegment(
             .put("linkedElementIds", ids)
             .put("isFromSource", isFromSource)
             .put("sourceCitation", sourceCitation)
+            .put("tutorExpression", tutorExpression.key)
     }
 
     companion object {
@@ -328,13 +363,16 @@ data class SpokenBoardSegment(
             val ids = if (idsArr != null) {
                 (0 until idsArr.length()).mapNotNull { idsArr.optString(it).trim().takeIf { s -> s.isNotEmpty() } }
             } else emptyList()
+            val rawExpr = obj.optString("tutorExpression").trim()
+            val defaultExpr = if (ids.isNotEmpty()) TutorExpression.POINTING_BOARD else TutorExpression.EXPLAINING
             return SpokenBoardSegment(
                 segmentId = obj.optString("segmentId").trim().ifBlank { "seg_${index + 1}" },
                 spokenText = spoken.ifBlank { caption },
                 displayCaption = caption,
                 linkedElementIds = ids,
                 isFromSource = obj.optBoolean("isFromSource", true),
-                sourceCitation = obj.optString("sourceCitation").trim()
+                sourceCitation = obj.optString("sourceCitation").trim(),
+                tutorExpression = if (rawExpr.isBlank()) defaultExpr else TutorExpression.fromKey(rawExpr)
             )
         }
 
@@ -366,9 +404,38 @@ data class AutonomousTutorTurn(
     val suggestNextTopic: Boolean = false,
     val isInterruptAnswer: Boolean = false,
     val resumeAnchorNote: String = "",
-    val sourceCitations: List<String> = emptyList()
+    val sourceCitations: List<String> = emptyList(),
+    val stageFocus: TutorStageFocus = TutorStageFocus.TUTOR_AND_BOARD,
+    val tutorExpression: TutorExpression = TutorExpression.EXPLAINING,
+    val recommended3DConcept: String = ""
 ) {
     companion object {
+        fun inferStageFocus(action: TutorPedagogicalAction, rawStage: String): TutorStageFocus {
+            val cleaned = rawStage.trim()
+            return when {
+                cleaned.isNotBlank() -> TutorStageFocus.fromKey(cleaned)
+                action == TutorPedagogicalAction.GENERATE_SCIENTIFIC_IMAGE ||
+                    action == TutorPedagogicalAction.SHOW_SOURCE_PAGE -> TutorStageFocus.VISUAL_IMAGE_FOCUS
+                action == TutorPedagogicalAction.ASK_CHECKPOINT ||
+                    action == TutorPedagogicalAction.GIVE_ANALOGY -> TutorStageFocus.TUTOR_SPOTLIGHT
+                action == TutorPedagogicalAction.SHOW_TABLE ||
+                    action == TutorPedagogicalAction.WRITE_EQUATION -> TutorStageFocus.BOARD_FULL_FOCUS
+                else -> TutorStageFocus.TUTOR_AND_BOARD
+            }
+        }
+
+        fun inferTutorExpression(action: TutorPedagogicalAction, rawExpr: String): TutorExpression {
+            val cleaned = rawExpr.trim()
+            return when {
+                cleaned.isNotBlank() -> TutorExpression.fromKey(cleaned)
+                action == TutorPedagogicalAction.ASK_CHECKPOINT -> TutorExpression.QUESTIONING
+                action == TutorPedagogicalAction.COMPLETE_TOPIC -> TutorExpression.ENCOURAGING
+                action == TutorPedagogicalAction.DRAW_VECTOR ||
+                    action == TutorPedagogicalAction.WRITE_EQUATION -> TutorExpression.POINTING_BOARD
+                else -> TutorExpression.EXPLAINING
+            }
+        }
+
         fun fromJson(raw: String): AutonomousTutorTurn? = runCatching {
             val root = JSONObject(extractJsonObject(raw))
             val segArr = root.optJSONArray("segments") ?: JSONArray()
@@ -396,8 +463,12 @@ data class AutonomousTutorTurn(
                 (0 until citArr.length()).mapNotNull { citArr.optString(it).trim().takeIf { s -> s.isNotEmpty() } }
             } else emptyList()
 
+            val action = TutorPedagogicalAction.fromKey(root.optString("action"))
+            val inferredStage = inferStageFocus(action, root.optString("stageFocus"))
+            val inferredExpr = inferTutorExpression(action, root.optString("tutorExpression"))
+
             AutonomousTutorTurn(
-                action = TutorPedagogicalAction.fromKey(root.optString("action")),
+                action = action,
                 chosenStyle = AutonomousTeachingStyle.fromKey(root.optString("chosenStyle")),
                 turnHeadline = root.optString("turnHeadline").trim(),
                 segments = segments,
@@ -409,7 +480,10 @@ data class AutonomousTutorTurn(
                 suggestNextTopic = root.optBoolean("suggestNextTopic", false),
                 isInterruptAnswer = root.optBoolean("isInterruptAnswer", false),
                 resumeAnchorNote = root.optString("resumeAnchorNote").trim(),
-                sourceCitations = citations
+                sourceCitations = citations,
+                stageFocus = inferredStage,
+                tutorExpression = inferredExpr,
+                recommended3DConcept = root.optString("recommended3DConcept").trim()
             )
         }.getOrNull()
     }
