@@ -157,6 +157,7 @@ object AiRequestRetryPolicy {
      */
     suspend fun <T> executeWithRetry(
         maxAttempts: Int = 3,
+        shouldFastFailOnQuota: Boolean = false,
         onRetry: (attempt: Int, category: AiErrorCategory, delayMs: Long) -> Unit = { _, _, _ -> },
         block: suspend (attempt: Int) -> T
     ): T {
@@ -179,6 +180,9 @@ object AiRequestRetryPolicy {
             } catch (e: Throwable) {
                 lastError = e
                 val cat = classifyError(e)
+                if (shouldFastFailOnQuota && (cat == AiErrorCategory.RATE_LIMIT || StudyErrorFormatter.isModelUnavailableOrNotFoundError(e))) {
+                    throw e
+                }
                 if (attempt + 1 < total && isRetryable(cat)) {
                     val waitMs = computeBackoffDelayMs(attempt, cat, e.message)
                     onRetry(attempt + 1, cat, waitMs)
@@ -311,18 +315,18 @@ class AutonomousTutorAiClient(
             callJsonTextModel(
                 requestSignature = "${sig}:compact",
                 prompt = buildSyllabusPrompt(maxBudget = 5_000),
-                selectedModel = GeminiModelOption.GEMINI_3_5_FLASH_LITE,
+                selectedModel = selectedModel,
                 taskLabel = "Autonomous Syllabus (Compact)",
                 timeoutMs = 26_000L
             )
         } catch (e: Exception) {
             val cat = AiRequestRetryPolicy.classifyError(e)
             if (cat == AiErrorCategory.AUTHENTICATION_ERROR || cat == AiErrorCategory.APP_CHECK_ERROR) throw e
-            Log.w(AUTO_AI_TAG, "Full syllabus call failed ($cat: ${e.message}); retrying with compact digest on Flash-Lite...")
+            Log.w(AUTO_AI_TAG, "Full syllabus call failed ($cat: ${e.message}); retrying compact digest across remaining Gemini cascade...")
             callJsonTextModel(
                 requestSignature = "${sig}:compact",
                 prompt = buildSyllabusPrompt(maxBudget = 5_000),
-                selectedModel = GeminiModelOption.GEMINI_3_5_FLASH_LITE,
+                selectedModel = selectedModel,
                 taskLabel = "Autonomous Syllabus (Compact)",
                 timeoutMs = 26_000L
             )
@@ -963,14 +967,15 @@ class AutonomousTutorAiClient(
             }
         }
 
-        // Resilient Firebase AI Logic cascade with per-model retry on transient failures
-        val firebaseCandidates = AiFallbackPolicy.buildCandidateModelIds(selectedModel).take(3)
+        // Resilient Firebase AI Logic full-catalog cascade across ALL active Gemini versions
+        val firebaseCandidates = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
         var lastError: Throwable? = customKeyError
 
         for (modelId in firebaseCandidates) {
             try {
                 return AiRequestRetryPolicy.executeWithRetry(
                     maxAttempts = 2,
+                    shouldFastFailOnQuota = true,
                     onRetry = { attempt, cat, delayMs ->
                         Log.w(AUTO_AI_TAG, "$taskLabel ($modelId) retry #$attempt after $cat in ${delayMs}ms")
                     }
@@ -992,6 +997,7 @@ class AutonomousTutorAiClient(
                     if (extracted.isBlank() || !extracted.trimStart().startsWith("{")) {
                         throw IllegalStateException("AI returned invalid JSON payload ($modelId).")
                     }
+                    AiFallbackPolicy.markModelHealthy(modelId)
                     val meta = response.usageMetadata
                     onUsageRecorded(
                         AiUsageEvent(
@@ -1007,13 +1013,21 @@ class AutonomousTutorAiClient(
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
                 lastError = e
-                Log.w(AUTO_AI_TAG, "$taskLabel timed out on $modelId; falling back to next model...")
+                Log.w(AUTO_AI_TAG, "$taskLabel timed out on $modelId; falling back to next Gemini version...")
             } catch (e: Exception) {
                 lastError = e
                 val cat = AiRequestRetryPolicy.classifyError(e)
-                Log.w(AUTO_AI_TAG, "$taskLabel failed on $modelId ($cat: ${e.message}); trying next model...")
+                Log.w(AUTO_AI_TAG, "$taskLabel failed on $modelId ($cat: ${e.message}); trying next Gemini version...")
                 if (cat == AiErrorCategory.AUTHENTICATION_ERROR || cat == AiErrorCategory.APP_CHECK_ERROR) {
                     break
+                }
+                val isUnavailable = StudyErrorFormatter.isModelUnavailableOrNotFoundError(e)
+                if (cat == AiErrorCategory.RATE_LIMIT || isUnavailable) {
+                    AiFallbackPolicy.markModelExhausted(
+                        modelId = modelId,
+                        errorMessage = e.message.orEmpty(),
+                        isDailyOrUnavailable = isUnavailable
+                    )
                 }
             }
         }

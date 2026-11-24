@@ -2,6 +2,7 @@ package com.example.data.ai
 
 import android.util.Base64
 import android.util.Log
+import com.example.core.AiFallbackPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -149,8 +150,10 @@ object GeminiDirectRestClient {
     }
 
     /**
-     * Merges the caller's primary model candidates with live text/multimodal Gemini models
-     * discovered on the user's API key (excluding TTS-only, image-only, embedding, and retired models).
+     * Merges the caller's primary model candidates with ALL live text/multimodal Gemini models
+     * discovered on the user's API key (excluding TTS-only, image-only, embedding, and retired models),
+     * ranked by capability (Gemini 4 -> Gemini 3.8 -> other Gemini 3 -> Flash-Lite LAST) and
+     * ordered by live quota availability so quota-exhausted models are automatically bypassed.
      */
     internal fun resolveTextModelCandidates(
         cleanKey: String,
@@ -158,35 +161,24 @@ object GeminiDirectRestClient {
         liveModelsOverride: List<String>? = null
     ): List<String> {
         val discovered = liveModelsOverride ?: discoverLiveModelsSync(cleanKey)
-        val eligibleDiscovered = discovered.filter { id ->
-            val lower = id.lowercase()
-            lower.startsWith("gemini-") &&
-                !lower.contains("tts") &&
-                !lower.contains("image") &&
-                !lower.contains("banana") &&
-                !lower.contains("embedding") &&
-                !lower.contains("aqa") &&
-                !lower.contains("veo") &&
-                !lower.contains("imagen") &&
-                !lower.contains("live") &&
-                !lower.contains("thinking") &&
-                !lower.startsWith("gemini-1.") &&
-                !lower.startsWith("gemini-2.") &&
-                !lower.startsWith("gemini-3.1-")
-        }.sortedWith(
-            compareBy<String> { id ->
-                val lower = id.lowercase()
-                when {
-                    lower.contains("flash-lite") && !lower.contains("preview") && !lower.contains("exp") -> 0
-                    lower.contains("flash") && !lower.contains("preview") && !lower.contains("exp") -> 1
-                    lower.contains("flash-lite") -> 2
-                    lower.contains("flash") -> 3
-                    !lower.contains("preview") && !lower.contains("exp") -> 4
-                    else -> 5
-                }
-            }
-        )
-        return (primaryCandidates + eligibleDiscovered).distinct().take(3)
+        val eligibleDiscovered = discovered
+            .map { it.trim() }
+            .filter { AiFallbackPolicy.isSupportedActiveTextModel(it) }
+            .sortedWith(
+                compareBy<String>(
+                    { AiFallbackPolicy.capabilityRank(it) },
+                    { id ->
+                        val lower = id.lowercase()
+                        if (!lower.contains("preview") && !lower.contains("exp")) 0 else 1
+                    },
+                    { it }
+                )
+            )
+        val merged = (primaryCandidates + eligibleDiscovered)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+        return AiFallbackPolicy.orderByQuotaAvailability(merged)
     }
 
     internal fun resolveTtsModelCandidates(
@@ -202,35 +194,22 @@ object GeminiDirectRestClient {
                 !lower.startsWith("gemini-2.") &&
                 !lower.startsWith("gemini-3.1-")
         }
-        return (primaryCandidates + liveTts).distinct().take(2)
+        return (primaryCandidates + liveTts).distinct().take(3)
     }
 
     private fun isFallbackableHttpStatus(code: Int): Boolean =
         code == 404 || code == 408 || code == 429 || code == 500 || code == 502 || code == 503 || code == 504
 
     private fun isTransientOverloadStatus(code: Int): Boolean =
-        code == 429 || code == 500 || code == 502 || code == 503 || code == 504
+        code == 500 || code == 502 || code == 503 || code == 504
 
     private fun isHardDailyQuotaZero(errorMessage: String): Boolean =
         errorMessage.contains("limit: 0", ignoreCase = true) ||
             errorMessage.contains("per_day", ignoreCase = true) ||
             errorMessage.contains("per day", ignoreCase = true)
 
-    fun candidateRestModels(option: GeminiModelOption): List<String> = when (option) {
-        GeminiModelOption.GEMINI_3_8_FLASH -> listOf(
-            GeminiModelOption.GEMINI_3_8_FLASH.modelId,
-            GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
-        )
-        GeminiModelOption.GEMINI_3_5_FLASH_LITE -> listOf(
-            GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId,
-            GeminiModelOption.GEMINI_3_8_FLASH.modelId
-        )
-        GeminiModelOption.GEMINI_4_ARGON -> listOf(
-            GeminiModelOption.GEMINI_4_ARGON.modelId,
-            GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId,
-            GeminiModelOption.GEMINI_3_8_FLASH.modelId
-        )
-    }.distinct()
+    fun candidateRestModels(option: GeminiModelOption): List<String> =
+        AiFallbackPolicy.buildCandidateModelIds(option)
 
     /**
      * Appends a compact, unambiguous JSON structure contract to the prompt when a `responseSchemaKey`
@@ -340,7 +319,7 @@ object GeminiDirectRestClient {
             ).toString()
         }
 
-        val resolvedCandidates = resolveTextModelCandidates(cleanKey, modelCandidates).take(2)
+        val resolvedCandidates = resolveTextModelCandidates(cleanKey, modelCandidates)
         var lastError: Throwable? = null
         val boundedReadTimeout = readTimeoutMs.coerceIn(8_000, 28_000)
 
@@ -378,14 +357,19 @@ object GeminiDirectRestClient {
                             Log.w(REST_TAG, "Model $modelId rejected JSON mimeConfig (HTTP 400); retrying plain prompt JSON mode...")
                             continue
                         }
-                        // Never retry the same model if daily quota is 0; cascade immediately to the next model
-                        if (code == 429 && isHardDailyQuotaZero(errMsg)) {
-                            Log.w(REST_TAG, "Model $modelId hit hard daily/free-tier quota 0; cascading immediately to next model...")
+                        // Quota/tokens exhausted (429) or model unavailable (404): mark exhausted and cascade immediately!
+                        if (code == 429 || code == 404) {
+                            AiFallbackPolicy.markModelExhausted(
+                                modelId = modelId,
+                                errorMessage = errMsg,
+                                isDailyOrUnavailable = code == 404 || isHardDailyQuotaZero(errMsg)
+                            )
+                            Log.w(REST_TAG, "Model $modelId exhausted/unavailable (HTTP $code); cascading immediately to next version (${index + 1}/${resolvedCandidates.size})...")
                             break
                         }
                         if (isTransientOverloadStatus(code) && attempt == 0) {
-                            Log.w(REST_TAG, "Model $modelId returned transient HTTP $code (attempt 1); backing off 750ms and retrying...")
-                            kotlinx.coroutines.delay(750L)
+                            Log.w(REST_TAG, "Model $modelId returned transient HTTP $code (attempt 1); backing off 650ms and retrying...")
+                            kotlinx.coroutines.delay(650L)
                             continue
                         }
                         if (isFallbackableHttpStatus(code)) {
@@ -406,6 +390,7 @@ object GeminiDirectRestClient {
                         lastError = IllegalStateException("Gemini API returned an empty response for $modelId.")
                         break
                     }
+                    AiFallbackPolicy.markModelHealthy(modelId)
                     val usage = parseUsageMetadata(root.optJSONObject("usageMetadata"))
                     return@withContext RestGenerateResult(text = text, modelUsed = modelId, usage = usage)
                 } catch (e: CancellationException) {
@@ -706,10 +691,19 @@ object GeminiDirectRestClient {
                     val errMsg = parseErrorMessage(errBody, code)
                     val httpEx = GeminiApiHttpException(code, errMsg)
                     lastError = httpEx
+                    if (code == 429 || code == 404) {
+                        AiFallbackPolicy.markModelExhausted(
+                            modelId = modelId,
+                            errorMessage = errMsg,
+                            isDailyOrUnavailable = code == 404 || isHardDailyQuotaZero(errMsg)
+                        )
+                        Log.w(REST_TAG, "Streaming model $modelId exhausted/unavailable (HTTP $code); cascading immediately to next version...")
+                        continue
+                    }
                     if (isFallbackableHttpStatus(code)) {
                         Log.w(REST_TAG, "Streaming model $modelId returned HTTP $code; backing off and trying next candidate...")
                         if (isTransientOverloadStatus(code)) {
-                            kotlinx.coroutines.delay(900L)
+                            kotlinx.coroutines.delay(700L)
                         }
                         continue
                     }
@@ -736,6 +730,7 @@ object GeminiDirectRestClient {
                 }
 
                 if (accumulated.isNotBlank()) {
+                    AiFallbackPolicy.markModelHealthy(modelId)
                     onCompleted(modelId, latestUsage)
                     succeeded = true
                     break

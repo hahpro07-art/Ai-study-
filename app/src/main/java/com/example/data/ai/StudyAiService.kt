@@ -619,7 +619,7 @@ class StudyAiService(
                         withTimeout(FALLBACK_TIMEOUT_MS) {
                             GeminiDirectRestClient.generateContent(
                                 apiKey = customApiKey,
-                                modelCandidates = GeminiDirectRestClient.candidateRestModels(GeminiModelOption.GEMINI_3_5_FLASH_LITE),
+                                modelCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel),
                                 inlineParts = compact,
                                 textPrompt = textPrompt,
                                 responseSchemaKey = schemaKey
@@ -642,7 +642,7 @@ class StudyAiService(
                         withTimeout(FALLBACK_TIMEOUT_MS) {
                             GeminiDirectRestClient.generateContent(
                                 apiKey = customApiKey,
-                                modelCandidates = GeminiDirectRestClient.candidateRestModels(GeminiModelOption.GEMINI_3_5_FLASH_LITE),
+                                modelCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel),
                                 inlineParts = compact,
                                 textPrompt = textPrompt,
                                 responseSchemaKey = schemaKey
@@ -658,7 +658,7 @@ class StudyAiService(
             }
         }
 
-        val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel).take(2)
+        val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
         val primaryInput = buildPrimaryContent(pdfSources, pageSnapshots, textPrompt)
         val compactInput by lazy { buildCompactFallbackContent(pageSnapshots, textPrompt) }
         val contractPrompt by lazy { GeminiDirectRestClient.appendJsonContractToPrompt(textPrompt, schemaKey) }
@@ -675,6 +675,7 @@ class StudyAiService(
                 }
                 val text = response.text?.trim()
                 if (!text.isNullOrBlank()) {
+                    AiFallbackPolicy.markModelHealthy(modelId)
                     emitUsage(modelId, taskLabel, response.usageMetadata)
                     return@withContext extractJsonObject(text)
                 }
@@ -685,11 +686,22 @@ class StudyAiService(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(AI_TAG, "$taskLabel failed on $modelId (${e.message}); trying schema-free JSON rescue or next model", e)
+                Log.w(AI_TAG, "$taskLabel failed on $modelId (${e.message}); checking quota/cascade", e)
                 lastError = e
                 // If App Check or Auth failed (e.g. non-GMS Huawei device without custom API key), stop looping immediately!
                 if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
                     break
+                }
+                val isQuota = StudyErrorFormatter.isQuotaExhaustedError(e)
+                val isUnavailable = StudyErrorFormatter.isModelUnavailableOrNotFoundError(e)
+                if (isQuota || isUnavailable) {
+                    AiFallbackPolicy.markModelExhausted(
+                        modelId = modelId,
+                        errorMessage = e.message.orEmpty(),
+                        isDailyOrUnavailable = isUnavailable
+                    )
+                    // Quota exhausted or model unavailable on this tier -> immediately move to next Gemini version!
+                    continue
                 }
                 // Rescue attempt without heavy responseSchema grammar constraint on the same model
                 val rescueResult = runCatching {
@@ -700,6 +712,7 @@ class StudyAiService(
                 }.getOrNull()
                 val rescueText = rescueResult?.text?.trim()
                 if (!rescueText.isNullOrBlank()) {
+                    AiFallbackPolicy.markModelHealthy(modelId)
                     emitUsage(modelId, taskLabel, rescueResult.usageMetadata)
                     return@withContext extractJsonObject(rescueText)
                 }
@@ -771,12 +784,12 @@ class StudyAiService(
 
             if (restFailed && accumulatedRest.isBlank()) {
                 val compact = buildCompactRestParts(pageSnapshots)
-                val liteCandidates = GeminiDirectRestClient.candidateRestModels(GeminiModelOption.GEMINI_3_5_FLASH_LITE)
+                val nextCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel)
                 try {
                     withTimeout(FALLBACK_TIMEOUT_MS) {
                         GeminiDirectRestClient.streamGenerateContent(
                             apiKey = customApiKey,
-                            modelCandidates = liteCandidates,
+                            modelCandidates = nextCandidates,
                             inlineParts = compact,
                             textPrompt = textPrompt,
                             onCompleted = { usedModel, usage ->
@@ -802,7 +815,7 @@ class StudyAiService(
             return@flow
         }
 
-        val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel).take(2)
+        val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
         val primaryInput = buildPrimaryContent(pdfSources, pageSnapshots, textPrompt)
         val compactInput by lazy { buildCompactFallbackContent(pageSnapshots, textPrompt) }
         val accumulated = StringBuilder()
@@ -828,7 +841,10 @@ class StudyAiService(
                         }
                     }
                 }
-                if (accumulated.isNotBlank()) break
+                if (accumulated.isNotBlank()) {
+                    AiFallbackPolicy.markModelHealthy(modelId)
+                    break
+                }
             } catch (e: TimeoutCancellationException) {
                 if (accumulated.isBlank()) {
                     lastError = e
@@ -845,6 +861,16 @@ class StudyAiService(
                     if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
                         break
                     }
+                    val isQuota = StudyErrorFormatter.isQuotaExhaustedError(e)
+                    val isUnavailable = StudyErrorFormatter.isModelUnavailableOrNotFoundError(e)
+                    if (isQuota || isUnavailable) {
+                        AiFallbackPolicy.markModelExhausted(
+                            modelId = modelId,
+                            errorMessage = e.message.orEmpty(),
+                            isDailyOrUnavailable = isUnavailable
+                        )
+                        continue
+                    }
                     // Try unary generateContent fallback on the same model before giving up
                     val unaryRescue = runCatching {
                         withTimeout(FALLBACK_TIMEOUT_MS) {
@@ -853,6 +879,7 @@ class StudyAiService(
                     }.getOrNull()
                     val rescueText = unaryRescue?.text?.trim().orEmpty()
                     if (rescueText.isNotEmpty()) {
+                        AiFallbackPolicy.markModelHealthy(modelId)
                         latestMeta = unaryRescue?.usageMetadata
                         accumulated.append(rescueText)
                         emit(rescueText)
@@ -879,8 +906,8 @@ class StudyAiService(
         fileName: String,
         pageNumber: Int,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_5_FLASH_LITE,
-        timeoutMs: Long = 14_000L
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+        timeoutMs: Long = 16_000L
     ): Pair<String, Boolean> = withContext(Dispatchers.IO) {
         val langHint = if (language == AppLanguage.AR) "Arabic and English" else "English and Arabic"
         val prompt = """
@@ -900,7 +927,7 @@ class StudyAiService(
                 val res = withTimeout(timeoutMs) {
                     GeminiDirectRestClient.generateContent(
                         apiKey = customApiKey,
-                        modelCandidates = listOf(selectedModel.modelId),
+                        modelCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel),
                         inlineParts = listOf(RestInlinePart(mimeType = "image/jpeg", bytes = jpegBytes)),
                         textPrompt = prompt,
                         responseSchemaKey = null,
@@ -919,27 +946,43 @@ class StudyAiService(
             }
         }
 
-        val ocrModelId = selectedModel.modelId
-        val ocrModel = getGeneralModel(ocrModelId)
-        try {
-            val response = withTimeout(timeoutMs) {
-                ocrModel.generateContent(
-                    content {
-                        inlineData(jpegBytes, "image/jpeg")
-                        text(prompt)
-                    }
-                )
+        val ocrCandidates = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
+        var lastError: Throwable? = null
+        for (ocrModelId in ocrCandidates) {
+            val ocrModel = getGeneralModel(ocrModelId)
+            try {
+                val response = withTimeout(timeoutMs) {
+                    ocrModel.generateContent(
+                        content {
+                            inlineData(jpegBytes, "image/jpeg")
+                            text(prompt)
+                        }
+                    )
+                }
+                AiFallbackPolicy.markModelHealthy(ocrModelId)
+                emitUsage(ocrModelId, "VisionOCR", response.usageMetadata)
+                val text = response.text.orEmpty().trim()
+                val hasDiagram = text.contains("[DIAGRAM_DETECTED]", ignoreCase = true)
+                return@withContext text.replace("[DIAGRAM_DETECTED]", "📊 ").trim() to hasDiagram
+            } catch (e: CancellationException) {
+                if (e !is TimeoutCancellationException) throw e
+                lastError = e
+            } catch (e: Exception) {
+                lastError = e
+                Log.w(AI_TAG, "Vision OCR failed on $ocrModelId for $fileName p.$pageNumber: ${e.message}")
+                if (StudyErrorFormatter.isAuthOrAppCheckError(e)) break
+                val isQuota = StudyErrorFormatter.isQuotaExhaustedError(e)
+                val isUnavailable = StudyErrorFormatter.isModelUnavailableOrNotFoundError(e)
+                if (isQuota || isUnavailable) {
+                    AiFallbackPolicy.markModelExhausted(
+                        modelId = ocrModelId,
+                        errorMessage = e.message.orEmpty(),
+                        isDailyOrUnavailable = isUnavailable
+                    )
+                }
             }
-            emitUsage(ocrModelId, "VisionOCR", response.usageMetadata)
-            val text = response.text.orEmpty().trim()
-            val hasDiagram = text.contains("[DIAGRAM_DETECTED]", ignoreCase = true)
-            text.replace("[DIAGRAM_DETECTED]", "📊 ").trim() to hasDiagram
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(AI_TAG, "Vision OCR failed on $ocrModelId for $fileName p.$pageNumber", e)
-            throw e
         }
+        throw lastError ?: IllegalStateException("Vision OCR failed for $fileName p.$pageNumber")
     }
 
     suspend fun buildKnowledgeBase(

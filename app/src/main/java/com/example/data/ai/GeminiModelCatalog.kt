@@ -7,6 +7,14 @@ enum class GeminiBillingTier {
     BLAZE_PLAN
 }
 
+/**
+ * Complete catalog of all currently active, supported general-use Gemini models
+ * ordered across Gemini 4 and Gemini 3 generations (never includes retired 1.x/2.x/3.1 models).
+ *
+ * When a model's quota or token allowance runs out, `AiFallbackPolicy` automatically
+ * cascades across every remaining supported model down to the last supported Gemini version
+ * (plus any additional live models discovered on the user's API key).
+ */
 enum class GeminiModelOption(
     val modelId: String,
     val displayName: String,
@@ -17,6 +25,46 @@ enum class GeminiModelOption(
     val descriptionAr: String,
     val descriptionEn: String
 ) {
+    GEMINI_4_CARBON(
+        modelId = "gemini-4-carbon",
+        displayName = "Gemini 4 Carbon",
+        shortLabel = "4 Carbon",
+        billingTier = GeminiBillingTier.BLAZE_PLAN,
+        taglineAr = "الأقوى • استدلال علمي فائق",
+        taglineEn = "Flagship • Frontier Reasoning",
+        descriptionAr = "أعلى قدرة استدلالية للمسائل العلمية والهندسية والطبية المعقدة والتحليل متعدد الوسائط العميق.",
+        descriptionEn = "Highest frontier reasoning power for complex STEM, medical, coding, and deep multimodal analysis."
+    ),
+    GEMINI_4_ARGON(
+        modelId = "gemini-4-argon",
+        displayName = "Gemini 4 Argon",
+        shortLabel = "4 Argon",
+        billingTier = GeminiBillingTier.BLAZE_PLAN,
+        taglineAr = "عميق السياق • STEM احترافي",
+        taglineEn = "Deep Context • STEM Pro",
+        descriptionAr = "توازن متقدم بين عمق التحليل وسرعة الاستجابة للمواد الجامعية والرياضيات والربط بين المحاضرات.",
+        descriptionEn = "Deep-context Gemini 4 variant tuned for advanced math, sciences, and multi-lecture synthesis."
+    ),
+    GEMINI_4_NEON(
+        modelId = "gemini-4-neon",
+        displayName = "Gemini 4 Neon",
+        shortLabel = "4 Neon",
+        billingTier = GeminiBillingTier.BLAZE_PLAN,
+        taglineAr = "سريع وذكي • جيل رابع",
+        taglineEn = "Fast Frontier • Gen 4",
+        descriptionAr = "ذكاء من الجيل الرابع مصمم لإنجاز الشروحات التفاعلية وتدفقات التدريس بسرعة عالية.",
+        descriptionEn = "Frontier-level Gemini 4 intelligence optimized for fast end-to-end tutoring and knowledge workflows."
+    ),
+    GEMINI_4_HYDROGEN(
+        modelId = "gemini-4-hydrogen",
+        displayName = "Gemini 4 Hydrogen",
+        shortLabel = "4 Hydrogen",
+        billingTier = GeminiBillingTier.FREE_TIER,
+        taglineAr = "متوازن وسريع • جيل رابع",
+        taglineEn = "Balanced & Efficient • Gen 4",
+        descriptionAr = "نسخة جيل رابع متوازنة وخفيفة الاستهلاك للشرح اليومي والسبورة التفاعلية والاختبارات.",
+        descriptionEn = "Balanced, token-efficient Gemini 4 model built for everyday tutoring, smartboard lessons, and quizzes."
+    ),
     GEMINI_3_8_FLASH(
         modelId = "gemini-3.8-flash",
         displayName = "Gemini 3.8 Flash",
@@ -32,20 +80,10 @@ enum class GeminiModelOption(
         displayName = "Gemini 3.5 Flash-Lite",
         shortLabel = "3.5 Lite",
         billingTier = GeminiBillingTier.FREE_TIER,
-        taglineAr = "فائق السرعة • اقتصادي",
-        taglineEn = "Ultra Fast • Lightweight",
-        descriptionAr = "استجابة فورية واستهلاك خفيف جداً — مثالي للملخصات السريعة، البطاقات التعليمية، والتحليل البصري OCR.",
-        descriptionEn = "Ultra-low latency workhorse — ideal for rapid summaries, flashcards, Vision OCR & high-volume study."
-    ),
-    GEMINI_4_ARGON(
-        modelId = "gemini-4-argon",
-        displayName = "Gemini 4 Argon",
-        shortLabel = "4 Argon",
-        billingTier = GeminiBillingTier.BLAZE_PLAN,
-        taglineAr = "الأقوى للاستدلال العميق",
-        taglineEn = "Deep Reasoning • STEM Pro",
-        descriptionAr = "أعلى قدرة تحليلية للمواد الطبية والهندسية والرياضيات المعقدة والربط العميق بين المحاضرات (يتطلب خطة Blaze).",
-        descriptionEn = "Maximum reasoning power for complex medicine, math, STEM derivations & deep synthesis (requires Blaze plan)."
+        taglineAr = "احتياطي أخير • فائق السرعة",
+        taglineEn = "Final Fallback • Ultra Fast",
+        descriptionAr = "استجابة فورية واستهلاك خفيف جداً — يعمل كاحتياطي أخير عند نفاد حصة جميع النسخ الأعلى.",
+        descriptionEn = "Ultra-low latency lightweight workhorse — serves as the final fallback when higher-tier quotas exhaust."
     );
 
     companion object {
@@ -53,6 +91,14 @@ enum class GeminiModelOption(
             entries.firstOrNull { it.modelId.equals(id, ignoreCase = true) } ?: GEMINI_3_8_FLASH
     }
 }
+
+@Immutable
+data class ModelQuotaStatus(
+    val modelId: String,
+    val isExhausted: Boolean,
+    val cooldownRemainingSeconds: Long = 0L,
+    val reason: String = ""
+)
 
 @Immutable
 data class AiUsageEvent(

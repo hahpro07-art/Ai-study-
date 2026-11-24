@@ -461,27 +461,63 @@ class StudyEngineUnitTest {
     }
 
     @Test
-    fun aiFallbackPolicyBuildsActiveThreeModelCascadeWithoutDeprecatedModels() {
-        val argonCascade = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
-            com.example.data.ai.GeminiModelOption.GEMINI_4_ARGON
+    fun aiFallbackPolicyCascadesAcrossAllActiveGeminiModelsAndRoutesAroundExhaustedQuotas() {
+        com.example.core.AiFallbackPolicy.clearExhaustedModels()
+        val now = 1_750_000_000_000L
+
+        val carbonCascade = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
+            selectedModel = com.example.data.ai.GeminiModelOption.GEMINI_4_CARBON,
+            nowMs = now
         )
         assertEquals(
-            listOf("gemini-4-argon", "gemini-3.8-flash", "gemini-3.5-flash-lite"),
-            argonCascade
+            listOf(
+                "gemini-4-carbon",
+                "gemini-4-argon",
+                "gemini-4-neon",
+                "gemini-4-hydrogen",
+                "gemini-3.8-flash",
+                "gemini-3.5-flash-lite"
+            ),
+            carbonCascade
         )
 
         val flashCascade = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
-            com.example.data.ai.GeminiModelOption.GEMINI_3_8_FLASH
+            selectedModel = com.example.data.ai.GeminiModelOption.GEMINI_3_8_FLASH,
+            nowMs = now
         )
-        assertEquals(listOf("gemini-3.8-flash", "gemini-3.5-flash-lite"), flashCascade)
+        assertEquals(6, flashCascade.size)
+        assertEquals("gemini-3.8-flash", flashCascade.first())
+        assertEquals("gemini-3.5-flash-lite", flashCascade.last())
 
-        val liteCascade = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
-            com.example.data.ai.GeminiModelOption.GEMINI_3_5_FLASH_LITE
+        // Simulate token/quota exhaustion on Carbon & Argon -> Neon must become #1 automatically
+        com.example.core.AiFallbackPolicy.markModelExhausted(
+            modelId = "gemini-4-carbon",
+            errorMessage = "Quota exceeded. limit: 0",
+            nowMs = now
         )
-        assertEquals(listOf("gemini-3.5-flash-lite", "gemini-3.8-flash"), liteCascade)
+        com.example.core.AiFallbackPolicy.markModelExhausted(
+            modelId = "gemini-4-argon",
+            errorMessage = "HTTP 429 Too Many Requests. Please retry in 45s",
+            nowMs = now
+        )
+        val afterQuotaFailover = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
+            selectedModel = com.example.data.ai.GeminiModelOption.GEMINI_4_CARBON,
+            nowMs = now + 1_000L
+        )
+        assertEquals("gemini-4-neon", afterQuotaFailover.first())
+        assertEquals("gemini-4-hydrogen", afterQuotaFailover[1])
+        assertEquals("gemini-3.8-flash", afterQuotaFailover[2])
+        assertEquals("gemini-3.5-flash-lite", afterQuotaFailover[3])
 
-        val allModels = argonCascade + flashCascade + liteCascade
-        assertTrue(allModels.none { it.startsWith("gemini-2.") || it.startsWith("gemini-3.1-") })
+        // After 50 seconds, Argon's 45s cooldown expires and it becomes available ahead of daily-exhausted Carbon
+        val afterArgonReset = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
+            selectedModel = com.example.data.ai.GeminiModelOption.GEMINI_4_CARBON,
+            nowMs = now + 50_000L
+        )
+        assertEquals("gemini-4-argon", afterArgonReset.first())
+
+        com.example.core.AiFallbackPolicy.clearExhaustedModels()
+        assertTrue(carbonCascade.none { it.startsWith("gemini-1.") || it.startsWith("gemini-2.") || it.startsWith("gemini-3.1-") })
     }
 
     @Test
@@ -562,11 +598,16 @@ class StudyEngineUnitTest {
 
     @Test
     fun restClientResolvesLiveModelCandidatesAndExcludesDeprecatedAndNonTextModels() {
+        com.example.core.AiFallbackPolicy.clearExhaustedModels()
         val liveFromApi = listOf(
             "gemini-2.5-flash-lite",
             "gemini-3.1-flash-tts-preview",
             "gemini-3.5-flash-lite",
             "gemini-3.8-flash",
+            "gemini-4-hydrogen",
+            "gemini-4-neon",
+            "gemini-4-argon",
+            "gemini-4-carbon",
             "gemini-3.8-flash-tts",
             "gemini-nano-banana-2.1",
             "text-embedding-004"
@@ -576,7 +617,18 @@ class StudyEngineUnitTest {
             primaryCandidates = listOf("gemini-3.8-flash"),
             liveModelsOverride = liveFromApi
         )
-        assertEquals(listOf("gemini-3.8-flash", "gemini-3.5-flash-lite"), resolvedText)
+        // Must include ALL 6 active text models (no .take(3) cutoff) and rank Flash-Lite LAST
+        assertEquals(
+            listOf(
+                "gemini-3.8-flash",
+                "gemini-4-carbon",
+                "gemini-4-argon",
+                "gemini-4-neon",
+                "gemini-4-hydrogen",
+                "gemini-3.5-flash-lite"
+            ),
+            resolvedText
+        )
 
         val resolvedTts = com.example.data.ai.GeminiDirectRestClient.resolveTtsModelCandidates(
             cleanKey = "dummy",

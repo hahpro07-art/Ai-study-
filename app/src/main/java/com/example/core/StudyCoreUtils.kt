@@ -6,16 +6,271 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
+import com.example.data.ai.ModelQuotaStatus
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.ConcurrentHashMap
+
 /**
- * Guaranteed active 3-step Gemini model cascade.
- * Never includes shut down/deprecated gemini-2.* or gemini-3.1-* models.
+ * Full-Catalog, Quota-Aware Gemini Model Cascade Manager.
+ *
+ * Includes ALL currently active supported Gemini 4 & Gemini 3 models (plus any extra live
+ * models discovered from the user's API key), never includes retired 1.x/2.x/3.1 models,
+ * and automatically advances to the next available model whenever a model's tokens/quota
+ * are exhausted (HTTP 429 / RESOURCE_EXHAUSTED / limit: 0 / unavailable) all the way down
+ * to the final supported Gemini version.
  */
 object AiFallbackPolicy {
-    fun buildCandidateModelIds(selectedModel: GeminiModelOption): List<String> = listOf(
-        selectedModel.modelId,
+
+    private data class ExhaustedEntry(
+        val exhaustedUntilMs: Long,
+        val reason: String
+    )
+
+    private const val DEFAULT_RPM_COOLDOWN_MS = 65_000L
+    private const val DAILY_OR_UNAVAILABLE_COOLDOWN_MS = 15 * 60_000L
+
+    /**
+     * Canonical full priority cascade across all active Gemini generations.
+     * `gemini-3.5-flash-lite` sits at the very end as the final ultra-light fallback so
+     * higher-capability models are always utilized before falling back to Lite.
+     */
+    val FULL_CASCADE_ORDER: List<String> = listOf(
+        GeminiModelOption.GEMINI_4_CARBON.modelId,
+        GeminiModelOption.GEMINI_4_ARGON.modelId,
+        GeminiModelOption.GEMINI_4_NEON.modelId,
+        GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
         GeminiModelOption.GEMINI_3_8_FLASH.modelId,
         GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
-    ).distinct()
+    )
+
+    private val exhaustedModels = ConcurrentHashMap<String, ExhaustedEntry>()
+    private val _quotaVersion = MutableStateFlow(0L)
+    val quotaVersion: StateFlow<Long> = _quotaVersion.asStateFlow()
+
+    @Volatile
+    var lastWorkingModelId: String = ""
+        private set
+
+    fun isSupportedActiveTextModel(modelId: String): Boolean {
+        val lower = modelId.trim().lowercase()
+        return lower.startsWith("gemini-") &&
+            !lower.contains("tts") &&
+            !lower.contains("image") &&
+            !lower.contains("banana") &&
+            !lower.contains("embedding") &&
+            !lower.contains("aqa") &&
+            !lower.contains("veo") &&
+            !lower.contains("imagen") &&
+            !lower.contains("live") &&
+            !lower.contains("transcribe") &&
+            !lower.contains("thinking") &&
+            !lower.startsWith("gemini-1.") &&
+            !lower.startsWith("gemini-2.") &&
+            !lower.startsWith("gemini-3.1-")
+    }
+
+    /**
+     * Ranks discovered Gemini models from highest capability / newest generation down to
+     * `flash-lite` as the final fallback (never promoting flash-lite ahead of flagship/flash models).
+     */
+    fun capabilityRank(modelId: String): Int {
+        val lower = modelId.trim().lowercase()
+        val staticIdx = FULL_CASCADE_ORDER.indexOfFirst { it.equals(lower, ignoreCase = true) }
+        if (staticIdx >= 0) return staticIdx
+        return when {
+            lower.startsWith("gemini-4") && !lower.contains("lite") -> 10
+            lower.startsWith("gemini-4") -> 15
+            lower.startsWith("gemini-3") && lower.contains("pro") -> 20
+            lower.startsWith("gemini-3") && lower.contains("flash") && !lower.contains("lite") -> 30
+            lower.startsWith("gemini-3") && !lower.contains("lite") -> 35
+            lower.contains("flash-lite") || lower.contains("lite") -> 90
+            else -> 50
+        }
+    }
+
+    fun isModelExhausted(modelId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val key = modelId.trim().lowercase()
+        val entry = exhaustedModels[key] ?: return false
+        if (nowMs >= entry.exhaustedUntilMs) {
+            exhaustedModels.remove(key, entry)
+            return false
+        }
+        return true
+    }
+
+    fun markModelExhausted(
+        modelId: String,
+        errorMessage: String = "",
+        isDailyOrUnavailable: Boolean = false,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val key = modelId.trim().lowercase()
+        if (key.isEmpty()) return
+        val lowerMsg = errorMessage.lowercase()
+        val parsedRetryMs = parseRetryDelayMs(errorMessage)
+        val isHardQuotaOrMissing = isDailyOrUnavailable ||
+            lowerMsg.contains("limit: 0") ||
+            lowerMsg.contains("per_day") ||
+            lowerMsg.contains("per day") ||
+            lowerMsg.contains("http 404") ||
+            lowerMsg.contains("not found") ||
+            lowerMsg.contains("no longer available")
+
+        val cooldownMs = when {
+            isHardQuotaOrMissing -> DAILY_OR_UNAVAILABLE_COOLDOWN_MS
+            parsedRetryMs != null -> parsedRetryMs.coerceIn(30_000L, 30 * 60_000L)
+            else -> DEFAULT_RPM_COOLDOWN_MS
+        }
+        exhaustedModels[key] = ExhaustedEntry(
+            exhaustedUntilMs = nowMs + cooldownMs,
+            reason = errorMessage.take(140)
+        )
+        _quotaVersion.value = _quotaVersion.value + 1L
+    }
+
+    fun markModelHealthy(modelId: String) {
+        val key = modelId.trim().lowercase()
+        if (key.isEmpty()) return
+        lastWorkingModelId = modelId.trim()
+        if (exhaustedModels.remove(key) != null) {
+            _quotaVersion.value = _quotaVersion.value + 1L
+        }
+    }
+
+    fun clearExhaustedModels() {
+        if (exhaustedModels.isNotEmpty()) {
+            exhaustedModels.clear()
+            _quotaVersion.value = _quotaVersion.value + 1L
+        }
+    }
+
+    fun getQuotaStatusMap(nowMs: Long = System.currentTimeMillis()): Map<String, ModelQuotaStatus> {
+        return FULL_CASCADE_ORDER.associateWith { id ->
+            val key = id.lowercase()
+            val entry = exhaustedModels[key]
+            if (entry != null && nowMs < entry.exhaustedUntilMs) {
+                ModelQuotaStatus(
+                    modelId = id,
+                    isExhausted = true,
+                    cooldownRemainingSeconds = ((entry.exhaustedUntilMs - nowMs) / 1000L).coerceAtLeast(1L),
+                    reason = entry.reason
+                )
+            } else {
+                if (entry != null) exhaustedModels.remove(key, entry)
+                ModelQuotaStatus(modelId = id, isExhausted = false)
+            }
+        }
+    }
+
+    /**
+     * Builds the FULL ordered cascade starting from [selectedModel], then stepping through
+     * EVERY remaining supported Gemini model down to the final supported version (`gemini-3.5-flash-lite`),
+     * plus any additional live discovered models from the API key.
+     *
+     * Quota-exhausted models are automatically bypassed in favor of models that still have tokens;
+     * if every model is currently in cooldown, they are returned ordered by earliest cooldown expiry
+     * so the user can always probe again.
+     */
+    fun buildCandidateModelIds(
+        selectedModel: GeminiModelOption,
+        extraDiscoveredModels: List<String> = emptyList(),
+        nowMs: Long = System.currentTimeMillis()
+    ): List<String> {
+        val fullBaseOrder = buildFullStaticOrder(selectedModel)
+        val filteredDiscovered = extraDiscoveredModels
+            .map { it.trim() }
+            .filter { isSupportedActiveTextModel(it) }
+            .sortedBy { capabilityRank(it) }
+
+        val combined = (fullBaseOrder + filteredDiscovered)
+            .distinctBy { it.lowercase() }
+
+        return orderByQuotaAvailability(combined, nowMs)
+    }
+
+    fun orderByQuotaAvailability(
+        candidates: List<String>,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<String> {
+        val distinct = candidates.map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+        if (distinct.isEmpty()) return FULL_CASCADE_ORDER
+
+        val available = mutableListOf<String>()
+        val exhausted = mutableListOf<Pair<String, Long>>()
+
+        for (id in distinct) {
+            val key = id.lowercase()
+            val entry = exhaustedModels[key]
+            if (entry != null && nowMs < entry.exhaustedUntilMs) {
+                exhausted.add(id to entry.exhaustedUntilMs)
+            } else {
+                if (entry != null) exhaustedModels.remove(key, entry)
+                available.add(id)
+            }
+        }
+
+        // Always try all non-exhausted models first; append exhausted ones sorted by earliest reset
+        // only at the tail so we never dead-end if a quota window just refreshed early.
+        val tail = exhausted.sortedBy { it.second }.map { it.first }
+        return if (available.isNotEmpty()) available + tail else tail
+    }
+
+    private fun buildFullStaticOrder(selectedModel: GeminiModelOption): List<String> {
+        val startId = selectedModel.modelId
+        val startIndex = FULL_CASCADE_ORDER.indexOf(startId)
+        if (startIndex < 0) {
+            return (listOf(startId) + FULL_CASCADE_ORDER).distinct()
+        }
+        // Start with the user's chosen version, cascade through every remaining model down to the
+        // final supported version, and also wrap higher versions before falling back to 3.5-flash-lite
+        // when the user started on 3.8-flash so ALL tokens across every version are utilized!
+        return when (selectedModel) {
+            GeminiModelOption.GEMINI_3_8_FLASH -> listOf(
+                GeminiModelOption.GEMINI_3_8_FLASH.modelId,
+                GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
+                GeminiModelOption.GEMINI_4_NEON.modelId,
+                GeminiModelOption.GEMINI_4_ARGON.modelId,
+                GeminiModelOption.GEMINI_4_CARBON.modelId,
+                GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
+            )
+            GeminiModelOption.GEMINI_3_5_FLASH_LITE -> listOf(
+                GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId,
+                GeminiModelOption.GEMINI_3_8_FLASH.modelId,
+                GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
+                GeminiModelOption.GEMINI_4_NEON.modelId,
+                GeminiModelOption.GEMINI_4_ARGON.modelId,
+                GeminiModelOption.GEMINI_4_CARBON.modelId
+            )
+            else -> {
+                // For any Gemini 4 starting model: selected -> remaining downward through all Gemini 4 & 3.8 -> any earlier Gemini 4 -> 3.5-flash-lite last
+                val afterSelectedNonLite = FULL_CASCADE_ORDER
+                    .drop(startIndex + 1)
+                    .filterNot { it == GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId }
+                val beforeSelected = FULL_CASCADE_ORDER.take(startIndex)
+                (listOf(startId) + afterSelectedNonLite + beforeSelected + listOf(GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId))
+                    .distinct()
+            }
+        }
+    }
+
+    private fun parseRetryDelayMs(errorMessage: String): Long? {
+        if (errorMessage.isBlank()) return null
+        val hmsMatch = Regex("retry\\s+in\\s+(?:(\\d+)h)?(?:(\\d+)m)?(\\d+(?:\\.\\d+)?)s", RegexOption.IGNORE_CASE)
+            .find(errorMessage)
+        if (hmsMatch != null) {
+            val h = hmsMatch.groupValues[1].toLongOrNull() ?: 0L
+            val m = hmsMatch.groupValues[2].toLongOrNull() ?: 0L
+            val s = hmsMatch.groupValues[3].toDoubleOrNull() ?: 0.0
+            val totalMs = ((h * 3600L + m * 60L) * 1000L) + (s * 1000.0).toLong()
+            if (totalMs > 0L) return totalMs
+        }
+        val secMatch = Regex("retry-after[:\\s]+(\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE)
+            .find(errorMessage)
+        val sec = secMatch?.groupValues?.getOrNull(1)?.toDoubleOrNull() ?: return null
+        return (sec * 1000.0).toLong()
+    }
 }
 
 /**
@@ -134,6 +389,22 @@ object StudyErrorFormatter {
     fun isTransientOverloadOrRateLimit(error: Throwable): Boolean {
         val combined = collectCauseChainMessages(error).joinToString(" ").lowercase()
         return containsServerOverloadSignature(combined) || containsQuotaSignature(combined)
+    }
+
+    fun isQuotaExhaustedError(error: Throwable): Boolean {
+        val combined = collectCauseChainMessages(error).joinToString(" ").lowercase()
+        return containsQuotaSignature(combined)
+    }
+
+    fun isModelUnavailableOrNotFoundError(error: Throwable): Boolean {
+        val combined = collectCauseChainMessages(error).joinToString(" ").lowercase()
+        return combined.contains("http 404") ||
+            combined.contains("status 404") ||
+            combined.contains("not found") ||
+            combined.contains("no longer available") ||
+            combined.contains("not supported for generatecontent") ||
+            combined.contains("billing") ||
+            combined.contains("blaze")
     }
 
     fun classifyError(error: Throwable, hasCustomApiKey: Boolean): StudyErrorCategory {

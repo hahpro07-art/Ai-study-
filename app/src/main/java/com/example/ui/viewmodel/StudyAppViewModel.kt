@@ -365,22 +365,26 @@ class StudyAppViewModel(
     }
 
     fun selectGeminiModel(model: GeminiModelOption) {
+        com.example.core.AiFallbackPolicy.clearExhaustedModels()
         viewModelScope.launch {
             prefsRepo.setSelectedModel(model)
         }
     }
 
     fun saveCustomGeminiApiKey(apiKey: String) {
+        com.example.core.AiFallbackPolicy.clearExhaustedModels()
         viewModelScope.launch {
             prefsRepo.setCustomGeminiApiKey(apiKey)
         }
     }
 
     suspend fun testCustomGeminiApiKey(apiKey: String): Result<List<String>> {
+        com.example.core.AiFallbackPolicy.clearExhaustedModels()
         return aiService.testCustomApiKey(apiKey)
     }
 
     fun resetAiUsageStats() {
+        com.example.core.AiFallbackPolicy.clearExhaustedModels()
         viewModelScope.launch {
             prefsRepo.resetAiUsage()
         }

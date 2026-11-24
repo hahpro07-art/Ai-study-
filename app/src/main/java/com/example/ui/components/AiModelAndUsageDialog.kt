@@ -27,10 +27,14 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Visibility
@@ -52,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
+import com.example.core.AiFallbackPolicy
 import com.example.core.AppCheckDiagnosticReport
 import com.example.core.AppCheckDiagnosticStatus
 import com.example.core.AppLanguage
@@ -81,6 +87,7 @@ import com.example.core.inspectAppCheckState
 import com.example.data.ai.AiUsageStats
 import com.example.data.ai.GeminiBillingTier
 import com.example.data.ai.GeminiModelOption
+import com.example.data.ai.ModelQuotaStatus
 import com.example.ui.theme.MidnightNavy
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ScholarAmberLight
@@ -245,29 +252,105 @@ fun AiModelAndUsageDialog(
                         onTestApiKey = onTestApiKey
                     )
 
-                    // Section 3: Gemini Model Switcher
+                    // Section 3: Gemini Model Switcher & Full Quota Auto-Cascade
+                    val quotaVersion by AiFallbackPolicy.quotaVersion.collectAsState()
+                    val quotaStatusMap = remember(quotaVersion) { AiFallbackPolicy.getQuotaStatusMap() }
+                    val activeCascadeOrder = remember(selectedModel, quotaVersion) {
+                        AiFallbackPolicy.buildCandidateModelIds(selectedModel)
+                    }
+                    val exhaustedCount = remember(quotaStatusMap) {
+                        quotaStatusMap.values.count { it.isExhausted }
+                    }
+
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = strings.aiSwitchModelTitle,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = strings.aiSwitchModelTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            if (exhaustedCount > 0) {
+                                TextButton(
+                                    onClick = { AiFallbackPolicy.clearExhaustedModels() },
+                                    modifier = Modifier.testTag("reset_model_quotas_button")
+                                ) {
+                                    Text(
+                                        text = if (isAr) "إعادة فحص الحصص" else "Refresh Quotas",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        // Auto-Cascade Failover Path Banner
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.SwapHoriz,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (isAr) "التنقل التلقائي الكامل عند نفاد التوكنز (جميع النسخ المدعومة)"
+                                        else "Full Automatic Quota Failover (All Supported Versions)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                                Text(
+                                    text = activeCascadeOrder.joinToString(" → ") { id ->
+                                        GeminiModelOption.entries.firstOrNull { it.modelId == id }?.shortLabel ?: id
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = if (isAr) {
+                                        "يبدأ من النسخة المختارة، وعند انتهاء حصة التوكنز ينتقل تلقائياً للنسخة التالية حتى آخر نسخة Gemini مدعومة."
+                                    } else {
+                                        "Starts with your selected version and automatically steps through every remaining Gemini model as tokens exhaust."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
 
                         GeminiModelOption.entries.forEach { option ->
                             val isSelected = option == selectedModel
                             val modelTokens = usageStats.perModelTokens[option.modelId] ?: 0L
                             val modelReqs = usageStats.perModelRequests[option.modelId] ?: 0L
+                            val quotaStatus = quotaStatusMap[option.modelId]
                             GeminiModelOptionCard(
                                 option = option,
                                 isSelected = isSelected,
@@ -275,6 +358,8 @@ fun AiModelAndUsageDialog(
                                 strings = strings,
                                 modelRequests = modelReqs,
                                 modelTokensFormatted = usageStats.formatCompactTokens(modelTokens),
+                                quotaStatus = quotaStatus,
+                                isLastWorking = usageStats.lastModelId.equals(option.modelId, ignoreCase = true),
                                 onSelect = { onSelectModel(option) }
                             )
                         }
@@ -861,29 +946,41 @@ private fun GeminiModelOptionCard(
     strings: StudyStrings,
     modelRequests: Long,
     modelTokensFormatted: String,
+    quotaStatus: ModelQuotaStatus? = null,
+    isLastWorking: Boolean = false,
     onSelect: () -> Unit
 ) {
     val icon = when (option) {
+        GeminiModelOption.GEMINI_4_CARBON -> Icons.Rounded.Memory
+        GeminiModelOption.GEMINI_4_ARGON -> Icons.Rounded.Psychology
+        GeminiModelOption.GEMINI_4_NEON -> Icons.Rounded.FlashOn
+        GeminiModelOption.GEMINI_4_HYDROGEN -> Icons.Rounded.Hub
         GeminiModelOption.GEMINI_3_8_FLASH -> Icons.Rounded.AutoAwesome
         GeminiModelOption.GEMINI_3_5_FLASH_LITE -> Icons.Rounded.Bolt
-        GeminiModelOption.GEMINI_4_ARGON -> Icons.Rounded.Psychology
     }
     val tierColor = if (option.billingTier == GeminiBillingTier.FREE_TIER) {
         SuccessGreen
     } else {
         MaterialTheme.colorScheme.tertiary
     }
+    val isExhausted = quotaStatus?.isExhausted == true
 
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+            containerColor = when {
+                isExhausted -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)
+                isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+            }
         ),
         border = BorderStroke(
             width = if (isSelected) 2.dp else 1.dp,
-            color = if (isSelected) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.outlineVariant
+            color = when {
+                isExhausted -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+                isSelected -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.outlineVariant
+            }
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -911,7 +1008,7 @@ private fun GeminiModelOptionCard(
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = if (isExhausted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
@@ -948,6 +1045,25 @@ private fun GeminiModelOptionCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
+                if (isExhausted) {
+                    val mins = ((quotaStatus?.cooldownRemainingSeconds ?: 60L) / 60L)
+                    val secs = ((quotaStatus?.cooldownRemainingSeconds ?: 60L) % 60L)
+                    val timeStr = if (mins > 0L) "${mins}m ${secs}s" else "${secs}s"
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = if (isArabic) "انتهت الحصة مؤقتاً — تم التحويل للنسخة التالية ($timeStr)"
+                            else "Quota exhausted — auto-switched to next version ($timeStr)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -958,7 +1074,7 @@ private fun GeminiModelOptionCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (isSelected) {
+                    if (isSelected || isLastWorking) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -966,13 +1082,17 @@ private fun GeminiModelOptionCard(
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = if (isSelected) MaterialTheme.colorScheme.primary else SuccessGreen,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
-                                text = strings.aiActiveBadge,
+                                text = when {
+                                    isSelected -> strings.aiActiveBadge
+                                    isArabic -> "آخر مستجيب"
+                                    else -> "Last Used"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else SuccessGreen,
                                 fontWeight = FontWeight.Bold
                             )
                         }
