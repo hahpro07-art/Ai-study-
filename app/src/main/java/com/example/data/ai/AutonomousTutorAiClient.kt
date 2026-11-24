@@ -711,9 +711,15 @@ class AutonomousTutorAiClient(
         }
 
         var lastFailure: CloudTtsResult.Failure? = null
+        var customKeyFailure: CloudTtsResult.Failure? = null
 
         val customKey = customApiKeyProvider().trim()
         if (customKey.isNotEmpty()) {
+            val transportLabel = if (GeminiDirectRestClient.isVertexExpressKey(customKey)) {
+                "Vertex AI Express REST"
+            } else {
+                "Gemini REST API"
+            }
             val restOutcome = try {
                 withTimeout(22_000L) {
                     GeminiDirectRestClient.generateBinaryModalityDetailed(
@@ -729,9 +735,9 @@ class AutonomousTutorAiClient(
                 }
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
-                Log.e(AUTO_AI_TAG, "Gemini REST TTS timed out after 22s", e)
+                Log.e(AUTO_AI_TAG, "$transportLabel TTS timed out after 22s", e)
                 GeminiDirectRestClient.RestBinaryOutcome.Failure(
-                    reason = "Gemini REST TTS timed out after 22s",
+                    reason = "$transportLabel TTS timed out after 22s",
                     httpStatusCode = 408,
                     modelAttempted = CLOUD_TTS_MODEL_PRIMARY
                 )
@@ -742,30 +748,32 @@ class AutonomousTutorAiClient(
                     val mime = restOutcome.result.mimeType.ifBlank { "audio/wav" }
                     Log.i(
                         AUTO_AI_TAG,
-                        "Gemini REST TTS succeeded (model=${restOutcome.result.modelUsed}, mime=$mime, bytes=${restOutcome.result.bytes.size})"
+                        "$transportLabel TTS succeeded (model=${restOutcome.result.modelUsed}, mime=$mime, bytes=${restOutcome.result.bytes.size})"
                     )
                     return@withContext CloudTtsResult.Success(
                         CloudAudioPayload(
                             bytes = restOutcome.result.bytes,
                             mimeType = mime,
                             modelUsed = restOutcome.result.modelUsed,
-                            transport = "Gemini REST API"
+                            transport = transportLabel
                         )
                     )
                 }
                 is GeminiDirectRestClient.RestBinaryOutcome.Failure -> {
                     Log.e(
                         AUTO_AI_TAG,
-                        "Gemini REST TTS failed (model=${restOutcome.modelAttempted}, http=${restOutcome.httpStatusCode}): ${restOutcome.reason}"
+                        "$transportLabel TTS failed (model=${restOutcome.modelAttempted}, http=${restOutcome.httpStatusCode}): ${restOutcome.reason}"
                     )
-                    lastFailure = CloudTtsResult.Failure(
+                    val fail = CloudTtsResult.Failure(
                         reason = restOutcome.reason,
                         httpStatusCode = restOutcome.httpStatusCode,
                         modelAttempted = restOutcome.modelAttempted,
-                        transport = "Gemini REST API"
+                        transport = transportLabel
                     )
+                    lastFailure = fail
+                    customKeyFailure = fail
                     if (restOutcome.httpStatusCode == 401 || restOutcome.httpStatusCode == 403) {
-                        return@withContext lastFailure
+                        return@withContext fail
                     }
                 }
             }
@@ -840,6 +848,10 @@ class AutonomousTutorAiClient(
                 val msg = "${e.javaClass.simpleName}: ${e.localizedMessage ?: "unknown Firebase AI error"}"
                 val extractedCode = extractHttpCodeFromError(msg)
                 Log.e(AUTO_AI_TAG, "Firebase AI Logic TTS failed on $modelId (http=$extractedCode): $msg", e)
+                if (StudyErrorFormatter.isAppCheckError(e) && customKeyFailure != null) {
+                    // Never mask a real custom API key error with a Huawei/non-GMS Firebase App Check failure
+                    return@withContext customKeyFailure
+                }
                 lastFailure = CloudTtsResult.Failure(
                     reason = msg,
                     httpStatusCode = extractedCode,
@@ -852,7 +864,7 @@ class AutonomousTutorAiClient(
             }
         }
 
-        lastFailure ?: CloudTtsResult.Failure(
+        customKeyFailure ?: lastFailure ?: CloudTtsResult.Failure(
             reason = "All Gemini 3.8 TTS models failed",
             modelAttempted = CLOUD_TTS_MODEL_PRIMARY,
             transport = "Firebase AI Logic"

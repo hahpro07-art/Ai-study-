@@ -1031,6 +1031,66 @@ class StudyEngineUnitTest {
         )
         assertTrue(cappedDelay <= 5_500L)
     }
+
+    @Test
+    fun vertexExpressKeyDetectionAndEndpointRoutingWorkForTextStreamingAndTts() {
+        assertTrue(com.example.data.ai.GeminiDirectRestClient.isVertexExpressKey("AQ.dummy_test_key_001"))
+        assertTrue(com.example.data.ai.GeminiDirectRestClient.isVertexExpressKey("  AQ.dummy_test_key_002  "))
+        assertFalse(com.example.data.ai.GeminiDirectRestClient.isVertexExpressKey("AIzaSyDummyKeyExample123"))
+        assertFalse(com.example.data.ai.GeminiDirectRestClient.isVertexExpressKey(""))
+
+        // Vertex AI Express text generation defaults to v1 with v1beta1 fallback
+        val vertexTextUrls = com.example.data.ai.GeminiDirectRestClient.buildModelEndpointUrls(
+            cleanKey = "AQ.dummy_test_key",
+            modelId = "gemini-4-neon",
+            action = "generateContent"
+        )
+        assertEquals(
+            listOf(
+                "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-4-neon:generateContent",
+                "https://aiplatform.googleapis.com/v1beta1/publishers/google/models/gemini-4-neon:generateContent"
+            ),
+            vertexTextUrls
+        )
+
+        // Vertex AI Express binary modalities (TTS / Image) prefer v1beta1 first with v1 fallback
+        val vertexTtsUrls = com.example.data.ai.GeminiDirectRestClient.buildModelEndpointUrls(
+            cleanKey = "AQ.dummy_test_key",
+            modelId = "gemini-3.8-flash-tts",
+            action = "generateContent",
+            preferBetaForVertex = true
+        )
+        assertEquals(
+            listOf(
+                "https://aiplatform.googleapis.com/v1beta1/publishers/google/models/gemini-3.8-flash-tts:generateContent",
+                "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.8-flash-tts:generateContent"
+            ),
+            vertexTtsUrls
+        )
+
+        // Vertex AI Express SSE streaming preserves query suffix
+        val vertexStreamUrls = com.example.data.ai.GeminiDirectRestClient.buildModelEndpointUrls(
+            cleanKey = "AQ.dummy_test_key",
+            modelId = "gemini-4-argon",
+            action = "streamGenerateContent",
+            querySuffix = "?alt=sse"
+        )
+        assertEquals(
+            "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-4-argon:streamGenerateContent?alt=sse",
+            vertexStreamUrls.first()
+        )
+
+        // Standard Google AI Studio key routes to generativelanguage.googleapis.com
+        val studioUrls = com.example.data.ai.GeminiDirectRestClient.buildModelEndpointUrls(
+            cleanKey = "AIzaSyDummyKeyExample123",
+            modelId = "gemini-3.8-flash",
+            action = "generateContent"
+        )
+        assertEquals(
+            listOf("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"),
+            studioUrls
+        )
+    }
 }
 
 
