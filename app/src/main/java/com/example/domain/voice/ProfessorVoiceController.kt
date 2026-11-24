@@ -286,6 +286,7 @@ class StudentSpeechInputController(context: Context) {
 
     fun startListening(
         language: AppLanguage,
+        onNoSpeech: (() -> Unit)? = null,
         onFinalResult: (String) -> Unit
     ) {
         mainHandler.post {
@@ -295,11 +296,14 @@ class StudentSpeechInputController(context: Context) {
                 } else {
                     "Speech recognition is not available on this device — type your response below."
                 }
+                onNoSpeech?.invoke()
                 return@post
             }
             stopInternal()
             _errorMessage.value = null
             _partialTranscript.value = ""
+            var lastCapturedPartial = ""
+            var deliveredFinal = false
 
             val sr = SpeechRecognizer.createSpeechRecognizer(appContext)
             recognizer = sr
@@ -327,18 +331,35 @@ class StudentSpeechInputController(context: Context) {
                 override fun onError(error: Int) {
                     _isListening.value = false
                     _rmsLevel.value = 0f
-                    if (error != SpeechRecognizer.ERROR_CLIENT && error != SpeechRecognizer.ERROR_NO_MATCH) {
+                    // Rescue valid partial speech if Android SpeechRecognizer timed out / returned NO_MATCH
+                    // right after the student finished speaking a complete phrase.
+                    if (!deliveredFinal && lastCapturedPartial.isNotBlank() &&
+                        (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                    ) {
+                        deliveredFinal = true
+                        val rescued = lastCapturedPartial
+                        _partialTranscript.value = ""
+                        onFinalResult(rescued)
+                        return
+                    }
+                    if (error != SpeechRecognizer.ERROR_CLIENT &&
+                        error != SpeechRecognizer.ERROR_NO_MATCH &&
+                        error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                    ) {
                         _errorMessage.value = if (language == AppLanguage.AR) {
                             "تعذّر التقاط الصوت بوضوح. حاول مرة أخرى أو اكتب إجابتك."
                         } else {
                             "Could not capture audio clearly. Please try again or type your answer."
                         }
-                    } else if (error == SpeechRecognizer.ERROR_NO_MATCH) {
+                    } else if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                         _errorMessage.value = if (language == AppLanguage.AR) {
-                            "لم أسمع صوتاً واضحاً — اضغط على الميكروفون وتحدث بوضوح."
+                            "لم أسمع صوتاً واضحاً — اضغط على الميكروفون أو اكتب إجابتك."
                         } else {
-                            "No speech detected — tap the mic and speak clearly."
+                            "No speech detected — tap the mic or type your answer."
                         }
+                    }
+                    if (!deliveredFinal) {
+                        onNoSpeech?.invoke()
                     }
                 }
 
@@ -346,10 +367,13 @@ class StudentSpeechInputController(context: Context) {
                     _isListening.value = false
                     _rmsLevel.value = 0f
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    val best = matches?.firstOrNull()?.trim().orEmpty()
-                    if (best.isNotBlank()) {
+                    val best = matches?.firstOrNull()?.trim().orEmpty().ifBlank { lastCapturedPartial }
+                    if (!deliveredFinal && best.isNotBlank()) {
+                        deliveredFinal = true
                         _partialTranscript.value = ""
                         onFinalResult(best)
+                    } else if (!deliveredFinal) {
+                        onNoSpeech?.invoke()
                     }
                 }
 
@@ -357,6 +381,7 @@ class StudentSpeechInputController(context: Context) {
                     val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val partial = matches?.firstOrNull()?.trim().orEmpty()
                     if (partial.isNotBlank()) {
+                        lastCapturedPartial = partial
                         _partialTranscript.value = partial
                     }
                 }
@@ -370,6 +395,8 @@ class StudentSpeechInputController(context: Context) {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1_800L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1_500L)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
                 }
@@ -381,6 +408,7 @@ class StudentSpeechInputController(context: Context) {
                 Log.w(VOICE_TAG, "startListening failed", err)
                 _isListening.value = false
                 _errorMessage.value = err.localizedMessage
+                onNoSpeech?.invoke()
             }
         }
     }

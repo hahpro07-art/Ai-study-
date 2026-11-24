@@ -677,7 +677,310 @@ class StudyEngineUnitTest {
         )
         assertEquals("nucleus", tapped)
     }
+
+    @Test
+    fun aiRequestRetryPolicyClassifiesErrorsHonorsRetryAfterAndSkipsAuthRetries() = runTest {
+        val rateLimitErr = com.example.data.ai.GeminiApiHttpException(429, "Quota exceeded. Please retry in 2.5s.")
+        assertEquals(
+            com.example.data.ai.AiErrorCategory.RATE_LIMIT,
+            com.example.data.ai.AiRequestRetryPolicy.classifyError(rateLimitErr)
+        )
+        assertTrue(com.example.data.ai.AiRequestRetryPolicy.isRetryable(com.example.data.ai.AiErrorCategory.RATE_LIMIT))
+        assertEquals(
+            2_500L,
+            com.example.data.ai.AiRequestRetryPolicy.extractRetryAfterMs(rateLimitErr.message)
+        )
+
+        val authErr = com.example.data.ai.GeminiApiHttpException(401, "API key invalid")
+        assertEquals(
+            com.example.data.ai.AiErrorCategory.AUTHENTICATION_ERROR,
+            com.example.data.ai.AiRequestRetryPolicy.classifyError(authErr)
+        )
+        assertFalse(com.example.data.ai.AiRequestRetryPolicy.isRetryable(com.example.data.ai.AiErrorCategory.AUTHENTICATION_ERROR))
+
+        val appCheckErr = IllegalStateException("Unable to obtain valid Firebase token from AppCheck")
+        assertEquals(
+            com.example.data.ai.AiErrorCategory.APP_CHECK_ERROR,
+            com.example.data.ai.AiRequestRetryPolicy.classifyError(appCheckErr)
+        )
+        assertFalse(com.example.data.ai.AiRequestRetryPolicy.isRetryable(com.example.data.ai.AiErrorCategory.APP_CHECK_ERROR))
+
+        // Transient timeout retries and succeeds on attempt 2
+        var transientAttempts = 0
+        val recovered = com.example.data.ai.AiRequestRetryPolicy.executeWithRetry(maxAttempts = 3) {
+            transientAttempts++
+            if (transientAttempts < 2) throw java.net.SocketTimeoutException("read timed out")
+            "ok"
+        }
+        assertEquals("ok", recovered)
+        assertEquals(2, transientAttempts)
+
+        // Auth error must never retry
+        var authAttempts = 0
+        var caughtAuth = false
+        try {
+            com.example.data.ai.AiRequestRetryPolicy.executeWithRetry(maxAttempts = 3) {
+                authAttempts++
+                throw authErr
+            }
+        } catch (_: com.example.data.ai.GeminiApiHttpException) {
+            caughtAuth = true
+        }
+        assertTrue(caughtAuth)
+        assertEquals(1, authAttempts)
+    }
+
+    @Test
+    fun smartboardEnrichmentSynthesizesEvaluationDefinitionAndCheckpointCumulatively() {
+        val eval = com.example.data.ai.StudentAnswerEvaluation(
+            questionAsked = "Where is most ATP produced in the cell?",
+            studentAnswer = "ATP is made in the mitochondria",
+            verdict = com.example.data.ai.AnswerEvaluationVerdict.PARTIALLY_CORRECT,
+            correctPart = "Identified mitochondria correctly",
+            misconceptionPart = "Omitted oxidative phosphorylation",
+            explanation = "Correct organelle, but remember oxidative phosphorylation produces most ATP.",
+            correctModelAnswer = "Mitochondria produce most ATP via oxidative phosphorylation.",
+            conceptEvaluated = "Oxidative Phosphorylation"
+        )
+        val turn = com.example.data.ai.AutonomousTutorTurn(
+            action = com.example.data.ai.TutorPedagogicalAction.EXPLAIN,
+            chosenStyle = com.example.data.ai.AutonomousTeachingStyle.SOCRATIC_QA,
+            turnHeadline = "Cellular Respiration ATP Yield",
+            segments = listOf(
+                com.example.data.ai.SpokenBoardSegment(
+                    segmentId = "s1",
+                    spokenText = "Great start! Mitochondria generate ATP through oxidative phosphorylation.",
+                    displayCaption = "Mitochondria generate most ATP via oxidative phosphorylation.",
+                    isFromSource = true,
+                    sourceCitation = "bio.pdf - p. 9"
+                )
+            ),
+            boardOperations = emptyList(),
+            checkpointQuestion = "Which inner membrane structure increases surface area for ATP synthesis?",
+            checkpointHint = "Think of the folded inner membrane.",
+            questionType = com.example.data.ai.TutorQuestionType.EXPLANATION,
+            answerEvaluation = eval,
+            currentSubConcept = "Oxidative Phosphorylation",
+            sourceCitations = listOf("bio.pdf - p. 9")
+        )
+
+        val enrichedOps = com.example.domain.tutor.SmartboardValidator.enrichBoardOperationsForTurn(
+            turn = turn,
+            turnNumber = 2,
+            language = com.example.core.AppLanguage.EN
+        )
+        val board = com.example.domain.tutor.SmartboardValidator.applyOperations(
+            currentBoard = emptyList(),
+            operations = enrichedOps
+        )
+
+        assertTrue(board.any { it.type == com.example.data.ai.BoardElementType.ANSWER_EVALUATION })
+        assertTrue(board.any { it.type == com.example.data.ai.BoardElementType.DEFINITION })
+        assertTrue(board.any { it.type == com.example.data.ai.BoardElementType.CHECKPOINT_QUESTION })
+        assertEquals(3, board.size)
+    }
+
+    @Test
+    fun autonomousTeachingStateMachineEnforcesAutopilotAndAntiInfiniteReteachCap() {
+        // Checkpoint always triggers listening
+        assertEquals(
+            com.example.domain.tutor.PostPresentationDecision.START_LISTENING_FOR_ANSWER,
+            com.example.domain.tutor.AutonomousTeachingStateMachine.decideAfterPresentation(
+                isLessonPaused = false,
+                isGeneratingTurn = false,
+                isAutopilotEnabled = true,
+                checkpointQuestion = "What is the unit of force?",
+                isTopicCompleted = false,
+                hasActiveInterrupt = false
+            )
+        )
+        // Autopilot auto-advances when no checkpoint and not paused
+        assertEquals(
+            com.example.domain.tutor.PostPresentationDecision.AUTO_ADVANCE_NEXT_STEP,
+            com.example.domain.tutor.AutonomousTeachingStateMachine.decideAfterPresentation(
+                isLessonPaused = false,
+                isGeneratingTurn = false,
+                isAutopilotEnabled = true,
+                checkpointQuestion = "",
+                isTopicCompleted = false,
+                hasActiveInterrupt = false
+            )
+        )
+        // Paused never auto-advances
+        assertEquals(
+            com.example.domain.tutor.PostPresentationDecision.PAUSE_OR_IDLE,
+            com.example.domain.tutor.AutonomousTeachingStateMachine.decideAfterPresentation(
+                isLessonPaused = true,
+                isGeneratingTurn = false,
+                isAutopilotEnabled = true,
+                checkpointQuestion = "",
+                isTopicCompleted = false,
+                hasActiveInterrupt = false
+            )
+        )
+        // Completed topic stops cleanly
+        assertEquals(
+            com.example.domain.tutor.PostPresentationDecision.COMPLETE_TOPIC,
+            com.example.domain.tutor.AutonomousTeachingStateMachine.decideAfterPresentation(
+                isLessonPaused = false,
+                isGeneratingTurn = false,
+                isAutopilotEnabled = true,
+                checkpointQuestion = "",
+                isTopicCompleted = true,
+                hasActiveInterrupt = false
+            )
+        )
+
+        val objectives = listOf("Define Newton's Second Law", "Apply F = ma")
+        val reteachTurn = com.example.data.ai.AutonomousTutorTurn(
+            action = com.example.data.ai.TutorPedagogicalAction.RETEACH_ALT_STYLE,
+            chosenStyle = com.example.data.ai.AutonomousTeachingStyle.ANALOGIES_EXAMPLES,
+            turnHeadline = "Reteaching F = ma",
+            segments = emptyList(),
+            boardOperations = emptyList(),
+            weakConceptDetected = "Force vs Mass",
+            coveredObjectives = listOf("Apply F = ma"),
+            answerEvaluation = com.example.data.ai.StudentAnswerEvaluation(
+                verdict = com.example.data.ai.AnswerEvaluationVerdict.INCORRECT,
+                explanation = "Force is mass times acceleration, not mass divided by acceleration."
+            )
+        )
+        val afterFirstMiss = com.example.domain.tutor.AutonomousTeachingStateMachine.computePostTurnProgression(
+            allTopicObjectives = objectives,
+            priorCompletedObjectives = listOf("Define Newton's Second Law"),
+            priorReteachAttempts = emptyMap(),
+            turn = reteachTurn,
+            hadStudentAnswer = true
+        )
+        assertEquals(com.example.data.ai.AutonomousTeachingState.RETEACHING, afterFirstMiss.nextTeachingState)
+        assertEquals(1, afterFirstMiss.updatedReteachAttempts["force vs mass"])
+        assertFalse(afterFirstMiss.shouldForceAdvanceNextReteach)
+        // Weak concept must NOT mark objective completed during reteach
+        assertEquals(listOf("Define Newton's Second Law"), afterFirstMiss.completedObjectives)
+
+        val afterSecondMiss = com.example.domain.tutor.AutonomousTeachingStateMachine.computePostTurnProgression(
+            allTopicObjectives = objectives,
+            priorCompletedObjectives = afterFirstMiss.completedObjectives,
+            priorReteachAttempts = afterFirstMiss.updatedReteachAttempts,
+            turn = reteachTurn,
+            hadStudentAnswer = true
+        )
+        assertEquals(2, afterSecondMiss.updatedReteachAttempts["force vs mass"])
+        assertTrue(afterSecondMiss.shouldForceAdvanceNextReteach)
+
+        val masteredTurn = com.example.data.ai.AutonomousTutorTurn(
+            action = com.example.data.ai.TutorPedagogicalAction.COMPLETE_TOPIC,
+            chosenStyle = com.example.data.ai.AutonomousTeachingStyle.STEP_BY_STEP_SOLVING,
+            turnHeadline = "Topic Mastered",
+            segments = emptyList(),
+            boardOperations = emptyList(),
+            currentSubConcept = "Force vs Mass",
+            coveredObjectives = listOf("Apply F = ma"),
+            answerEvaluation = com.example.data.ai.StudentAnswerEvaluation(
+                verdict = com.example.data.ai.AnswerEvaluationVerdict.CORRECT,
+                explanation = "Spot on!"
+            )
+        )
+        val afterCorrect = com.example.domain.tutor.AutonomousTeachingStateMachine.computePostTurnProgression(
+            allTopicObjectives = objectives,
+            priorCompletedObjectives = afterSecondMiss.completedObjectives,
+            priorReteachAttempts = afterSecondMiss.updatedReteachAttempts,
+            turn = masteredTurn,
+            hadStudentAnswer = true
+        )
+        assertTrue(afterCorrect.isTopicCompleted)
+        assertEquals(com.example.data.ai.AutonomousTeachingState.COMPLETING, afterCorrect.nextTeachingState)
+        assertTrue(afterCorrect.remainingObjectives.isEmpty())
+        assertFalse(afterCorrect.updatedReteachAttempts.containsKey("force vs mass"))
+    }
+
+    @Test
+    fun autonomousProfessorModelsAndSmartboardValidationHandleNewInteractiveTypes() {
+        // New enum parsing & defaults
+        assertEquals(
+            com.example.data.ai.AutonomousTeachingState.RETEACHING,
+            com.example.data.ai.AutonomousTeachingState.fromKey("RETEACHING")
+        )
+        assertEquals(
+            com.example.data.ai.AutonomousTeachingState.IDLE,
+            com.example.data.ai.AutonomousTeachingState.fromKey("unknown_state")
+        )
+        assertEquals(
+            com.example.data.ai.TutorQuestionType.APPLICATION,
+            com.example.data.ai.TutorQuestionType.fromKey("APPLICATION")
+        )
+        assertEquals(
+            com.example.data.ai.AnswerEvaluationVerdict.PARTIALLY_CORRECT,
+            com.example.data.ai.AnswerEvaluationVerdict.fromKey("PARTIALLY_CORRECT")
+        )
+        assertEquals(
+            com.example.data.ai.BoardElementType.CHECKPOINT_QUESTION,
+            com.example.data.ai.BoardElementType.fromKey("CHECKPOINT_QUESTION")
+        )
+        assertEquals(
+            com.example.data.ai.BoardElementType.ANSWER_EVALUATION,
+            com.example.data.ai.BoardElementType.fromKey("ANSWER_EVALUATION")
+        )
+        assertEquals(
+            com.example.data.ai.BoardElementType.DEFINITION,
+            com.example.data.ai.BoardElementType.fromKey("DEFINITION")
+        )
+
+        // StudentAnswerEvaluation.isEvaluated semantics
+        val emptyEval = com.example.data.ai.StudentAnswerEvaluation()
+        assertFalse(emptyEval.isEvaluated)
+        val validEval = com.example.data.ai.StudentAnswerEvaluation(
+            studentAnswer = "Energy is conserved",
+            verdict = com.example.data.ai.AnswerEvaluationVerdict.CORRECT,
+            explanation = "Exact statement of the First Law."
+        )
+        assertTrue(validEval.isEvaluated)
+
+        // SmartboardValidator accepts valid new types and rejects blank ones
+        val validDef = com.example.data.ai.SmartboardElement(
+            id = "def_1",
+            type = com.example.data.ai.BoardElementType.DEFINITION,
+            title = "Entropy",
+            content = "A measure of microscopic disorder in a thermodynamic system."
+        )
+        val blankDef = com.example.data.ai.SmartboardElement(
+            id = "def_blank",
+            type = com.example.data.ai.BoardElementType.DEFINITION
+        )
+        org.junit.Assert.assertNotNull(com.example.domain.tutor.SmartboardValidator.validateElement(validDef))
+        org.junit.Assert.assertNull(com.example.domain.tutor.SmartboardValidator.validateElement(blankDef))
+
+        val validEvalEl = com.example.data.ai.SmartboardElement(
+            id = "eval_1",
+            type = com.example.data.ai.BoardElementType.ANSWER_EVALUATION,
+            title = "Correct Answer",
+            answerEvaluation = validEval
+        )
+        val blankEvalEl = com.example.data.ai.SmartboardElement(
+            id = "eval_blank",
+            type = com.example.data.ai.BoardElementType.ANSWER_EVALUATION
+        )
+        org.junit.Assert.assertNotNull(com.example.domain.tutor.SmartboardValidator.validateElement(validEvalEl))
+        org.junit.Assert.assertNull(com.example.domain.tutor.SmartboardValidator.validateElement(blankEvalEl))
+
+        // Backoff delay honors Retry-After and bounds exponential backoff
+        val retryAfterDelay = com.example.data.ai.AiRequestRetryPolicy.computeBackoffDelayMs(
+            attemptIndex = 0,
+            category = com.example.data.ai.AiErrorCategory.RATE_LIMIT,
+            errorMessage = "Please retry in 3s",
+            jitterSeed = 0.0
+        )
+        assertEquals(3_000L, retryAfterDelay)
+
+        val cappedDelay = com.example.data.ai.AiRequestRetryPolicy.computeBackoffDelayMs(
+            attemptIndex = 5,
+            category = com.example.data.ai.AiErrorCategory.NETWORK_ERROR,
+            jitterSeed = 1.0
+        )
+        assertTrue(cappedDelay <= 5_500L)
+    }
 }
+
 
 
 

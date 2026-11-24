@@ -24,10 +24,19 @@ import com.google.firebase.ai.type.Voice
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.min
+import kotlin.random.Random
 
 private const val AUTO_AI_TAG = "AutonomousTutorAi"
 private const val SCIENTIFIC_IMAGE_MODEL = "gemini-nano-banana-2.1"
@@ -37,19 +46,186 @@ private const val CLOUD_TTS_VOICE_NAME = "Kore"
 private val CLOUD_TTS_MODELS = listOf(CLOUD_TTS_MODEL_PRIMARY, CLOUD_TTS_MODEL_LITE)
 
 /**
+ * Explicit error classification for the Unified AI Request & Retry Engine.
+ */
+enum class AiErrorCategory {
+    NETWORK_ERROR,
+    TIMEOUT,
+    RATE_LIMIT,
+    AUTHENTICATION_ERROR,
+    APP_CHECK_ERROR,
+    INVALID_JSON,
+    EMPTY_RESPONSE,
+    MODEL_UNAVAILABLE,
+    CONTENT_TRUNCATED,
+    UNKNOWN
+}
+
+/**
+ * Pure, unit-testable AI Request & Retry Policy:
+ * - Classifies network, timeout, HTTP 429 rate-limit, Auth, App Check, invalid JSON, empty/truncated errors.
+ * - Computes exponential backoff with bounded jitter and honors `Retry-After` headers when present.
+ * - Never retries user cancellation, authentication errors, or App Check errors.
+ * - Deduplicates identical concurrent requests by request signature.
+ */
+object AiRequestRetryPolicy {
+
+    fun classifyError(error: Throwable): AiErrorCategory {
+        if (error is TimeoutCancellationException || error is SocketTimeoutException) {
+            return AiErrorCategory.TIMEOUT
+        }
+        if (StudyErrorFormatter.isAppCheckError(error)) {
+            return AiErrorCategory.APP_CHECK_ERROR
+        }
+        if (error is GeminiApiHttpException) {
+            return when (error.statusCode) {
+                401, 403 -> AiErrorCategory.AUTHENTICATION_ERROR
+                408, 504 -> AiErrorCategory.TIMEOUT
+                429 -> AiErrorCategory.RATE_LIMIT
+                404, 503 -> AiErrorCategory.MODEL_UNAVAILABLE
+                else -> AiErrorCategory.UNKNOWN
+            }
+        }
+        if (StudyErrorFormatter.isAuthOrAppCheckError(error)) {
+            return AiErrorCategory.AUTHENTICATION_ERROR
+        }
+        if (error is UnknownHostException || error is IOException) {
+            return AiErrorCategory.NETWORK_ERROR
+        }
+        val msg = error.message.orEmpty().lowercase()
+        return when {
+            msg.contains("429") || msg.contains("quota") || msg.contains("rate limit") || msg.contains("resource_exhausted") ->
+                AiErrorCategory.RATE_LIMIT
+            msg.contains("timeout") || msg.contains("timed out") -> AiErrorCategory.TIMEOUT
+            msg.contains("503") || msg.contains("high demand") || msg.contains("unavailable") || msg.contains("not found") ->
+                AiErrorCategory.MODEL_UNAVAILABLE
+            msg.contains("invalid json") || msg.contains("invalid lesson") || msg.contains("parse") ->
+                AiErrorCategory.INVALID_JSON
+            msg.contains("truncat") || msg.contains("incomplete") -> AiErrorCategory.CONTENT_TRUNCATED
+            msg.contains("empty") -> AiErrorCategory.EMPTY_RESPONSE
+            msg.contains("unable to resolve host") || msg.contains("network") || msg.contains("connect") ->
+                AiErrorCategory.NETWORK_ERROR
+            else -> AiErrorCategory.UNKNOWN
+        }
+    }
+
+    fun isRetryable(category: AiErrorCategory): Boolean = when (category) {
+        AiErrorCategory.NETWORK_ERROR,
+        AiErrorCategory.TIMEOUT,
+        AiErrorCategory.RATE_LIMIT,
+        AiErrorCategory.INVALID_JSON,
+        AiErrorCategory.EMPTY_RESPONSE,
+        AiErrorCategory.MODEL_UNAVAILABLE,
+        AiErrorCategory.CONTENT_TRUNCATED -> true
+
+        AiErrorCategory.AUTHENTICATION_ERROR,
+        AiErrorCategory.APP_CHECK_ERROR,
+        AiErrorCategory.UNKNOWN -> false
+    }
+
+    fun extractRetryAfterMs(errorMessage: String?): Long? {
+        if (errorMessage.isNullOrBlank()) return null
+        val match = Regex("(?:retry\\s+in|retry-after[:\\s]+)\\s*(\\d+(?:\\.\\d+)?)\\s*s?", RegexOption.IGNORE_CASE)
+            .find(errorMessage)
+        val seconds = match?.groupValues?.getOrNull(1)?.toDoubleOrNull() ?: return null
+        // Cap automatic in-session wait to 6 seconds so UI stays responsive; longer waits switch fallback model
+        return (seconds * 1000.0).toLong().coerceIn(500L, 6_000L)
+    }
+
+    fun computeBackoffDelayMs(
+        attemptIndex: Int,
+        category: AiErrorCategory,
+        errorMessage: String? = null,
+        jitterSeed: Double = Random.nextDouble()
+    ): Long {
+        if (category == AiErrorCategory.RATE_LIMIT) {
+            extractRetryAfterMs(errorMessage)?.let { return it }
+        }
+        val base = when (category) {
+            AiErrorCategory.RATE_LIMIT -> 1_100L
+            AiErrorCategory.MODEL_UNAVAILABLE -> 850L
+            AiErrorCategory.TIMEOUT, AiErrorCategory.NETWORK_ERROR -> 700L
+            else -> 450L
+        }
+        val exp = base * (1L shl attemptIndex.coerceIn(0, 3))
+        val jitter = (exp * 0.25 * jitterSeed.coerceIn(0.0, 1.0)).toLong()
+        return min(exp + jitter, 5_500L)
+    }
+
+    /**
+     * Executes [block] with bounded exponential backoff + jitter and strict cancellation safety.
+     */
+    suspend fun <T> executeWithRetry(
+        maxAttempts: Int = 3,
+        onRetry: (attempt: Int, category: AiErrorCategory, delayMs: Long) -> Unit = { _, _, _ -> },
+        block: suspend (attempt: Int) -> T
+    ): T {
+        var lastError: Throwable? = null
+        val total = maxAttempts.coerceIn(1, 4)
+        for (attempt in 0 until total) {
+            try {
+                return block(attempt)
+            } catch (e: CancellationException) {
+                if (e !is TimeoutCancellationException) throw e
+                lastError = e
+                val cat = AiErrorCategory.TIMEOUT
+                if (attempt + 1 < total && isRetryable(cat)) {
+                    val waitMs = computeBackoffDelayMs(attempt, cat, e.message)
+                    onRetry(attempt + 1, cat, waitMs)
+                    delay(waitMs)
+                } else {
+                    throw e
+                }
+            } catch (e: Throwable) {
+                lastError = e
+                val cat = classifyError(e)
+                if (attempt + 1 < total && isRetryable(cat)) {
+                    val waitMs = computeBackoffDelayMs(attempt, cat, e.message)
+                    onRetry(attempt + 1, cat, waitMs)
+                    delay(waitMs)
+                } else {
+                    throw e
+                }
+            }
+        }
+        throw lastError ?: IllegalStateException("AI request failed after $total attempts.")
+    }
+}
+
+/**
+ * Compact rolling teaching context passed on each autonomous turn so large topics are covered
+ * sequentially across multiple steps without repeating content or hitting prompt size limits.
+ */
+data class AutonomousTurnContext(
+    val completedObjectives: List<String> = emptyList(),
+    val remainingObjectives: List<String> = emptyList(),
+    val currentSubConcept: String = "",
+    val rollingContextSummary: String = "",
+    val askedQuestionsHistory: List<String> = emptyList(),
+    val pendingCheckpointQuestion: String = "",
+    val reteachAttemptCount: Int = 0,
+    val forceAdvanceAfterReteach: Boolean = false,
+    val turnNumber: Int = 0,
+    val isAutopilotMode: Boolean = true
+)
+
+/**
  * Dedicated AI orchestration engine for the Autonomous Private Tutor:
  *  1. Full-Material Course Syllabus & Knowledge Map Builder (covers ALL extracted pages).
  *  2. Turn-by-Turn Autonomous Teaching Controller (6 styles, dynamic board ops, SVG paths,
- *     equations, tables, flowcharts, source page snapshots, scientific image requests,
- *     checkpoint questions, misconception tracking, and Interrupt/Auto-Resume).
- *  3. Scientific Illustration Generator via `gemini-nano-banana-2.1` (Firebase AI Logic or user API key).
- *  4. Cloud TTS Synthesizer via `gemini-3.8-flash-tts` (with `gemini-3.8-flash-lite-tts` fallback),
- *     SpeechConfig(Voice("Kore"), languageCode), and SpeechMetadata delivery style.
+ *     equations, tables, flowcharts, definitions, in-board checkpoint questions, semantic answer
+ *     evaluation & correction, source page snapshots, scientific image requests, and Interrupt/Auto-Resume).
+ *  3. Unified Retry, Error Classification, Request Deduplication, & Fallback Model Cascade.
+ *  4. Scientific Illustration Generator via `gemini-nano-banana-2.1`.
+ *  5. Cloud TTS Synthesizer via `gemini-3.8-flash-tts` / `gemini-3.8-flash-lite-tts`.
  */
 class AutonomousTutorAiClient(
     private val customApiKeyProvider: suspend () -> String,
     private val onUsageRecorded: (AiUsageEvent) -> Unit = {}
 ) {
+
+    // Concurrent request deduplication table (requestSignature -> in-flight Deferred)
+    private val inFlightTextRequests = ConcurrentHashMap<String, CompletableDeferred<String>>()
 
     suspend fun generateCourseSyllabus(
         subjectTitle: String,
@@ -121,37 +297,34 @@ class AutonomousTutorAiClient(
             """.trimIndent()
         }
 
+        val sig = "syllabus:${subjectTitle}:${pages.size}:${language.name}:${selectedModel.name}"
         val rawJson = try {
             callJsonTextModel(
+                requestSignature = sig,
                 prompt = buildSyllabusPrompt(maxBudget = 11_000),
                 selectedModel = selectedModel,
                 taskLabel = "Autonomous Syllabus",
-                timeoutMs = 26_000L
+                timeoutMs = 34_000L
             )
         } catch (e: CancellationException) {
-            if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+            if (e !is TimeoutCancellationException) throw e
             callJsonTextModel(
+                requestSignature = "${sig}:compact",
                 prompt = buildSyllabusPrompt(maxBudget = 5_000),
                 selectedModel = GeminiModelOption.GEMINI_3_5_FLASH_LITE,
                 taskLabel = "Autonomous Syllabus (Compact)",
-                timeoutMs = 22_000L
-            )
-        } catch (e: GeminiApiHttpException) {
-            if (e.statusCode == 401 || e.statusCode == 403) throw e
-            callJsonTextModel(
-                prompt = buildSyllabusPrompt(maxBudget = 5_000),
-                selectedModel = GeminiModelOption.GEMINI_3_5_FLASH_LITE,
-                taskLabel = "Autonomous Syllabus (Compact)",
-                timeoutMs = 22_000L
+                timeoutMs = 26_000L
             )
         } catch (e: Exception) {
-            if (StudyErrorFormatter.isAuthOrAppCheckError(e)) throw e
-            Log.w(AUTO_AI_TAG, "Full syllabus call failed (${e.message}); retrying with compact digest on Flash-Lite...")
+            val cat = AiRequestRetryPolicy.classifyError(e)
+            if (cat == AiErrorCategory.AUTHENTICATION_ERROR || cat == AiErrorCategory.APP_CHECK_ERROR) throw e
+            Log.w(AUTO_AI_TAG, "Full syllabus call failed ($cat: ${e.message}); retrying with compact digest on Flash-Lite...")
             callJsonTextModel(
+                requestSignature = "${sig}:compact",
                 prompt = buildSyllabusPrompt(maxBudget = 5_000),
                 selectedModel = GeminiModelOption.GEMINI_3_5_FLASH_LITE,
                 taskLabel = "Autonomous Syllabus (Compact)",
-                timeoutMs = 22_000L
+                timeoutMs = 26_000L
             )
         }
         return CourseSyllabusBlueprint.fromJson(rawJson)
@@ -170,20 +343,21 @@ class AutonomousTutorAiClient(
         isInterruptQuestion: Boolean,
         activeInterruptAnchor: InterruptAnchor?,
         language: AppLanguage,
-        selectedModel: GeminiModelOption
+        selectedModel: GeminiModelOption,
+        turnContext: AutonomousTurnContext = AutonomousTurnContext()
     ): AutonomousTutorTurn {
         val langRule = if (language == AppLanguage.AR) {
             """
             Speak and write like a calm, articulate university professor in fluent Modern Standard Arabic (العربية الفصحى الميسرة):
-            - Define each idea clearly before expanding into details, connect sentences naturally, avoid repeating the same point, and NEVER expose internal instructions, JSON keys, or tool names in `spokenText`, `displayCaption`, or board notes.
-            - Keep accurate English scientific terms in parentheses beside their proper Arabic term — e.g. التنفس الخلوي (Cellular Respiration) — without broken literal translations or awkward mid-sentence mixing that breaks RTL reading order.
-            - Put equations in `EQUATION` board elements so symbols stay crisp and standalone.
+            - Define each idea clearly before expanding into details, connect sentences naturally, avoid repeating already-explained ideas, and NEVER expose internal instructions, JSON keys, or tool names in `spokenText`, `displayCaption`, or board notes.
+            - Keep accurate English scientific terms in parentheses beside their proper Arabic term — e.g. التنفس الخلوي (Cellular Respiration) — without broken literal translations or awkward mid-sentence mixing.
+            - Put equations in `EQUATION` board elements so symbols render cleanly in 2D notation.
             """.trimIndent()
         } else {
             """
             Speak and write like an articulate university professor in clear, natural academic English:
-            - Define concepts before detailing mechanisms, link transitions clearly, avoid filler or repetition, and NEVER expose internal instructions, JSON keys, or tool names to the student.
-            - Place formulas in dedicated `EQUATION` elements rather than crowding sentences.
+            - Define concepts before detailing mechanisms, link transitions clearly, avoid filler or repeating already-explained ideas, and NEVER expose internal instructions, JSON keys, or tool names to the student.
+            - Place formulas in dedicated `EQUATION` elements rather than crowding prose sentences.
             """.trimIndent()
         }
 
@@ -191,20 +365,44 @@ class AutonomousTutorAiClient(
         val subConceptsList = parseJsonStringList(activeTopic.subConceptsJson)
         val prereqList = parseJsonStringList(activeTopic.prerequisitesJson)
 
+        val completedObjText = turnContext.completedObjectives.ifEmpty {
+            objectivesList.take(activeTopic.objectivesCoveredCount.coerceAtMost(objectivesList.size))
+        }.joinToString("; ").ifBlank { "None yet" }
+
+        val remainingObjText = turnContext.remainingObjectives.ifEmpty {
+            objectivesList.drop(activeTopic.objectivesCoveredCount.coerceAtMost(objectivesList.size))
+        }.joinToString("; ").ifBlank { "All core objectives covered — prepare final comprehensive topic summary and set action=COMPLETE_TOPIC." }
+
         val boardSummary = if (currentBoard.isEmpty()) {
-            "Board is currently EMPTY."
+            "Board is currently EMPTY. Start by writing the lesson heading + core definition or diagram directly onto the Smartboard."
         } else {
-            currentBoard.joinToString("\n") { el ->
+            currentBoard.takeLast(10).joinToString("\n") { el ->
                 "- id=${el.id} | type=${el.type.key} | title=${el.title.take(60)} | fromSource=${el.isFromSource}"
             }
         }
 
-        val recentTranscript = recentSegments.takeLast(6).joinToString("\n") { s ->
-            "- [${s.segmentId}] ${s.displayCaption.take(180)}"
-        }.ifBlank { "First turn of this topic." }
+        val rollingMemoryBlock = buildString {
+            if (turnContext.rollingContextSummary.isNotBlank()) {
+                append("ROLLING LESSON MEMORY (do NOT repeat already taught points):\n${turnContext.rollingContextSummary.take(650)}\n")
+            }
+            if (turnContext.currentSubConcept.isNotBlank()) {
+                append("LAST SUB-CONCEPT DISCUSSED: ${turnContext.currentSubConcept}\n")
+            }
+            if (turnContext.askedQuestionsHistory.isNotEmpty()) {
+                append("PREVIOUSLY ASKED QUESTIONS (DO NOT REPEAT THESE): ${turnContext.askedQuestionsHistory.takeLast(5).joinToString(" | ")}\n")
+            }
+            val recent = recentSegments.takeLast(4).joinToString("\n") { s ->
+                "- [${s.segmentId}] ${s.displayCaption.take(150)}"
+            }
+            if (recent.isNotBlank()) {
+                append("RECENT SPOKEN SEGMENTS:\n$recent")
+            } else {
+                append("First teaching turn of this topic.")
+            }
+        }
 
         val sourceEvidence = topicChunks.take(14).joinToString("\n\n") { c ->
-            "[SOURCE: ${c.fileName} - p.${c.pageNumber}]\n${c.text.take(900)}"
+            "[SOURCE: ${c.fileName} - p.${c.pageNumber}]\n${c.text.take(850)}"
         }
 
         val unreadNote = if (unextractablePages.isNotEmpty()) {
@@ -216,83 +414,103 @@ class AutonomousTutorAiClient(
                 STUDENT INTERRUPTED THE LESSON WITH A FREE-FORM QUESTION: "$studentInput"
                 - Answer their question thoroughly, clearly, and accurately (even if slightly outside the current topic).
                 - Mark `isInterruptAnswer`: true.
-                - Mark `isFromSource`: false on any supplemental explanation/board element that comes from general knowledge rather than the uploaded file.
-                - Keep the previous lesson board intact or ADD a clearly labeled supplemental note/diagram.
+                - Write a concise explanation card or diagram directly onto the Smartboard for their question (`isFromSource`: false if from general knowledge).
+                - Keep the previous lesson board intact so nothing is lost.
                 - Provide `resumeAnchorNote` summarizing exactly where we will resume in "${activeTopic.topicTitle}" right after this answer.
             """.trimIndent()
 
             !studentInput.isNullOrBlank() -> """
-                STUDENT RESPONDED TO YOUR LESSON / CHECKPOINT QUESTION: "$studentInput"
-                - Evaluate their understanding honestly and warmly.
-                - If they have a misconception or struggled: set `action` to `RETEACH_ALT_STYLE`, switch to a clearer complementary teaching style, set `weakConceptDetected` to the exact weak concept name, and explain using a new analogy, visual, or step-by-step breakdown!
-                - If they understood well: acknowledge specifically what they got right, update `coveredObjectives`, and advance to the next uncovered sub-concept or objective.
+                STUDENT ANSWERED YOUR CHECKPOINT QUESTION:
+                - Question asked: "${turnContext.pendingCheckpointQuestion.ifBlank { "Current lesson check" }}"
+                - Student's spoken/written answer: "$studentInput"
+                - Reteach attempts on this concept so far: ${turnContext.reteachAttemptCount}
+                ${if (turnContext.forceAdvanceAfterReteach) "- ANTI-LOOP GUARD ACTIVE: You already retaught this concept twice. Provide a fresh simplified visual/analogy summary of the correct answer on the Smartboard, do NOT mark the weak objective mastered yet, and gently advance to the next sub-concept instead of repeating the same question!" else ""}
+
+                SEMANTIC ANSWER EVALUATION REQUIREMENTS (MANDATORY):
+                1. Evaluate SCIENTIFIC MEANING — accept synonyms, student's own phrasing, and mixed Arabic/English scientific terms; do NOT require verbatim textbook wording!
+                2. Populate the `answerEvaluation` object with:
+                   - `verdict`: `CORRECT` | `PARTIALLY_CORRECT` | `INCORRECT` | `UNCLEAR`
+                   - `studentAnswer`: concise normalized restatement of what the student answered
+                   - `correctPart`: specifically praise any correct idea or intuition they showed
+                   - `misconceptionPart`: pinpoint the exact scientific gap or error (empty if fully correct)
+                   - `explanation`: clear, supportive explanation of WHY the correct answer holds
+                   - `correctModelAnswer`: crisp textbook-accurate model answer
+                   - `newExample`: a fresh, concrete example or analogy (especially when PARTIALLY_CORRECT / INCORRECT / UNCLEAR)
+                   - `conceptEvaluated`: the exact sub-concept tested
+                3. ALWAYS write an `ANSWER_EVALUATION` element onto the Smartboard (and if INCORRECT/PARTIALLY_CORRECT, also add a clarifying diagram/equation/example element).
+                4. Pedagogical routing:
+                   - If `CORRECT`: praise specifically, add the mastered objective(s) to `coveredObjectives`, and IMMEDIATELY teach the next uncovered sub-concept in this same turn (or complete the topic if all objectives are now covered)!
+                   - If `PARTIALLY_CORRECT` or `INCORRECT` or `UNCLEAR` (and anti-loop guard is not active): set `action`: `RETEACH_ALT_STYLE`, switch `chosenStyle` to a more intuitive style, set `weakConceptDetected`, re-explain with a DIFFERENT analogy/example, and ask a fresh, easier confirmation question (NEVER repeat the exact same question verbatim).
             """.trimIndent()
 
             activeInterruptAnchor != null -> """
                 RESUMING LESSON AFTER STUDENT INTERRUPT:
-                Previously paused at: "${activeInterruptAnchor.resumeNote}" (Topic: ${activeInterruptAnchor.topicTitle}).
+                Previously paused at: "${activeInterruptAnchor.resumeNote}" (Topic: ${activeTopic.topicTitle}).
                 Smoothly welcome the student back to that exact point and continue teaching the remaining uncovered objectives!
             """.trimIndent()
 
             else -> """
-                PROACTIVE AUTONOMOUS TEACHING STEP:
-                Decide dynamically the BEST next pedagogical action and visual medium for this moment in the lesson (choose the medium that genuinely clarifies the idea — never draw generic shapes just to fill space):
-                - Should you introduce & explain a mechanism (what it is -> why it matters -> how it works)?
-                - Should you draw a purposeful custom 2D vector diagram (`SVG_PATH`) of a graph, circuit, pathway, geometry figure, or process?
-                - Should you display the ACTUAL diagram page from the uploaded file (`SOURCE_PAGE_SNAPSHOT` with exact `sourceFileName` and `sourcePageNumber`)?
-                - Should you request a high-fidelity AI scientific/anatomical illustration (`AI_SCIENTIFIC_IMAGE` with detailed English `imagePrompt`) when freeform 2D strokes are insufficient for complex anatomy/biology (e.g., heart chambers, neuron synapse, nephron, organelle)?
-                - Should you write a standalone formatted equation (`EQUATION`), comparison table (`TABLE`), or process flowchart (`FLOWCHART`)?
-                - Should you pose a short comprehension checkpoint question or ask the student to explain in their own words (`ASK_CHECKPOINT`)?
-                - Only set `suggestNextTopic`: true and `action`: `COMPLETE_TOPIC` once all learning objectives of this topic have been genuinely taught and checked.
+                AUTONOMOUS UNIVERSITY PROFESSOR STEP (Turn #${turnContext.turnNumber + 1}):
+                You are actively leading the full lecture from start to finish WITHOUT waiting for manual prompts.
+                1. Teach the NEXT uncovered learning objective / sub-concept in depth:
+                   - Definition & core idea -> Mechanism (how & why it works) -> Scientific Law/Equation/Diagram/Comparison -> Concrete Worked Example.
+                2. SMARTBOARD-FIRST RULE (CRITICAL): Write ALL core educational content directly onto the Smartboard using structured elements:
+                   - Use `DEFINITION` for clear concept definitions & key terminology.
+                   - Use `EQUATION` for formulas/reactions, `TABLE` for comparisons, `FLOWCHART` for multi-step processes, `SVG_PATH` for custom vector diagrams/graphs, `SOURCE_PAGE_SNAPSHOT` for actual file diagrams, and `AI_SCIENTIFIC_IMAGE` only when complex biological/anatomical imagery truly helps.
+                   - Prefer ADDING/HIGHLIGHTING cumulative elements so the student can scroll back; only CLEAR when switching to a major new sub-section.
+                3. INTERACTIVE CHECKPOINT CADENCE:
+                   - After finishing a meaningful sub-concept (typically every 1–2 teaching turns, NOT before explaining the concept), pose ONE natural, thought-provoking question (`checkpointQuestion`, `questionType`, `checkpointHint`) AND write it onto the Smartboard (`CHECKPOINT_QUESTION`) so the student can answer by voice or text!
+                   - If this turn is purely introducing the first half of a complex concept and you want Autopilot to seamlessly continue explaining the second half right after you finish speaking, leave `checkpointQuestion` empty (`""`) and Autopilot will automatically continue to the next step!
+                4. TOPIC COMPLETION RULE:
+                   - Do NOT set `action`: `COMPLETE_TOPIC` or `suggestNextTopic`: true until ALL learning objectives of "${activeTopic.topicTitle}" have been genuinely explained!
+                   - Once all remaining objectives are covered, set `action`: `COMPLETE_TOPIC`, `suggestNextTopic`: true, and write a crisp Topic Summary Card on the Smartboard.
             """.trimIndent()
         }
 
         val prompt = """
-            You are an AUTONOMOUS AI PRIVATE TUTOR teaching "$subjectTitle".
+            You are an AUTONOMOUS UNIVERSITY PROFESSOR teaching "$subjectTitle".
             $langRule
             Preferred Teaching Style: ${preferredStyle.key} — ${preferredStyle.promptDirective}
-            (You may dynamically switch `chosenStyle` if pedagogically better for the student right now.)
 
             CURRENT TOPIC IN CURRICULUM:
             - Chapter: ${activeTopic.chapterTitle} | Unit: ${activeTopic.unitTitle}
             - Topic: ${activeTopic.topicTitle} (Source: ${activeTopic.sourceFileName}, pages ${activeTopic.startPage}–${activeTopic.endPage})
-            - Sub-concepts to cover: ${subConceptsList.joinToString("; ")}
-            - Learning Objectives (${activeTopic.objectivesCoveredCount}/${activeTopic.objectivesTotalCount} covered so far): ${objectivesList.joinToString("; ")}
+            - All Sub-concepts: ${subConceptsList.joinToString("; ")}
+            - Completed Objectives: $completedObjText
+            - Remaining Objectives to Cover: $remainingObjText
             - Prerequisites: ${prereqList.joinToString("; ")}
             $unreadNote
 
-            CURRENT SMARTBOARD ELEMENTS (you may ADD new ids, UPDATE/HIGHLIGHT existing ids, ERASE old ones, or CLEAR when moving to a fresh diagram):
+            CURRENT SMARTBOARD ELEMENTS:
             $boardSummary
 
-            RECENT SPOKEN SEGMENTS:
-            $recentTranscript
+            $rollingMemoryBlock
 
             $studentDirective
 
-            STRICT SCIENTIFIC ACCURACY, WRITING QUALITY & SMARTBOARD CHOREOGRAPHY RULES:
-            1. NEVER invent citations or pretend unread content exists in the file. Distinguish `isFromSource: true` (directly grounded in source below with `[File - p. X]`) vs `isFromSource: false` (helpful analogy or extra context).
-            2. Break your spoken teaching into 2–4 natural, connected `segments` (each 1–3 clear sentences, natural for TTS voice — NO markdown symbols, NO raw JSON/tool names, NO repetitive filler).
-            3. CHOREOGRAPH SYNCHRONIZED WHITEBOARD DRAWING: Order your `segments` and `boardOperations` in exact teaching sequence so each segment links via `linkedElementIds` to the specific board element(s) being written, drawn, or highlighted DURING that spoken segment (never link all elements randomly to one segment). Use `ERASE` or `CLEAR` when transitioning to a fresh idea so the whiteboard stays clean and uncluttered.
-            4. CHOOSE STAGE FOCUS & EXPRESSIONS AUTONOMOUSLY:
-               - Set `stageFocus` dynamically: `TUTOR_AND_BOARD` (default balanced classroom), `BOARD_FULL_FOCUS` (dense diagrams, equations, or tables needing maximum board width), `TUTOR_SPOTLIGHT` (warm conceptual framing, encouragement, or Socratic questioning with minimal board clutter), `VISUAL_IMAGE_FOCUS` (when showing `AI_SCIENTIFIC_IMAGE` or `SOURCE_PAGE_SNAPSHOT`), or `MODEL_3D_FOCUS` (only when a spatial 3D structure like an organ, molecule, crystal, or geometry genuinely benefits from interactive 3D exploration — set `recommended3DConcept` in that case).
-               - Choose a natural `tutorExpression` for the turn AND for each segment: `EXPLAINING`, `POINTING_BOARD` (when referencing or drawing a board element), `THINKING`, `ENCOURAGING`, `QUESTIONING` (when posing a checkpoint question), or `LISTENING`.
-            5. For `SVG_PATH` elements: provide clean `svgStrokes` using ONLY standard SVG `d` commands (`M`, `L`, `Q`, `C`, `Z`) in a `0..1000` (width) x `0..600` (height) coordinate space with clear non-overlapping labels (`labelX`, `labelY` in `0.08..0.92`). Keep drawings well-spaced, structured, and scientifically accurate — never draw generic filler shapes!
-            6. For `AI_SCIENTIFIC_IMAGE`: use ONLY when a rich anatomical/biological/scientific illustration genuinely elevates understanding; write a crystal-clear educational diagram prompt in English in `imagePrompt`.
-            7. For `SOURCE_PAGE_SNAPSHOT`: specify exact `sourceFileName` and `sourcePageNumber` from the uploaded source below.
+            STRICT QUALITY & SMARTBOARD SYNCHRONIZATION RULES:
+            1. NEVER invent citations or fabricate content from unread pages. Mark `isFromSource: true` for file-grounded content and `isFromSource: false` for analogies/extra examples.
+            2. Structure spoken narration into 2–4 natural, fluid `segments` (each 1–3 clear sentences, ideal for spoken TTS — NO markdown asterisks, NO JSON/tool leakage).
+            3. Link each spoken segment via `linkedElementIds` to the exact board element(s) written/highlighted during that segment so Smartboard reveal syncs word-by-word with your voice.
+            4. Always output `currentSubConcept`, `nextSubConcept`, and a 1–2 sentence `rollingSummary` updating what has been covered so far (for compact long-topic memory).
+            5. For `SVG_PATH`: use ONLY standard SVG `d` commands (`M`, `L`, `Q`, `C`, `Z`) in `0..1000` x `0..600` space with well-spaced labels (`labelX`, `labelY` in `0.08..0.92`).
 
             RETURN ONLY VALID RAW JSON (no markdown code fences) matching:
             {
               "action": "EXPLAIN|DRAW_VECTOR|SHOW_SOURCE_PAGE|GENERATE_SCIENTIFIC_IMAGE|WRITE_EQUATION|SHOW_TABLE|GIVE_ANALOGY|ASK_CHECKPOINT|RETEACH_ALT_STYLE|COMPLETE_TOPIC",
               "chosenStyle": "DETAILED_ACADEMIC|SIMPLE_FROM_ZERO|ANALOGIES_EXAMPLES|SOCRATIC_QA|CONCEPT_COMPARISON|STEP_BY_STEP_SOLVING",
               "stageFocus": "TUTOR_AND_BOARD|BOARD_FULL_FOCUS|TUTOR_SPOTLIGHT|VISUAL_IMAGE_FOCUS|MODEL_3D_FOCUS",
-              "tutorExpression": "EXPLAINING|THINKING|LISTENING|ENCOURAGING|POINTING_BOARD|QUESTIONING",
+              "tutorExpression": "EXPLAINING|THINKING|LISTENING|ANSWERING|ENCOURAGING|POINTING_BOARD|QUESTIONING",
               "recommended3DConcept": "",
-              "turnHeadline": "concise title for this teaching step",
+              "turnHeadline": "concise lesson step heading",
+              "currentSubConcept": "exact sub-concept taught in this turn",
+              "nextSubConcept": "next sub-concept planned (or empty if completing topic)",
+              "rollingSummary": "compact 1-2 sentence cumulative summary of everything covered in this topic so far",
               "segments": [
                 {
                   "segmentId": "seg_1",
                   "spokenText": "natural clear sentence(s) for voice narration",
-                  "displayCaption": "matching clean text caption shown to student",
+                  "displayCaption": "matching clean text caption",
                   "linkedElementIds": ["el_1"],
                   "isFromSource": true,
                   "sourceCitation": "file.pdf - p. 3",
@@ -305,12 +523,12 @@ class AutonomousTutorAiClient(
                   "elementId": "el_1",
                   "element": {
                     "id": "el_1",
-                    "type": "SVG_PATH|VECTOR_PRIMITIVE|EQUATION|TABLE|FLOWCHART|TEXT_NOTE|SOURCE_PAGE_SNAPSHOT|AI_SCIENTIFIC_IMAGE",
+                    "type": "DEFINITION|SVG_PATH|VECTOR_PRIMITIVE|EQUATION|TABLE|FLOWCHART|TEXT_NOTE|CHECKPOINT_QUESTION|ANSWER_EVALUATION|SOURCE_PAGE_SNAPSHOT|AI_SCIENTIFIC_IMAGE",
                     "title": "short clear heading",
-                    "content": "equation or concise note text",
-                    "svgStrokes": [
-                      {"d": "M 120 300 Q 500 80 880 300", "colorRole": "CHALK_CYAN", "strokeWidth": 4, "filled": false, "dashed": false, "label": "Label", "labelX": 0.5, "labelY": 0.25}
-                    ],
+                    "content": "clean definition, equation, note, or question",
+                    "questionHint": "",
+                    "questionTypeKey": "",
+                    "svgStrokes": [],
                     "primitives": [],
                     "tableHeaders": [],
                     "tableRows": [],
@@ -324,13 +542,15 @@ class AutonomousTutorAiClient(
                   }
                 }
               ],
-              "checkpointQuestion": "optional short understanding check or empty string",
-              "checkpointHint": "optional hint",
-              "coveredObjectives": ["objective covered in this turn"],
-              "weakConceptDetected": "empty string unless student showed confusion on a specific concept",
+              "answerEvaluation": null,
+              "checkpointQuestion": "optional interactive question (also add CHECKPOINT_QUESTION to boardOperations when non-empty) or empty string",
+              "checkpointHint": "optional supportive hint",
+              "questionType": "QUICK_CHECK|EXPLANATION|COMPARISON|APPLICATION|OWN_WORDS|CONCEPT_LINK",
+              "coveredObjectives": ["exact objective covered in this turn"],
+              "weakConceptDetected": "",
               "suggestNextTopic": false,
               "isInterruptAnswer": false,
-              "resumeAnchorNote": "exact point in lesson to resume",
+              "resumeAnchorNote": "exact resume point",
               "sourceCitations": ["file.pdf - p. 3"]
             }
 
@@ -338,19 +558,77 @@ class AutonomousTutorAiClient(
             $sourceEvidence
         """.trimIndent()
 
+        val sig = "turn:${activeTopic.id}:${turnContext.turnNumber}:${studentInput.orEmpty().hashCode()}:${isInterruptQuestion}"
+        val adaptiveTimeoutMs = if (!studentInput.isNullOrBlank()) 26_000L else 30_000L
         val rawJson = callJsonTextModel(
+            requestSignature = sig,
             prompt = prompt,
             selectedModel = selectedModel,
-            taskLabel = "Autonomous Tutor Turn",
-            timeoutMs = 28_000L
+            taskLabel = if (!studentInput.isNullOrBlank()) "Evaluate Student Answer" else "Autonomous Tutor Turn",
+            timeoutMs = adaptiveTimeoutMs
         )
-        return AutonomousTutorTurn.fromJson(rawJson)
-            ?: throw IllegalStateException("AI Tutor returned an invalid lesson structure. Please retry.")
+        val parsed = AutonomousTutorTurn.fromJson(rawJson)
+            ?: throw IllegalStateException("AI Tutor returned an invalid JSON lesson structure. Please retry.")
+
+        return validateAndRepairTutorTurn(parsed, activeTopic, studentInput, language)
+    }
+
+    /**
+     * Semantic output validator & light repair so partially empty or malformed responses
+     * never produce a broken silent turn or lose the student's evaluation.
+     */
+    internal fun validateAndRepairTutorTurn(
+        turn: AutonomousTutorTurn,
+        activeTopic: CourseTopicEntity,
+        studentInput: String?,
+        language: AppLanguage
+    ): AutonomousTutorTurn {
+        val isAr = language == AppLanguage.AR
+        val repairedSegments = if (turn.segments.isNotEmpty()) {
+            turn.segments
+        } else {
+            val fallbackSpoken = buildString {
+                if (turn.turnHeadline.isNotBlank()) append(turn.turnHeadline).append(". ")
+                turn.boardOperations.mapNotNull { it.element?.content?.takeIf { c -> c.isNotBlank() } }
+                    .firstOrNull()?.let { append(it) }
+                if (turn.checkpointQuestion.isNotBlank()) {
+                    append(" ").append(turn.checkpointQuestion)
+                }
+            }.trim().ifBlank {
+                if (isAr) "دعنا ننتقل معاً إلى الفكرة التالية في ${activeTopic.topicTitle}."
+                else "Let us continue to the next concept in ${activeTopic.topicTitle}."
+            }
+            listOf(
+                SpokenBoardSegment(
+                    segmentId = "seg_repaired_1",
+                    spokenText = fallbackSpoken,
+                    displayCaption = fallbackSpoken,
+                    linkedElementIds = turn.boardOperations.mapNotNull { it.element?.id ?: it.elementId.takeIf { id -> id.isNotBlank() } }.take(2),
+                    isFromSource = true,
+                    sourceCitation = turn.sourceCitations.firstOrNull().orEmpty(),
+                    tutorExpression = turn.tutorExpression
+                )
+            )
+        }
+
+        // If the student submitted an answer and the model forgot `studentAnswer` inside `answerEvaluation`, attach it
+        val repairedEval = turn.answerEvaluation?.let { ev ->
+            if (ev.studentAnswer.isBlank() && !studentInput.isNullOrBlank()) {
+                ev.copy(studentAnswer = studentInput.trim())
+            } else ev
+        }
+
+        return turn.copy(
+            segments = repairedSegments,
+            answerEvaluation = repairedEval,
+            turnHeadline = turn.turnHeadline.ifBlank { activeTopic.topicTitle },
+            currentSubConcept = turn.currentSubConcept.ifBlank { turn.turnHeadline.ifBlank { activeTopic.topicTitle } }
+        )
     }
 
     /**
      * Generates a high-clarity educational scientific / anatomical illustration via Gemini Image
-     * (`gemini-nano-banana-2.1`) with realistic 35-second timeout. Fails visibly on error (never mocks).
+     * (`gemini-nano-banana-2.1`) asynchronously with realistic 35-second timeout. Fails visibly on error.
      */
     suspend fun generateScientificIllustration(
         scientificPrompt: String,
@@ -406,11 +684,7 @@ class AutonomousTutorAiClient(
 
     /**
      * Cloud TTS using Gemini 3.8 Flash TTS (`gemini-3.8-flash-tts`, fallback `gemini-3.8-flash-lite-tts`)
-     * via custom Gemini REST API (when user configured a key) or Firebase AI Logic SDK.
-     *
-     * Sends ONLY the verbatim spoken transcript in `TextPart.text` and passes delivery style
-     * out-of-band via `SpeechMetadata`, with `SpeechConfig(voice = Voice("Kore"), languageCode = ...)`.
-     * Never hides errors silently — returns full diagnostic details in `CloudTtsResult.Failure`.
+     * via custom Gemini REST API or Firebase AI Logic SDK.
      */
     @OptIn(PublicPreviewAPI::class)
     suspend fun synthesizeCloudSpeech(
@@ -450,7 +724,7 @@ class AutonomousTutorAiClient(
                     )
                 }
             } catch (e: CancellationException) {
-                if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                if (e !is TimeoutCancellationException) throw e
                 Log.e(AUTO_AI_TAG, "Gemini REST TTS timed out after 22s", e)
                 GeminiDirectRestClient.RestBinaryOutcome.Failure(
                     reason = "Gemini REST TTS timed out after 22s",
@@ -493,7 +767,6 @@ class AutonomousTutorAiClient(
             }
         }
 
-        // Primary Firebase AI Logic TTS path using Gemini 3.8 Flash TTS -> Gemini 3.8 Flash-Lite TTS
         for (modelId in CLOUD_TTS_MODELS) {
             try {
                 val ttsModel = Firebase.ai.generativeModel(
@@ -550,7 +823,7 @@ class AutonomousTutorAiClient(
                     )
                 }
             } catch (e: CancellationException) {
-                if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                if (e !is TimeoutCancellationException) throw e
                 val timeoutMsg = "Firebase AI Logic ($modelId) TTS timed out after 22s"
                 Log.e(AUTO_AI_TAG, timeoutMsg, e)
                 lastFailure = CloudTtsResult.Failure(
@@ -587,39 +860,97 @@ class AutonomousTutorAiClient(
             .find(message)?.groupValues?.getOrNull(1)?.toIntOrNull()
     }
 
+    /**
+     * Unified JSON text model caller with:
+     * - Concurrent request deduplication (`inFlightTextRequests` by signature)
+     * - Exponential backoff + jitter via `AiRequestRetryPolicy`
+     * - Automatic fallback model cascade (primary -> secondary -> lite)
+     * - Strict non-retry on User Cancellation, Auth, or App Check failures
+     */
     private suspend fun callJsonTextModel(
+        requestSignature: String,
         prompt: String,
         selectedModel: GeminiModelOption,
         taskLabel: String,
         timeoutMs: Long
     ): String {
-        val boundedTimeoutMs = timeoutMs.coerceIn(10_000L, 28_000L)
+        val existing = inFlightTextRequests[requestSignature]
+        if (existing != null) {
+            Log.i(AUTO_AI_TAG, "Coalescing duplicate in-flight AI request: $requestSignature")
+            return existing.await()
+        }
+
+        val deferred = CompletableDeferred<String>()
+        val prev = inFlightTextRequests.putIfAbsent(requestSignature, deferred)
+        if (prev != null) {
+            return prev.await()
+        }
+
+        try {
+            val result = executeJsonTextModelWithRetry(
+                prompt = prompt,
+                selectedModel = selectedModel,
+                taskLabel = taskLabel,
+                timeoutMs = timeoutMs
+            )
+            deferred.complete(result)
+            return result
+        } catch (e: Throwable) {
+            deferred.completeExceptionally(e)
+            throw e
+        } finally {
+            inFlightTextRequests.remove(requestSignature, deferred)
+        }
+    }
+
+    private suspend fun executeJsonTextModelWithRetry(
+        prompt: String,
+        selectedModel: GeminiModelOption,
+        taskLabel: String,
+        timeoutMs: Long
+    ): String {
+        val boundedTimeoutMs = timeoutMs.coerceIn(12_000L, 36_000L)
         val customKey = customApiKeyProvider().trim()
         var customKeyError: Throwable? = null
+
         if (customKey.isNotEmpty()) {
             try {
-                val res = withTimeout(boundedTimeoutMs + 4_000L) {
-                    GeminiDirectRestClient.generateContent(
-                        apiKey = customKey,
-                        modelCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel),
-                        inlineParts = emptyList(),
-                        textPrompt = prompt,
-                        responseSchemaKey = null,
-                        readTimeoutMs = boundedTimeoutMs.toInt()
+                return AiRequestRetryPolicy.executeWithRetry(
+                    maxAttempts = 2,
+                    onRetry = { attempt, cat, delayMs ->
+                        Log.w(AUTO_AI_TAG, "$taskLabel (Custom REST) retry #$attempt after $cat in ${delayMs}ms")
+                    }
+                ) { attempt ->
+                    val restModels = GeminiDirectRestClient.candidateRestModels(selectedModel).let { list ->
+                        if (attempt > 0 && list.size > 1) list.drop(1) + list.first() else list
+                    }
+                    val res = withTimeout(boundedTimeoutMs + 4_000L) {
+                        GeminiDirectRestClient.generateContent(
+                            apiKey = customKey,
+                            modelCandidates = restModels,
+                            inlineParts = emptyList(),
+                            textPrompt = prompt,
+                            responseSchemaKey = null,
+                            readTimeoutMs = boundedTimeoutMs.toInt()
+                        )
+                    }
+                    val extracted = extractJsonObject(res.text)
+                    if (extracted.isBlank() || !extracted.trimStart().startsWith("{")) {
+                        throw IllegalStateException("Invalid JSON returned by custom REST endpoint")
+                    }
+                    onUsageRecorded(
+                        AiUsageEvent(
+                            modelId = res.modelUsed,
+                            taskLabel = taskLabel,
+                            promptTokens = res.usage.promptTokens,
+                            outputTokens = res.usage.outputTokens,
+                            totalTokens = res.usage.totalTokens
+                        )
                     )
+                    extracted
                 }
-                onUsageRecorded(
-                    AiUsageEvent(
-                        modelId = res.modelUsed,
-                        taskLabel = taskLabel,
-                        promptTokens = res.usage.promptTokens,
-                        outputTokens = res.usage.outputTokens,
-                        totalTokens = res.usage.totalTokens
-                    )
-                )
-                return extractJsonObject(res.text)
             } catch (e: CancellationException) {
-                if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                if (e !is TimeoutCancellationException) throw e
                 customKeyError = e
                 Log.w(AUTO_AI_TAG, "$taskLabel timed out on custom API key; falling back to Firebase AI Logic...", e)
             } catch (e: GeminiApiHttpException) {
@@ -632,23 +963,35 @@ class AutonomousTutorAiClient(
             }
         }
 
-        // Resilient Firebase AI Logic cascade using at most 2 active Gemini 3.x / 4.x models.
-        val firebaseCandidates = AiFallbackPolicy.buildCandidateModelIds(selectedModel).take(2)
-
+        // Resilient Firebase AI Logic cascade with per-model retry on transient failures
+        val firebaseCandidates = AiFallbackPolicy.buildCandidateModelIds(selectedModel).take(3)
         var lastError: Throwable? = customKeyError
+
         for (modelId in firebaseCandidates) {
             try {
-                val model = Firebase.ai.generativeModel(
-                    modelName = modelId,
-                    generationConfig = generationConfig {
-                        responseMimeType = "application/json"
+                return AiRequestRetryPolicy.executeWithRetry(
+                    maxAttempts = 2,
+                    onRetry = { attempt, cat, delayMs ->
+                        Log.w(AUTO_AI_TAG, "$taskLabel ($modelId) retry #$attempt after $cat in ${delayMs}ms")
                     }
-                )
-                val response = withTimeout(boundedTimeoutMs) {
-                    model.generateContent(prompt)
-                }
-                val text = response.text?.trim()
-                if (!text.isNullOrBlank()) {
+                ) {
+                    val model = Firebase.ai.generativeModel(
+                        modelName = modelId,
+                        generationConfig = generationConfig {
+                            responseMimeType = "application/json"
+                        }
+                    )
+                    val response = withTimeout(boundedTimeoutMs) {
+                        model.generateContent(prompt)
+                    }
+                    val text = response.text?.trim().orEmpty()
+                    if (text.isBlank()) {
+                        throw IllegalStateException("AI returned an empty JSON response ($modelId).")
+                    }
+                    val extracted = extractJsonObject(text)
+                    if (extracted.isBlank() || !extracted.trimStart().startsWith("{")) {
+                        throw IllegalStateException("AI returned invalid JSON payload ($modelId).")
+                    }
                     val meta = response.usageMetadata
                     onUsageRecorded(
                         AiUsageEvent(
@@ -659,19 +1002,17 @@ class AutonomousTutorAiClient(
                             totalTokens = meta?.totalTokenCount ?: 0
                         )
                     )
-                    return extractJsonObject(text)
+                    extracted
                 }
-                lastError = IllegalStateException("AI returned an empty JSON response ($modelId).")
             } catch (e: CancellationException) {
-                if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                if (e !is TimeoutCancellationException) throw e
                 lastError = e
-                Log.w(AUTO_AI_TAG, "$taskLabel timed out on $modelId; trying next model...")
+                Log.w(AUTO_AI_TAG, "$taskLabel timed out on $modelId; falling back to next model...")
             } catch (e: Exception) {
                 lastError = e
-                Log.w(AUTO_AI_TAG, "$taskLabel failed on $modelId (${e.message}); trying next model...")
-                // If App Check / Play Integrity / Auth failed (e.g. non-GMS Huawei device without custom key),
-                // do NOT loop over additional Firebase models because they share the same App Check token.
-                if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
+                val cat = AiRequestRetryPolicy.classifyError(e)
+                Log.w(AUTO_AI_TAG, "$taskLabel failed on $modelId ($cat: ${e.message}); trying next model...")
+                if (cat == AiErrorCategory.AUTHENTICATION_ERROR || cat == AiErrorCategory.APP_CHECK_ERROR) {
                     break
                 }
             }

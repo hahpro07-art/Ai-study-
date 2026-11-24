@@ -100,6 +100,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.AppLanguage
+import com.example.data.ai.AutonomousTeachingState
 import com.example.data.ai.AutonomousTeachingStyle
 import com.example.data.ai.SpokenBoardSegment
 import com.example.data.ai.TopicCoverageStatus
@@ -174,6 +175,12 @@ fun AutonomousTutorStudioPane(
     onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit,
     onOpen3DLab: () -> Unit = {},
     onOpenAiEngineClick: (() -> Unit)? = null,
+    onTurnPresentationFinished: (String) -> Unit = {},
+    onToggleAutopilot: () -> Unit = {},
+    onToggleVoiceAutoListen: () -> Unit = {},
+    onToggleLessonPause: () -> Unit = {},
+    onConsumeAutoListenTrigger: () -> Unit = {},
+    onListeningStateChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -232,20 +239,83 @@ fun AutonomousTutorStudioPane(
     var micPermissionError by remember { mutableStateOf<String?>(null) }
     var userStageOverride by remember { mutableStateOf<TutorStageFocus?>(null) }
 
+    val latestOnRequestNextTurn = rememberUpdatedState(onRequestNextTurn)
+    val latestOnTurnPresentationFinished = rememberUpdatedState(onTurnPresentationFinished)
+    val latestCheckpointQuestion = rememberUpdatedState(state.checkpointQuestion)
+    val latestIsAutopilot = rememberUpdatedState(state.isAutopilotEnabled)
+    val latestIsGenerating = rememberUpdatedState(state.isGeneratingTurn)
+
+    fun startVoiceCapture(autoSubmitAnswer: Boolean) {
+        audioEngine.pause()
+        speechController.startListening(
+            language = language,
+            onNoSpeech = { onListeningStateChanged(false) }
+        ) { finalText ->
+            onListeningStateChanged(false)
+            val cleaned = finalText.trim()
+            if (cleaned.isNotEmpty()) {
+                if (autoSubmitAnswer && !latestIsGenerating.value) {
+                    studentInputText = ""
+                    latestOnRequestNextTurn.value(cleaned, false)
+                } else {
+                    studentInputText = cleaned
+                }
+            }
+        }
+    }
+
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
             micPermissionError = null
-            audioEngine.pause()
-            speechController.startListening(language) { finalText ->
-                studentInputText = finalText
-            }
+            startVoiceCapture(
+                autoSubmitAnswer = latestIsAutopilot.value && latestCheckpointQuestion.value.isNotBlank()
+            )
         } else {
             micPermissionError = if (isAr) {
                 "يرجى السماح بصلاحية الميكروفون للتحدث مع المدرّس بالصوت."
             } else {
                 "Please grant microphone permission to speak with your AI Tutor."
+            }
+        }
+    }
+
+    // Strict separation between SPEAKING and LISTENING: never allow mic recording while professor speaks
+    LaunchedEffect(playbackState) {
+        if (playbackState == AudioPlaybackState.PLAYING || playbackState == AudioPlaybackState.LOADING) {
+            if (isListening) {
+                speechController.stopListening()
+            }
+        }
+    }
+
+    LaunchedEffect(isListening) {
+        onListeningStateChanged(isListening)
+    }
+
+    // Hands-free Auto-Listening when professor finishes speaking a checkpoint question
+    LaunchedEffect(state.autoListenTriggerId) {
+        val triggerId = state.autoListenTriggerId
+        if (!triggerId.isNullOrBlank()) {
+            onConsumeAutoListenTrigger()
+            val canAutoListen = state.isVoiceAutoListenEnabled &&
+                !state.isLessonPaused &&
+                !state.isGeneratingTurn &&
+                playbackState != AudioPlaybackState.PLAYING &&
+                playbackState != AudioPlaybackState.LOADING &&
+                speechController.isAvailable &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+            if (canAutoListen) {
+                kotlinx.coroutines.delay(320L)
+                if (audioEngine.playbackState.value != AudioPlaybackState.PLAYING &&
+                    audioEngine.playbackState.value != AudioPlaybackState.LOADING
+                ) {
+                    startVoiceCapture(autoSubmitAnswer = true)
+                }
             }
         }
     }
@@ -259,7 +329,7 @@ fun AutonomousTutorStudioPane(
 
     var lastSpokenTurnEventId by rememberSaveable { mutableStateOf("") }
 
-    // Auto-speak newly generated tutor turn segments seamlessly & let AI lead stage focus
+    // Auto-speak newly generated tutor turn segments seamlessly & trigger Autopilot/Listening on completion
     // Guarded by lastSpokenTurnEventId so Compose recompositions never re-trigger TTS playback.
     LaunchedEffect(state.latestTurnEventId) {
         val eventId = state.latestTurnEventId
@@ -267,8 +337,29 @@ fun AutonomousTutorStudioPane(
             lastSpokenTurnEventId = eventId
             showCheckpointHint = false
             userStageOverride = null
-            audioEngine.speakSegments(state.segments, language, startIndex = 0)
-            onConsumeTurnEvent()
+            if (isListening) {
+                speechController.stopListening()
+            }
+            if (isMuted) {
+                // When muted, display full board & let student read briefly, then notify completion
+                onConsumeTurnEvent()
+                kotlinx.coroutines.delay(2_200L)
+                latestOnTurnPresentationFinished.value(eventId)
+            } else {
+                audioEngine.speakSegments(
+                    segments = state.segments,
+                    language = language,
+                    startIndex = 0,
+                    onComplete = {
+                        latestOnTurnPresentationFinished.value(eventId)
+                    },
+                    onError = {
+                        // Even if audio fails on a device without TTS, still allow checkpoint listening/reading
+                        latestOnTurnPresentationFinished.value(eventId)
+                    }
+                )
+                onConsumeTurnEvent()
+            }
         }
     }
 
@@ -479,6 +570,7 @@ fun AutonomousTutorStudioPane(
                                 text = when {
                                     state.isGeneratingTurn -> if (isAr) "المدرّس يجهّز الشرح والرسم..." else "Tutor preparing step & board..."
                                     state.segments.isEmpty() -> if (isAr) "ابدأ شرح هذا الموضوع" else "Start Teaching Topic"
+                                    state.isAutopilotEnabled && !state.isLessonPaused -> if (isAr) "تخطي للخطوة التالية (الشرح التلقائي نشط)" else "Next Step (Autopilot Active)"
                                     else -> if (isAr) "واصل الشرح (الخطوة التالية)" else "Continue Lesson (Next Step)"
                                 },
                                 maxLines = 1,
@@ -493,6 +585,146 @@ fun AutonomousTutorStudioPane(
                                 .testTag("rebuild_syllabus_button")
                         ) {
                             Icon(Icons.Rounded.Replay, contentDescription = if (isAr) "إعادة بناء المنهج" else "Rebuild map", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+
+                // Live Autonomous Professor Lifecycle Status & Autopilot / Pause / Auto-Listen Controls
+                if (state.syllabusTopics.isNotEmpty()) {
+                    val liveStatusLabel = when {
+                        isListening -> if (isAr) "يستمع إليك الآن — تحدث بإجابتك..." else "Listening to your answer..."
+                        state.isLessonPaused -> if (isAr) "تم إيقاف الدرس مؤقتاً — اضغط متابعة للاستئناف" else "Lesson paused — tap Resume to continue"
+                        else -> if (isAr) state.teachingState.arLabel else state.teachingState.enLabel
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            when {
+                                isListening -> ErrorCoral.copy(alpha = 0.6f)
+                                state.teachingState == AutonomousTeachingState.COMPLETED -> SuccessGreen.copy(alpha = 0.6f)
+                                else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("autonomous_lifecycle_status_strip")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                isListening -> ErrorCoral
+                                                state.teachingState == AutonomousTeachingState.COMPLETED -> SuccessGreen
+                                                isSpeaking -> MaterialTheme.colorScheme.primary
+                                                else -> MaterialTheme.colorScheme.secondary
+                                            }
+                                        )
+                                )
+                                Text(
+                                    text = liveStatusLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (state.currentSubConcept.isNotBlank()) {
+                                    Text(
+                                        text = state.currentSubConcept,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 150.dp)
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FilterChip(
+                                    selected = state.isAutopilotEnabled,
+                                    onClick = onToggleAutopilot,
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    },
+                                    label = {
+                                        Text(
+                                            text = if (state.isAutopilotEnabled) {
+                                                if (isAr) "تدريس تلقائي مستمر" else "Autopilot ON"
+                                            } else {
+                                                if (isAr) "وضع يدوي" else "Manual Mode"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("autonomous_autopilot_toggle")
+                                )
+                                FilterChip(
+                                    selected = state.isVoiceAutoListenEnabled,
+                                    onClick = onToggleVoiceAutoListen,
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    },
+                                    label = {
+                                        Text(
+                                            text = if (state.isVoiceAutoListenEnabled) {
+                                                if (isAr) "استماع تلقائي بعد السؤال" else "Auto-Listen ON"
+                                            } else {
+                                                if (isAr) "ميكروفون يدوي" else "Manual Mic"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("autonomous_autolisten_toggle")
+                                )
+                                AssistChip(
+                                    onClick = {
+                                        if (!state.isLessonPaused) {
+                                            audioEngine.pause()
+                                            speechController.stopListening()
+                                        }
+                                        onToggleLessonPause()
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (state.isLessonPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = if (state.isLessonPaused) {
+                                                if (isAr) "متابعة الدرس" else "Resume Lesson"
+                                            } else {
+                                                if (isAr) "إيقاف مؤقت" else "Pause Lesson"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("autonomous_pause_resume_button")
+                                )
+                            }
                         }
                     }
                 }
@@ -1099,10 +1331,9 @@ fun AutonomousTutorStudioPane(
                                     ) == PackageManager.PERMISSION_GRANTED
                                     if (granted) {
                                         micPermissionError = null
-                                        audioEngine.pause()
-                                        speechController.startListening(language) { finalText ->
-                                            studentInputText = finalText
-                                        }
+                                        startVoiceCapture(
+                                            autoSubmitAnswer = state.isAutopilotEnabled && state.checkpointQuestion.isNotBlank()
+                                        )
                                     } else {
                                         micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                     }

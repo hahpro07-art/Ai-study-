@@ -14,7 +14,10 @@ import com.example.core.PreferencesRepository
 import com.example.core.StudyErrorFormatter
 import com.example.core.ThemePreference
 import com.example.data.ai.AiUsageStats
+import com.example.data.ai.AutonomousTeachingSessionEnvelope
+import com.example.data.ai.AutonomousTeachingState
 import com.example.data.ai.AutonomousTeachingStyle
+import com.example.data.ai.AutonomousTurnContext
 import com.example.data.ai.BoardElementType
 import com.example.data.ai.ExamDifficulty
 import com.example.data.ai.ExamFeedbackMode
@@ -31,10 +34,12 @@ import com.example.data.ai.QuizQuestion
 import com.example.data.ai.QuizQuestionType
 import com.example.data.ai.SmartboardElement
 import com.example.data.ai.SpokenBoardSegment
+import com.example.data.ai.StudentAnswerEvaluation
 import com.example.data.ai.StudyAiService
 import com.example.data.ai.TopicCoverageStatus
 import com.example.data.ai.TutorExpression
 import com.example.data.ai.TutorPedagogicalAction
+import com.example.data.ai.TutorQuestionType
 import com.example.data.ai.TutorStageFocus
 import com.example.data.ai.TutorTeachingStyle
 import com.example.data.ai.WhiteboardInteractionEntry
@@ -69,6 +74,8 @@ import com.example.domain.pdf.PdfPageRenderer
 import com.example.domain.rag.PdfCitation
 import com.example.domain.rag.RagRetriever
 import com.example.domain.study.RecallQuality
+import com.example.domain.tutor.AutonomousTeachingStateMachine
+import com.example.domain.tutor.PostPresentationDecision
 import com.example.domain.tutor.SmartboardValidator
 import com.example.domain.voice.CloudTtsResult
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -134,20 +141,35 @@ data class HomeworkSolverUiState(
 )
 
 data class AutonomousTutorUiState(
+    val sessionId: String = "",
     val syllabusTopics: List<CourseTopicEntity> = emptyList(),
     val extractionReport: MaterialExtractionReportEntity? = null,
     val activeTopicId: String = "",
     val preferredStyle: AutonomousTeachingStyle = AutonomousTeachingStyle.SIMPLE_FROM_ZERO,
+    val teachingState: AutonomousTeachingState = AutonomousTeachingState.IDLE,
+    val isAutopilotEnabled: Boolean = true,
+    val isVoiceAutoListenEnabled: Boolean = true,
+    val isLessonPaused: Boolean = false,
     val turnCount: Int = 0,
     val currentHeadline: String = "",
+    val currentSubConcept: String = "",
     val stageFocus: TutorStageFocus = TutorStageFocus.TUTOR_AND_BOARD,
     val tutorExpression: TutorExpression = TutorExpression.EXPLAINING,
     val recommended3DConcept: String = "",
     val boardElements: List<SmartboardElement> = emptyList(),
     val segments: List<SpokenBoardSegment> = emptyList(),
     val latestTurnEventId: String? = null,
+    val autoListenTriggerId: String? = null,
     val checkpointQuestion: String = "",
     val checkpointHint: String = "",
+    val questionType: TutorQuestionType = TutorQuestionType.QUICK_CHECK,
+    val latestAnswerEvaluation: StudentAnswerEvaluation? = null,
+    val qaHistory: List<StudentAnswerEvaluation> = emptyList(),
+    val completedObjectivesList: List<String> = emptyList(),
+    val remainingObjectivesList: List<String> = emptyList(),
+    val rollingContextSummary: String = "",
+    val askedQuestionsHistory: List<String> = emptyList(),
+    val reteachAttemptsByConcept: Map<String, Int> = emptyMap(),
     val interruptStack: List<InterruptAnchor> = emptyList(),
     val suggestNextTopic: Boolean = false,
     val isBuildingSyllabus: Boolean = false,
@@ -324,6 +346,8 @@ class StudyAppViewModel(
     private var autonomousObserversJob: Job? = null
     private var syllabusPipelineJob: Job? = null
     private var tutorTurnJob: Job? = null
+    private var autopilotAdvanceJob: Job? = null
+    private var lastCompletedPresentationEventId: String? = null
     private var pdfIngestionJob: Job? = null
 
     // --- PREFERENCES ---
@@ -1899,14 +1923,33 @@ class StudyAppViewModel(
             launch {
                 val savedSession = cloudRepo.getAutonomousSession(subjectId)
                 if (savedSession != null) {
+                    val envelope = AutonomousTeachingSessionEnvelope.fromJsonString(savedSession.interruptStackJson)
                     _autonomousTutorState.update { st ->
                         st.copy(
+                            sessionId = envelope.sessionId.ifBlank { "session_${subjectId.take(10)}" },
                             activeTopicId = savedSession.activeTopicId.ifBlank { st.activeTopicId },
                             preferredStyle = AutonomousTeachingStyle.fromKey(savedSession.preferredStyleKey),
+                            teachingState = if (envelope.teachingState == AutonomousTeachingState.GENERATING ||
+                                envelope.teachingState == AutonomousTeachingState.EVALUATING
+                            ) AutonomousTeachingState.RESUMING else envelope.teachingState,
+                            isAutopilotEnabled = envelope.isAutopilotEnabled,
+                            isVoiceAutoListenEnabled = envelope.isVoiceAutoListenEnabled,
                             turnCount = savedSession.turnCount,
+                            currentHeadline = envelope.currentHeadline.ifBlank { st.currentHeadline },
+                            currentSubConcept = envelope.currentSubConcept,
                             boardElements = SmartboardElement.listFromJson(savedSession.boardElementsJson),
                             segments = SpokenBoardSegment.listFromJson(savedSession.segmentsHistoryJson),
-                            interruptStack = InterruptAnchor.listFromJson(savedSession.interruptStackJson)
+                            interruptStack = envelope.interruptStack,
+                            completedObjectivesList = envelope.completedObjectives,
+                            remainingObjectivesList = envelope.remainingObjectives,
+                            rollingContextSummary = envelope.rollingContextSummary,
+                            qaHistory = envelope.qaHistory,
+                            latestAnswerEvaluation = envelope.qaHistory.lastOrNull(),
+                            askedQuestionsHistory = envelope.askedQuestionsHistory,
+                            reteachAttemptsByConcept = envelope.reteachAttemptsByConcept,
+                            checkpointQuestion = envelope.checkpointQuestion,
+                            checkpointHint = envelope.checkpointHint,
+                            questionType = envelope.questionType
                         )
                     }
                 }
@@ -2272,7 +2315,14 @@ class StudyAppViewModel(
                     isInterruptQuestion = false,
                     activeInterruptAnchor = null,
                     language = lang,
-                    selectedModel = preferences.value.selectedModel
+                    selectedModel = preferences.value.selectedModel,
+                    turnContext = AutonomousTurnContext(
+                        completedObjectives = emptyList(),
+                        remainingObjectives = parseJsonStringList(firstTopic.objectivesJson),
+                        currentSubConcept = parseJsonStringList(firstTopic.subConceptsJson).firstOrNull().orEmpty(),
+                        turnNumber = 0,
+                        isAutopilotMode = _autonomousTutorState.value.isAutopilotEnabled
+                    )
                 )
 
                 if (firstTurn.segments.isEmpty() && firstTurn.boardOperations.isEmpty()) {
@@ -2290,7 +2340,8 @@ class StudyAppViewModel(
                     subject = subject,
                     activeTopic = firstTopic,
                     turn = firstTurn,
-                    nextInterruptStack = emptyList()
+                    nextInterruptStack = emptyList(),
+                    hadStudentAnswer = false
                 )
                 _autonomousTutorState.update {
                     it.copy(
@@ -2379,14 +2430,27 @@ class StudyAppViewModel(
     fun selectAutonomousTopic(topicId: String, autoStartLesson: Boolean = true) {
         val subjectId = _workspace.value.activeSubjectId ?: return
         tutorTurnJob?.cancel()
+        autopilotAdvanceJob?.cancel()
+        val chosenTopic = _autonomousTutorState.value.syllabusTopics.firstOrNull { it.id == topicId }
+        val topicObjectives = chosenTopic?.let { parseJsonStringList(it.objectivesJson) }.orEmpty()
         _autonomousTutorState.update {
             it.copy(
                 activeTopicId = topicId,
+                teachingState = AutonomousTeachingState.PLANNING,
+                isLessonPaused = false,
                 boardElements = emptyList(),
                 segments = emptyList(),
                 checkpointQuestion = "",
                 checkpointHint = "",
+                latestAnswerEvaluation = null,
+                completedObjectivesList = emptyList(),
+                remainingObjectivesList = topicObjectives,
+                currentSubConcept = "",
+                rollingContextSummary = "",
+                askedQuestionsHistory = emptyList(),
+                reteachAttemptsByConcept = emptyMap(),
                 suggestNextTopic = false,
+                autoListenTriggerId = null,
                 errorMessage = null
             )
         }
@@ -2394,6 +2458,123 @@ class StudyAppViewModel(
             persistAutonomousSession(subjectId)
             if (autoStartLesson) {
                 requestNextAutonomousTurn(studentInput = null, isInterrupt = false)
+            }
+        }
+    }
+
+    fun toggleAutonomousAutopilot() {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        autopilotAdvanceJob?.cancel()
+        _autonomousTutorState.update { st ->
+            st.copy(isAutopilotEnabled = !st.isAutopilotEnabled)
+        }
+        viewModelScope.launch { persistAutonomousSession(subjectId) }
+    }
+
+    fun toggleAutonomousVoiceAutoListen() {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        _autonomousTutorState.update { st ->
+            st.copy(isVoiceAutoListenEnabled = !st.isVoiceAutoListenEnabled)
+        }
+        viewModelScope.launch { persistAutonomousSession(subjectId) }
+    }
+
+    fun toggleAutonomousLessonPause() {
+        autopilotAdvanceJob?.cancel()
+        _autonomousTutorState.update { st ->
+            val nextPaused = !st.isLessonPaused
+            st.copy(
+                isLessonPaused = nextPaused,
+                teachingState = if (nextPaused) AutonomousTeachingState.IDLE else AutonomousTeachingState.RESUMING
+            )
+        }
+        val st = _autonomousTutorState.value
+        if (!st.isLessonPaused && st.isAutopilotEnabled && !st.isGeneratingTurn &&
+            st.checkpointQuestion.isBlank() && !st.suggestNextTopic && st.syllabusTopics.isNotEmpty()
+        ) {
+            requestNextAutonomousTurn(studentInput = null, isInterrupt = false)
+        }
+    }
+
+    fun consumeAutoListenTrigger() {
+        _autonomousTutorState.update { it.copy(autoListenTriggerId = null) }
+    }
+
+    fun setAutonomousListeningState(listening: Boolean) {
+        _autonomousTutorState.update { st ->
+            val nextState = when {
+                listening -> AutonomousTeachingState.LISTENING
+                st.isGeneratingTurn -> st.teachingState
+                st.checkpointQuestion.isNotBlank() -> AutonomousTeachingState.LISTENING
+                st.suggestNextTopic -> AutonomousTeachingState.COMPLETED
+                else -> AutonomousTeachingState.IDLE
+            }
+            st.copy(teachingState = nextState)
+        }
+    }
+
+    /**
+     * Called when the professor finishes speaking all segments of the current turn.
+     * Drives the Autonomous Teaching Engine loop:
+     * - If the turn ends with a checkpointQuestion -> enters LISTENING & emits autoListenTriggerId
+     *   so the microphone opens automatically AFTER the professor stops speaking.
+     * - If no checkpointQuestion and objectives remain & Autopilot is ON -> automatically generates
+     *   the next sub-concept turn after a brief natural pacing pause without manual button taps!
+     * - If topic objectives are complete -> transitions to COMPLETED.
+     */
+    fun onAutonomousTurnPresentationFinished(turnEventId: String) {
+        if (turnEventId.isNotBlank() && turnEventId == lastCompletedPresentationEventId) return
+        lastCompletedPresentationEventId = turnEventId
+        val st = _autonomousTutorState.value
+        val decision = AutonomousTeachingStateMachine.decideAfterPresentation(
+            isLessonPaused = st.isLessonPaused,
+            isGeneratingTurn = st.isGeneratingTurn,
+            isAutopilotEnabled = st.isAutopilotEnabled,
+            checkpointQuestion = st.checkpointQuestion,
+            isTopicCompleted = st.suggestNextTopic,
+            hasActiveInterrupt = st.interruptStack.isNotEmpty()
+        )
+
+        when (decision) {
+            PostPresentationDecision.START_LISTENING_FOR_ANSWER -> {
+                _autonomousTutorState.update {
+                    it.copy(
+                        teachingState = AutonomousTeachingState.LISTENING,
+                        tutorExpression = TutorExpression.LISTENING,
+                        autoListenTriggerId = if (it.isVoiceAutoListenEnabled) "listen_${System.currentTimeMillis()}" else null
+                    )
+                }
+            }
+            PostPresentationDecision.COMPLETE_TOPIC -> {
+                _autonomousTutorState.update {
+                    it.copy(
+                        teachingState = AutonomousTeachingState.COMPLETED,
+                        tutorExpression = TutorExpression.ENCOURAGING
+                    )
+                }
+            }
+            PostPresentationDecision.AUTO_ADVANCE_NEXT_STEP -> {
+                autopilotAdvanceJob?.cancel()
+                _autonomousTutorState.update {
+                    it.copy(teachingState = AutonomousTeachingState.RESUMING)
+                }
+                autopilotAdvanceJob = viewModelScope.launch {
+                    delay(950L)
+                    val fresh = _autonomousTutorState.value
+                    if (!fresh.isLessonPaused && fresh.isAutopilotEnabled &&
+                        !fresh.isGeneratingTurn && !fresh.isBuildingSyllabus &&
+                        fresh.checkpointQuestion.isBlank() && !fresh.suggestNextTopic
+                    ) {
+                        requestNextAutonomousTurn(studentInput = null, isInterrupt = false)
+                    }
+                }
+            }
+            PostPresentationDecision.PAUSE_OR_IDLE -> {
+                _autonomousTutorState.update {
+                    if (!it.isGeneratingTurn && it.teachingState == AutonomousTeachingState.PRESENTING) {
+                        it.copy(teachingState = AutonomousTeachingState.IDLE)
+                    } else it
+                }
             }
         }
     }
@@ -2444,17 +2625,32 @@ class StudyAppViewModel(
         val activeTopic = st.activeTopic ?: return
         val lang = preferences.value.language
         val isAr = lang == AppLanguage.AR
+        autopilotAdvanceJob?.cancel()
+
+        val hasAnswer = !studentInput.isNullOrBlank() && !isInterrupt
+        val initialTeachingState = when {
+            hasAnswer -> AutonomousTeachingState.EVALUATING
+            isInterrupt -> AutonomousTeachingState.GENERATING
+            else -> AutonomousTeachingState.GENERATING
+        }
 
         tutorTurnJob = viewModelScope.launch {
             _autonomousTutorState.update {
                 it.copy(
                     isGeneratingTurn = true,
+                    isLessonPaused = false,
+                    teachingState = initialTeachingState,
+                    autoListenTriggerId = null,
                     errorMessage = null,
                     tutorExpression = TutorExpression.THINKING,
                     pipelineState = it.pipelineState.copy(
                         currentStage = MaterialPipelineStage.LESSON_GENERATION,
                         progressFraction = 0.92f,
-                        statusDetail = if (isAr) "جاري تحضير خطوة الشرح والسبورة: ${activeTopic.topicTitle}..." else "Generating lesson turn for ${activeTopic.topicTitle}...",
+                        statusDetail = if (hasAnswer) {
+                            if (isAr) "الأستاذ يحلل إجابتك علمياً ويجهز التغذية الراجعة على السبورة..." else "Professor is semantically evaluating your answer..."
+                        } else {
+                            if (isAr) "جاري تحضير خطوة الشرح والسبورة: ${activeTopic.topicTitle}..." else "Generating lesson turn for ${activeTopic.topicTitle}..."
+                        },
                         isRunning = true,
                         failedStage = null,
                         failureReason = null
@@ -2480,6 +2676,14 @@ class StudyAppViewModel(
                 val topicChunks = selectChunksForTopic(allChunks, activeTopic, studentInput)
                 val unextractable = parseJsonStringList(st.extractionReport?.unextractablePagesJson ?: "[]")
 
+                val allObjectives = parseJsonStringList(activeTopic.objectivesJson)
+                val completedObjs = st.completedObjectivesList
+                val remainingObjs = st.remainingObjectivesList.ifEmpty {
+                    allObjectives.filter { o -> completedObjs.none { it.equals(o, ignoreCase = true) } }
+                }
+                val conceptKey = st.currentSubConcept.ifBlank { activeTopic.topicTitle }.trim().lowercase()
+                val reteachCount = st.reteachAttemptsByConcept[conceptKey] ?: 0
+
                 val turn = aiService.autonomousTutorClient.generateAutonomousTutorTurn(
                     subjectTitle = subject.title,
                     activeTopic = activeTopic,
@@ -2492,7 +2696,19 @@ class StudyAppViewModel(
                     isInterruptQuestion = isInterrupt,
                     activeInterruptAnchor = null,
                     language = lang,
-                    selectedModel = preferences.value.selectedModel
+                    selectedModel = preferences.value.selectedModel,
+                    turnContext = AutonomousTurnContext(
+                        completedObjectives = completedObjs,
+                        remainingObjectives = remainingObjs,
+                        currentSubConcept = st.currentSubConcept,
+                        rollingContextSummary = st.rollingContextSummary,
+                        askedQuestionsHistory = st.askedQuestionsHistory,
+                        pendingCheckpointQuestion = st.checkpointQuestion,
+                        reteachAttemptCount = reteachCount,
+                        forceAdvanceAfterReteach = reteachCount >= AutonomousTeachingStateMachine.MAX_RETEACH_ATTEMPTS,
+                        turnNumber = st.turnCount,
+                        isAutopilotMode = st.isAutopilotEnabled
+                    )
                 )
 
                 if (turn.segments.isEmpty() && turn.boardOperations.isEmpty()) {
@@ -2509,7 +2725,8 @@ class StudyAppViewModel(
                     turn = turn,
                     nextInterruptStack = if (isInterrupt && turn.resumeAnchorNote.isNotBlank() && updatedStack.isNotEmpty()) {
                         updatedStack.dropLast(1) + updatedStack.last().copy(resumeNote = turn.resumeAnchorNote)
-                    } else updatedStack
+                    } else updatedStack,
+                    hadStudentAnswer = hasAnswer
                 )
                 _autonomousTutorState.update {
                     it.copy(
@@ -2529,6 +2746,7 @@ class StudyAppViewModel(
                 _autonomousTutorState.update {
                     it.copy(
                         isGeneratingTurn = false,
+                        teachingState = AutonomousTeachingState.IDLE,
                         pipelineState = it.pipelineState.copy(isRunning = false)
                     )
                 }
@@ -2543,6 +2761,7 @@ class StudyAppViewModel(
                 _autonomousTutorState.update {
                     it.copy(
                         isGeneratingTurn = false,
+                        teachingState = AutonomousTeachingState.ERROR,
                         errorMessage = errText,
                         pipelineState = it.pipelineState.copy(
                             currentStage = MaterialPipelineStage.LESSON_GENERATION,
@@ -2564,11 +2783,13 @@ class StudyAppViewModel(
         val remainingStack = st.interruptStack.dropLast(1)
         val restoredBoard = SmartboardElement.listFromJson(anchor.savedBoardJson)
         val targetTopic = st.syllabusTopics.firstOrNull { it.id == anchor.topicId } ?: st.activeTopic ?: return
+        autopilotAdvanceJob?.cancel()
 
         viewModelScope.launch {
             _autonomousTutorState.update {
                 it.copy(
                     isGeneratingTurn = true,
+                    teachingState = AutonomousTeachingState.RESUMING,
                     activeTopicId = targetTopic.id,
                     boardElements = restoredBoard,
                     interruptStack = remainingStack,
@@ -2592,22 +2813,35 @@ class StudyAppViewModel(
                     isInterruptQuestion = false,
                     activeInterruptAnchor = anchor,
                     language = preferences.value.language,
-                    selectedModel = preferences.value.selectedModel
+                    selectedModel = preferences.value.selectedModel,
+                    turnContext = AutonomousTurnContext(
+                        completedObjectives = st.completedObjectivesList,
+                        remainingObjectives = st.remainingObjectivesList,
+                        currentSubConcept = st.currentSubConcept,
+                        rollingContextSummary = st.rollingContextSummary,
+                        askedQuestionsHistory = st.askedQuestionsHistory,
+                        turnNumber = st.turnCount,
+                        isAutopilotMode = st.isAutopilotEnabled
+                    )
                 )
                 applyAutonomousTurnResult(
                     subjectId = subjectId,
                     subject = subject,
                     activeTopic = targetTopic,
                     turn = turn,
-                    nextInterruptStack = remainingStack
+                    nextInterruptStack = remainingStack,
+                    hadStudentAnswer = false
                 )
             } catch (e: CancellationException) {
-                _autonomousTutorState.update { it.copy(isGeneratingTurn = false) }
+                _autonomousTutorState.update {
+                    it.copy(isGeneratingTurn = false, teachingState = AutonomousTeachingState.IDLE)
+                }
                 throw e
             } catch (e: Exception) {
                 _autonomousTutorState.update {
                     it.copy(
                         isGeneratingTurn = false,
+                        teachingState = AutonomousTeachingState.ERROR,
                         errorMessage = formatDetailedError(
                             e,
                             fallbackAr = "تعذّر استئناف الدرس بعد المقاطعة.",
@@ -2624,18 +2858,46 @@ class StudyAppViewModel(
         subject: StudySubject,
         activeTopic: CourseTopicEntity,
         turn: com.example.data.ai.AutonomousTutorTurn,
-        nextInterruptStack: List<InterruptAnchor>
+        nextInterruptStack: List<InterruptAnchor>,
+        hadStudentAnswer: Boolean = false
     ) {
-        val currentBoard = _autonomousTutorState.value.boardElements
-        val nextBoard = SmartboardValidator.applyOperations(currentBoard, turn.boardOperations)
+        val currentState = _autonomousTutorState.value
+        val nextTurnNumber = currentState.turnCount + 1
+        val lang = preferences.value.language
+        val enrichedOps = SmartboardValidator.enrichBoardOperationsForTurn(
+            turn = turn,
+            turnNumber = nextTurnNumber,
+            language = lang
+        )
+        val nextBoard = SmartboardValidator.applyOperations(currentState.boardElements, enrichedOps)
 
-        // Update topic real coverage progress & weak-concept mastery tracking
-        val coveredIncrement = turn.coveredObjectives.size
-        val nextCoveredCount = (activeTopic.objectivesCoveredCount + coveredIncrement)
-            .coerceIn(0, activeTopic.objectivesTotalCount.coerceAtLeast(1))
-        val isCompleted = turn.action == TutorPedagogicalAction.COMPLETE_TOPIC ||
-            turn.suggestNextTopic ||
-            nextCoveredCount >= activeTopic.objectivesTotalCount.coerceAtLeast(1)
+        // Ensure spoken segments link cleanly to synthesized checkpoint / evaluation board elements
+        val patchedSegments = turn.segments.mapIndexed { idx, seg ->
+            if (idx == turn.segments.lastIndex && turn.checkpointQuestion.isNotBlank()) {
+                val qElId = nextBoard.lastOrNull { it.type == BoardElementType.CHECKPOINT_QUESTION }?.id
+                if (!qElId.isNullOrBlank() && qElId !in seg.linkedElementIds) {
+                    seg.copy(linkedElementIds = seg.linkedElementIds + qElId)
+                } else seg
+            } else if (idx == 0 && turn.answerEvaluation?.isEvaluated == true) {
+                val eElId = nextBoard.lastOrNull { it.type == BoardElementType.ANSWER_EVALUATION }?.id
+                if (!eElId.isNullOrBlank() && eElId !in seg.linkedElementIds) {
+                    seg.copy(linkedElementIds = listOf(eElId) + seg.linkedElementIds)
+                } else seg
+            } else seg
+        }
+
+        val allObjectives = parseJsonStringList(activeTopic.objectivesJson)
+        val progression = AutonomousTeachingStateMachine.computePostTurnProgression(
+            allTopicObjectives = allObjectives,
+            priorCompletedObjectives = currentState.completedObjectivesList,
+            priorReteachAttempts = currentState.reteachAttemptsByConcept,
+            turn = turn,
+            hadStudentAnswer = hadStudentAnswer
+        )
+
+        val totalObjectivesCount = allObjectives.size.coerceAtLeast(activeTopic.objectivesTotalCount.coerceAtLeast(1))
+        val nextCoveredCount = progression.completedObjectives.size.coerceIn(0, totalObjectivesCount)
+        val isCompleted = progression.isTopicCompleted
 
         val updatedTopic = activeTopic.copy(
             coverageStatus = when {
@@ -2643,10 +2905,11 @@ class StudyAppViewModel(
                 else -> TopicCoverageStatus.IN_PROGRESS.key
             },
             objectivesCoveredCount = nextCoveredCount,
+            objectivesTotalCount = totalObjectivesCount,
             understandingScore = if (turn.weakConceptDetected.isNotBlank()) {
                 (activeTopic.understandingScore - 15).coerceIn(25, 100)
             } else {
-                ((nextCoveredCount * 100) / activeTopic.objectivesTotalCount.coerceAtLeast(1)).coerceIn(30, 100)
+                ((nextCoveredCount * 100) / totalObjectivesCount).coerceIn(30, 100)
             },
             updatedAtMillis = System.currentTimeMillis()
         )
@@ -2654,26 +2917,54 @@ class StudyAppViewModel(
 
         if (turn.weakConceptDetected.isNotBlank()) {
             cloudRepo.recordTopicMasteryBatch(subjectId, mapOf(turn.weakConceptDetected to (0 to 1)))
-        } else if (coveredIncrement > 0) {
+        } else if (turn.coveredObjectives.isNotEmpty()) {
             cloudRepo.recordTopicMasteryBatch(subjectId, mapOf(activeTopic.topicTitle to (1 to 1)))
+        }
+
+        val updatedQaHistory = if (turn.answerEvaluation?.isEvaluated == true) {
+            (currentState.qaHistory + turn.answerEvaluation).takeLast(12)
+        } else {
+            currentState.qaHistory
+        }
+        val updatedAskedQuestions = if (turn.checkpointQuestion.isNotBlank()) {
+            (currentState.askedQuestionsHistory + turn.checkpointQuestion).distinct().takeLast(15)
+        } else {
+            currentState.askedQuestionsHistory
+        }
+        val nextRollingSummary = turn.rollingSummary.ifBlank {
+            listOf(currentState.rollingContextSummary, turn.turnHeadline)
+                .filter { it.isNotBlank() }
+                .joinToString(" -> ")
+                .takeLast(600)
         }
 
         val eventId = "turn_${System.currentTimeMillis()}"
         _autonomousTutorState.update { st ->
             st.copy(
+                sessionId = st.sessionId.ifBlank { "session_${subjectId.take(10)}" },
                 preferredStyle = turn.chosenStyle,
-                turnCount = st.turnCount + 1,
+                teachingState = progression.nextTeachingState,
+                turnCount = nextTurnNumber,
                 currentHeadline = turn.turnHeadline,
+                currentSubConcept = turn.currentSubConcept.ifBlank { st.currentSubConcept },
                 stageFocus = turn.stageFocus,
                 tutorExpression = turn.tutorExpression,
                 recommended3DConcept = turn.recommended3DConcept,
                 boardElements = nextBoard,
-                segments = turn.segments,
+                segments = patchedSegments,
                 latestTurnEventId = eventId,
                 checkpointQuestion = turn.checkpointQuestion,
                 checkpointHint = turn.checkpointHint,
+                questionType = turn.questionType,
+                latestAnswerEvaluation = turn.answerEvaluation?.takeIf { it.isEvaluated },
+                qaHistory = updatedQaHistory,
+                completedObjectivesList = progression.completedObjectives,
+                remainingObjectivesList = progression.remainingObjectives,
+                rollingContextSummary = nextRollingSummary,
+                askedQuestionsHistory = updatedAskedQuestions,
+                reteachAttemptsByConcept = progression.updatedReteachAttempts,
                 interruptStack = nextInterruptStack,
-                suggestNextTopic = turn.suggestNextTopic || isCompleted,
+                suggestNextTopic = isCompleted,
                 isGeneratingTurn = false,
                 errorMessage = null
             )
@@ -2775,6 +3066,29 @@ class StudyAppViewModel(
 
     private suspend fun persistAutonomousSession(subjectId: String) {
         val st = _autonomousTutorState.value
+        val envelope = AutonomousTeachingSessionEnvelope(
+            sessionId = st.sessionId.ifBlank { "session_${subjectId.take(10)}" },
+            topicId = st.activeTopicId,
+            interruptStack = st.interruptStack,
+            completedObjectives = st.completedObjectivesList,
+            remainingObjectives = st.remainingObjectivesList,
+            currentSubConcept = st.currentSubConcept,
+            stageIndex = st.turnCount,
+            lastBoardElementId = st.boardElements.lastOrNull()?.id.orEmpty(),
+            lastExplanationPoint = st.segments.lastOrNull()?.displayCaption.orEmpty().take(220),
+            rollingContextSummary = st.rollingContextSummary,
+            qaHistory = st.qaHistory,
+            askedQuestionsHistory = st.askedQuestionsHistory,
+            reteachAttemptsByConcept = st.reteachAttemptsByConcept,
+            teachingState = st.teachingState,
+            resumePointNote = st.currentHeadline,
+            checkpointQuestion = st.checkpointQuestion,
+            checkpointHint = st.checkpointHint,
+            questionType = st.questionType,
+            currentHeadline = st.currentHeadline,
+            isAutopilotEnabled = st.isAutopilotEnabled,
+            isVoiceAutoListenEnabled = st.isVoiceAutoListenEnabled
+        )
         runCatching {
             cloudRepo.saveAutonomousSession(
                 AutonomousTutorSessionEntity(
@@ -2784,7 +3098,7 @@ class StudyAppViewModel(
                     turnCount = st.turnCount,
                     boardElementsJson = SmartboardElement.listToJson(st.boardElements),
                     segmentsHistoryJson = SpokenBoardSegment.listToJson(st.segments),
-                    interruptStackJson = InterruptAnchor.listToJson(st.interruptStack),
+                    interruptStackJson = envelope.toJsonString(),
                     lastSegmentIndex = 0,
                     updatedAtMillis = System.currentTimeMillis()
                 )

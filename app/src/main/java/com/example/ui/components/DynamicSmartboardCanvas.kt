@@ -50,17 +50,22 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ClearAll
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Functions
+import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.CircularProgressIndicator
@@ -103,9 +108,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.AppLanguage
+import com.example.data.ai.AnswerEvaluationVerdict
 import com.example.data.ai.BoardElementType
 import com.example.data.ai.SmartboardElement
 import com.example.data.ai.SpokenBoardSegment
+import com.example.data.ai.StudentAnswerEvaluation
 import com.example.data.ai.SvgPathStroke
 import com.example.domain.tutor.SmartboardValidator
 import kotlinx.coroutines.Dispatchers
@@ -516,41 +523,62 @@ private fun SmartboardElementCard(
 
                 Spacer(Modifier.width(6.dp))
 
-                // Clear distinction between Source-grounded vs Supplemental Analogy/Illustration
-                val badgeText = when {
-                    element.isFromSource && element.sourceCitation.isNotBlank() -> element.sourceCitation
-                    element.isFromSource -> if (isAr) "من الملف" else "From Source"
-                    else -> if (isAr) "توضيح إضافي" else "Extra Analogy"
-                }
-                val badgeColor = if (element.isFromSource) ChalkboardSourceBadge else ChalkboardExtraBadge
-                Surface(
-                    color = badgeColor.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(0.8.dp, badgeColor.copy(alpha = 0.45f)),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(enabled = element.sourceFileName.isNotBlank() && element.sourcePageNumber > 0) {
-                            onJumpToCitation(element.sourceFileName, element.sourcePageNumber)
-                        }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    if (isActive && isProfessorSpeaking) {
+                        Surface(
+                            color = ChalkboardActiveBorder.copy(alpha = 0.20f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(0.8.dp, ChalkboardActiveBorder.copy(alpha = 0.7f))
+                        ) {
+                            Text(
+                                text = if (isAr) "يشرح الآن" else "Explaining",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = ChalkboardActiveBorder,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+
+                    // Clear distinction between Source-grounded vs Supplemental Analogy/Illustration
+                    val badgeText = when {
+                        element.isFromSource && element.sourceCitation.isNotBlank() -> element.sourceCitation
+                        element.isFromSource -> if (isAr) "من الملف" else "From Source"
+                        else -> if (isAr) "توضيح إضافي" else "Extra Analogy"
+                    }
+                    val badgeColor = if (element.isFromSource) ChalkboardSourceBadge else ChalkboardExtraBadge
+                    Surface(
+                        color = badgeColor.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(0.8.dp, badgeColor.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = element.sourceFileName.isNotBlank() && element.sourcePageNumber > 0) {
+                                onJumpToCitation(element.sourceFileName, element.sourcePageNumber)
+                            }
                     ) {
-                        Icon(
-                            imageVector = if (element.isFromSource) Icons.Rounded.Bookmark else Icons.Rounded.Lightbulb,
-                            contentDescription = null,
-                            tint = badgeColor,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Text(
-                            text = badgeText.take(26),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = badgeColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (element.isFromSource) Icons.Rounded.Bookmark else Icons.Rounded.Lightbulb,
+                                contentDescription = null,
+                                tint = badgeColor,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = badgeText.take(26),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = badgeColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -686,6 +714,53 @@ private fun SmartboardElementCard(
                         accentColor = accentColor,
                         style = MaterialTheme.typography.bodyMedium,
                         textColor = Color(0xFFECEFF1)
+                    )
+                }
+
+                BoardElementType.DEFINITION -> {
+                    Surface(
+                        color = Color(0xFF0A1D19),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = if (isAr) "تعريف ومفهوم أساسي" else "Core Definition & Concept",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = accentColor
+                            )
+                            ProgressiveChalkText(
+                                fullText = element.content,
+                                revealProgress = revealProgress,
+                                isActivelyWriting = isActivelyWriting,
+                                accentColor = accentColor,
+                                style = MaterialTheme.typography.bodyMedium,
+                                textColor = Color(0xFFE8F5E9)
+                            )
+                        }
+                    }
+                }
+
+                BoardElementType.CHECKPOINT_QUESTION -> {
+                    SmartboardCheckpointQuestionRenderer(
+                        question = element.content,
+                        hint = element.questionHint,
+                        revealProgress = revealProgress,
+                        isActivelyWriting = isActivelyWriting,
+                        isAr = isAr
+                    )
+                }
+
+                BoardElementType.ANSWER_EVALUATION -> {
+                    SmartboardAnswerEvaluationRenderer(
+                        evaluation = element.answerEvaluation,
+                        fallbackText = element.content,
+                        isAr = isAr
                     )
                 }
 
@@ -1219,12 +1294,190 @@ private fun AiScientificImageRenderer(
     }
 }
 
+@Composable
+private fun SmartboardCheckpointQuestionRenderer(
+    question: String,
+    hint: String,
+    revealProgress: Float,
+    isActivelyWriting: Boolean,
+    isAr: Boolean
+) {
+    var showHint by remember(question) { mutableStateOf(false) }
+    val gold = Color(0xFFFFD54F)
+    Surface(
+        color = Color(0xFF1A2818),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.2.dp, gold.copy(alpha = 0.6f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("smartboard_checkpoint_question_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.HelpOutline,
+                    contentDescription = null,
+                    tint = gold,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = if (isAr) "سؤال تفاعلي على السبورة — أجب بصوتك أو كتابة"
+                    else "Interactive Smartboard Question — Answer by Voice or Text",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = gold
+                )
+            }
+            ProgressiveChalkText(
+                fullText = question,
+                revealProgress = revealProgress,
+                isActivelyWriting = isActivelyWriting,
+                accentColor = gold,
+                style = MaterialTheme.typography.bodyLarge,
+                textColor = Color(0xFFFFF8E1)
+            )
+            if (hint.isNotBlank()) {
+                Surface(
+                    color = gold.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { showHint = !showHint }
+                ) {
+                    Text(
+                        text = if (showHint) {
+                            if (isAr) "تلميح: $hint" else "Hint: $hint"
+                        } else {
+                            if (isAr) "اضغط لإظهار التلميح" else "Tap to show hint"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = gold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmartboardAnswerEvaluationRenderer(
+    evaluation: StudentAnswerEvaluation?,
+    fallbackText: String,
+    isAr: Boolean
+) {
+    val verdict = evaluation?.verdict ?: AnswerEvaluationVerdict.PARTIALLY_CORRECT
+    val (accent, bgColor, icon) = when (verdict) {
+        AnswerEvaluationVerdict.CORRECT -> Triple(Color(0xFF69F0AE), Color(0xFF0C2A1E), Icons.Rounded.CheckCircle)
+        AnswerEvaluationVerdict.PARTIALLY_CORRECT -> Triple(Color(0xFFFFD54F), Color(0xFF282210), Icons.Rounded.WarningAmber)
+        AnswerEvaluationVerdict.INCORRECT -> Triple(Color(0xFFFF8A80), Color(0xFF2C1414), Icons.Rounded.ErrorOutline)
+        AnswerEvaluationVerdict.UNCLEAR, AnswerEvaluationVerdict.NONE -> Triple(Color(0xFF4DD0E1), Color(0xFF0E2528), Icons.Rounded.FactCheck)
+    }
+
+    Surface(
+        color = bgColor,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.3.dp, accent.copy(alpha = 0.65f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("smartboard_answer_evaluation_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                Text(
+                    text = if (isAr) verdict.arLabel.ifBlank { "تحليل إجابتك" } else verdict.enLabel.ifBlank { "Answer Evaluation" },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = accent
+                )
+            }
+
+            if (evaluation != null) {
+                if (evaluation.studentAnswer.isNotBlank()) {
+                    Text(
+                        text = if (isAr) "إجابتك: ${evaluation.studentAnswer}" else "Your Answer: ${evaluation.studentAnswer}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFCFD8DC)
+                    )
+                }
+                if (evaluation.correctPart.isNotBlank()) {
+                    Text(
+                        text = if (isAr) "✓ الجزء الصحيح: ${evaluation.correctPart}" else "✓ What You Got Right: ${evaluation.correctPart}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFA5D6A7)
+                    )
+                }
+                if (evaluation.misconceptionPart.isNotBlank()) {
+                    Text(
+                        text = if (isAr) "✗ موضع الخلل / النقص: ${evaluation.misconceptionPart}" else "✗ Misconception / Gap: ${evaluation.misconceptionPart}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFFFAB91)
+                    )
+                }
+                if (evaluation.explanation.isNotBlank()) {
+                    Text(
+                        text = evaluation.explanation,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFFECEFF1)
+                    )
+                }
+                if (evaluation.correctModelAnswer.isNotBlank()) {
+                    Surface(
+                        color = Color(0xFF0A1916),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(0.8.dp, Color(0xFF69F0AE).copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (isAr) "الإجابة النموذجية: ${evaluation.correctModelAnswer}"
+                            else "Model Answer: ${evaluation.correctModelAnswer}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFB9F6CA),
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                }
+                if (evaluation.newExample.isNotBlank()) {
+                    Text(
+                        text = if (isAr) "مثال توضيحي جديد: ${evaluation.newExample}" else "Fresh Example: ${evaluation.newExample}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFFFF59D)
+                    )
+                }
+            } else if (fallbackText.isNotBlank()) {
+                Text(
+                    text = fallbackText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFFECEFF1)
+                )
+            }
+        }
+    }
+}
+
 private fun iconForElementType(type: BoardElementType) = when (type) {
     BoardElementType.SVG_PATH, BoardElementType.VECTOR_PRIMITIVE -> Icons.Rounded.Draw
     BoardElementType.EQUATION -> Icons.Rounded.Functions
     BoardElementType.TABLE -> Icons.Rounded.TableChart
     BoardElementType.FLOWCHART -> Icons.Rounded.AccountTree
     BoardElementType.TEXT_NOTE -> Icons.Rounded.Lightbulb
+    BoardElementType.DEFINITION -> Icons.Rounded.MenuBook
+    BoardElementType.CHECKPOINT_QUESTION -> Icons.Rounded.HelpOutline
+    BoardElementType.ANSWER_EVALUATION -> Icons.Rounded.FactCheck
     BoardElementType.SOURCE_PAGE_SNAPSHOT -> Icons.Rounded.PictureAsPdf
     BoardElementType.AI_SCIENTIFIC_IMAGE -> Icons.Rounded.Image
 }

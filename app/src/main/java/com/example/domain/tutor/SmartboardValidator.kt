@@ -1,15 +1,19 @@
 package com.example.domain.tutor
 
+import com.example.core.AppLanguage
+import com.example.data.ai.AnswerEvaluationVerdict
+import com.example.data.ai.AutonomousTutorTurn
 import com.example.data.ai.BoardElementType
 import com.example.data.ai.BoardOpType
+import com.example.data.ai.ChalkColorRole
 import com.example.data.ai.SmartboardElement
 import com.example.data.ai.SmartboardOperation
 import com.example.data.ai.SvgPathStroke
 
 /**
  * Validates and sanitizes Dynamic Smartboard elements, SVG path commands, equations, tables,
- * and cumulative board operations BEFORE rendering so invalid LLM output never crashes or
- * draws corrupted overlapping graphics.
+ * definitions, checkpoint questions, answer evaluations, and cumulative board operations
+ * BEFORE rendering so invalid LLM output never crashes or draws corrupted overlapping graphics.
  */
 object SmartboardValidator {
 
@@ -133,8 +137,16 @@ object SmartboardValidator {
                 val steps = element.flowSteps.map { it.trim() }.filter { it.isNotEmpty() }.take(10)
                 if (steps.isEmpty()) null else element.copy(flowSteps = steps)
             }
-            BoardElementType.TEXT_NOTE -> {
+            BoardElementType.TEXT_NOTE,
+            BoardElementType.DEFINITION -> {
                 if (element.title.isBlank() && element.content.isBlank()) null else element
+            }
+            BoardElementType.CHECKPOINT_QUESTION -> {
+                if (element.content.isBlank() && element.title.isBlank()) null else element
+            }
+            BoardElementType.ANSWER_EVALUATION -> {
+                val eval = element.answerEvaluation
+                if (eval == null && element.content.isBlank() && element.title.isBlank()) null else element
             }
             BoardElementType.SOURCE_PAGE_SNAPSHOT -> {
                 if (element.sourceFileName.isBlank() || element.sourcePageNumber <= 0) null else element
@@ -146,13 +158,122 @@ object SmartboardValidator {
     }
 
     /**
+     * Guarantees the Smartboard acts as the primary educational workspace:
+     * 1. If the turn has a `StudentAnswerEvaluation` and no `ANSWER_EVALUATION` op, synthesizes one onto the board.
+     * 2. If the turn has no valid ADD/UPDATE board operations and the turn explains content, synthesizes a structured
+     *    `DEFINITION` / `TEXT_NOTE` element from the turn headline & spoken explanation so the board never stays stale.
+     * 3. If the turn poses a `checkpointQuestion` and no `CHECKPOINT_QUESTION` op is present, adds an interactive
+     *    question card directly onto the Smartboard.
+     */
+    fun enrichBoardOperationsForTurn(
+        turn: AutonomousTutorTurn,
+        turnNumber: Int,
+        language: AppLanguage
+    ): List<SmartboardOperation> {
+        val isAr = language == AppLanguage.AR
+        val ops = turn.boardOperations.toMutableList()
+        val hasValidAddOrUpdate = ops.any {
+            (it.op == BoardOpType.ADD || it.op == BoardOpType.UPDATE) &&
+                it.element?.let { el -> validateElement(el) != null } == true
+        }
+
+        // 1. Ensure student answer evaluation is rendered on the Smartboard
+        val eval = turn.answerEvaluation
+        val hasEvalOnBoard = ops.any { it.element?.type == BoardElementType.ANSWER_EVALUATION }
+        if (eval != null && eval.isEvaluated && !hasEvalOnBoard) {
+            val evalColor = when (eval.verdict) {
+                AnswerEvaluationVerdict.CORRECT -> ChalkColorRole.CHALK_GREEN
+                AnswerEvaluationVerdict.PARTIALLY_CORRECT -> ChalkColorRole.CHALK_YELLOW
+                AnswerEvaluationVerdict.INCORRECT -> ChalkColorRole.CHALK_CORAL
+                AnswerEvaluationVerdict.UNCLEAR, AnswerEvaluationVerdict.NONE -> ChalkColorRole.CHALK_CYAN
+            }
+            val evalElId = "eval_turn_${turnNumber}"
+            ops.add(
+                0,
+                SmartboardOperation(
+                    op = BoardOpType.ADD,
+                    elementId = evalElId,
+                    element = SmartboardElement(
+                        id = evalElId,
+                        type = BoardElementType.ANSWER_EVALUATION,
+                        title = if (isAr) eval.verdict.arLabel.ifBlank { "تقييم إجابتك" }
+                        else eval.verdict.enLabel.ifBlank { "Answer Evaluation" },
+                        content = eval.explanation.ifBlank { eval.correctModelAnswer },
+                        isFromSource = true,
+                        sourceCitation = turn.sourceCitations.firstOrNull().orEmpty(),
+                        colorRole = evalColor,
+                        highlighted = true,
+                        answerEvaluation = eval
+                    )
+                )
+            )
+        }
+
+        // 2. Ensure core explanation always produces a crisp board artifact
+        if (!hasValidAddOrUpdate && turn.segments.isNotEmpty()) {
+            val synthesizedTitle = turn.turnHeadline.ifBlank {
+                turn.currentSubConcept.ifBlank {
+                    if (isAr) "ملخص الفكرة المشروحة" else "Key Concept Summary"
+                }
+            }
+            val synthesizedBody = turn.segments.joinToString("\n• ", prefix = "• ") { it.displayCaption.trim() }
+                .take(460)
+            val noteId = "concept_turn_${turnNumber}"
+            ops.add(
+                SmartboardOperation(
+                    op = BoardOpType.ADD,
+                    elementId = noteId,
+                    element = SmartboardElement(
+                        id = noteId,
+                        type = BoardElementType.DEFINITION,
+                        title = synthesizedTitle,
+                        content = synthesizedBody,
+                        isFromSource = turn.segments.any { it.isFromSource },
+                        sourceCitation = turn.sourceCitations.firstOrNull()
+                            ?: turn.segments.firstOrNull { it.sourceCitation.isNotBlank() }?.sourceCitation.orEmpty(),
+                        colorRole = ChalkColorRole.CHALK_CYAN,
+                        highlighted = true
+                    )
+                )
+            )
+        }
+
+        // 3. Ensure active checkpoint question appears directly on the Smartboard
+        val hasQuestionOnBoard = ops.any { it.element?.type == BoardElementType.CHECKPOINT_QUESTION }
+        if (turn.checkpointQuestion.isNotBlank() && !hasQuestionOnBoard) {
+            val qId = "checkpoint_turn_${turnNumber}"
+            ops.add(
+                SmartboardOperation(
+                    op = BoardOpType.ADD,
+                    elementId = qId,
+                    element = SmartboardElement(
+                        id = qId,
+                        type = BoardElementType.CHECKPOINT_QUESTION,
+                        title = if (isAr) turn.questionType.arLabel else turn.questionType.enLabel,
+                        content = turn.checkpointQuestion,
+                        questionHint = turn.checkpointHint,
+                        questionTypeKey = turn.questionType.key,
+                        isFromSource = true,
+                        sourceCitation = turn.sourceCitations.firstOrNull().orEmpty(),
+                        colorRole = ChalkColorRole.CHALK_YELLOW,
+                        highlighted = true
+                    )
+                )
+            )
+        }
+
+        return ops
+    }
+
+    /**
      * Applies cumulative board operations (ADD, UPDATE, HIGHLIGHT, ERASE, CLEAR) deterministically
      * without duplicating IDs or allowing invalid elements onto the board.
+     * Retains earlier educational elements so the student can review prior steps while scrolling.
      */
     fun applyOperations(
         currentBoard: List<SmartboardElement>,
         operations: List<SmartboardOperation>,
-        maxElements: Int = 14
+        maxElements: Int = 18
     ): List<SmartboardElement> {
         val mutable = currentBoard.map { it.copy(highlighted = false) }.toMutableList()
         for (op in operations) {
