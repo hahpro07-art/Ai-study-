@@ -219,8 +219,13 @@ object SmartPdfPageFilter {
 
         val pagesWithReadableText = scopedPages.count { it.extractedText.trim().length >= 35 }
         val coverage = pagesWithReadableText.toFloat() / scopedPages.size.coerceAtLeast(1).toFloat()
-        // If >= 65% of pages already have clean extracted text/OCR chunks, skip sending raw PDF bytes & snapshots!
-        return coverage < 0.65f
+        if (coverage >= 0.65f) return false
+
+        val totalExtractedChars = scopedPages.sumOf { it.extractedText.trim().length }
+        if (scopedChunks.size >= 4 && totalExtractedChars >= 2_500 && coverage >= 0.45f) {
+            return false
+        }
+        return true
     }
 }
 

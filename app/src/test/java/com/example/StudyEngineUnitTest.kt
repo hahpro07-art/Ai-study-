@@ -1548,4 +1548,92 @@ class StudyEngineUnitTest {
 
         assertEquals(28L * 1024L * 1024L, NativePdfTextExtractor.MAX_IN_MEMORY_PDF_BYTES)
     }
+
+    @Test
+    fun collectWithStallTimeoutAllowsActiveLongStreamsAndFailsWhenStalled() = kotlinx.coroutines.runBlocking {
+        // Active stream sending 4 chunks spaced 50ms apart (total 200ms > 90ms idle limit) MUST succeed
+        val activeFlow = kotlinx.coroutines.flow.flow {
+            for (i in 1..4) {
+                kotlinx.coroutines.delay(50L)
+                emit("chunk-$i")
+            }
+        }
+        val received = mutableListOf<String>()
+        com.example.data.ai.collectWithStallTimeout(
+            source = activeFlow,
+            firstItemTimeoutMs = 120L,
+            idleItemTimeoutMs = 90L,
+            maxTotalDurationMs = 2_000L
+        ) { item ->
+            received.add(item)
+        }
+        assertEquals(listOf("chunk-1", "chunk-2", "chunk-3", "chunk-4"), received)
+
+        // Stalled stream that emits 1 line then freezes MUST throw TimeoutCancellationException
+        val stalledFlow = kotlinx.coroutines.flow.flow {
+            emit("only-one-line")
+            kotlinx.coroutines.delay(500L)
+            emit("never-reached")
+        }
+        var timedOut = false
+        try {
+            com.example.data.ai.collectWithStallTimeout(
+                source = stalledFlow,
+                firstItemTimeoutMs = 150L,
+                idleItemTimeoutMs = 80L,
+                maxTotalDurationMs = 2_000L
+            ) {}
+        } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+            timedOut = true
+        }
+        assertTrue(timedOut)
+    }
+
+    @Test
+    fun smartPdfPageFilterSkipsHeavyMultimodalWhenChunksAlreadyHaveRichExtractedText() {
+        val pdfFile = com.example.data.local.PdfFileEntity(
+            id = "f_rich",
+            subjectId = "s_rich",
+            displayName = "lecture.pdf",
+            localPath = "/tmp/lecture.pdf",
+            pageCount = 10,
+            fileSizeBytes = 3_500_000L,
+            sortOrder = 0,
+            contentHash = "h_rich"
+        )
+        val longBody = "Oxidative phosphorylation couples electron transport along complexes I to IV with ATP synthase proton gradient. ".repeat(6)
+        val pages = (1..10).map { idx ->
+            com.example.data.local.PdfPageEntity(
+                id = idx.toLong(),
+                subjectId = "s_rich",
+                pdfFileId = "f_rich",
+                fileName = "lecture.pdf",
+                pageNumber = idx,
+                extractedText = if (idx <= 5) longBody else "",
+                hasDiagramOrImage = idx > 5,
+                pageHash = "p$idx"
+            )
+        }
+        val chunks = (1..5).map { idx ->
+            PdfChunkEntity(
+                id = idx.toLong(),
+                subjectId = "s_rich",
+                pdfFileId = "f_rich",
+                fileName = "lecture.pdf",
+                pageNumber = idx,
+                chunkIndex = 0,
+                text = longBody,
+                normalizedText = longBody.lowercase()
+            )
+        }
+        // 50% page coverage (>= 45%) with 5 chunks (>= 4) and > 2,500 extracted chars should NOT upload raw 3.5MB PDF
+        assertFalse(
+            com.example.domain.ai.SmartPdfPageFilter.shouldAttachMultimodalFallback(
+                files = listOf(pdfFile),
+                pages = pages,
+                chunks = chunks,
+                scopeFileId = "f_rich"
+            )
+        )
+    }
 }

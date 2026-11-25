@@ -29,6 +29,7 @@ import com.example.data.ai.GeneratedQuiz
 import com.example.data.ai.HomeworkFollowUpTurn
 import com.example.data.ai.HomeworkSolutionData
 import com.example.data.ai.HomeworkSubjectTag
+import com.example.data.ai.IncompleteStreamException
 import com.example.data.ai.InterruptAnchor
 import com.example.data.ai.KnowledgeBaseData
 import com.example.data.ai.PdfInlineSource
@@ -1118,6 +1119,7 @@ class StudyAppViewModel(
                 )
 
                 // Check content-hash cache BEFORE hitting network or Gemini!
+                val totalScopedSourceChars = allChunks.sumOf { it.text.length }
                 if (!forceRefresh && materialHash.isNotBlank()) {
                     val cached = cloudRepo.getCompleteAnalysisCache(cacheKey)
                     if (cached != null && cached.resultJson.isNotBlank()) {
@@ -1146,18 +1148,21 @@ class StudyAppViewModel(
                                 }
                             }
                             else -> {
-                                cacheLocalArtifact(subjectId, mode.key, cached.title, cached.resultJson, scopeLabel)
-                                if (subjectArtifacts.value.none { it.mode == mode.key }) {
-                                    cloudRepo.saveArtifact(
-                                        subjectId = subjectId,
-                                        mode = mode.key,
-                                        title = cached.title.ifBlank { "${mode.key} - $scopeLabel" },
-                                        content = cached.resultJson,
-                                        scopeLabel = scopeLabel,
-                                        existingArtifactId = null
-                                    )
+                                // Auto-heal any previously poisoned 1-2 line truncated stub in cache
+                                if (isStudyResultComplete(mode, cached.resultJson, totalScopedSourceChars)) {
+                                    cacheLocalArtifact(subjectId, mode.key, cached.title, cached.resultJson, scopeLabel)
+                                    if (subjectArtifacts.value.none { it.mode == mode.key }) {
+                                        cloudRepo.saveArtifact(
+                                            subjectId = subjectId,
+                                            mode = mode.key,
+                                            title = cached.title.ifBlank { "${mode.key} - $scopeLabel" },
+                                            content = cached.resultJson,
+                                            scopeLabel = scopeLabel,
+                                            existingArtifactId = null
+                                        )
+                                    }
+                                    cacheSatisfied = true
                                 }
-                                cacheSatisfied = true
                             }
                         }
                         if (cacheSatisfied) {
@@ -1243,6 +1248,7 @@ class StudyAppViewModel(
                     StudyMode.EXPLAIN, StudyMode.SUMMARY, StudyMode.SIMPLIFIED,
                     StudyMode.DETAILED, StudyMode.EXAM_REVIEW -> {
                         var finalContent = ""
+                        var lastStreamUiUpdateMs = 0L
                         aiService.streamProseStudyMode(
                             mode = mode,
                             subjectTitle = subject.title,
@@ -1251,33 +1257,52 @@ class StudyAppViewModel(
                             pageSnapshots = pageSnapshots,
                             chunks = selectedChunks,
                             language = lang,
-                            selectedModel = activeModel
+                            selectedModel = activeModel,
+                            lazyPageSnapshots = {
+                                renderCompactPageSnapshots(subjectId, scopeFileId = scopeId, maxPages = 4)
+                            }
                         ).collect { partial ->
                             finalContent = partial
-                            _workspace.update { it.copy(streamingStudyText = partial) }
+                            val now = System.currentTimeMillis()
+                            if (lastStreamUiUpdateMs == 0L || now - lastStreamUiUpdateMs >= 55L) {
+                                lastStreamUiUpdateMs = now
+                                _workspace.update { it.copy(streamingStudyText = partial) }
+                            }
+                        }
+                        if (finalContent.isNotBlank()) {
+                            _workspace.update { it.copy(streamingStudyText = finalContent) }
                         }
 
                         val title = "${mode.key} - $scopeLabel"
-                        cacheLocalArtifact(
-                            subjectId = subjectId,
-                            mode = mode.key,
-                            title = title,
+                        val complete = isStudyResultComplete(
+                            mode = mode,
                             content = finalContent,
-                            scopeLabel = scopeLabel
+                            sourceChars = selectedChunks.sumOf { it.text.length }
                         )
-                        val existingId = subjectArtifacts.value.firstOrNull { it.mode == mode.key }?.id
-                        cloudRepo.saveArtifact(
-                            subjectId = subjectId,
-                            mode = mode.key,
-                            title = title,
-                            content = finalContent,
-                            scopeLabel = scopeLabel,
-                            existingArtifactId = existingId
-                        )
-                        recordStudyProgress(subject, "STUDY_MODE", mode.key)
+                        if (finalContent.isNotBlank()) {
+                            cacheLocalArtifact(
+                                subjectId = subjectId,
+                                mode = mode.key,
+                                title = title,
+                                content = finalContent,
+                                scopeLabel = scopeLabel
+                            )
+                        }
+                        if (complete) {
+                            val existingId = subjectArtifacts.value.firstOrNull { it.mode == mode.key }?.id
+                            cloudRepo.saveArtifact(
+                                subjectId = subjectId,
+                                mode = mode.key,
+                                title = title,
+                                content = finalContent,
+                                scopeLabel = scopeLabel,
+                                existingArtifactId = existingId
+                            )
+                            recordStudyProgress(subject, "STUDY_MODE", mode.key)
+                        }
                         generatedContentForCache = finalContent
                         generatedTitleForCache = title
-                        cacheShouldBeSaved = finalContent.trim().length >= 30
+                        cacheShouldBeSaved = complete
                     }
 
                     StudyMode.WHITEBOARD -> {
@@ -1510,6 +1535,18 @@ class StudyAppViewModel(
 
                 _workspace.update {
                     it.copy(isGeneratingStudy = false, streamingStudyText = null)
+                }
+            } catch (e: IncompleteStreamException) {
+                Log.w(VM_TAG, "Study stream interrupted before completion (${e.reason})", e)
+                _workspace.update {
+                    it.copy(
+                        isGeneratingStudy = false,
+                        streamingStudyText = e.partialText.ifBlank { null },
+                        studyError = if (preferences.value.language == AppLanguage.AR)
+                            "انقطع البث قبل اكتمال الشرح أو التلخيص (${e.reason}). تم حفظ الجزء الظاهر مؤقتاً دون تخزينه في الكاش — اضغط «إعادة المحاولة» لإكماله."
+                        else
+                            "Response was interrupted before completing (${e.reason}). Partial output was kept on screen without caching — tap Retry to generate a complete response."
+                    )
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(VM_TAG, "Study generation timed out", e)
@@ -2314,6 +2351,7 @@ class StudyAppViewModel(
                 )
 
                 var fullReply = ""
+                var lastTutorUiUpdateMs = 0L
                 aiService.streamTutorReply(
                     subjectTitle = subject.title,
                     question = cleanQuestion,
@@ -2330,7 +2368,14 @@ class StudyAppViewModel(
                     earlierConversationSummary = contextBundle.earlierConversationSummary
                 ).collect { partial ->
                     fullReply = partial
-                    _workspace.update { it.copy(streamingTutorReply = partial) }
+                    val now = System.currentTimeMillis()
+                    if (lastTutorUiUpdateMs == 0L || now - lastTutorUiUpdateMs >= 55L) {
+                        lastTutorUiUpdateMs = now
+                        _workspace.update { it.copy(streamingTutorReply = partial) }
+                    }
+                }
+                if (fullReply.isNotBlank()) {
+                    _workspace.update { it.copy(streamingTutorReply = fullReply) }
                 }
 
                 val knownFiles = subjectPdfFiles.value.map { it.displayName }
@@ -2351,6 +2396,17 @@ class StudyAppViewModel(
 
                 _workspace.update {
                     it.copy(isTutorResponding = false, streamingTutorReply = null)
+                }
+            } catch (e: IncompleteStreamException) {
+                Log.w(VM_TAG, "AI Tutor stream interrupted before completion (${e.reason})", e)
+                _workspace.update {
+                    it.copy(
+                        isTutorResponding = false,
+                        streamingTutorReply = e.partialText.ifBlank { null },
+                        tutorError = if (preferences.value.language == AppLanguage.AR)
+                            "انقطع الرد قبل الاكتمال (${e.reason}). يمكنك إعادة إرسال السؤال."
+                        else "Tutor reply was interrupted before completion (${e.reason}). Please resend."
+                    )
                 }
             } catch (e: TimeoutCancellationException) {
                 Log.e(VM_TAG, "AI Tutor timed out", e)
@@ -2429,6 +2485,23 @@ class StudyAppViewModel(
         )
     }
 
+    private fun isStudyResultComplete(
+        mode: StudyMode,
+        content: String,
+        sourceChars: Int
+    ): Boolean {
+        val trimmed = content.trim()
+        if (trimmed.isEmpty()) return false
+        return when (mode) {
+            StudyMode.EXPLAIN, StudyMode.SUMMARY, StudyMode.SIMPLIFIED,
+            StudyMode.DETAILED, StudyMode.EXAM_REVIEW -> {
+                val minRequired = if (sourceChars >= 450) 160 else 40
+                trimmed.length >= minRequired
+            }
+            else -> trimmed.length >= 30
+        }
+    }
+
     private suspend fun resolveSelectiveMultimodalContext(
         subjectId: String,
         scopeFileId: String?,
@@ -2447,7 +2520,14 @@ class StudyAppViewModel(
             return emptyList<PdfInlineSource>() to emptyList()
         }
         val pdfSources = resolvePdfSources(subjectId, scopeFileId = scopeFileId)
-        val snapshots = renderCompactPageSnapshots(subjectId, scopeFileId = scopeFileId, maxPages = maxSnapshots)
+        val hasEligibleInlinePdf = pdfSources.take(2).any { it.file.length() in 1L..(4L * 1024L * 1024L) }
+        // Avoid expensive upfront PdfRenderer bitmap rendering when an inline PDF <= 4 MB is attached;
+        // fallback snapshots can be rendered lazily only if the primary inline PDF call fails.
+        val snapshots = if (hasEligibleInlinePdf) {
+            emptyList()
+        } else {
+            renderCompactPageSnapshots(subjectId, scopeFileId = scopeFileId, maxPages = maxSnapshots)
+        }
         return pdfSources to snapshots
     }
 

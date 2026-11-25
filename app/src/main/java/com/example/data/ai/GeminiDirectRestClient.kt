@@ -32,7 +32,8 @@ data class RestUsage(
     val promptTokens: Int = 0,
     val outputTokens: Int = 0,
     val totalTokens: Int = 0,
-    val usageMetadataAvailable: Boolean = false
+    val usageMetadataAvailable: Boolean = false,
+    val finishReason: String = ""
 )
 
 data class RestGenerateResult(
@@ -319,6 +320,23 @@ object GeminiDirectRestClient {
         return AiFallbackPolicy.orderByQuotaAvailability(merged)
     }
 
+    /**
+     * Fast non-blocking candidate resolution for interactive streaming and generation:
+     * uses already-cached live models immediately (0 ms overhead) instead of blocking
+     * the first user request on a synchronous `/models` GET round-trip.
+     */
+    internal fun resolveTextModelCandidatesFast(
+        cleanKey: String,
+        primaryCandidates: List<String>
+    ): List<String> {
+        val cached = cachedLiveModelsByKeyHash[cleanKey.hashCode()].orEmpty()
+        return resolveTextModelCandidates(
+            cleanKey = cleanKey,
+            primaryCandidates = primaryCandidates,
+            liveModelsOverride = cached
+        )
+    }
+
     internal fun resolveTtsModelCandidates(
         cleanKey: String,
         primaryCandidates: List<String>,
@@ -441,26 +459,29 @@ object GeminiDirectRestClient {
         inlineParts: List<RestInlinePart>,
         textPrompt: String,
         responseSchemaKey: String? = null,
-        readTimeoutMs: Int = 26_000
+        readTimeoutMs: Int = 45_000,
+        maxOutputTokens: Int = 8192
     ): RestGenerateResult = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
         val effectivePrompt = appendJsonContractToPrompt(textPrompt, responseSchemaKey)
         val jsonModeBody = buildRequestBodyJson(
             inlineParts = inlineParts,
             textPrompt = effectivePrompt,
-            useJsonMimeType = !responseSchemaKey.isNullOrBlank()
+            useJsonMimeType = !responseSchemaKey.isNullOrBlank(),
+            maxOutputTokens = maxOutputTokens
         ).toString()
         val plainModeBody by lazy {
             buildRequestBodyJson(
                 inlineParts = inlineParts,
                 textPrompt = effectivePrompt,
-                useJsonMimeType = false
+                useJsonMimeType = false,
+                maxOutputTokens = maxOutputTokens
             ).toString()
         }
 
-        val resolvedCandidates = resolveTextModelCandidates(cleanKey, modelCandidates)
+        val resolvedCandidates = resolveTextModelCandidatesFast(cleanKey, modelCandidates)
         var lastError: Throwable? = null
-        val boundedReadTimeout = readTimeoutMs.coerceIn(8_000, 28_000)
+        val boundedReadTimeout = readTimeoutMs.coerceIn(10_000, 60_000)
 
         for ((index, modelId) in resolvedCandidates.withIndex()) {
             val endpoints = buildModelEndpointUrls(cleanKey, modelId, "generateContent")
@@ -549,7 +570,9 @@ object GeminiDirectRestClient {
                         break
                     }
                     AiFallbackPolicy.markModelHealthy(modelId)
+                    val finishReason = extractFinishReason(root)
                     val usage = parseUsageMetadata(root.optJSONObject("usageMetadata"))
+                        .copy(finishReason = finishReason)
                     return@withContext RestGenerateResult(text = text, modelUsed = modelId, usage = usage)
                 } catch (e: CancellationException) {
                     throw e
@@ -843,16 +866,18 @@ object GeminiDirectRestClient {
         modelCandidates: List<String>,
         inlineParts: List<RestInlinePart>,
         textPrompt: String,
+        maxOutputTokens: Int = 8192,
         onCompleted: (modelUsed: String, usage: RestUsage) -> Unit
     ): Flow<String> = flow {
         val cleanKey = apiKey.trim()
         val requestBody = buildRequestBodyJson(
             inlineParts = inlineParts,
             textPrompt = textPrompt,
-            useJsonMimeType = false
+            useJsonMimeType = false,
+            maxOutputTokens = maxOutputTokens
         ).toString()
 
-        val resolvedCandidates = resolveTextModelCandidates(cleanKey, modelCandidates)
+        val resolvedCandidates = resolveTextModelCandidatesFast(cleanKey, modelCandidates)
         var lastError: Throwable? = null
         var succeeded = false
 
@@ -866,6 +891,7 @@ object GeminiDirectRestClient {
             var conn: HttpURLConnection? = null
             val accumulated = StringBuilder()
             var latestUsage = RestUsage()
+            var latestFinishReason = ""
 
             for ((epIdx, endpointUrl) in streamEndpoints.withIndex()) {
                 try {
@@ -873,8 +899,8 @@ object GeminiDirectRestClient {
                     conn = (url.openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         doOutput = true
-                        connectTimeout = 18_000
-                        readTimeout = 55_000
+                        connectTimeout = 10_000
+                        readTimeout = 42_000
                         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                         setRequestProperty("Accept", "text/event-stream")
                         setRequestProperty("x-goog-api-key", cleanKey)
@@ -928,6 +954,10 @@ object GeminiDirectRestClient {
                             chunkObj.optJSONObject("usageMetadata")?.let {
                                 latestUsage = parseUsageMetadata(it)
                             }
+                            val chunkFinish = extractFinishReason(chunkObj)
+                            if (chunkFinish.isNotEmpty()) {
+                                latestFinishReason = chunkFinish
+                            }
                             val piece = extractTextFromResponse(chunkObj)
                             if (piece.isNotEmpty()) {
                                 accumulated.append(piece)
@@ -938,7 +968,7 @@ object GeminiDirectRestClient {
 
                     if (accumulated.isNotBlank()) {
                         AiFallbackPolicy.markModelHealthy(modelId)
-                        onCompleted(modelId, latestUsage)
+                        onCompleted(modelId, latestUsage.copy(finishReason = latestFinishReason))
                         succeeded = true
                         break
                     } else {
@@ -973,7 +1003,8 @@ object GeminiDirectRestClient {
                     inlineParts = inlineParts,
                     textPrompt = textPrompt,
                     responseSchemaKey = null,
-                    readTimeoutMs = 45_000
+                    readTimeoutMs = 50_000,
+                    maxOutputTokens = maxOutputTokens
                 )
             }.getOrNull()
             if (unaryRescue != null && unaryRescue.text.isNotBlank()) {
@@ -991,7 +1022,8 @@ object GeminiDirectRestClient {
     private fun buildRequestBodyJson(
         inlineParts: List<RestInlinePart>,
         textPrompt: String,
-        useJsonMimeType: Boolean
+        useJsonMimeType: Boolean,
+        maxOutputTokens: Int = 8192
     ): JSONObject {
         val parts = JSONArray()
         inlineParts.forEach { part ->
@@ -1014,16 +1046,18 @@ object GeminiDirectRestClient {
             .put("role", "user")
             .put("parts", parts)
 
-        val root = JSONObject().put("contents", JSONArray().put(contentObj))
-
+        val genConfig = JSONObject()
+            .put("maxOutputTokens", maxOutputTokens.coerceAtLeast(256))
         if (useJsonMimeType) {
-            val genConfig = JSONObject().put("responseMimeType", "application/json")
-            root.put("generationConfig", genConfig)
+            genConfig.put("responseMimeType", "application/json")
         }
-        return root
+
+        return JSONObject()
+            .put("contents", JSONArray().put(contentObj))
+            .put("generationConfig", genConfig)
     }
 
-    private fun extractTextFromResponse(root: JSONObject): String {
+    internal fun extractTextFromResponse(root: JSONObject): String {
         val candidates = root.optJSONArray("candidates") ?: return ""
         val first = candidates.optJSONObject(0) ?: return ""
         val content = first.optJSONObject("content") ?: return ""
@@ -1031,10 +1065,17 @@ object GeminiDirectRestClient {
         val sb = StringBuilder()
         for (i in 0 until parts.length()) {
             val part = parts.optJSONObject(i) ?: continue
+            if (part.optBoolean("thought", false)) continue
             val text = part.optString("text", "")
             if (text.isNotEmpty()) sb.append(text)
         }
         return sb.toString()
+    }
+
+    internal fun extractFinishReason(root: JSONObject): String {
+        val candidates = root.optJSONArray("candidates") ?: return ""
+        val first = candidates.optJSONObject(0) ?: return ""
+        return first.optString("finishReason", "").trim()
     }
 
     internal fun parseUsageMetadata(meta: JSONObject?): RestUsage {

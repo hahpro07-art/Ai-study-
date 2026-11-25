@@ -22,8 +22,13 @@ import com.google.firebase.ai.type.generationConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import com.google.firebase.ai.type.UsageMetadata
@@ -35,10 +40,25 @@ import java.util.concurrent.ConcurrentHashMap
 
 private const val AI_TAG = "StudyAiService"
 private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 22_000L
+private const val PRIMARY_TIMEOUT_MS = 50_000L
+private const val FALLBACK_TIMEOUT_MS = 45_000L
+private const val STREAM_FIRST_CHUNK_TIMEOUT_MS = 35_000L
+private const val STREAM_IDLE_CHUNK_TIMEOUT_MS = 28_000L
+private const val STREAM_MAX_TOTAL_DURATION_MS = 150_000L
+private const val DEFAULT_MAX_OUTPUT_TOKENS = 8192
 private const val MAX_INLINE_PDF_TOTAL_BYTES = 4L * 1024L * 1024L // Fast & reliable inline PDF cap (4 MB)
 private const val MAX_INLINE_PDF_COUNT = 2
+
+/**
+ * Thrown when a streaming AI response cuts off mid-way after producing partial text and could not
+ * be completed via automatic continuation or model fallback, preventing truncated stubs from being
+ * persisted as complete.
+ */
+class IncompleteStreamException(
+    val partialText: String,
+    val reason: String,
+    cause: Throwable? = null
+) : IllegalStateException("AI response interrupted before completion ($reason)", cause)
 
 /**
  * Reference to a local PDF file on disk that Gemini can read natively via multimodal inlineData.
@@ -106,7 +126,12 @@ class StudyAiService(
 
     private fun getGeneralModel(modelId: String): GenerativeModel =
         modelCache.getOrPut("general::$modelId") {
-            Firebase.ai.generativeModel(modelName = modelId)
+            Firebase.ai.generativeModel(
+                modelName = modelId,
+                generationConfig = generationConfig {
+                    maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS
+                }
+            )
         }
 
     private fun getStructuredModel(modelId: String, schemaKey: String, schema: Schema): GenerativeModel =
@@ -116,6 +141,7 @@ class StudyAiService(
                 generationConfig = generationConfig {
                     responseMimeType = "application/json"
                     responseSchema = schema
+                    maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS
                 }
             )
         }
@@ -830,15 +856,18 @@ class StudyAiService(
     }
 
     /**
-     * Streams a Gemini text response using the selected Gemini version with automatic resilient fallback
-     * to compact Gemini 3.5 Flash-Lite if the primary stream times out or rejects a large PDF before producing output.
+     * Streams a Gemini text response with stall-aware timeouts (wait up to 35s for first token,
+     * 28s idle between chunks, up to 150s total), explicit `finishReason` verification, automatic
+     * seamless continuation on `MAX_TOKENS` or mid-stream interruption, and transparent
+     * [IncompleteStreamException] reporting instead of silently truncating after 1–2 lines.
      */
     private fun streamWithResilientFallback(
         selectedModel: GeminiModelOption,
         pdfSources: List<PdfInlineSource>,
         pageSnapshots: List<PdfPageSnapshot>,
         textPrompt: String,
-        taskLabel: String
+        taskLabel: String,
+        lazyPageSnapshots: (suspend () -> List<PdfPageSnapshot>)? = null
     ): Flow<String> = flow {
         if (!isOnlineProvider()) {
             throw java.io.IOException("Device is offline — internet connection is required for $taskLabel.")
@@ -846,6 +875,15 @@ class StudyAiService(
         val startedMs = System.currentTimeMillis()
         var retried = false
         var retryReason = ""
+        var resolvedFallbackSnapshots: List<PdfPageSnapshot>? = null
+        suspend fun resolveCompactSnapshots(): List<PdfPageSnapshot> {
+            if (pageSnapshots.isNotEmpty()) return pageSnapshots
+            resolvedFallbackSnapshots?.let { return it }
+            val loaded = runCatching { lazyPageSnapshots?.invoke().orEmpty() }.getOrDefault(emptyList())
+            resolvedFallbackSnapshots = loaded
+            return loaded
+        }
+
         val customApiKey = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
         if (customApiKey.isNotEmpty()) {
             val primaryParts = buildPrimaryRestParts(pdfSources, pageSnapshots)
@@ -853,15 +891,20 @@ class StudyAiService(
             val accumulatedRest = StringBuilder()
             var restFailed = false
             var restError: Throwable? = null
+            var restFinishReason = ""
+            var restModelUsed = candidates.firstOrNull().orEmpty()
 
             try {
-                withTimeout(PRIMARY_TIMEOUT_MS) {
-                    GeminiDirectRestClient.streamGenerateContent(
+                collectWithStallTimeout(
+                    source = GeminiDirectRestClient.streamGenerateContent(
                         apiKey = customApiKey,
                         modelCandidates = candidates,
                         inlineParts = primaryParts,
                         textPrompt = textPrompt,
+                        maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
                         onCompleted = { usedModel, usage ->
+                            restModelUsed = usedModel
+                            restFinishReason = usage.finishReason
                             emitUsageValues(
                                 modelId = usedModel,
                                 taskLabel = taskLabel,
@@ -874,55 +917,69 @@ class StudyAiService(
                                 retryReason = retryReason
                             )
                         }
-                    ).collect { partial ->
-                        accumulatedRest.clear()
-                        accumulatedRest.append(partial)
-                        emit(partial)
-                    }
+                    ),
+                    firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS,
+                    idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
+                    maxTotalDurationMs = STREAM_MAX_TOTAL_DURATION_MS
+                ) { partial ->
+                    accumulatedRest.clear()
+                    accumulatedRest.append(partial)
+                    emit(partial)
                 }
             } catch (e: GeminiApiHttpException) {
                 if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 403) throw e
-                if (accumulatedRest.isBlank()) {
-                    restFailed = true
-                    restError = e
-                    retried = true
-                    retryReason = "HTTP ${e.statusCode}"
-                } else throw e
+                restFailed = true
+                restError = e
+                retried = true
+                retryReason = "HTTP ${e.statusCode}"
             } catch (e: TimeoutCancellationException) {
-                if (accumulatedRest.isBlank()) {
-                    restFailed = true
-                    restError = e
-                    retried = true
-                    retryReason = "Timeout"
-                }
+                restFailed = true
+                restError = e
+                retried = true
+                retryReason = "Timeout"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (accumulatedRest.isBlank()) {
-                    if (e is java.net.UnknownHostException || e is java.net.ConnectException || !isOnlineProvider()) {
-                        throw e
+                if (e is java.net.UnknownHostException || e is java.net.ConnectException || !isOnlineProvider()) {
+                    if (accumulatedRest.isNotBlank()) {
+                        throw IncompleteStreamException(accumulatedRest.toString(), "Network", e)
                     }
-                    restFailed = true
-                    restError = e
-                    retried = true
-                    retryReason = "StreamError"
-                } else throw e
+                    throw e
+                }
+                restFailed = true
+                restError = e
+                retried = true
+                retryReason = "StreamError"
             }
 
-            if (restFailed && accumulatedRest.isBlank()) {
+            val hitTokenLimit = isTokenLimitFinishReason(restFinishReason)
+            val hitBlockedReason = isBlockedFinishReason(restFinishReason)
+            if (hitBlockedReason) {
+                throw IncompleteStreamException(accumulatedRest.toString(), restFinishReason, restError)
+            }
+
+            // If primary stream stalled/errored with < 120 chars, discard stub and retry cleanly on compact fallback
+            if (restFailed && accumulatedRest.length < 120) {
                 if (!isOnlineProvider()) {
                     throw restError ?: java.io.IOException("Device is offline.")
                 }
-                val compact = buildCompactRestParts(pageSnapshots)
+                val compact = buildCompactRestParts(resolveCompactSnapshots())
                 val nextCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel)
+                accumulatedRest.clear()
+                restFailed = false
+                restError = null
+                restFinishReason = ""
                 try {
-                    withTimeout(FALLBACK_TIMEOUT_MS) {
-                        GeminiDirectRestClient.streamGenerateContent(
+                    collectWithStallTimeout(
+                        source = GeminiDirectRestClient.streamGenerateContent(
                             apiKey = customApiKey,
                             modelCandidates = nextCandidates,
                             inlineParts = compact,
                             textPrompt = textPrompt,
+                            maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
                             onCompleted = { usedModel, usage ->
+                                restModelUsed = usedModel
+                                restFinishReason = usage.finishReason
                                 emitUsageValues(
                                     modelId = usedModel,
                                     taskLabel = taskLabel,
@@ -935,34 +992,106 @@ class StudyAiService(
                                     retryReason = retryReason
                                 )
                             }
-                        ).collect { partial ->
-                            accumulatedRest.clear()
-                            accumulatedRest.append(partial)
-                            emit(partial)
-                        }
+                        ),
+                        firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS,
+                        idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
+                        maxTotalDurationMs = STREAM_MAX_TOTAL_DURATION_MS
+                    ) { partial ->
+                        accumulatedRest.clear()
+                        accumulatedRest.append(partial)
+                        emit(partial)
                     }
                 } catch (fbErr: Exception) {
                     if (fbErr is CancellationException && fbErr !is TimeoutCancellationException) throw fbErr
+                    if (accumulatedRest.isNotBlank()) {
+                        throw IncompleteStreamException(accumulatedRest.toString(), "FallbackInterrupted", fbErr)
+                    }
                     throw IllegalStateException(
                         fbErr.localizedMessage ?: restError?.localizedMessage ?: "Gemini API request failed.",
                         fbErr
                     )
                 }
             }
+
+            // If stream hit MAX_TOKENS or dropped mid-way after >= 120 chars, seamlessly auto-continue once!
+            val needsContinuation = !isBlockedFinishReason(restFinishReason) &&
+                accumulatedRest.length >= 120 &&
+                (isTokenLimitFinishReason(restFinishReason) || restFailed)
+            if (needsContinuation && isOnlineProvider()) {
+                val basePrefix = accumulatedRest.toString()
+                val continuationPrompt = buildSeamlessContinuationPrompt(basePrefix)
+                var contFinishReason = ""
+                var contSucceeded = false
+                try {
+                    val contCandidates = if (restModelUsed.isNotBlank()) {
+                        listOf(restModelUsed) + candidates.filterNot { it == restModelUsed }
+                    } else candidates
+                    collectWithStallTimeout(
+                        source = GeminiDirectRestClient.streamGenerateContent(
+                            apiKey = customApiKey,
+                            modelCandidates = contCandidates,
+                            inlineParts = emptyList(),
+                            textPrompt = continuationPrompt,
+                            maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
+                            onCompleted = { usedModel, usage ->
+                                contFinishReason = usage.finishReason
+                                emitUsageValues(
+                                    modelId = usedModel,
+                                    taskLabel = "$taskLabel:Continue",
+                                    prompt = usage.promptTokens,
+                                    output = usage.outputTokens,
+                                    total = usage.totalTokens,
+                                    usageMetadataAvailable = usage.usageMetadataAvailable,
+                                    durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                                    retried = true,
+                                    retryReason = if (isTokenLimitFinishReason(restFinishReason)) "MaxTokensContinue" else "StreamContinue"
+                                )
+                            }
+                        ),
+                        firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS,
+                        idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
+                        maxTotalDurationMs = 90_000L
+                    ) { contPartial ->
+                        val merged = mergeContinuationText(basePrefix, contPartial)
+                        accumulatedRest.clear()
+                        accumulatedRest.append(merged)
+                        emit(merged)
+                    }
+                    contSucceeded = !isBlockedFinishReason(contFinishReason)
+                } catch (contErr: CancellationException) {
+                    if (contErr !is TimeoutCancellationException) throw contErr
+                } catch (_: Exception) {
+                }
+                if (restFailed && !contSucceeded) {
+                    throw IncompleteStreamException(
+                        partialText = accumulatedRest.toString(),
+                        reason = retryReason.ifBlank { "StreamInterrupted" },
+                        cause = restError
+                    )
+                }
+            } else if (restFailed) {
+                throw IncompleteStreamException(
+                    partialText = accumulatedRest.toString(),
+                    reason = retryReason.ifBlank { "StreamInterrupted" },
+                    cause = restError
+                )
+            }
+
             if (accumulatedRest.isBlank()) {
-                throw IllegalStateException("Gemini API returned an empty response.")
+                throw restError ?: IllegalStateException("Gemini API returned an empty response.")
             }
             return@flow
         }
 
         val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
         val primaryInput = buildPrimaryContent(pdfSources, pageSnapshots, textPrompt)
-        val compactInput by lazy { buildCompactFallbackContent(pageSnapshots, textPrompt) }
         val accumulated = StringBuilder()
 
         var lastError: Throwable? = null
         var latestMeta: UsageMetadata? = null
         var actualModelId = candidateIds.first()
+        var latestFinishReason = ""
+        var midStreamInterrupted = false
 
         for ((idx, modelId) in candidateIds.withIndex()) {
             if (!isOnlineProvider()) {
@@ -970,79 +1099,155 @@ class StudyAiService(
                 break
             }
             val model = getGeneralModel(modelId)
-            val inputPayload = if (idx == 0) primaryInput else compactInput
-            val timeout = if (idx == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
+            val inputPayload = if (idx == 0) {
+                primaryInput
+            } else {
+                buildCompactFallbackContent(resolveCompactSnapshots(), textPrompt)
+            }
             actualModelId = modelId
             latestMeta = null
+            latestFinishReason = ""
+            midStreamInterrupted = false
+            val attemptBuffer = StringBuilder()
+
             try {
-                withTimeout(timeout) {
-                    model.generateContentStream(inputPayload).collect { chunk ->
-                        chunk.usageMetadata?.let { latestMeta = it }
-                        val piece = chunk.text.orEmpty()
-                        if (piece.isNotEmpty()) {
-                            accumulated.append(piece)
-                            emit(accumulated.toString())
-                        }
+                collectWithStallTimeout(
+                    source = model.generateContentStream(inputPayload),
+                    firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS,
+                    idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
+                    maxTotalDurationMs = STREAM_MAX_TOTAL_DURATION_MS
+                ) { chunk ->
+                    chunk.usageMetadata?.let { latestMeta = it }
+                    val reason = chunk.candidates.firstOrNull()?.finishReason?.toString().orEmpty().trim()
+                    if (reason.isNotEmpty()) {
+                        latestFinishReason = reason
+                    }
+                    val piece = chunk.text.orEmpty()
+                    if (piece.isNotEmpty()) {
+                        attemptBuffer.append(piece)
+                        accumulated.clear()
+                        accumulated.append(attemptBuffer)
+                        emit(attemptBuffer.toString())
                     }
                 }
-                if (accumulated.isNotBlank()) {
+                if (attemptBuffer.isNotBlank()) {
                     AiFallbackPolicy.markModelHealthy(modelId)
                     break
                 }
             } catch (e: TimeoutCancellationException) {
-                if (accumulated.isBlank()) {
-                    lastError = e
-                    retried = true
-                    retryReason = "Timeout"
-                    Log.w(AI_TAG, "Streaming $taskLabel timed out on $modelId; cascading to next active model", e)
-                } else {
+                lastError = e
+                retried = true
+                retryReason = "Timeout"
+                if (attemptBuffer.length >= 120) {
+                    midStreamInterrupted = true
                     break
                 }
+                Log.w(AI_TAG, "Streaming $taskLabel stalled early on $modelId (${attemptBuffer.length} chars); cascading to next active model", e)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (accumulated.isBlank()) {
-                    lastError = e
-                    Log.w(AI_TAG, "Streaming $taskLabel failed on $modelId (${e.message}); cascading to next active model", e)
-                    val errCat = AiRequestRetryPolicy.classifyError(e)
-                    if (StudyErrorFormatter.isAuthOrAppCheckError(e) ||
-                        errCat == AiErrorCategory.INVALID_REQUEST ||
-                        errCat == AiErrorCategory.NETWORK_ERROR
-                    ) {
-                        break
+                lastError = e
+                if (attemptBuffer.length >= 120) {
+                    midStreamInterrupted = true
+                    retryReason = "StreamInterrupted"
+                    break
+                }
+                Log.w(AI_TAG, "Streaming $taskLabel failed on $modelId (${e.message}); cascading to next active model", e)
+                val errCat = AiRequestRetryPolicy.classifyError(e)
+                if (StudyErrorFormatter.isAuthOrAppCheckError(e) ||
+                    errCat == AiErrorCategory.INVALID_REQUEST ||
+                    errCat == AiErrorCategory.NETWORK_ERROR
+                ) {
+                    break
+                }
+                val isQuota = StudyErrorFormatter.isQuotaExhaustedError(e)
+                val isUnavailable = StudyErrorFormatter.isModelUnavailableOrNotFoundError(e)
+                if (isQuota || isUnavailable) {
+                    AiFallbackPolicy.markModelExhausted(
+                        modelId = modelId,
+                        errorMessage = e.message.orEmpty(),
+                        isDailyOrUnavailable = isUnavailable
+                    )
+                    retried = true
+                    retryReason = if (isQuota) "429/Quota" else "ModelUnavailable"
+                    continue
+                }
+                // Try unary generateContent fallback on the same model before giving up
+                val compactSnaps = resolveCompactSnapshots()
+                val unaryRescue = runCatching {
+                    withTimeout(FALLBACK_TIMEOUT_MS) {
+                        model.generateContent(buildCompactFallbackContent(compactSnaps, textPrompt))
                     }
-                    val isQuota = StudyErrorFormatter.isQuotaExhaustedError(e)
-                    val isUnavailable = StudyErrorFormatter.isModelUnavailableOrNotFoundError(e)
-                    if (isQuota || isUnavailable) {
-                        AiFallbackPolicy.markModelExhausted(
-                            modelId = modelId,
-                            errorMessage = e.message.orEmpty(),
-                            isDailyOrUnavailable = isUnavailable
-                        )
-                        retried = true
-                        retryReason = if (isQuota) "429/Quota" else "ModelUnavailable"
-                        continue
-                    }
-                    // Try unary generateContent fallback on the same model before giving up
-                    val unaryRescue = runCatching {
-                        withTimeout(FALLBACK_TIMEOUT_MS) {
-                            model.generateContent(compactInput)
-                        }
-                    }.getOrNull()
-                    val rescueText = unaryRescue?.text?.trim().orEmpty()
-                    if (rescueText.isNotEmpty()) {
-                        AiFallbackPolicy.markModelHealthy(modelId)
-                        latestMeta = unaryRescue?.usageMetadata
-                        retried = true
-                        retryReason = "UnaryRescue"
-                        accumulated.append(rescueText)
-                        emit(rescueText)
-                        break
-                    }
-                } else {
-                    throw e
+                }.getOrNull()
+                val rescueText = unaryRescue?.text?.trim().orEmpty()
+                if (rescueText.isNotEmpty()) {
+                    AiFallbackPolicy.markModelHealthy(modelId)
+                    latestMeta = unaryRescue?.usageMetadata
+                    latestFinishReason = unaryRescue?.candidates?.firstOrNull()?.finishReason?.toString().orEmpty().trim()
+                    retried = true
+                    retryReason = "UnaryRescue"
+                    accumulated.clear()
+                    accumulated.append(rescueText)
+                    emit(rescueText)
+                    break
                 }
             }
+        }
+
+        if (isBlockedFinishReason(latestFinishReason)) {
+            throw IncompleteStreamException(accumulated.toString(), latestFinishReason, lastError)
+        }
+
+        val shouldContinueFirebase = accumulated.length >= 120 &&
+            (isTokenLimitFinishReason(latestFinishReason) || midStreamInterrupted)
+        if (shouldContinueFirebase && isOnlineProvider()) {
+            val basePrefix = accumulated.toString()
+            val continuationPrompt = buildSeamlessContinuationPrompt(basePrefix)
+            var contSucceeded = false
+            try {
+                val contModel = getGeneralModel(actualModelId)
+                var contFinish = ""
+                var firstContChunk = true
+                collectWithStallTimeout(
+                    source = contModel.generateContentStream(continuationPrompt),
+                    firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS,
+                    idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
+                    maxTotalDurationMs = 90_000L
+                ) { chunk ->
+                    chunk.usageMetadata?.let { latestMeta = it }
+                    val reason = chunk.candidates.firstOrNull()?.finishReason?.toString().orEmpty().trim()
+                    if (reason.isNotEmpty()) contFinish = reason
+                    val piece = chunk.text.orEmpty()
+                    if (piece.isNotEmpty()) {
+                        val nextTotal = if (firstContChunk) {
+                            firstContChunk = false
+                            mergeContinuationText(accumulated.toString(), piece)
+                        } else {
+                            accumulated.toString() + piece
+                        }
+                        accumulated.clear()
+                        accumulated.append(nextTotal)
+                        emit(nextTotal)
+                    }
+                }
+                contSucceeded = accumulated.length > basePrefix.length && !isBlockedFinishReason(contFinish)
+            } catch (contErr: CancellationException) {
+                if (contErr !is TimeoutCancellationException) throw contErr
+            } catch (_: Exception) {
+            }
+            if (midStreamInterrupted && !contSucceeded) {
+                throw IncompleteStreamException(
+                    partialText = accumulated.toString(),
+                    reason = retryReason.ifBlank { "StreamInterrupted" },
+                    cause = lastError
+                )
+            }
+        } else if (midStreamInterrupted) {
+            throw IncompleteStreamException(
+                partialText = accumulated.toString(),
+                reason = retryReason.ifBlank { "StreamInterrupted" },
+                cause = lastError
+            )
         }
 
         if (accumulated.isBlank()) {
@@ -1056,6 +1261,40 @@ class StudyAiService(
             retried = retried,
             retryReason = retryReason
         )
+    }.flowOn(Dispatchers.IO)
+
+    private fun isTokenLimitFinishReason(reason: String): Boolean =
+        reason.uppercase().contains("MAX_TOKENS")
+
+    private fun isBlockedFinishReason(reason: String): Boolean {
+        val upper = reason.uppercase()
+        return upper.contains("SAFETY") ||
+            upper.contains("RECITATION") ||
+            upper.contains("PROHIBITED") ||
+            upper.contains("BLOCKLIST")
+    }
+
+    private fun buildSeamlessContinuationPrompt(alreadyGenerated: String): String {
+        val tail = alreadyGenerated.takeLast(1_400)
+        return """
+            Continue the academic response below seamlessly from the exact character/word where it stopped.
+            CRITICAL RULES:
+            - Do NOT repeat, paraphrase, or re-introduce any earlier part.
+            - Maintain the exact same language, tone, markdown headings, and $$ ... $$ equation formatting.
+            - Complete all remaining concepts and finish with a clear closing takeaway.
+
+            TAIL OF ALREADY WRITTEN TEXT:
+            $tail
+        """.trimIndent()
+    }
+
+    private fun mergeContinuationText(prefix: String, continuationCumulative: String): String {
+        if (continuationCumulative.isBlank()) return prefix
+        if (prefix.isBlank()) return continuationCumulative
+        val needsSpacer = !prefix.last().isWhitespace() &&
+            !continuationCumulative.first().isWhitespace() &&
+            continuationCumulative.first() !in listOf('.', ',', '،', ';', '؛', ':', ')', ']', '؟', '!')
+        return if (needsSpacer) "$prefix $continuationCumulative" else "$prefix$continuationCumulative"
     }
 
     /**
@@ -1389,7 +1628,8 @@ class StudyAiService(
         pageSnapshots: List<PdfPageSnapshot>,
         chunks: List<PdfChunkEntity>,
         language: AppLanguage,
-        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+        lazyPageSnapshots: (suspend () -> List<PdfPageSnapshot>)? = null
     ): Flow<String> {
         val sources = formatOptionalSources(chunks, pdfSources)
         val langInstruction = languagePrompt(language)
@@ -1397,31 +1637,34 @@ class StudyAiService(
 
         val modeDirective = when (mode) {
             StudyMode.EXPLAIN -> """
-                Deliver a natural, university-level progressive explanation of the material from foundation to mastery.
-                Adapt the structure organically to the nature of the topic (never a mechanical fill-in-the-blank template), guiding the student smoothly through:
-                - What the core idea is (clear definition before details).
-                - Why we study it and how it connects to the bigger picture.
-                - How it works step by step, linking each idea explicitly to the next.
-                - A meaningful applied example that illuminates the concept (not filler).
-                - A brief connecting takeaway tying the ideas together.
+                Deliver a complete, authoritative, university-level progressive explanation of the material from foundation to mastery.
+                Adapt the structure organically to the topic with clear `##` headings:
+                - Core Definition & Scope (what the concept is before diving into details).
+                - Why It Matters & Intuition (how it fits into the broader subject).
+                - Step-by-Step Mechanism / Derivations (explicitly linking each stage to the next, with standalone $$ ... $$ equations where relevant).
+                - Concrete Applied Example illuminating the principle.
+                - Connecting Synthesis tying all key ideas together cleanly at the end.
             """.trimIndent()
             StudyMode.SUMMARY -> """
-                Create a structured, crystal-clear Smart Summary organized by logical chapters/themes.
-                Preserve ALL critical scientific facts, numbers, laws, equations (in standalone $$ ... $$ lines), and core mechanisms without redundant repetition.
+                Create a complete, high-signal Smart Academic Summary organized by logical chapters/themes using clean `##` headings:
+                - Start with a concise Executive Overview (2–3 sentences).
+                - Cover EVERY major topic in the provided material using tight, well-organized bullet points and key definitions.
+                - Preserve ALL critical facts, numerical thresholds, laws, and equations (on standalone $$ ... $$ lines) without filler.
+                - End with a short Exam-Ready Key Takeaways section.
             """.trimIndent()
             StudyMode.SIMPLIFIED -> """
-                Explain every complex concept from scratch in clear, connected human language using relatable real-life analogies. Define every specialized term before using it, then link the simple intuition back to the precise scientific principle.
+                Explain every key concept from scratch in clear, connected human language using relatable real-life analogies. Define every specialized term before using it, link the simple intuition back to the precise scientific principle, and finish with a brief recap.
             """.trimIndent()
             StudyMode.DETAILED -> """
-                Provide an authoritative, deeply structured academic study guide. Define every mechanism carefully, include accurate bilingual Arabic/English scientific terminology, isolate equations on dedicated $$ ... $$ lines, and highlight subtle distinctions tested in university exams.
+                Provide an authoritative, deeply structured academic study guide covering all sections thoroughly. Define every mechanism carefully, include accurate bilingual Arabic/English scientific terminology, isolate equations on dedicated $$ ... $$ lines, and highlight subtle distinctions tested in university exams.
             """.trimIndent()
             StudyMode.EXAM_REVIEW -> """
-                Create a high-yield Pre-Exam Intensive Review:
+                Create a complete, high-yield Pre-Exam Intensive Review:
                 ## 1. Core Facts, Laws & Values
                 ## 2. Subtle Exam Distinctions & Common Traps
                 ## 3. High-Probability Exam Questions with Clear Model Reasoning
             """.trimIndent()
-            else -> "Provide a comprehensive, clearly structured academic study guide."
+            else -> "Provide a comprehensive, clearly structured, complete academic study guide."
         }
 
         val prompt = """
@@ -1432,7 +1675,8 @@ class StudyAiService(
             Task:
             $modeDirective
 
-            CRITICAL GROUNDING RULES:
+            COMPLETENESS & GROUNDING RULES (MANDATORY):
+            - Deliver a COMPLETE, self-contained academic response from opening to closing takeaway — NEVER stop after an introduction or 1–2 lines.
             - Read and explain the attached study documents, page images, and excerpts directly (text, tables, equations, figures).
             - Cite exact sources inline using $citationFormat with the exact fileName and 1-based page number.
             - Never invent information not present in the student's uploaded material.
@@ -1442,15 +1686,24 @@ class StudyAiService(
 
         return flow {
             var latest = ""
-            streamWithResilientFallback(selectedModel, pdfSources, pageSnapshots, prompt, mode.key).collect { partial ->
+            streamWithResilientFallback(
+                selectedModel = selectedModel,
+                pdfSources = pdfSources,
+                pageSnapshots = pageSnapshots,
+                textPrompt = prompt,
+                taskLabel = mode.key,
+                lazyPageSnapshots = lazyPageSnapshots
+            ).collect { partial ->
                 latest = partial
                 emit(partial)
             }
             if (latest.isNotBlank()) {
-                val qc = LanguageQualityControlEngine.reviewLocally(
-                    rawText = latest,
-                    preferredLanguage = language
-                )
+                val qc = withContext(Dispatchers.Default) {
+                    LanguageQualityControlEngine.reviewLocally(
+                        rawText = latest,
+                        preferredLanguage = language
+                    )
+                }
                 if (qc.displayedText.isNotBlank() && qc.displayedText != latest) {
                     emit(qc.displayedText)
                 }
@@ -1955,10 +2208,12 @@ class StudyAiService(
                 emit(partial)
             }
             if (latest.isNotBlank()) {
-                val qc = LanguageQualityControlEngine.reviewLocally(
-                    rawText = latest,
-                    preferredLanguage = language
-                )
+                val qc = withContext(Dispatchers.Default) {
+                    LanguageQualityControlEngine.reviewLocally(
+                        rawText = latest,
+                        preferredLanguage = language
+                    )
+                }
                 if (qc.displayedText.isNotBlank() && qc.displayedText != latest) {
                     emit(qc.displayedText)
                 }
@@ -2007,5 +2262,64 @@ class StudyAiService(
             $coreStandards
             FORMATTING: Define core concept before details with smooth transitions. Place math/chemical equations on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines using real symbols/LaTeX. Never output JSON keys or internal prompt directives in student prose.
         """.trimIndent()
+    }
+}
+
+/**
+ * Collects a stream with separate first-token, inter-chunk idle, and maximum total duration budgets
+ * so healthy long explanations/summaries are never prematurely severed at 25 seconds while stalled
+ * streams still fail fast and cascade cleanly.
+ */
+internal suspend fun <T> collectWithStallTimeout(
+    source: Flow<T>,
+    firstItemTimeoutMs: Long,
+    idleItemTimeoutMs: Long,
+    maxTotalDurationMs: Long,
+    onItem: suspend (T) -> Unit
+) = coroutineScope {
+    val channel = Channel<Result<T>>(Channel.UNLIMITED)
+    val producer = launch {
+        try {
+            source.collect { item ->
+                channel.send(Result.success(item))
+            }
+            channel.close()
+        } catch (e: CancellationException) {
+            channel.close(e)
+            throw e
+        } catch (t: Throwable) {
+            channel.send(Result.failure(t))
+            channel.close()
+        }
+    }
+    val startedAt = System.currentTimeMillis()
+    var receivedAny = false
+    try {
+        while (true) {
+            val remainingTotal = maxTotalDurationMs - (System.currentTimeMillis() - startedAt)
+            if (remainingTotal <= 0L) {
+                withTimeout(1L) { delay(50L) }
+            }
+            val stepLimit = minOf(
+                if (receivedAny) idleItemTimeoutMs else firstItemTimeoutMs,
+                remainingTotal.coerceAtLeast(1L)
+            )
+            val received = withTimeout(stepLimit) { channel.receiveCatching() }
+            if (received.isClosed) {
+                val err = received.exceptionOrNull()
+                if (err != null) throw err
+                break
+            }
+            received.getOrThrow().fold(
+                onSuccess = { item ->
+                    receivedAny = true
+                    onItem(item)
+                },
+                onFailure = { err -> throw err }
+            )
+        }
+    } finally {
+        producer.cancel()
+        channel.close()
     }
 }
