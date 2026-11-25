@@ -482,7 +482,10 @@ data class SpokenBoardSegment(
     val linkedElementIds: List<String> = emptyList(),
     val isFromSource: Boolean = true,
     val sourceCitation: String = "",
-    val tutorExpression: TutorExpression = TutorExpression.EXPLAINING
+    val tutorExpression: TutorExpression = TutorExpression.EXPLAINING,
+    val preparedSpeechText: String = "",
+    val detectedLanguageCode: String = "",
+    val qualityStatusCode: String = ""
 ) {
     fun toJsonObject(): JSONObject {
         val ids = JSONArray()
@@ -495,6 +498,9 @@ data class SpokenBoardSegment(
             .put("isFromSource", isFromSource)
             .put("sourceCitation", sourceCitation)
             .put("tutorExpression", tutorExpression.key)
+            .put("preparedSpeechText", preparedSpeechText)
+            .put("detectedLanguageCode", detectedLanguageCode)
+            .put("qualityStatusCode", qualityStatusCode)
     }
 
     companion object {
@@ -515,7 +521,10 @@ data class SpokenBoardSegment(
                 linkedElementIds = ids,
                 isFromSource = obj.optBoolean("isFromSource", true),
                 sourceCitation = obj.optString("sourceCitation").trim(),
-                tutorExpression = if (rawExpr.isBlank()) defaultExpr else TutorExpression.fromKey(rawExpr)
+                tutorExpression = if (rawExpr.isBlank()) defaultExpr else TutorExpression.fromKey(rawExpr),
+                preparedSpeechText = obj.optString("preparedSpeechText").trim(),
+                detectedLanguageCode = obj.optString("detectedLanguageCode").trim(),
+                qualityStatusCode = obj.optString("qualityStatusCode").trim()
             )
         }
 

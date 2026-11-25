@@ -8,6 +8,9 @@ import com.example.core.StudyErrorFormatter
 import com.example.data.local.PdfChunkEntity
 import com.example.data.remote.StudyMode
 import com.example.data.remote.TutorChatMessage
+import com.example.domain.language.AcademicQualityResult
+import com.example.domain.language.AcademicWritingDirectives
+import com.example.domain.language.LanguageQualityControlEngine
 import com.example.domain.rag.RagRetriever
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -1138,7 +1141,22 @@ class StudyAiService(
             $sources
         """.trimIndent()
 
-        return streamWithResilientFallback(selectedModel, pdfSources, pageSnapshots, prompt, mode.key)
+        return flow {
+            var latest = ""
+            streamWithResilientFallback(selectedModel, pdfSources, pageSnapshots, prompt, mode.key).collect { partial ->
+                latest = partial
+                emit(partial)
+            }
+            if (latest.isNotBlank()) {
+                val qc = LanguageQualityControlEngine.reviewLocally(
+                    rawText = latest,
+                    preferredLanguage = language
+                )
+                if (qc.displayedText.isNotBlank() && qc.displayedText != latest) {
+                    emit(qc.displayedText)
+                }
+            }
+        }
     }
 
     suspend fun generateQaBankJson(
@@ -1624,8 +1642,41 @@ class StudyAiService(
             $sources
         """.trimIndent()
 
-        return streamWithResilientFallback(selectedModel, pdfSources, pageSnapshots, prompt, "AiTutor")
+        return flow {
+            var latest = ""
+            streamWithResilientFallback(selectedModel, pdfSources, pageSnapshots, prompt, "AiTutor").collect { partial ->
+                latest = partial
+                emit(partial)
+            }
+            if (latest.isNotBlank()) {
+                val qc = LanguageQualityControlEngine.reviewLocally(
+                    rawText = latest,
+                    preferredLanguage = language
+                )
+                if (qc.displayedText.isNotBlank() && qc.displayedText != latest) {
+                    emit(qc.displayedText)
+                }
+            }
+        }
     }
+
+    /**
+     * Runs the independent 4-stage Language Quality Control pipeline (AI contextual review + local rules)
+     * on any generated summary, explanation, or lesson text and returns structured display + speech output.
+     */
+    suspend fun runIndependentLanguageQualityControl(
+        rawText: String,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+        sourceContextHint: String = "",
+        hasEnglishTtsAvailable: Boolean = true
+    ): AcademicQualityResult = autonomousTutorClient.runIndependentLanguageQualityControl(
+        rawText = rawText,
+        language = language,
+        selectedModel = selectedModel,
+        sourceContextHint = sourceContextHint,
+        hasEnglishTtsAvailable = hasEnglishTtsAvailable
+    )
 
     private fun formatOptionalSources(
         chunks: List<PdfChunkEntity>,
@@ -1644,22 +1695,24 @@ class StudyAiService(
         return sb.toString().trim()
     }
 
-    private fun languagePrompt(language: AppLanguage): String = when (language) {
-        AppLanguage.AR -> """
-            WRITING & BILINGUAL EXCELLENCE STANDARD (ARABIC PRIMARY):
-            - Write in natural, fluent, university-level Modern Standard Arabic (العربية الفصحى الواضحة والسلسة) — like an articulate professor speaking directly to a university student, NEVER like raw AI prompt instructions or robotic bullet dumps.
-            - Start by clearly defining the core idea before expanding into details, explain logical transitions between ideas, define any complex term when first introduced, and avoid vague or repetitive filler.
-            - Keep established English scientific terms in their accurate spelling inside parentheses beside their accepted Arabic equivalent — e.g. الميتوكوندريا (Mitochondria) — NEVER produce broken literal translations and NEVER mix multiple English words mid-sentence in a way that breaks RTL Arabic reading flow.
-            - Place every mathematical equation, law, or chemical reaction on its own dedicated line wrapped in ${'$'}${'$'} ... ${'$'}${'$'} (e.g., ${'$'}${'$'}F = m \times a${'$'}${'$'} or ${'$'}${'$'}\frac{x^2 + 2x + 1}{x + 1} = x + 1${'$'}${'$'}) using real mathematical symbols and LaTeX — NEVER write equations as verbal words like "x equals 2 plus 3".
-            - NEVER display JSON fragments, tool names, or internal instructions in your explanation.
-        """.trimIndent()
-        AppLanguage.EN -> """
-            WRITING & BILINGUAL EXCELLENCE STANDARD (ENGLISH PRIMARY):
-            - Write in natural, clear, cohesive university-level academic English — like an engaging professor explaining to a student, NEVER like internal AI meta-commentary or robotic templates.
-            - Start by defining the core concept clearly, build gradually into step-by-step details with explicit transitions, define specialized terminology on first use, use purposeful applied examples, and avoid repetition.
-            - Retain any Arabic terms from the source material accurately in parentheses when helpful without awkward literal translations.
-            - Place mathematical equations, physical laws, and chemical reactions on their own dedicated line wrapped in ${'$'}${'$'} ... ${'$'}${'$'} using true mathematical symbols and LaTeX — NEVER write verbal operator words like "equals" or "times" inside equations.
-            - NEVER output JSON snippets, tool names, or internal prompt directives in student-facing prose.
-        """.trimIndent()
+    private fun languagePrompt(language: AppLanguage, sourceSample: String = ""): String {
+        val coreStandards = AcademicWritingDirectives.buildPromptStandards(language, sourceSample)
+        val formattingRule = when (language) {
+            AppLanguage.AR -> """
+                WRITING & BILINGUAL EXCELLENCE STANDARD (ARABIC PRIMARY):
+                $coreStandards
+                - Start by clearly defining the core idea before expanding into details, explain logical transitions between ideas, define any complex term when first introduced, and avoid vague or repetitive filler.
+                - Place every mathematical equation, law, or chemical reaction on its own dedicated line wrapped in ${'$'}${'$'} ... ${'$'}${'$'} (e.g., ${'$'}${'$'}F = m \times a${'$'}${'$'} or ${'$'}${'$'}\frac{x^2 + 2x + 1}{x + 1} = x + 1${'$'}${'$'}) using real mathematical symbols and LaTeX — NEVER write equations as verbal words like "x equals 2 plus 3".
+                - NEVER display JSON fragments, tool names, or internal instructions in your explanation.
+            """.trimIndent()
+            AppLanguage.EN -> """
+                WRITING & BILINGUAL EXCELLENCE STANDARD (ENGLISH PRIMARY):
+                $coreStandards
+                - Start by defining the core concept clearly, build gradually into step-by-step details with explicit transitions, define specialized terminology on first use, use purposeful applied examples, and avoid repetition.
+                - Place mathematical equations, physical laws, and chemical reactions on their own dedicated line wrapped in ${'$'}${'$'} ... ${'$'}${'$'} using true mathematical symbols and LaTeX — NEVER write verbal operator words like "equals" or "times" inside equations.
+                - NEVER output JSON snippets, tool names, or internal prompt directives in student-facing prose.
+            """.trimIndent()
+        }
+        return formattingRule
     }
 }

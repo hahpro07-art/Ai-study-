@@ -9,6 +9,9 @@ import com.example.core.StudyErrorFormatter
 import com.example.data.local.CourseTopicEntity
 import com.example.data.local.PdfChunkEntity
 import com.example.data.local.PdfPageEntity
+import com.example.domain.language.AcademicQualityResult
+import com.example.domain.language.AcademicWritingDirectives
+import com.example.domain.language.LanguageQualityControlEngine
 import com.example.domain.voice.CloudAudioPayload
 import com.example.domain.voice.CloudTtsResult
 import com.google.firebase.Firebase
@@ -471,9 +474,12 @@ class AutonomousTutorAiClient(
             """.trimIndent()
         }
 
+        val academicStandards = AcademicWritingDirectives.buildPromptStandards(language, sourceEvidence)
+
         val prompt = """
             You are an AUTONOMOUS UNIVERSITY PROFESSOR teaching "$subjectTitle".
             $langRule
+            $academicStandards
             Preferred Teaching Style: ${preferredStyle.key} — ${preferredStyle.promptDirective}
 
             CURRENT TOPIC IN CURRICULUM:
@@ -574,7 +580,90 @@ class AutonomousTutorAiClient(
         val parsed = AutonomousTutorTurn.fromJson(rawJson)
             ?: throw IllegalStateException("AI Tutor returned an invalid JSON lesson structure. Please retry.")
 
-        return validateAndRepairTutorTurn(parsed, activeTopic, studentInput, language)
+        val repaired = validateAndRepairTutorTurn(parsed, activeTopic, studentInput, language)
+        val reviewedSegments = applyLanguageQualityControlToSegments(
+            segments = repaired.segments,
+            language = language,
+            selectedModel = selectedModel,
+            sourceContextHint = sourceEvidence.take(900),
+            enableAiReviewPass = true
+        )
+        return repaired.copy(segments = reviewedSegments)
+    }
+
+    /**
+     * Independent 4-Stage Language Quality Control stage running AFTER generation and BEFORE display/TTS.
+     * Combines contextual AI review (when reachable) with deterministic linguistic & academic rules,
+     * caches results by content hash, and reports status transparently if AI review is unavailable.
+     */
+    suspend fun runIndependentLanguageQualityControl(
+        rawText: String,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption,
+        sourceContextHint: String = "",
+        hasEnglishTtsAvailable: Boolean = true
+    ): AcademicQualityResult {
+        return LanguageQualityControlEngine.reviewWithAiAndRules(
+            rawText = rawText,
+            preferredLanguage = language,
+            hasEnglishTtsAvailable = hasEnglishTtsAvailable,
+            sourceContextHint = sourceContextHint,
+            aiJsonExecutor = { qcPrompt ->
+                callJsonTextModel(
+                    requestSignature = "lqc_${language.name}_${rawText.hashCode()}",
+                    prompt = qcPrompt,
+                    selectedModel = selectedModel,
+                    taskLabel = "LanguageQualityControl",
+                    timeoutMs = 15_000L
+                )
+            }
+        )
+    }
+
+    /**
+     * Runs the independent Language Quality Control stage on generated board segments before they
+     * reach the Smartboard captions or Sherpa-ONNX TTS queue. Uses SHA-256 caching and keeps latency
+     * bounded by running contextual AI QC on the primary explanation segment when enabled and fast
+     * deterministic 4-stage LQC on all segments.
+     */
+    private suspend fun applyLanguageQualityControlToSegments(
+        segments: List<SpokenBoardSegment>,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption,
+        sourceContextHint: String = "",
+        enableAiReviewPass: Boolean = true
+    ): List<SpokenBoardSegment> {
+        if (segments.isEmpty()) return segments
+        return segments.mapIndexed { idx, seg ->
+            val qc = if (enableAiReviewPass && idx == 0 && seg.spokenText.length in 24..1_800) {
+                runIndependentLanguageQualityControl(
+                    rawText = seg.spokenText,
+                    language = language,
+                    selectedModel = selectedModel,
+                    sourceContextHint = sourceContextHint
+                )
+            } else {
+                LanguageQualityControlEngine.reviewLocally(
+                    rawText = seg.spokenText,
+                    preferredLanguage = language
+                )
+            }
+            val cleanCaption = if (seg.displayCaption.isBlank() || seg.displayCaption == seg.spokenText) {
+                qc.displayedText
+            } else {
+                LanguageQualityControlEngine.reviewLocally(
+                    rawText = seg.displayCaption,
+                    preferredLanguage = language
+                ).displayedText
+            }
+            seg.copy(
+                spokenText = qc.displayedText.ifBlank { seg.spokenText },
+                displayCaption = cleanCaption.ifBlank { seg.displayCaption },
+                preparedSpeechText = qc.preparedSpeechText,
+                detectedLanguageCode = qc.detectedLanguage.code,
+                qualityStatusCode = qc.qualityStatus.code
+            )
+        }
     }
 
     /**
@@ -692,10 +781,25 @@ class AutonomousTutorAiClient(
             taskLabel = "IdeaBoard#$ideaIndex",
             timeoutMs = 36_000L
         )
-        return ClassroomAiPrompts.parsePreparedIdeaBoard(
+        val board = ClassroomAiPrompts.parsePreparedIdeaBoard(
             rawJson = rawJson,
             plan = plan,
             ideaIndex = ideaIndex
+        )
+        val reviewedSegments = applyLanguageQualityControlToSegments(
+            segments = board.segments,
+            language = language,
+            selectedModel = selectedModel,
+            sourceContextHint = chunks.firstOrNull()?.text?.take(700).orEmpty(),
+            enableAiReviewPass = true
+        )
+        val reviewedSummary = LanguageQualityControlEngine.reviewLocally(
+            rawText = board.summary,
+            preferredLanguage = language
+        ).displayedText
+        return board.copy(
+            summary = reviewedSummary.ifBlank { board.summary },
+            segments = reviewedSegments
         )
     }
 
@@ -725,11 +829,19 @@ class AutonomousTutorAiClient(
             taskLabel = "ProfessorAction_${action.name}",
             timeoutMs = 28_000L
         )
-        return ClassroomAiPrompts.parseTargetedActionResponse(
+        val (segs, elements, note) = ClassroomAiPrompts.parseTargetedActionResponse(
             rawJson = rawJson,
             action = action,
             boardId = board.id
         )
+        val reviewedSegs = applyLanguageQualityControlToSegments(
+            segments = segs,
+            language = language,
+            selectedModel = selectedModel,
+            sourceContextHint = chunks.firstOrNull()?.text?.take(700).orEmpty(),
+            enableAiReviewPass = true
+        )
+        return Triple(reviewedSegs, elements, note)
     }
 
     /**

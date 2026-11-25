@@ -245,46 +245,29 @@ object ScientificSpeechNormalizer {
     }
 
     /**
-     * Splits a mixed Arabic/English sentence into smooth language-tagged runs when
-     * an embedded English technical phrase (>= 2 Latin words or >= 8 Latin chars)
-     * appears inside Arabic prose, allowing bilingual offline TTS switching.
+     * Splits a mixed Arabic/English sentence into ordered language-tagged runs using
+     * [com.example.domain.language.SpeechTextPreparationEngine], accurately isolating both
+     * multi-word terms (e.g. "Central Nervous System", "Spinal Cord") and single scientific words
+     * (e.g. "Brain", "Mitochondria") for bilingual Sherpa-ONNX / local TTS switching.
      */
-    fun splitBilingualSpeechRuns(text: String, primaryLanguage: AppLanguage): List<SpeechRun> {
+    fun splitBilingualSpeechRuns(
+        text: String,
+        primaryLanguage: AppLanguage,
+        hasEnglishTtsAvailable: Boolean = true
+    ): List<SpeechRun> {
         val clean = text.trim()
         if (clean.isEmpty()) return emptyList()
-        if (primaryLanguage == AppLanguage.EN) {
-            return listOf(SpeechRun(clean, AppLanguage.EN))
+        val plan = com.example.domain.language.SpeechTextPreparationEngine.prepareForSpeech(
+            displayText = clean,
+            preferredLanguage = primaryLanguage,
+            hasEnglishTtsAvailable = hasEnglishTtsAvailable,
+            maxChunkChars = 280
+        )
+        return plan.segments.map { seg ->
+            SpeechRun(text = seg.text, language = seg.language)
+        }.ifEmpty {
+            listOf(SpeechRun(clean, detectPrimaryLocaleLanguage(clean, primaryLanguage)))
         }
-
-        // Match substantial embedded English scientific phrases (e.g. "action potential" or "mitochondrial matrix")
-        val enPhraseRegex = Regex("[A-Za-z][A-Za-z0-9\\-']*(?:\\s+[A-Za-z][A-Za-z0-9\\-']*)+|[A-Za-z]{8,}")
-        val matches = enPhraseRegex.findAll(clean).toList()
-        if (matches.isEmpty()) {
-            return listOf(SpeechRun(clean, detectPrimaryLocaleLanguage(clean, primaryLanguage)))
-        }
-
-        val runs = mutableListOf<SpeechRun>()
-        var cursor = 0
-        for (m in matches) {
-            if (m.range.first > cursor) {
-                val before = clean.substring(cursor, m.range.first).trim().trim('،', ',')
-                if (before.isNotEmpty()) {
-                    runs.add(SpeechRun(before, detectPrimaryLocaleLanguage(before, primaryLanguage)))
-                }
-            }
-            val enPart = m.value.trim()
-            if (enPart.isNotEmpty()) {
-                runs.add(SpeechRun(enPart, AppLanguage.EN))
-            }
-            cursor = m.range.last + 1
-        }
-        if (cursor < clean.length) {
-            val tail = clean.substring(cursor).trim().trim('،', ',')
-            if (tail.isNotEmpty()) {
-                runs.add(SpeechRun(tail, detectPrimaryLocaleLanguage(tail, primaryLanguage)))
-            }
-        }
-        return runs.ifEmpty { listOf(SpeechRun(clean, primaryLanguage)) }
     }
 
     /**

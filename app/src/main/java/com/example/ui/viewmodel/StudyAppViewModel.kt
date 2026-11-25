@@ -4356,12 +4356,43 @@ class StudyAppViewModel(
                 inBoardQuiz = st.inBoardQuiz.copy(
                     questions = emptyList(),
                     currentIndex = 0,
+                    pendingSelections = emptyMap(),
                     isCompleted = false,
                     errorMessage = null
                 )
             )
         }
         viewModelScope.launch { persistAutonomousSession(subjectId) }
+    }
+
+    fun selectPendingInBoardQuizOption(questionId: String, optionText: String) {
+        _autonomousTutorState.update { st ->
+            st.copy(
+                inBoardQuiz = st.inBoardQuiz.copy(
+                    pendingSelections = st.inBoardQuiz.pendingSelections + (questionId to optionText)
+                )
+            )
+        }
+    }
+
+    fun retestWeakInBoardQuizIdeas() {
+        val st = _autonomousTutorState.value
+        val weakIndices = st.inBoardQuiz.questions
+            .filter { it.isSubmitted && it.isCorrect == false }
+            .map { it.conceptIndex }
+            .toSet()
+            .ifEmpty { st.inBoardQuiz.selectedIdeaIndices }
+        _autonomousTutorState.update { cur ->
+            cur.copy(
+                inBoardQuiz = cur.inBoardQuiz.copy(
+                    selectedIdeaIndices = weakIndices,
+                    pendingSelections = emptyMap(),
+                    isCompleted = false,
+                    errorMessage = null
+                )
+            )
+        }
+        generateInBoardMultiQuiz()
     }
 
     private fun selectChunksForTopic(

@@ -18,6 +18,9 @@ import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.example.core.AppLanguage
 import com.example.data.ai.SpokenBoardSegment
+import com.example.domain.language.LanguageQualityControlEngine
+import com.example.domain.language.PreparedSpeechSegment
+import com.example.domain.language.SpeechTextPreparationEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -1594,7 +1597,7 @@ class HybridProfessorAudioEngine internal constructor(
 
     private var queuedSegments: List<SpokenBoardSegment> = emptyList()
     private var currentLanguage: AppLanguage = AppLanguage.AR
-    private var activeChunks: List<String> = emptyList()
+    private var activeChunks: List<PreparedSpeechSegment> = emptyList()
     private var activeChunkIndex: Int = 0
     private var activeBatchSpans: List<CloudSegmentSpan> = emptyList()
     private var activeBatchEndSegmentIndex: Int = -1
@@ -1855,19 +1858,52 @@ class HybridProfessorAudioEngine internal constructor(
         activeBatchSpans = emptyList()
         activeBatchEndSegmentIndex = safeIdx
 
-        val normalized = ScientificSpeechNormalizer.normalizeForSpeech(seg.spokenText, currentLanguage)
-        if (normalized.isBlank()) {
+        val diag = _diagnostics.value
+        val online = isOnlineProvider()
+        val hasEnglishTtsAvailable = diag.sherpaEnglishReady ||
+            (diag.localReady && diag.localEnglishSupported) ||
+            (!offlineOnlyMode && online)
+
+        val qcSourceText = seg.spokenText
+        val qcResult = LanguageQualityControlEngine.reviewLocally(
+            rawText = qcSourceText,
+            preferredLanguage = currentLanguage,
+            hasEnglishTtsAvailable = hasEnglishTtsAvailable,
+            maxChunkChars = 240
+        )
+
+        // Stage D TTS Gate: block severely corrupted / raw-JSON text from being spoken aloud
+        if (qcResult.qualityIssues.any { it.severity == com.example.domain.language.QualityIssueSeverity.BLOCKING } &&
+            qcResult.displayedText.isNotBlank()
+        ) {
+            val blockingMsg = qcResult.qualityIssues
+                .firstOrNull { it.severity == com.example.domain.language.QualityIssueSeverity.BLOCKING }
+                ?.message.orEmpty()
+            safeLogW("Blocked corrupted segment from TTS: $blockingMsg")
+            reportUnavailableError(
+                language = currentLanguage,
+                detail = if (currentLanguage == AppLanguage.AR) {
+                    "تم إيقاف القراءة الصوتية لهذا المقطع لوجود نص غير صالح يحتاج مراجعة لغوية."
+                } else {
+                    "Paused audio playback for this segment due to a blocking text quality issue: $blockingMsg"
+                }
+            )
+            return
+        }
+
+        val normalized = qcResult.preparedSpeechText
+        if (normalized.isBlank() || qcResult.speechSegments.isEmpty()) {
             activeChunks = emptyList()
             activeChunkIndex = 0
             advanceChunkOrSegment()
             return
         }
 
-        val segLang = ScientificSpeechNormalizer.detectPrimaryLocaleLanguage(normalized, currentLanguage)
+        val firstSegLang = qcResult.speechSegments.first().language
         val primaryBackend = AudioBackendSelector.choosePrimaryBackend(
-            diagnostics = _diagnostics.value,
-            language = segLang,
-            isOnline = isOnlineProvider(),
+            diagnostics = diag,
+            language = firstSegLang,
+            isOnline = online,
             offlineOnlyMode = offlineOnlyMode
         )
 
@@ -1880,7 +1916,13 @@ class HybridProfessorAudioEngine internal constructor(
             var cursor = safeIdx
             while (cursor < queuedSegments.size) {
                 val candSeg = queuedSegments[cursor]
-                val candNorm = ScientificSpeechNormalizer.normalizeForSpeech(candSeg.spokenText, currentLanguage)
+                val candPlan = SpeechTextPreparationEngine.prepareForSpeech(
+                    displayText = candSeg.spokenText,
+                    preferredLanguage = currentLanguage,
+                    hasEnglishTtsAvailable = hasEnglishTtsAvailable,
+                    maxChunkChars = CLOUD_TTS_BATCH_MAX_CHARS
+                )
+                val candNorm = candPlan.preparedSpeechText
                 if (candNorm.isBlank()) {
                     if (batchPieces.isEmpty()) {
                         cursor++
@@ -1889,15 +1931,15 @@ class HybridProfessorAudioEngine internal constructor(
                         break
                     }
                 }
-                val candLang = ScientificSpeechNormalizer.detectPrimaryLocaleLanguage(candNorm, currentLanguage)
+                val candLang = candPlan.segments.firstOrNull()?.language ?: firstSegLang
                 val candBackend = AudioBackendSelector.choosePrimaryBackend(
-                    diagnostics = _diagnostics.value,
+                    diagnostics = diag,
                     language = candLang,
-                    isOnline = isOnlineProvider(),
+                    isOnline = online,
                     offlineOnlyMode = offlineOnlyMode
                 )
                 if (batchPieces.isNotEmpty()) {
-                    if (candLang != segLang || candBackend != AudioEngineBackend.CLOUD_GEMINI_TTS) break
+                    if (candLang != firstSegLang || candBackend != AudioEngineBackend.CLOUD_GEMINI_TTS) break
                     if (totalChars + candNorm.length + 2 > CLOUD_TTS_BATCH_MAX_CHARS) break
                 }
                 batchPieces.add(cursor to candNorm)
@@ -1922,20 +1964,44 @@ class HybridProfessorAudioEngine internal constructor(
                 }
                 activeBatchEndSegmentIndex = batchPieces.last().first
                 val batchedText = batchPieces.joinToString("\n\n") { it.second }
-                activeChunks = ScientificSpeechNormalizer.splitIntoSafeSpeechChunks(
+                activeChunks = SpeechTextPreparationEngine.splitSafeChunks(
                     batchedText,
                     maxChunkChars = CLOUD_TTS_BATCH_MAX_CHARS
-                )
+                ).mapIndexed { idx, txt ->
+                    PreparedSpeechSegment(
+                        index = idx,
+                        text = txt,
+                        language = firstSegLang,
+                        modelTarget = if (firstSegLang == AppLanguage.EN) {
+                            SpeechTextPreparationEngine.MODEL_TARGET_EN_SHERPA
+                        } else {
+                            SpeechTextPreparationEngine.MODEL_TARGET_AR_SHERPA
+                        }
+                    )
+                }
             } else {
                 activeBatchSpans = emptyList()
                 activeBatchEndSegmentIndex = safeIdx
-                activeChunks = ScientificSpeechNormalizer.splitIntoSafeSpeechChunks(
+                activeChunks = SpeechTextPreparationEngine.splitSafeChunks(
                     normalized,
                     maxChunkChars = CLOUD_TTS_BATCH_MAX_CHARS
-                )
+                ).mapIndexed { idx, txt ->
+                    PreparedSpeechSegment(
+                        index = idx,
+                        text = txt,
+                        language = firstSegLang,
+                        modelTarget = if (firstSegLang == AppLanguage.EN) {
+                            SpeechTextPreparationEngine.MODEL_TARGET_EN_SHERPA
+                        } else {
+                            SpeechTextPreparationEngine.MODEL_TARGET_AR_SHERPA
+                        }
+                    )
+                }
             }
         } else {
-            activeChunks = ScientificSpeechNormalizer.splitIntoSafeSpeechChunks(normalized)
+            // Ordered language-tagged segments: Arabic chunks route to Arabic Sherpa-ONNX/TTS
+            // and English chunks route to English Sherpa-ONNX/TTS in exact sequential order!
+            activeChunks = qcResult.speechSegments
         }
 
         activeChunkIndex = 0
@@ -1954,14 +2020,15 @@ class HybridProfessorAudioEngine internal constructor(
             _playbackState.value = AudioPlaybackState.PAUSED
             return
         }
-        val chunkText = activeChunks.getOrNull(activeChunkIndex) ?: run {
+        val chunkSeg = activeChunks.getOrNull(activeChunkIndex) ?: run {
             advanceChunkOrSegment()
             return
         }
+        val chunkText = chunkSeg.text
         localAttemptedForCurrentChunk = false
         cloudAttemptedForCurrentChunk = false
 
-        val segLang = ScientificSpeechNormalizer.detectPrimaryLocaleLanguage(chunkText, currentLanguage)
+        val segLang = chunkSeg.language
         val diag = _diagnostics.value
         val online = isOnlineProvider()
         val chosen = AudioBackendSelector.choosePrimaryBackend(
@@ -2212,7 +2279,7 @@ class HybridProfessorAudioEngine internal constructor(
 
     private fun handleLocalTtsFailure(reason: String, language: AppLanguage) {
         safeLogW("Local TTS failure ($language): $reason")
-        val chunkText = activeChunks.getOrNull(activeChunkIndex)
+        val chunkText = activeChunks.getOrNull(activeChunkIndex)?.text
         val online = isOnlineProvider()
         val fallback = AudioBackendSelector.chooseFallbackAfterLocalFailure(online, offlineOnlyMode = offlineOnlyMode)
         if (!offlineOnlyMode && !cloudAttemptedForCurrentChunk && !chunkText.isNullOrBlank() && fallback == AudioEngineBackend.CLOUD_GEMINI_TTS) {

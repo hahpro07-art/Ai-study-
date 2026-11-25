@@ -148,7 +148,16 @@ class ProfessorTtsEngine(context: Context) {
     }
 
     fun speak(text: String, preferredLanguage: AppLanguage, onDone: (() -> Unit)? = null) {
-        val cleanText = ScientificSpeechNormalizer.normalizeForSpeech(text, preferredLanguage)
+        val qc = com.example.domain.language.LanguageQualityControlEngine.reviewLocally(
+            rawText = text,
+            preferredLanguage = preferredLanguage,
+            hasEnglishTtsAvailable = false
+        )
+        val cleanText = if (qc.isSafeForTts) {
+            qc.preparedSpeechText
+        } else {
+            ScientificSpeechNormalizer.normalizeForSpeech(text, preferredLanguage)
+        }
         if (cleanText.isBlank()) {
             onDone?.invoke()
             return

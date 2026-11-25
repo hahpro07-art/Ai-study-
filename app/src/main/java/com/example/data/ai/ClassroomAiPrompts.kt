@@ -2,6 +2,7 @@ package com.example.data.ai
 
 import com.example.core.AppLanguage
 import com.example.data.local.PdfChunkEntity
+import com.example.domain.language.AcademicWritingDirectives
 import com.example.domain.tutor.LessonPreparationEngine
 import org.json.JSONArray
 import org.json.JSONObject
@@ -34,10 +35,12 @@ object ClassroomAiPrompts {
             "Write ALL student-facing titles, summaries, sub-points, definitions, relations, and questions in clear, articulate academic English."
         }
         val sourceText = buildChunksContext(chunks, maxChars = 11_500)
+        val academicStandards = AcademicWritingDirectives.buildPromptStandards(language, sourceText)
 
         return """
             You are an expert university curriculum architect preparing a complete interactive classroom lesson BEFORE teaching starts (Phases 1 & 2: Full Lesson Analysis & Educational Structure).
             $langRule
+            $academicStandards
             Ground EVERY idea, definition, relationship, and question STRICTLY in the provided study source chunks below. Do NOT invent unrelated facts.
 
             SUBJECT: $subjectTitle
@@ -146,10 +149,12 @@ object ClassroomAiPrompts {
             "Speak and write in warm, articulate academic English like a real university professor teaching live on a smartboard. Use natural conversational phrasing, engaging check-in questions, smooth transitions, and clear definitions."
         }
         val sourceText = buildChunksContext(chunks, maxChars = 10_500)
+        val academicStandards = AcademicWritingDirectives.buildPromptStandards(language, sourceText)
 
         return """
             You are a real, engaging university professor preparing a rich interactive Smartboard for ONE specific main idea in the lesson.
             $langRule
+            $academicStandards
             Teaching style preference: ${preferredStyle.key}
             Ground ALL explanations, examples, diagrams, equations, and questions strictly in the SOURCE MATERIAL below.
 
