@@ -901,8 +901,9 @@ class StudyAiService(
     }
 
     /**
-     * Fast multimodal Vision OCR + Scientific Diagram & Table Extractor for scanned or image-rich PDF pages.
-     * Uses a single fast model attempt bounded strictly by [timeoutMs] so multi-page PDF imports never stall.
+     * Multimodal Vision OCR + Scientific Diagram & Table Extractor for scanned or image-rich PDF pages.
+     * Flattens transparent alpha onto white, tries the user's selected Gemini model cascade, retries once
+     * with a compact image payload on transient timeouts/overloads, and never marks empty responses as valid.
      */
     suspend fun ocrAndAnalyzePage(
         bitmap: Bitmap,
@@ -910,63 +911,118 @@ class StudyAiService(
         pageNumber: Int,
         language: AppLanguage,
         selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
-        timeoutMs: Long = 16_000L
+        timeoutMs: Long = 30_000L
     ): Pair<String, Boolean> = withContext(Dispatchers.IO) {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
+            throw IllegalStateException("Page bitmap is invalid or recycled for OCR.")
+        }
+
         val langHint = if (language == AppLanguage.AR) "Arabic and English" else "English and Arabic"
         val prompt = """
-            Transcribe all readable text, headings, equations, and table entries from this PDF page ($fileName, p.$pageNumber) accurately in its original language ($langHint).
-            If the page has a scientific diagram, chart, or figure, add a concise section starting with [DIAGRAM_DETECTED] explaining the key labels/relationships.
-            Be direct and accurate; do not invent unseen content.
+            You are an academic OCR and scientific document reader analyzing "$fileName" (page $pageNumber).
+            Transcribe ALL visible printed or handwritten text, headings, equations, and table entries accurately in their original language ($langHint).
+            Preserve logical reading order (Arabic RTL paragraphs, English/scientific terms verbatim, math/chemical formulas cleanly, and tables row-by-row).
+            If the page contains a scientific diagram, chart, graph, or anatomical/circuit figure, append a concise section starting with [DIAGRAM_DETECTED] describing the key labels and relationships.
+            Output clean plain text only without markdown code fences. Never invent unseen content.
         """.trimIndent()
 
-        val jpegBytes = ByteArrayOutputStream().use { out ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 75, out)
-            out.toByteArray()
+        val effectiveTimeoutMs = timeoutMs.coerceAtLeast(22_000L)
+        val primaryJpegBytes = encodeBitmapForVisionJpeg(bitmap, maxWidthPx = 1280, quality = 78)
+        val compactJpegBytes by lazy { encodeBitmapForVisionJpeg(bitmap, maxWidthPx = 840, quality = 60) }
+
+        fun parseOcrOutcome(raw: String, modelLabel: String): Pair<String, Boolean> {
+            val cleaned = raw
+                .replace(Regex("^```(?:markdown|text)?\\s*", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("```\\s*$"), "")
+                .trim()
+            if (cleaned.isBlank()) {
+                throw IllegalStateException("Vision OCR ($modelLabel) returned empty text for $fileName p.$pageNumber")
+            }
+            val hasDiagram = cleaned.contains("[DIAGRAM_DETECTED]", ignoreCase = true)
+            val formatted = cleaned
+                .replace(Regex("\\[DIAGRAM_DETECTED]\\s*", RegexOption.IGNORE_CASE), "📊 ")
+                .trim()
+            return formatted to hasDiagram
         }
 
         val customApiKey = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
         if (customApiKey.isNotEmpty()) {
-            return@withContext try {
-                val res = withTimeout(timeoutMs) {
+            val restCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel)
+            val perRequestReadTimeout = (effectiveTimeoutMs * 0.72).toInt().coerceIn(12_000, 26_000)
+            var firstError: Throwable? = null
+            try {
+                val res = withTimeout(effectiveTimeoutMs) {
                     GeminiDirectRestClient.generateContent(
                         apiKey = customApiKey,
-                        modelCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel),
-                        inlineParts = listOf(RestInlinePart(mimeType = "image/jpeg", bytes = jpegBytes)),
+                        modelCandidates = restCandidates,
+                        inlineParts = listOf(RestInlinePart(mimeType = "image/jpeg", bytes = primaryJpegBytes)),
                         textPrompt = prompt,
                         responseSchemaKey = null,
-                        readTimeoutMs = timeoutMs.toInt()
+                        readTimeoutMs = perRequestReadTimeout
                     )
                 }
+                val parsed = parseOcrOutcome(res.text, res.modelUsed)
                 emitUsageValues(res.modelUsed, "VisionOCR", res.usage.promptTokens, res.usage.outputTokens, res.usage.totalTokens)
-                val text = res.text.trim()
-                val hasDiagram = text.contains("[DIAGRAM_DETECTED]", ignoreCase = true)
-                text.replace("[DIAGRAM_DETECTED]", "📊 ").trim() to hasDiagram
+                return@withContext parsed
             } catch (e: CancellationException) {
-                throw e
+                if (e !is TimeoutCancellationException) throw e
+                firstError = e
+                Log.w(AI_TAG, "Custom API Vision OCR timed out for $fileName p.$pageNumber; retrying compact image", e)
+            } catch (e: GeminiApiHttpException) {
+                if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 403) {
+                    Log.e(AI_TAG, "Custom API Vision OCR auth/request error (${e.statusCode}) for $fileName p.$pageNumber", e)
+                    throw e
+                }
+                firstError = e
+                Log.w(AI_TAG, "Custom API Vision OCR HTTP ${e.statusCode} for $fileName p.$pageNumber; retrying compact image", e)
             } catch (e: Exception) {
-                Log.e(AI_TAG, "Custom API Vision OCR failed for $fileName p.$pageNumber", e)
-                throw e
+                firstError = e
+                Log.w(AI_TAG, "Custom API Vision OCR failed for $fileName p.$pageNumber; retrying compact image", e)
+            }
+
+            // Compact JPEG retry before surfacing error
+            return@withContext try {
+                val compactRes = withTimeout(FALLBACK_TIMEOUT_MS.coerceAtLeast(22_000L)) {
+                    GeminiDirectRestClient.generateContent(
+                        apiKey = customApiKey,
+                        modelCandidates = restCandidates,
+                        inlineParts = listOf(RestInlinePart(mimeType = "image/jpeg", bytes = compactJpegBytes)),
+                        textPrompt = prompt,
+                        responseSchemaKey = null,
+                        readTimeoutMs = 18_000
+                    )
+                }
+                val parsed = parseOcrOutcome(compactRes.text, compactRes.modelUsed)
+                emitUsageValues(compactRes.modelUsed, "VisionOCR", compactRes.usage.promptTokens, compactRes.usage.outputTokens, compactRes.usage.totalTokens)
+                parsed
+            } catch (e: CancellationException) {
+                if (e !is TimeoutCancellationException) throw e
+                throw firstError ?: e
+            } catch (e: Exception) {
+                Log.e(AI_TAG, "Custom API Vision OCR compact retry failed for $fileName p.$pageNumber", e)
+                throw firstError ?: e
             }
         }
 
         val ocrCandidates = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
         var lastError: Throwable? = null
-        for (ocrModelId in ocrCandidates) {
+        for ((idx, ocrModelId) in ocrCandidates.withIndex()) {
             val ocrModel = getGeneralModel(ocrModelId)
+            val payloadBytes = if (idx == 0) primaryJpegBytes else compactJpegBytes
+            val attemptTimeout = if (idx == 0) effectiveTimeoutMs else FALLBACK_TIMEOUT_MS
             try {
-                val response = withTimeout(timeoutMs) {
+                val response = withTimeout(attemptTimeout) {
                     ocrModel.generateContent(
                         content {
-                            inlineData(jpegBytes, "image/jpeg")
+                            inlineData(payloadBytes, "image/jpeg")
                             text(prompt)
                         }
                     )
                 }
+                val parsed = parseOcrOutcome(response.text.orEmpty(), ocrModelId)
                 AiFallbackPolicy.markModelHealthy(ocrModelId)
                 emitUsage(ocrModelId, "VisionOCR", response.usageMetadata)
-                val text = response.text.orEmpty().trim()
-                val hasDiagram = text.contains("[DIAGRAM_DETECTED]", ignoreCase = true)
-                return@withContext text.replace("[DIAGRAM_DETECTED]", "📊 ").trim() to hasDiagram
+                return@withContext parsed
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
                 lastError = e
@@ -986,6 +1042,50 @@ class StudyAiService(
             }
         }
         throw lastError ?: IllegalStateException("Vision OCR failed for $fileName p.$pageNumber")
+    }
+
+    private fun encodeBitmapForVisionJpeg(
+        bitmap: Bitmap,
+        maxWidthPx: Int,
+        quality: Int
+    ): ByteArray {
+        val maxHeightPx = (maxWidthPx * 1.75f).toInt().coerceAtLeast(maxWidthPx)
+        var working = bitmap
+        var scaledTemp: Bitmap? = null
+        if (bitmap.width > maxWidthPx || bitmap.height > maxHeightPx) {
+            val scale = minOf(
+                maxWidthPx.toFloat() / bitmap.width.coerceAtLeast(1).toFloat(),
+                maxHeightPx.toFloat() / bitmap.height.coerceAtLeast(1).toFloat()
+            )
+            val targetW = (bitmap.width * scale).toInt().coerceAtLeast(1)
+            val targetH = (bitmap.height * scale).toInt().coerceAtLeast(1)
+            scaledTemp = runCatching { Bitmap.createScaledBitmap(bitmap, targetW, targetH, true) }.getOrNull()
+            if (scaledTemp != null) working = scaledTemp
+        }
+
+        var flattenedTemp: Bitmap? = null
+        if (working.hasAlpha()) {
+            flattenedTemp = runCatching {
+                val outBmp = Bitmap.createBitmap(working.width, working.height, Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(outBmp)
+                canvas.drawColor(android.graphics.Color.WHITE)
+                canvas.drawBitmap(working, 0f, 0f, null)
+                outBmp
+            }.getOrNull()
+            if (flattenedTemp != null) working = flattenedTemp
+        }
+
+        return try {
+            ByteArrayOutputStream().use { out ->
+                working.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(40, 95), out)
+                out.toByteArray()
+            }
+        } finally {
+            if (flattenedTemp != null && !flattenedTemp.isRecycled) flattenedTemp.recycle()
+            if (scaledTemp != null && scaledTemp !== bitmap && !scaledTemp.isRecycled) {
+                scaledTemp.recycle()
+            }
+        }
     }
 
     suspend fun buildKnowledgeBase(

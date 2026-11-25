@@ -82,9 +82,21 @@ fun PdfViewerPane(
     var zoomFactor by remember { mutableFloatStateOf(1f) }
     var showTextDrawer by remember { mutableStateOf(false) }
     var editableSnippet by remember { mutableStateOf("") }
+    var wasRunningOcr by remember { mutableStateOf(false) }
 
     LaunchedEffect(pageEntity?.extractedText, currentPageNumber, selectedFile?.id) {
         editableSnippet = pageEntity?.extractedText?.take(1200).orEmpty()
+    }
+
+    LaunchedEffect(isRunningOcr, pageEntity?.extractedText, pageEntity?.ocrProcessed) {
+        if (isRunningOcr) {
+            wasRunningOcr = true
+        } else if (wasRunningOcr) {
+            wasRunningOcr = false
+            if (pageEntity?.ocrProcessed == true && pageEntity.extractedText.isNotBlank()) {
+                showTextDrawer = true
+            }
+        }
     }
 
     Surface(

@@ -3,6 +3,8 @@ package com.example.domain.pdf
 import android.net.Uri
 import android.util.Log
 import com.example.core.AppLanguage
+import com.example.core.StudyErrorFormatter
+import com.example.data.ai.GeminiModelOption
 import com.example.data.ai.StudyAiService
 import com.example.data.local.MaterialExtractionReportEntity
 import com.example.data.local.PdfChunkEntity
@@ -36,7 +38,8 @@ data class IngestionProgress(
 data class IngestionSummary(
     val succeededCount: Int,
     val totalPagesAdded: Int,
-    val failedFiles: List<Pair<String, String>>
+    val failedFiles: List<Pair<String, String>>,
+    val ocrFailure: Throwable? = null
 )
 
 class PdfIngestionEngine(
@@ -47,7 +50,7 @@ class PdfIngestionEngine(
     private val aiService: StudyAiService
 ) {
     /**
-     * Incrementally ingests one or multiple PDF URIs into a subject without losing
+     * Incrementally ingests one or multiple study files into a subject without losing
      * previously analyzed files or artifacts. Supports replacing an existing file ID
      * and reuses already-extracted Room pages/chunks if the exact same file is uploaded again.
      */
@@ -56,6 +59,7 @@ class PdfIngestionEngine(
         uris: List<Uri>,
         isOnline: Boolean,
         language: AppLanguage,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
         replaceFileId: String? = null,
         onProgress: (IngestionProgress) -> Unit
     ): IngestionSummary {
@@ -64,6 +68,8 @@ class PdfIngestionEngine(
         val failed = mutableListOf<Pair<String, String>>()
         var succeeded = 0
         var totalPagesAdded = 0
+        var lastAutoOcrError: Throwable? = null
+        var anyAutoOcrSucceeded = false
 
         uris.forEachIndexed { index, uri ->
             currentCoroutineContext().ensureActive()
@@ -156,17 +162,25 @@ class PdfIngestionEngine(
                                             fileName = displayName,
                                             pageNumber = 1,
                                             language = language,
-                                            timeoutMs = 15_000L
+                                            selectedModel = selectedModel,
+                                            timeoutMs = 28_000L
                                         )
                                         if (ocrText.isNotBlank()) {
                                             imgText = ocrText
                                             anyOcr = true
+                                            anyAutoOcrSucceeded = true
                                         }
                                         hasDiag = diagFound || true
                                     } catch (e: CancellationException) {
-                                        throw e
+                                        if (e is TimeoutCancellationException) {
+                                            lastAutoOcrError = e
+                                            Log.w(INGEST_TAG, "Image OCR timed out for $displayName", e)
+                                        } else {
+                                            throw e
+                                        }
                                     } catch (e: Exception) {
-                                        Log.w(INGEST_TAG, "Image OCR skipped for $displayName", e)
+                                        lastAutoOcrError = e
+                                        Log.w(INGEST_TAG, "Image OCR failed for $displayName", e)
                                     } finally {
                                         bmp.recycle()
                                     }
@@ -175,7 +189,8 @@ class PdfIngestionEngine(
                             extractedPages.add(
                                 ExtractedDocumentPage(
                                     pageNumber = 1,
-                                    text = imgText.ifBlank { "Image document: $displayName" },
+                                    // Keep empty if OCR didn't complete so batch OCR & completeness report track it honestly
+                                    text = imgText,
                                     headings = displayName,
                                     hasDiagramOrImage = hasDiag
                                 )
@@ -271,11 +286,12 @@ class PdfIngestionEngine(
                         val diagramPageNums = mutableListOf<Int>()
                         var anyOcrApplied = false
 
-                        // Only run fast Vision OCR on up to 4 genuinely image-heavy/scanned pages during initial import;
-                        // remaining scanned pages can be processed on-demand or during background OCR pass without blocking import.
+                        // Only run fast Vision OCR on up to 4 genuinely scanned/garbled pages during initial import;
+                        // remaining scanned pages can be processed via "Run remaining OCR" without blocking import.
                         val pagesNeedingOcr = drafts.filter { it.needsVisionOcr }.take(if (isOnline) 4 else 0)
                         val ocrSet = pagesNeedingOcr.map { it.pageNumber }.toSet()
                         var ocrCircuitBroken = false
+                        var consecutiveOcrErrors = 0
 
                         for (draft in drafts) {
                             currentCoroutineContext().ensureActive()
@@ -297,7 +313,7 @@ class PdfIngestionEngine(
                                 val bitmap = pageRenderer.renderPageBitmap(
                                     copied.localFile,
                                     draft.pageNumber - 1,
-                                    targetWidthPx = 840
+                                    targetWidthPx = 1152
                                 )
                                 if (bitmap != null) {
                                     try {
@@ -306,22 +322,31 @@ class PdfIngestionEngine(
                                             fileName = displayName,
                                             pageNumber = draft.pageNumber,
                                             language = language,
-                                            timeoutMs = 12_000L
+                                            selectedModel = selectedModel,
+                                            timeoutMs = 26_000L
                                         )
                                         if (ocrText.isNotBlank()) {
                                             pageText = ocrText
                                             ocrDone = true
                                             anyOcrApplied = true
+                                            anyAutoOcrSucceeded = true
+                                            consecutiveOcrErrors = 0
                                         }
                                         if (diagramFound) hasDiagram = true
                                     } catch (e: TimeoutCancellationException) {
-                                        ocrCircuitBroken = true
-                                        Log.w(INGEST_TAG, "Auto Vision OCR timed out for $displayName p.${draft.pageNumber}; deferring remaining OCR.", e)
+                                        lastAutoOcrError = e
+                                        consecutiveOcrErrors++
+                                        if (consecutiveOcrErrors >= 2) ocrCircuitBroken = true
+                                        Log.w(INGEST_TAG, "Auto Vision OCR timed out for $displayName p.${draft.pageNumber}", e)
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (e: Exception) {
-                                        ocrCircuitBroken = true
-                                        Log.w(INGEST_TAG, "Auto Vision OCR skipped for $displayName p.${draft.pageNumber}; deferring remaining OCR.", e)
+                                        lastAutoOcrError = e
+                                        consecutiveOcrErrors++
+                                        if (StudyErrorFormatter.isAuthOrAppCheckError(e) || consecutiveOcrErrors >= 2) {
+                                            ocrCircuitBroken = true
+                                        }
+                                        Log.w(INGEST_TAG, "Auto Vision OCR skipped for $displayName p.${draft.pageNumber}", e)
                                     } finally {
                                         bitmap.recycle()
                                     }
@@ -423,36 +448,48 @@ class PdfIngestionEngine(
         return IngestionSummary(
             succeededCount = succeeded,
             totalPagesAdded = totalPagesAdded,
-            failedFiles = failed
+            failedFiles = failed,
+            ocrFailure = if (!anyAutoOcrSucceeded) lastAutoOcrError else null
         )
     }
 
     /**
-     * Runs Gemini Vision OCR on a specific PDF page on demand and updates Room chunks immediately.
+     * Runs Gemini Vision OCR on a specific PDF page or image on demand and updates Room chunks immediately.
      */
     suspend fun runVisionOcrForSinglePage(
         pdfFile: PdfFileEntity,
         pageNumber: Int,
-        language: AppLanguage
+        language: AppLanguage,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
     ): String {
         val file = File(pdfFile.localPath)
+        if (!file.exists()) {
+            throw IllegalStateException("Source document file is missing on disk.")
+        }
         val bitmap = if (pdfFile.docFormat.equals("IMAGE", ignoreCase = true)) {
-            MultiFormatDocumentExtractor.decodeSampledImageBitmap(file, 1280)
+            MultiFormatDocumentExtractor.decodeSampledImageBitmap(file, 1440)
         } else {
-            pageRenderer.renderPageBitmap(file, pageNumber - 1, targetWidthPx = 1024)
+            pageRenderer.renderPageBitmap(file, pageNumber - 1, targetWidthPx = 1280)
         } ?: throw IllegalStateException("Could not render page or image for Vision OCR.")
+
         return try {
             val (ocrText, hasDiagram) = aiService.ocrAndAnalyzePage(
                 bitmap = bitmap,
                 fileName = pdfFile.displayName,
                 pageNumber = pageNumber,
                 language = language,
-                timeoutMs = 60_000L
+                selectedModel = selectedModel,
+                timeoutMs = 45_000L
             )
+            val cleanOcrText = ocrText.trim()
+            if (cleanOcrText.isEmpty()) {
+                throw IllegalStateException("Vision OCR returned empty text for ${pdfFile.displayName} p.$pageNumber.")
+            }
+
             localDao.updatePageText(
                 pdfFileId = pdfFile.id,
                 pageNumber = pageNumber,
-                text = ocrText,
+                text = cleanOcrText,
                 ocrProcessed = true,
                 hasDiagram = hasDiagram
             )
@@ -462,7 +499,7 @@ class PdfIngestionEngine(
                 pdfFileId = pdfFile.id,
                 fileName = pdfFile.displayName,
                 pageNumber = pageNumber,
-                pageText = ocrText
+                pageText = cleanOcrText
             )
             if (newChunks.isNotEmpty()) {
                 localDao.insertChunks(newChunks)
@@ -475,19 +512,20 @@ class PdfIngestionEngine(
             localDao.upsertPdfFile(
                 pdfFile.copy(ocrApplied = true, diagramPageNumbersCsv = updatedDiagrams)
             )
-            ocrText
+            cleanOcrText
         } finally {
-            bitmap.recycle()
+            if (!bitmap.isRecycled) bitmap.recycle()
         }
     }
 
     /**
-     * Runs resumable Vision OCR across ALL remaining scanned / low-text pages in a subject
-     * so long scanned textbooks achieve full material intelligence without silently skipping pages.
+     * Runs resumable Vision OCR across remaining scanned / empty / garbled pages in a subject
+     * so long scanned textbooks achieve full material intelligence without silently swallowing errors.
      */
     suspend fun runRemainingVisionOcrForSubject(
         subjectId: String,
         language: AppLanguage,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
         maxPagesPerPass: Int = 25,
         onProgress: (IngestionProgress) -> Unit
     ): Int {
@@ -495,16 +533,22 @@ class PdfIngestionEngine(
         val filesById = files.associateBy { it.id }
         val pages = localDao.getPagesForSubject(subjectId)
         val pendingPages = pages.filter { p ->
-            !p.ocrProcessed && p.extractedText.trim().length < 40 && filesById.containsKey(p.pdfFileId)
+            !p.ocrProcessed &&
+                NativePdfTextExtractor.isLowQualityOrGarbledText(p.extractedText) &&
+                filesById.containsKey(p.pdfFileId)
         }.take(maxPagesPerPass)
 
         if (pendingPages.isEmpty()) return 0
 
         var processedCount = 0
         var consecutiveErrors = 0
-        pendingPages.forEachIndexed { idx, page ->
-            if (consecutiveErrors >= 3) return@forEachIndexed
-            val pdfFile = filesById[page.pdfFileId] ?: return@forEachIndexed
+        var lastError: Throwable? = null
+        var fatalAuthError = false
+
+        for ((idx, page) in pendingPages.withIndex()) {
+            currentCoroutineContext().ensureActive()
+            if (consecutiveErrors >= 3 || fatalAuthError) break
+            val pdfFile = filesById[page.pdfFileId] ?: continue
             onProgress(
                 IngestionProgress(
                     currentFileIndex = idx + 1,
@@ -515,13 +559,28 @@ class PdfIngestionEngine(
                 )
             )
             try {
-                runVisionOcrForSinglePage(pdfFile, page.pageNumber, language)
+                runVisionOcrForSinglePage(
+                    pdfFile = pdfFile,
+                    pageNumber = page.pageNumber,
+                    language = language,
+                    selectedModel = selectedModel
+                )
                 processedCount++
                 consecutiveErrors = 0
             } catch (e: CancellationException) {
-                throw e
+                if (e is TimeoutCancellationException) {
+                    lastError = e
+                    consecutiveErrors++
+                    Log.w(INGEST_TAG, "Remaining OCR timed out for ${pdfFile.displayName} p.${page.pageNumber}", e)
+                } else {
+                    throw e
+                }
             } catch (e: Exception) {
+                lastError = e
                 consecutiveErrors++
+                if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
+                    fatalAuthError = true
+                }
                 Log.w(INGEST_TAG, "Remaining OCR failed for ${pdfFile.displayName} p.${page.pageNumber}", e)
             }
         }
@@ -534,12 +593,15 @@ class PdfIngestionEngine(
                 fraction = 1f
             )
         )
+        if (processedCount == 0 && lastError != null) {
+            throw lastError
+        }
         return processedCount
     }
 
     /**
      * Computes a truthful extraction completeness report across all files and pages of a subject,
-     * explicitly listing any pages that could not be extracted so the AI Tutor never hallucinates them.
+     * explicitly listing any pages that could not be extracted or contain garbled CID/placeholder text.
      */
     suspend fun computeExtractionReport(subjectId: String): MaterialExtractionReportEntity {
         val files = localDao.getPdfFiles(subjectId)
@@ -550,11 +612,14 @@ class PdfIngestionEngine(
         val unextractableArr = JSONArray()
 
         for (page in pages) {
-            val cleanLen = page.extractedText.trim().length
+            val trimmed = page.extractedText.trim()
+            val cleanLen = trimmed.length
             if (page.ocrProcessed) {
                 ocrPages++
             }
-            if (cleanLen >= 25) {
+            val isPlaceholder = trimmed.startsWith("Image document:", ignoreCase = true)
+            val isGarbled = cleanLen >= 45 && NativePdfTextExtractor.isLowQualityOrGarbledText(trimmed)
+            if (cleanLen >= 25 && !isPlaceholder && !isGarbled) {
                 extractedTextPages++
             } else {
                 unextractableArr.put("${page.fileName} - p.${page.pageNumber}")
@@ -574,4 +639,3 @@ class PdfIngestionEngine(
         )
     }
 }
-

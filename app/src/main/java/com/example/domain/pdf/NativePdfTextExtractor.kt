@@ -19,11 +19,18 @@ data class ExtractedPageDraft(
 
 /**
  * Lightweight, zero-dependency Kotlin PDF stream parser.
- * Extracts digital text streams (FlateDecode & plain), identifies pages with embedded
- * scientific figures/images (/Subtype /Image), and flags sparse/scanned or custom-encoded
- * pages so Gemini Vision OCR can read them accurately.
+ * Extracts digital text streams (FlateDecode & plain, including Arabic UTF-16BE hex strings),
+ * maps /Type /Page -> /Contents references when available so pages never shift out of order,
+ * detects embedded figures/images and compressed object streams (/ObjStm), and flags
+ * sparse, scanned, or CID-garbled pages so Vision OCR reads them accurately.
  */
 class NativePdfTextExtractor {
+
+    private data class DecodedStream(
+        val objectId: Int?,
+        val text: String,
+        val drawsImage: Boolean
+    )
 
     suspend fun extractPages(file: File, pageCount: Int): List<ExtractedPageDraft> =
         withContext(Dispatchers.IO) {
@@ -32,16 +39,24 @@ class NativePdfTextExtractor {
             val latin = String(bytes, StandardCharsets.ISO_8859_1)
 
             val imageObjectsCount = Regex("/Subtype\\s*/Image\\b").findAll(latin).count()
-            val customFontEncodingCount = Regex("/ToUnicode\\b|/CIDFontType").findAll(latin).count()
+            val customFontEncodingCount = Regex("/ToUnicode\\b|/CIDFontType|/Identity-H\\b").findAll(latin).count()
+            val hasCompressedObjStreams = latin.contains("/ObjStm") || latin.contains("/XObject") || Regex("\\bBI\\s").containsMatchIn(latin)
             val streamRegex = Regex("stream\\r?\\n([\\s\\S]*?)\\r?\\nendstream")
+            val objIdBeforeStreamRegex = Regex("(\\d+)\\s+\\d+\\s+obj\\b")
 
             val textBlocks = mutableListOf<String>()
             val hasImageFlags = mutableListOf<Boolean>()
+            val streamsByObjId = HashMap<Int, DecodedStream>()
+            val streamSpans = mutableListOf<IntRange>()
 
             for (match in streamRegex.findAll(latin)) {
                 currentCoroutineContext().ensureActive()
+                streamSpans.add(match.range)
                 val startIdx = match.range.first
-                val dictLookback = latin.substring((startIdx - 420).coerceAtLeast(0), startIdx)
+                val dictLookback = latin.substring((startIdx - 700).coerceAtLeast(0), startIdx)
+                val objId = objIdBeforeStreamRegex.findAll(dictLookback).lastOrNull()
+                    ?.groupValues?.getOrNull(1)?.toIntOrNull()
+
                 val isImageStream = dictLookback.contains("/Subtype /Image") ||
                     dictLookback.contains("/Subtype/Image")
                 if (isImageStream) continue
@@ -58,7 +73,7 @@ class NativePdfTextExtractor {
                     String(rawStreamBytes, StandardCharsets.ISO_8859_1)
                 }
 
-                val drawsImage = decodedContent.contains(" Do")
+                val drawsImage = decodedContent.contains(" Do") || Regex("\\bBI\\s").containsMatchIn(decodedContent)
                 if ((decodedContent.contains("BT") && decodedContent.contains("ET")) || drawsImage) {
                     val extracted = if (decodedContent.contains("BT")) {
                         parseTextOperators(decodedContent)
@@ -68,41 +83,176 @@ class NativePdfTextExtractor {
                     if (extracted.isNotBlank() || drawsImage) {
                         textBlocks.add(extracted)
                         hasImageFlags.add(drawsImage)
+                        if (objId != null) {
+                            streamsByObjId[objId] = DecodedStream(objId, extracted, drawsImage)
+                        }
                     }
                 }
+            }
+
+            // Try exact /Type /Page -> /Contents object mapping when PDF page dictionaries are uncompressed
+            val mappedPageEntries = if (streamsByObjId.isNotEmpty()) {
+                mapPagesViaObjectTree(latin, streamSpans, streamsByObjId, pageCount)
+            } else {
+                null
             }
 
             // Map extracted stream blocks onto the exact PdfRenderer pageCount
             (1..pageCount).map { pageNum ->
                 currentCoroutineContext().ensureActive()
-                val pageText = when {
-                    textBlocks.isEmpty() -> ""
-                    textBlocks.size == pageCount -> textBlocks[pageNum - 1]
-                    textBlocks.size > pageCount -> {
-                        val start = ((pageNum - 1) * textBlocks.size) / pageCount
-                        val end = (pageNum * textBlocks.size) / pageCount
-                        textBlocks.subList(start, end.coerceAtLeast(start + 1).coerceAtMost(textBlocks.size))
-                            .joinToString("\n")
-                    }
-                    else -> textBlocks.getOrElse(pageNum - 1) { "" }
-                }.trim()
+                val rawPageText: String
+                val pageDrawsImage: Boolean
 
-                val cleanText = cleanExtractedText(pageText)
+                if (mappedPageEntries != null) {
+                    val entry = mappedPageEntries[pageNum - 1]
+                    rawPageText = entry.first.trim()
+                    pageDrawsImage = entry.second
+                } else {
+                    rawPageText = when {
+                        textBlocks.isEmpty() -> ""
+                        textBlocks.size == pageCount -> textBlocks[pageNum - 1]
+                        textBlocks.size > pageCount -> {
+                            val start = ((pageNum - 1) * textBlocks.size) / pageCount
+                            val end = (pageNum * textBlocks.size) / pageCount
+                            textBlocks.subList(start, end.coerceAtLeast(start + 1).coerceAtMost(textBlocks.size))
+                                .joinToString("\n")
+                        }
+                        else -> textBlocks.getOrElse(pageNum - 1) { "" }
+                    }.trim()
+                    pageDrawsImage = hasImageFlags.getOrElse(pageNum - 1) { false }
+                }
+
+                val cleanText = cleanExtractedText(rawPageText)
+                val readableQuality = !isLowQualityOrGarbledText(cleanText)
                 val meaningfulChars = cleanText.count { it.isLetterOrDigit() }
-                val pageDrawsImage = hasImageFlags.getOrElse(pageNum - 1) { false }
-                val hasDiagram = pageDrawsImage || (imageObjectsCount > 0 && meaningfulChars < 120)
-                // Only run Vision OCR when native text is genuinely missing/sparse AND the PDF has images or custom CID fonts
-                val needsOcr = meaningfulChars < 45 && (hasDiagram || imageObjectsCount > 0 || customFontEncodingCount > 0)
+                val hasDiagram = pageDrawsImage ||
+                    ((imageObjectsCount > 0 || hasCompressedObjStreams) && meaningfulChars < 120)
+
+                // Trigger Vision OCR whenever text is missing, sparse, or garbled CID/glyph encoding,
+                // even if compressed /ObjStm hid explicit /Subtype /Image tokens from the raw scan.
+                val needsOcr = !readableQuality ||
+                    (meaningfulChars < 45 && (hasDiagram || imageObjectsCount > 0 || customFontEncodingCount > 0 || hasCompressedObjStreams))
 
                 ExtractedPageDraft(
                     pageNumber = pageNum,
-                    text = cleanText,
-                    headings = extractHeadings(cleanText),
+                    text = if (readableQuality || meaningfulChars >= 12) cleanText else "",
+                    headings = if (readableQuality) extractHeadings(cleanText) else "",
                     hasDiagramOrImage = hasDiagram,
                     needsVisionOcr = needsOcr
                 )
             }
         }
+
+    /**
+     * Resolves exact 1-based page content streams using `/Type /Pages` -> `/Kids` -> `/Type /Page` -> `/Contents`
+     * when the PDF catalog/page tree is uncompressed. Returns null if the PDF uses compressed `/ObjStm`
+     * or lacks standard page tree dictionaries, allowing clean fallback to stream order.
+     */
+    private fun mapPagesViaObjectTree(
+        latin: String,
+        streamSpans: List<IntRange>,
+        streamsByObjId: Map<Int, DecodedStream>,
+        expectedPageCount: Int
+    ): List<Pair<String, Boolean>>? {
+        // Mask out stream contents so regex only inspects object dictionaries
+        val masked = StringBuilder(latin.length)
+        var cursor = 0
+        for (span in streamSpans) {
+            if (span.first > cursor) {
+                masked.append(latin, cursor, span.first)
+            }
+            cursor = (span.last + 1).coerceAtLeast(cursor)
+        }
+        if (cursor < latin.length) {
+            masked.append(latin, cursor, latin.length)
+        }
+        val dictsOnly = masked.toString()
+
+        val objRegex = Regex("(\\d+)\\s+\\d+\\s+obj\\b([\\s\\S]*?)endobj")
+        val objectsById = HashMap<Int, String>()
+        for (m in objRegex.findAll(dictsOnly)) {
+            val id = m.groupValues[1].toIntOrNull() ?: continue
+            objectsById[id] = m.groupValues[2]
+        }
+        if (objectsById.isEmpty()) return null
+
+        val pagesNodeTypeRegex = Regex("/Type\\s*/Pages\\b")
+        val leafPageTypeRegex = Regex("/Type\\s*/Page\\b")
+        val kidsRegex = Regex("/Kids\\s*\\[([\\s\\S]*?)\\]")
+        val refRegex = Regex("(\\d+)\\s+\\d+\\s+R")
+
+        // Find root /Pages node (one without /Parent, or first /Type /Pages)
+        val pagesEntries = objectsById.entries.filter { pagesNodeTypeRegex.containsMatchIn(it.value) }
+        val rootPagesId = pagesEntries.firstOrNull { !it.value.contains("/Parent") }?.key
+            ?: pagesEntries.firstOrNull()?.key
+
+        val orderedLeafPageIds = mutableListOf<Int>()
+        val visited = HashSet<Int>()
+
+        fun walkPages(nodeId: Int) {
+            if (!visited.add(nodeId) || orderedLeafPageIds.size > expectedPageCount + 8) return
+            val dict = objectsById[nodeId] ?: return
+            if (pagesNodeTypeRegex.containsMatchIn(dict)) {
+                val kidsInner = kidsRegex.find(dict)?.groupValues?.getOrNull(1).orEmpty()
+                for (refMatch in refRegex.findAll(kidsInner)) {
+                    val childId = refMatch.groupValues[1].toIntOrNull() ?: continue
+                    walkPages(childId)
+                }
+            } else if (leafPageTypeRegex.containsMatchIn(dict)) {
+                orderedLeafPageIds.add(nodeId)
+            }
+        }
+
+        if (rootPagesId != null) {
+            walkPages(rootPagesId)
+        }
+        if (orderedLeafPageIds.size != expectedPageCount) {
+            val allLeafIds = objectsById.entries
+                .filter { leafPageTypeRegex.containsMatchIn(it.value) && !pagesNodeTypeRegex.containsMatchIn(it.value) }
+                .sortedBy { it.key }
+                .map { it.key }
+            if (allLeafIds.size == expectedPageCount) {
+                orderedLeafPageIds.clear()
+                orderedLeafPageIds.addAll(allLeafIds)
+            } else {
+                return null
+            }
+        }
+
+        val contentsArrayRegex = Regex("/Contents\\s*\\[([\\s\\S]*?)\\]")
+        val contentsSingleRegex = Regex("/Contents\\s+(\\d+)\\s+\\d+\\s+R")
+        var anyResolvedStream = false
+
+        val results = orderedLeafPageIds.map { pageObjId ->
+            val dict = objectsById[pageObjId].orEmpty()
+            val contentIds = mutableListOf<Int>()
+            val arrMatch = contentsArrayRegex.find(dict)
+            if (arrMatch != null) {
+                for (rm in refRegex.findAll(arrMatch.groupValues[1])) {
+                    rm.groupValues[1].toIntOrNull()?.let { contentIds.add(it) }
+                }
+            } else {
+                contentsSingleRegex.find(dict)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let {
+                    contentIds.add(it)
+                }
+            }
+            val joinedText = StringBuilder()
+            var drawsImg = dict.contains("/XObject") || dict.contains("/Image")
+            for (cid in contentIds) {
+                val stream = streamsByObjId[cid]
+                if (stream != null) {
+                    anyResolvedStream = true
+                    if (stream.text.isNotBlank()) {
+                        if (joinedText.isNotEmpty()) joinedText.append('\n')
+                        joinedText.append(stream.text)
+                    }
+                    if (stream.drawsImage) drawsImg = true
+                }
+            }
+            joinedText.toString() to drawsImg
+        }
+        return if (anyResolvedStream) results else null
+    }
 
     private fun inflateSafely(input: ByteArray): String? {
         if (input.isEmpty() || input.size > 8 * 1024 * 1024) return null
@@ -211,8 +361,32 @@ class NativePdfTextExtractor {
                 String(bytes, 2, bytes.size - 2, StandardCharsets.UTF_16BE)
             bytes.size >= 2 && bytes[0] == 0x00.toByte() ->
                 String(bytes, StandardCharsets.UTF_16BE)
+            looksLikeUtf16BeUnicodeText(bytes) ->
+                String(bytes, StandardCharsets.UTF_16BE)
             else -> String(bytes, StandardCharsets.UTF_8)
         }
+    }
+
+    private fun looksLikeUtf16BeUnicodeText(bytes: ByteArray): Boolean {
+        if (bytes.size < 2 || bytes.size % 2 != 0) return false
+        var hasNonAsciiPrintable = false
+        for (i in bytes.indices step 2) {
+            val codeUnit = ((bytes[i].toInt() and 0xFF) shl 8) or (bytes[i + 1].toInt() and 0xFF)
+            val isValidChar = codeUnit == 0x0009 ||
+                codeUnit == 0x000A ||
+                codeUnit == 0x000D ||
+                codeUnit in 0x0020..0x007E ||
+                codeUnit in 0x00A0..0x024F ||
+                codeUnit in 0x0370..0x03FF ||
+                codeUnit in 0x0600..0x06FF ||
+                codeUnit in 0x0750..0x077F ||
+                codeUnit in 0x2000..0x22FF ||
+                codeUnit in 0xFB50..0xFDFF ||
+                codeUnit in 0xFE70..0xFEFF
+            if (!isValidChar) return false
+            if (codeUnit >= 0x0080) hasNonAsciiPrintable = true
+        }
+        return hasNonAsciiPrintable
     }
 
     private fun cleanExtractedText(raw: String): String {
@@ -236,5 +410,42 @@ class NativePdfTextExtractor {
             .filter { line -> line.length in 5..90 && !line.endsWith(".") && line.any { it.isLetter() } }
             .take(4)
             .joinToString(" • ")
+    }
+
+    companion object {
+        /**
+         * Returns true when text is empty, placeholder-only, too sparse, or looks like garbled
+         * CID/Identity-H glyph noise (many disconnected 1-char fragments / symbols, no real words).
+         */
+        fun isLowQualityOrGarbledText(text: String): Boolean {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return true
+            if (trimmed.startsWith("Image document:", ignoreCase = true)) return true
+
+            val meaningfulChars = trimmed.count { it.isLetterOrDigit() }
+            if (meaningfulChars < 45) return true
+
+            val tokens = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }
+            if (tokens.isEmpty()) return true
+
+            var multiLetterWordCount = 0
+            var singleCharOrSymbolTokens = 0
+            for (token in tokens) {
+                val letterRun = token.count { it.isLetter() }
+                if (letterRun >= 2) {
+                    multiLetterWordCount++
+                } else if (token.length <= 2) {
+                    singleCharOrSymbolTokens++
+                }
+            }
+
+            if (multiLetterWordCount < 2) return true
+            val noiseRatio = singleCharOrSymbolTokens.toFloat() / tokens.size.toFloat()
+            val letterCount = trimmed.count { it.isLetter() }
+            val nonSpaceLen = trimmed.count { !it.isWhitespace() }.coerceAtLeast(1)
+            val letterRatio = letterCount.toFloat() / nonSpaceLen.toFloat()
+
+            return (noiseRatio > 0.68f && multiLetterWordCount < 5) || letterRatio < 0.30f
+        }
     }
 }

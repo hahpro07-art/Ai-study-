@@ -519,12 +519,14 @@ class StudyAppViewModel(
         viewModelScope.launch {
             try {
                 val lang = preferences.value.language
+                val selectedModel = preferences.value.selectedModel
                 val online = isOnline.value
                 val summary = ingestionEngine.ingestPdfs(
                     subjectId = subjectId,
                     uris = uris,
                     isOnline = online,
                     language = lang,
+                    selectedModel = selectedModel,
                     replaceFileId = replaceFileId,
                     onProgress = { progress ->
                         _workspace.update { it.copy(ingestionProgress = progress) }
@@ -576,11 +578,23 @@ class StudyAppViewModel(
                     }
                 } else null
 
+                val ocrNotice = summary.ocrFailure?.let { err ->
+                    formatDetailedError(
+                        err,
+                        fallbackAr = "تم استيراد الملف بنجاح، لكن تعذّر تشغيل OCR التلقائي للصفحات المصوّرة.",
+                        fallbackEn = "File imported, but automatic Vision OCR could not process scanned pages."
+                    )
+                }
+                val combinedNotice = listOfNotNull(failNotice, ocrNotice)
+                    .filter { it.isNotBlank() }
+                    .joinToString("\n\n")
+                    .ifBlank { null }
+
                 refreshExtractionReport(subjectId)
                 _workspace.update {
                     it.copy(
                         ingestionProgress = null,
-                        statusBannerMessage = failNotice
+                        statusBannerMessage = combinedNotice
                     )
                 }
             } finally {
@@ -720,14 +734,26 @@ class StudyAppViewModel(
     fun runOcrOnCurrentPage() {
         val fileId = _workspace.value.selectedPdfFileId ?: return
         val pageNum = _workspace.value.currentPageNumber
+        val lang = preferences.value.language
+        if (!isOnline.value) {
+            _workspace.update {
+                it.copy(
+                    statusBannerMessage = if (lang == AppLanguage.AR)
+                        "التحليل البصري OCR يتطلب اتصالاً بالإنترنت."
+                    else "Vision OCR requires an active internet connection."
+                )
+            }
+            return
+        }
         viewModelScope.launch {
             val pdfFile = localDao.getPdfFileById(fileId) ?: return@launch
-            _workspace.update { it.copy(isRunningPageOcr = true) }
+            _workspace.update { it.copy(isRunningPageOcr = true, statusBannerMessage = null) }
             try {
                 ingestionEngine.runVisionOcrForSinglePage(
                     pdfFile = pdfFile,
                     pageNumber = pageNum,
-                    language = preferences.value.language
+                    language = lang,
+                    selectedModel = preferences.value.selectedModel
                 )
                 val updatedPage = localDao.getPage(fileId, pageNum)
                 refreshExtractionReport(pdfFile.subjectId)
@@ -2043,28 +2069,45 @@ class StudyAppViewModel(
     fun runRemainingOcrForActiveSubject() {
         val subjectId = _workspace.value.activeSubjectId ?: return
         if (_autonomousTutorState.value.isRunningRemainingOcr) return
+        val lang = preferences.value.language
+        if (!isOnline.value) {
+            val msg = if (lang == AppLanguage.AR)
+                "التحليل البصري OCR يتطلب اتصالاً بالإنترنت."
+            else "Vision OCR requires an active internet connection."
+            _autonomousTutorState.update { it.copy(errorMessage = msg) }
+            _workspace.update { it.copy(statusBannerMessage = msg) }
+            return
+        }
         viewModelScope.launch {
             _autonomousTutorState.update { it.copy(isRunningRemainingOcr = true, errorMessage = null) }
+            _workspace.update { it.copy(statusBannerMessage = null) }
             try {
                 ingestionEngine.runRemainingVisionOcrForSubject(
                     subjectId = subjectId,
-                    language = preferences.value.language,
+                    language = lang,
+                    selectedModel = preferences.value.selectedModel,
                     maxPagesPerPass = 25,
                     onProgress = { prog -> _workspace.update { it.copy(ingestionProgress = prog) } }
                 )
                 refreshExtractionReport(subjectId)
+                val activeFileId = _workspace.value.selectedPdfFileId
+                val activePageNum = _workspace.value.currentPageNumber
+                if (!activeFileId.isNullOrBlank()) {
+                    val refreshedPage = localDao.getPage(activeFileId, activePageNum)
+                    if (refreshedPage != null) {
+                        _workspace.update { it.copy(currentPageEntity = refreshedPage) }
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _autonomousTutorState.update {
-                    it.copy(
-                        errorMessage = formatDetailedError(
-                            e,
-                            fallbackAr = "تعذّر إكمال التحليل البصري OCR لبعض الصفحات.",
-                            fallbackEn = "Could not finish remaining Vision OCR."
-                        )
-                    )
-                }
+                val formatted = formatDetailedError(
+                    e,
+                    fallbackAr = "تعذّر إكمال التحليل البصري OCR لبعض الصفحات.",
+                    fallbackEn = "Could not finish remaining Vision OCR."
+                )
+                _autonomousTutorState.update { it.copy(errorMessage = formatted) }
+                _workspace.update { it.copy(statusBannerMessage = formatted) }
             } finally {
                 _workspace.update { it.copy(ingestionProgress = null) }
                 _autonomousTutorState.update { it.copy(isRunningRemainingOcr = false) }
@@ -2222,6 +2265,7 @@ class StudyAppViewModel(
                         ingestionEngine.runRemainingVisionOcrForSubject(
                             subjectId = subjectId,
                             language = lang,
+                            selectedModel = preferences.value.selectedModel,
                             maxPagesPerPass = 3,
                             onProgress = {}
                         )

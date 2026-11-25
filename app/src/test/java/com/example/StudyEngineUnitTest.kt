@@ -1349,6 +1349,72 @@ class StudyEngineUnitTest {
         assertEquals(1, liveBoard.segments.size)
         assertTrue(liveBoard.isPrepared)
     }
+
+    @Test
+    fun nativePdfTextExtractorDecodesArabicUtf16HexDetectsGarbledCidAndAlignsPages() = runTest {
+        assertTrue(NativePdfTextExtractor.isLowQualityOrGarbledText(""))
+        assertTrue(NativePdfTextExtractor.isLowQualityOrGarbledText("Image document: IMG_20261124_long_scan_name.jpg"))
+        assertTrue(NativePdfTextExtractor.isLowQualityOrGarbledText("A 1 B 2 C 3 D 4 E 5 F 6 G 7 H 8 I 9 J 0 K 1 L 2 M 3 N 4 O 5 P 6"))
+        assertFalse(NativePdfTextExtractor.isLowQualityOrGarbledText("الميتوكوندريا هي عضية أساسية مسؤولة عن إنتاج الطاقة داخل الخلية الحية."))
+
+        val tempPdf = File.createTempFile("arabic_ocr_detect_", ".pdf")
+        try {
+            // /Pages -> Kids [2 0 R, 3 0 R, 4 0 R], with content streams 12 0 obj defined BEFORE 10 0 obj
+            // "علم الأحياء الخلوي" in UTF-16BE hex (no 0x00 high byte): 0639 0644 0645 0020 0627 0644 0623 062D 064A 0627 0621 0020 0627 0644 062E 0644 0648 064A
+            val arabicHex = "0639064406450020062706440623062D064A06270621002006270644062E06440648064A"
+            val samplePdf = """
+                %PDF-1.5
+                1 0 obj
+                << /Type /Pages /Kids [2 0 R 3 0 R 4 0 R] /Count 3 >>
+                endobj
+                2 0 obj
+                << /Type /Page /Parent 1 0 R /Contents 10 0 R >>
+                endobj
+                3 0 obj
+                << /Type /Page /Parent 1 0 R /Contents 11 0 R >>
+                endobj
+                4 0 obj
+                << /Type /Page /Parent 1 0 R /Resources << /XObject << /ObjStm 99 0 R >> >> >>
+                endobj
+                11 0 obj
+                << /Length 90 >>
+                stream
+                BT
+                (A 1 B 2 C 3 D 4 E 5 F 6 G 7 H 8 I 9 J 0 K 1 L 2 M 3 N 4 O 5) Tj
+                ET
+                endstream
+                endobj
+                10 0 obj
+                << /Length 140 >>
+                stream
+                BT
+                <$arabicHex> Tj
+                ( - Cellular Biology and Mitochondria Structure) Tj
+                ET
+                endstream
+                endobj
+                %%EOF
+            """.trimIndent()
+            tempPdf.writeText(samplePdf)
+
+            val extractor = NativePdfTextExtractor()
+            val pages = extractor.extractPages(tempPdf, pageCount = 3)
+
+            assertEquals(3, pages.size)
+            // Page 1 must align with 10 0 obj (even though 11 0 obj appeared earlier in file) and decode Arabic UTF-16BE!
+            assertTrue(pages[0].text.contains("علم الأحياء الخلوي"))
+            assertTrue(pages[0].text.contains("Cellular Biology"))
+            assertFalse(pages[0].needsVisionOcr)
+
+            // Page 2 has >45 chars of disconnected CID/glyph gibberish -> MUST flag needsVisionOcr = true!
+            assertTrue(pages[1].needsVisionOcr)
+
+            // Page 3 is scanned (/XObject /ObjStm, empty text) -> MUST flag needsVisionOcr = true!
+            assertTrue(pages[2].needsVisionOcr)
+        } finally {
+            tempPdf.delete()
+        }
+    }
 }
 
 

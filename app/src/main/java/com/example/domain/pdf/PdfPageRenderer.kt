@@ -65,12 +65,25 @@ class PdfPageRenderer {
                 if (pageIndexZeroBased !in 0 until renderer.pageCount) return@withLock null
 
                 renderer.openPage(pageIndexZeroBased).use { page ->
-                    val safeWidth = targetWidthPx.coerceIn(480, 2048)
-                    val scale = safeWidth.toFloat() / page.width.coerceAtLeast(1).toFloat()
-                    val width = safeWidth
-                    val height = (page.height * scale).toInt().coerceIn(320, 3200)
+                    val rawW = page.width.coerceAtLeast(1).toFloat()
+                    val rawH = page.height.coerceAtLeast(1).toFloat()
+                    val aspect = rawH / rawW
 
-                    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                    var width = targetWidthPx.coerceIn(480, 2048)
+                    var height = (width * aspect).toInt().coerceAtLeast(320)
+                    if (height > 3200) {
+                        val clampScale = 3200f / height.toFloat()
+                        height = 3200
+                        width = (width * clampScale).toInt().coerceAtLeast(320)
+                    }
+
+                    val bitmap = try {
+                        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                    } catch (_: OutOfMemoryError) {
+                        val halfW = (width / 2).coerceAtLeast(360)
+                        val halfH = (height / 2).coerceAtLeast(240)
+                        Bitmap.createBitmap(halfW, halfH, Bitmap.Config.ARGB_8888)
+                    }
                     val canvas = Canvas(bitmap)
                     canvas.drawColor(Color.WHITE)
                     page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
