@@ -12,6 +12,8 @@ import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
 import com.example.data.local.PdfStorageManager
 import com.example.data.local.StudyLocalDao
+import com.example.domain.ai.ContentHashUtil
+import com.example.domain.ai.IncrementalPageDiffer
 import com.example.domain.rag.RagRetriever
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -91,19 +93,26 @@ class PdfIngestionEngine(
 
                 val copied = storageManager.copyPdfFromUri(uri, existingFileId = replaceFileId)
                 displayName = copied.displayName
+                val fileHash = ContentHashUtil.sha256File(copied.localFile)
 
-                // Fast deduplication: if an identical file (same displayName + fileSizeBytes) is already
-                // extracted and READY in this subject (and we are not explicitly replacing a file), reuse it!
+                // Fast deduplication by SHA-256 contentHash (with legacy displayName+size fallback)
                 if (replaceFileId == null) {
                     val alreadyIngested = existingFiles.firstOrNull {
                         it.status == "READY" &&
-                            it.displayName.equals(displayName, ignoreCase = true) &&
-                            it.fileSizeBytes == copied.sizeBytes &&
-                            File(it.localPath).exists()
+                            File(it.localPath).exists() &&
+                            (
+                                (fileHash.isNotBlank() && it.contentHash == fileHash) ||
+                                    (it.contentHash.isBlank() &&
+                                        it.displayName.equals(displayName, ignoreCase = true) &&
+                                        it.fileSizeBytes == copied.sizeBytes)
+                                )
                     }
                     if (alreadyIngested != null) {
                         val existingChunks = localDao.getChunksForFile(alreadyIngested.id)
                         if (existingChunks.isNotEmpty()) {
+                            if (alreadyIngested.contentHash.isBlank() && fileHash.isNotBlank()) {
+                                localDao.upsertPdfFile(alreadyIngested.copy(contentHash = fileHash))
+                            }
                             storageManager.deleteLocalPdf(copied.localFile.absolutePath)
                             succeeded++
                             totalPagesAdded += alreadyIngested.pageCount
@@ -199,37 +208,71 @@ class PdfIngestionEngine(
                         DocumentFormat.PDF -> Unit
                     }
 
-                    val finalPages = extractedPages.ifEmpty {
+                    val rawExtracted = extractedPages.ifEmpty {
                         listOf(ExtractedDocumentPage(1, "", displayName))
-                    }.map { p ->
-                        PdfPageEntity(
-                            subjectId = subjectId,
-                            pdfFileId = copied.fileId,
-                            fileName = displayName,
+                    }
+                    val existingPagesForFile = if (replaceFileId != null) {
+                        localDao.getPagesForSubject(subjectId).filter { it.pdfFileId == copied.fileId }
+                    } else {
+                        emptyList()
+                    }
+                    val existingByNum = existingPagesForFile.associateBy { it.pageNumber }
+                    val newHashes = rawExtracted.associate { p ->
+                        p.pageNumber to ContentHashUtil.computePageHash(
                             pageNumber = p.pageNumber,
                             extractedText = p.text,
                             headings = p.headings,
                             hasDiagramOrImage = p.hasDiagramOrImage,
-                            ocrProcessed = anyOcr
+                            extraVisualFingerprint = if (copied.format == DocumentFormat.IMAGE) fileHash else ""
                         )
                     }
-                    val allChunks = finalPages.flatMap { page ->
-                        RagRetriever.chunkPageText(
-                            subjectId = subjectId,
-                            pdfFileId = copied.fileId,
-                            fileName = displayName,
-                            pageNumber = page.pageNumber,
-                            pageText = page.extractedText
-                        )
+                    val diff = IncrementalPageDiffer.diffPages(existingPagesForFile, newHashes)
+
+                    val finalPages = mutableListOf<PdfPageEntity>()
+                    val changedPages = mutableListOf<PdfPageEntity>()
+                    val changedChunks = mutableListOf<PdfChunkEntity>()
+
+                    for (p in rawExtracted) {
+                        val existing = existingByNum[p.pageNumber]
+                        if (p.pageNumber !in diff.changedOrNewPageNumbers && existing != null) {
+                            val updatedExisting = if (existing.fileName != displayName) existing.copy(fileName = displayName) else existing
+                            finalPages.add(updatedExisting)
+                        } else {
+                            val entity = PdfPageEntity(
+                                id = existing?.id ?: 0L,
+                                subjectId = subjectId,
+                                pdfFileId = copied.fileId,
+                                fileName = displayName,
+                                pageNumber = p.pageNumber,
+                                extractedText = p.text,
+                                headings = p.headings,
+                                hasDiagramOrImage = p.hasDiagramOrImage,
+                                ocrProcessed = anyOcr,
+                                pageHash = newHashes[p.pageNumber].orEmpty()
+                            )
+                            finalPages.add(entity)
+                            changedPages.add(entity)
+                            changedChunks.addAll(
+                                RagRetriever.chunkPageText(
+                                    subjectId = subjectId,
+                                    pdfFileId = copied.fileId,
+                                    fileName = displayName,
+                                    pageNumber = entity.pageNumber,
+                                    pageText = entity.extractedText
+                                )
+                            )
+                        }
                     }
+
                     val existingOrder = if (replaceFileId != null) {
                         existingFiles.firstOrNull { it.id == replaceFileId }?.sortOrder ?: nextOrder++
                     } else {
                         nextOrder++
                     }
                     if (replaceFileId != null) {
-                        localDao.deletePagesForFile(replaceFileId)
-                        localDao.deleteChunksForFile(replaceFileId)
+                        diff.changedOrNewPageNumbers.forEach { localDao.deleteChunksForPage(replaceFileId, it) }
+                        diff.removedPageNumbers.forEach { localDao.deleteChunksForPage(replaceFileId, it) }
+                        localDao.deletePagesAboveNumber(replaceFileId, rawExtracted.size)
                     }
                     val diagramPages = finalPages.filter { it.hasDiagramOrImage }.map { it.pageNumber }
                     localDao.upsertPdfFile(
@@ -243,13 +286,14 @@ class PdfIngestionEngine(
                             sortOrder = existingOrder,
                             lastReadPage = 1,
                             diagramPageNumbersCsv = diagramPages.joinToString(","),
-                            ocrApplied = anyOcr,
+                            ocrApplied = anyOcr || finalPages.any { it.ocrProcessed },
                             status = "READY",
-                            docFormat = copied.format.name
+                            docFormat = copied.format.name,
+                            contentHash = fileHash
                         )
                     )
-                    localDao.insertPages(finalPages)
-                    if (allChunks.isNotEmpty()) localDao.insertChunks(allChunks)
+                    if (changedPages.isNotEmpty()) localDao.insertPages(changedPages)
+                    if (changedChunks.isNotEmpty()) localDao.insertChunks(changedChunks)
                     succeeded++
                     totalPagesAdded += finalPages.size
                     return@forEachIndexed
@@ -281,20 +325,47 @@ class PdfIngestionEngine(
                         )
 
                         val drafts = textExtractor.extractPages(copied.localFile, pageCount)
-                        val finalPages = mutableListOf<PdfPageEntity>()
-                        val allChunks = mutableListOf<PdfChunkEntity>()
+                        val existingPagesForFile = if (replaceFileId != null) {
+                            localDao.getPagesForSubject(subjectId).filter { it.pdfFileId == copied.fileId }
+                        } else {
+                            emptyList()
+                        }
+                        val existingByNum = existingPagesForFile.associateBy { it.pageNumber }
+                        val draftHashes = drafts.associate { d ->
+                            d.pageNumber to ContentHashUtil.computePageHash(
+                                pageNumber = d.pageNumber,
+                                extractedText = d.text,
+                                headings = d.headings,
+                                hasDiagramOrImage = d.hasDiagramOrImage,
+                                extraVisualFingerprint = if (d.needsVisionOcr) "$fileHash:${d.pageNumber}" else ""
+                            )
+                        }
+                        val diff = IncrementalPageDiffer.diffPages(existingPagesForFile, draftHashes)
+
+                        val changedFinalPages = mutableListOf<PdfPageEntity>()
+                        val allFinalPages = mutableListOf<PdfPageEntity>()
+                        val changedChunks = mutableListOf<PdfChunkEntity>()
                         val diagramPageNums = mutableListOf<Int>()
                         var anyOcrApplied = false
 
-                        // Only run fast Vision OCR on up to 4 genuinely scanned/garbled pages during initial import;
-                        // remaining scanned pages can be processed via "Run remaining OCR" without blocking import.
-                        val pagesNeedingOcr = drafts.filter { it.needsVisionOcr }.take(if (isOnline) 4 else 0)
+                        // Only run Vision OCR on changed/new genuinely scanned pages (up to 4 per import pass)
+                        val pagesNeedingOcr = drafts.filter {
+                            it.needsVisionOcr && it.pageNumber in diff.changedOrNewPageNumbers
+                        }.take(if (isOnline) 4 else 0)
                         val ocrSet = pagesNeedingOcr.map { it.pageNumber }.toSet()
                         var ocrCircuitBroken = false
                         var consecutiveOcrErrors = 0
 
                         for (draft in drafts) {
                             currentCoroutineContext().ensureActive()
+                            val existingPage = existingByNum[draft.pageNumber]
+                            if (draft.pageNumber !in diff.changedOrNewPageNumbers && existingPage != null) {
+                                if (existingPage.hasDiagramOrImage) diagramPageNums.add(existingPage.pageNumber)
+                                if (existingPage.ocrProcessed) anyOcrApplied = true
+                                allFinalPages.add(existingPage)
+                                continue
+                            }
+
                             var pageText = draft.text
                             var hasDiagram = draft.hasDiagramOrImage
                             var ocrDone = false
@@ -355,18 +426,20 @@ class PdfIngestionEngine(
 
                             if (hasDiagram) diagramPageNums.add(draft.pageNumber)
 
-                            finalPages.add(
-                                PdfPageEntity(
-                                    subjectId = subjectId,
-                                    pdfFileId = copied.fileId,
-                                    fileName = displayName,
-                                    pageNumber = draft.pageNumber,
-                                    extractedText = pageText,
-                                    headings = draft.headings,
-                                    hasDiagramOrImage = hasDiagram,
-                                    ocrProcessed = ocrDone
-                                )
+                            val entity = PdfPageEntity(
+                                id = existingPage?.id ?: 0L,
+                                subjectId = subjectId,
+                                pdfFileId = copied.fileId,
+                                fileName = displayName,
+                                pageNumber = draft.pageNumber,
+                                extractedText = pageText,
+                                headings = draft.headings,
+                                hasDiagramOrImage = hasDiagram,
+                                ocrProcessed = ocrDone,
+                                pageHash = draftHashes[draft.pageNumber].orEmpty()
                             )
+                            changedFinalPages.add(entity)
+                            allFinalPages.add(entity)
                         }
 
                         onProgress(
@@ -380,7 +453,7 @@ class PdfIngestionEngine(
                             )
                         )
 
-                        for (page in finalPages) {
+                        for (page in changedFinalPages) {
                             val chunks = RagRetriever.chunkPageText(
                                 subjectId = subjectId,
                                 pdfFileId = copied.fileId,
@@ -388,7 +461,7 @@ class PdfIngestionEngine(
                                 pageNumber = page.pageNumber,
                                 pageText = page.extractedText
                             )
-                            allChunks.addAll(chunks)
+                            changedChunks.addAll(chunks)
                         }
 
                         val existingOrder = if (replaceFileId != null) {
@@ -398,8 +471,9 @@ class PdfIngestionEngine(
                         }
 
                         if (replaceFileId != null) {
-                            localDao.deletePagesForFile(replaceFileId)
-                            localDao.deleteChunksForFile(replaceFileId)
+                            diff.changedOrNewPageNumbers.forEach { localDao.deleteChunksForPage(replaceFileId, it) }
+                            diff.removedPageNumbers.forEach { localDao.deleteChunksForPage(replaceFileId, it) }
+                            localDao.deletePagesAboveNumber(replaceFileId, pageCount)
                         }
 
                         localDao.upsertPdfFile(
@@ -415,12 +489,15 @@ class PdfIngestionEngine(
                                 diagramPageNumbersCsv = diagramPageNums.joinToString(","),
                                 ocrApplied = anyOcrApplied,
                                 status = "READY",
-                                docFormat = DocumentFormat.PDF.name
+                                docFormat = DocumentFormat.PDF.name,
+                                contentHash = fileHash
                             )
                         )
-                        localDao.insertPages(finalPages)
-                        if (allChunks.isNotEmpty()) {
-                            localDao.insertChunks(allChunks)
+                        if (changedFinalPages.isNotEmpty()) {
+                            localDao.insertPages(changedFinalPages)
+                        }
+                        if (changedChunks.isNotEmpty()) {
+                            localDao.insertChunks(changedChunks)
                         }
 
                         succeeded++

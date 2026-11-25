@@ -120,7 +120,7 @@ fun StudyModesPane(
     onOpenAiEngineClick: () -> Unit = {},
     onSelectMode: (StudyMode) -> Unit,
     onSelectScopeFile: (String?) -> Unit,
-    onGenerateMode: (comparisonFocus: String, quizCount: Int) -> Unit,
+    onGenerateMode: (comparisonFocus: String, quizCount: Int, forceRefresh: Boolean) -> Unit,
     onSubmitWhiteboardTurn: (slideIndex: Int, slide: WhiteboardSlide, input: String, isStudentQuestion: Boolean) -> Unit = { _, _, _, _ -> },
     onConsumeLatestProfessorReplyEvent: () -> Unit = {},
     onBuildAutonomousSyllabus: () -> Unit = {},
@@ -273,8 +273,13 @@ fun StudyModesPane(
                                 )
                             }
                             Spacer(Modifier.width(8.dp))
+                            val hasExistingResult = when (activeMode) {
+                                StudyMode.QUIZ -> activeQuiz.quiz != null
+                                StudyMode.FLASHCARDS -> flashcards.isNotEmpty()
+                                else -> savedArtifact != null
+                            }
                             Button(
-                                onClick = { onGenerateMode(focusTopic, quizCount) },
+                                onClick = { onGenerateMode(focusTopic, quizCount, hasExistingResult) },
                                 enabled = !isGenerating && hasFiles,
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.testTag("generate_study_mode_button")
@@ -355,7 +360,7 @@ fun StudyModesPane(
                         message = errorMessage,
                         language = language,
                         onOpenAiEngineClick = onOpenAiEngineClick,
-                        onRetry = if (hasFiles && !isGenerating) ({ onGenerateMode(focusTopic, quizCount) }) else null
+                        onRetry = if (hasFiles && !isGenerating) ({ onGenerateMode(focusTopic, quizCount, false) }) else null
                     )
                 }
             }

@@ -22,9 +22,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TopicMasteryEntity::class,
         CourseTopicEntity::class,
         MaterialExtractionReportEntity::class,
-        AutonomousTutorSessionEntity::class
+        AutonomousTutorSessionEntity::class,
+        AiAnalysisCacheEntity::class,
+        SubjectMemoryEntity::class,
+        AiUsageLogEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class StudyLocalDatabase : RoomDatabase() {
@@ -239,13 +242,81 @@ abstract class StudyLocalDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `pdf_files` ADD COLUMN `contentHash` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `pdf_pages` ADD COLUMN `pageHash` TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ai_analysis_cache` (
+                        `cacheKey` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        `operationType` TEXT NOT NULL,
+                        `scopeFileId` TEXT NOT NULL,
+                        `materialHash` TEXT NOT NULL,
+                        `focusKey` TEXT NOT NULL,
+                        `languageCode` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `resultJson` TEXT NOT NULL,
+                        `modelUsed` TEXT NOT NULL,
+                        `isComplete` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`cacheKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ai_analysis_cache_subjectId_operationType` ON `ai_analysis_cache` (`subjectId`, `operationType`)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `subject_memory` (
+                        `subjectId` TEXT NOT NULL,
+                        `materialHash` TEXT NOT NULL,
+                        `extractedDigest` TEXT NOT NULL,
+                        `summaryDigest` TEXT NOT NULL,
+                        `keyConceptsJson` TEXT NOT NULL,
+                        `terminologyGlossaryJson` TEXT NOT NULL,
+                        `explanationsDigest` TEXT NOT NULL,
+                        `quizzesDigest` TEXT NOT NULL,
+                        `weakTopicsJson` TEXT NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`subjectId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ai_usage_logs` (
+                        `id` TEXT NOT NULL,
+                        `operationName` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        `modelId` TEXT NOT NULL,
+                        `apiRequestCount` INTEGER NOT NULL,
+                        `inputTokens` INTEGER NOT NULL,
+                        `outputTokens` INTEGER NOT NULL,
+                        `totalTokens` INTEGER NOT NULL,
+                        `hasActualUsageMetadata` INTEGER NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `usedCache` INTEGER NOT NULL,
+                        `reusedPreviousResult` INTEGER NOT NULL,
+                        `retried` INTEGER NOT NULL,
+                        `retryReason` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ai_usage_logs_createdAtMillis` ON `ai_usage_logs` (`createdAtMillis`)")
+            }
+        }
+
         fun getInstance(context: Context): StudyLocalDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     StudyLocalDatabase::class.java,
                     "study_companion_local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

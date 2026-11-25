@@ -60,6 +60,7 @@ data class PdfPageSnapshot(
 
 class StudyAiService(
     private val customApiKeyProvider: suspend () -> String = { "" },
+    private val isOnlineProvider: () -> Boolean = { true },
     private val onUsageRecorded: (AiUsageEvent) -> Unit = {}
 ) {
 
@@ -67,6 +68,7 @@ class StudyAiService(
 
     val autonomousTutorClient: AutonomousTutorAiClient = AutonomousTutorAiClient(
         customApiKeyProvider = customApiKeyProvider,
+        isOnlineProvider = isOnlineProvider,
         onUsageRecorded = onUsageRecorded
     )
 
@@ -78,16 +80,25 @@ class StudyAiService(
         taskLabel: String,
         prompt: Int,
         output: Int,
-        total: Int
+        total: Int,
+        usageMetadataAvailable: Boolean = true,
+        durationMs: Long = 0L,
+        retried: Boolean = false,
+        retryReason: String = ""
     ) {
         runCatching {
             onUsageRecorded(
                 AiUsageEvent(
                     modelId = modelId,
                     taskLabel = taskLabel,
-                    promptTokens = prompt,
-                    outputTokens = output,
-                    totalTokens = total
+                    promptTokens = if (usageMetadataAvailable) prompt else 0,
+                    outputTokens = if (usageMetadataAvailable) output else 0,
+                    totalTokens = if (usageMetadataAvailable) total else 0,
+                    usageMetadataAvailable = usageMetadataAvailable,
+                    apiRequestCount = 1,
+                    durationMs = durationMs,
+                    retried = retried,
+                    retryReason = retryReason
                 )
             )
         }
@@ -109,7 +120,15 @@ class StudyAiService(
             )
         }
 
-    private fun emitUsage(modelId: String, taskLabel: String, meta: UsageMetadata?) {
+    private fun emitUsage(
+        modelId: String,
+        taskLabel: String,
+        meta: UsageMetadata?,
+        durationMs: Long = 0L,
+        retried: Boolean = false,
+        retryReason: String = ""
+    ) {
+        val available = meta != null
         val prompt = meta?.promptTokenCount ?: 0
         val output = meta?.candidatesTokenCount ?: 0
         val total = meta?.totalTokenCount ?: (prompt + output)
@@ -120,7 +139,12 @@ class StudyAiService(
                     taskLabel = taskLabel,
                     promptTokens = prompt,
                     outputTokens = output,
-                    totalTokens = total
+                    totalTokens = total,
+                    usageMetadataAvailable = available,
+                    apiRequestCount = 1,
+                    durationMs = durationMs,
+                    retried = retried,
+                    retryReason = retryReason
                 )
             )
         }
@@ -595,6 +619,12 @@ class StudyAiService(
         textPrompt: String,
         taskLabel: String
     ): String = withContext(Dispatchers.IO) {
+        if (!isOnlineProvider()) {
+            throw java.io.IOException("Device is offline — internet connection is required for $taskLabel.")
+        }
+        val startedMs = System.currentTimeMillis()
+        var retried = false
+        var retryReason = ""
         val customApiKey = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
         var customKeyError: Throwable? = null
         if (customApiKey.isNotEmpty()) {
@@ -610,11 +640,23 @@ class StudyAiService(
                         responseSchemaKey = schemaKey
                     )
                 }
-                emitUsageValues(res.modelUsed, taskLabel, res.usage.promptTokens, res.usage.outputTokens, res.usage.totalTokens)
+                emitUsageValues(
+                    modelId = res.modelUsed,
+                    taskLabel = taskLabel,
+                    prompt = res.usage.promptTokens,
+                    output = res.usage.outputTokens,
+                    total = res.usage.totalTokens,
+                    usageMetadataAvailable = res.usage.usageMetadataAvailable,
+                    durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                    retried = retried,
+                    retryReason = retryReason
+                )
                 return@withContext extractJsonObject(res.text.trim())
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
                 customKeyError = e
+                retried = true
+                retryReason = "Timeout"
                 Log.w(AI_TAG, "$taskLabel timed out via custom API key; retrying compact payload", e)
                 if (pdfSources.isNotEmpty() || pageSnapshots.size > 2) {
                     val compactRes = runCatching {
@@ -630,13 +672,25 @@ class StudyAiService(
                         }
                     }.getOrNull()
                     if (compactRes != null) {
-                        emitUsageValues(compactRes.modelUsed, taskLabel, compactRes.usage.promptTokens, compactRes.usage.outputTokens, compactRes.usage.totalTokens)
+                        emitUsageValues(
+                            modelId = compactRes.modelUsed,
+                            taskLabel = taskLabel,
+                            prompt = compactRes.usage.promptTokens,
+                            output = compactRes.usage.outputTokens,
+                            total = compactRes.usage.totalTokens,
+                            usageMetadataAvailable = compactRes.usage.usageMetadataAvailable,
+                            durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                            retried = retried,
+                            retryReason = retryReason
+                        )
                         return@withContext extractJsonObject(compactRes.text.trim())
                     }
                 }
             } catch (e: GeminiApiHttpException) {
                 if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 403) throw e
                 customKeyError = e
+                retried = true
+                retryReason = "HTTP ${e.statusCode}"
                 Log.w(AI_TAG, "$taskLabel REST error (${e.message}); backing off before fallback", e)
                 kotlinx.coroutines.delay(900L)
                 if (pdfSources.isNotEmpty()) {
@@ -653,12 +707,33 @@ class StudyAiService(
                         }
                     }.getOrNull()
                     if (compactRes != null) {
-                        emitUsageValues(compactRes.modelUsed, taskLabel, compactRes.usage.promptTokens, compactRes.usage.outputTokens, compactRes.usage.totalTokens)
+                        emitUsageValues(
+                            modelId = compactRes.modelUsed,
+                            taskLabel = taskLabel,
+                            prompt = compactRes.usage.promptTokens,
+                            output = compactRes.usage.outputTokens,
+                            total = compactRes.usage.totalTokens,
+                            usageMetadataAvailable = compactRes.usage.usageMetadataAvailable,
+                            durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                            retried = retried,
+                            retryReason = retryReason
+                        )
                         return@withContext extractJsonObject(compactRes.text.trim())
                     }
                 }
                 Log.w(AI_TAG, "$taskLabel custom key exhausted all REST candidates; rescuing via Firebase AI Logic")
+            } catch (e: java.io.IOException) {
+                if (e is java.net.UnknownHostException || e is java.net.ConnectException || !isOnlineProvider()) {
+                    throw e
+                }
+                customKeyError = e
+                retried = true
+                retryReason = "Network"
             }
+        }
+
+        if (!isOnlineProvider()) {
+            throw customKeyError ?: java.io.IOException("Device is offline — internet connection is required.")
         }
 
         val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
@@ -669,6 +744,10 @@ class StudyAiService(
         var lastError: Throwable? = customKeyError
 
         for ((idx, modelId) in candidateIds.withIndex()) {
+            if (!isOnlineProvider()) {
+                lastError = java.io.IOException("Connection lost during $taskLabel.")
+                break
+            }
             val model = getStructuredModel(modelId, schemaKey, schema)
             val inputPayload = if (idx == 0) primaryInput else compactInput
             val timeout = if (idx == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
@@ -679,20 +758,32 @@ class StudyAiService(
                 val text = response.text?.trim()
                 if (!text.isNullOrBlank()) {
                     AiFallbackPolicy.markModelHealthy(modelId)
-                    emitUsage(modelId, taskLabel, response.usageMetadata)
+                    emitUsage(
+                        modelId = modelId,
+                        taskLabel = taskLabel,
+                        meta = response.usageMetadata,
+                        durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                        retried = retried || idx > 0,
+                        retryReason = if (idx > 0 && retryReason.isBlank()) "ModelFallback" else retryReason
+                    )
                     return@withContext extractJsonObject(text)
                 }
                 lastError = IllegalStateException("Empty response from Gemini ($taskLabel on $modelId).")
             } catch (e: TimeoutCancellationException) {
                 Log.w(AI_TAG, "$taskLabel timed out on $modelId; cascading to next active model", e)
                 lastError = e
+                retried = true
+                retryReason = "Timeout"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.w(AI_TAG, "$taskLabel failed on $modelId (${e.message}); checking quota/cascade", e)
                 lastError = e
-                // If App Check or Auth failed (e.g. non-GMS Huawei device without custom API key), stop looping immediately!
-                if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
+                val errCat = AiRequestRetryPolicy.classifyError(e)
+                if (StudyErrorFormatter.isAuthOrAppCheckError(e) ||
+                    errCat == AiErrorCategory.INVALID_REQUEST ||
+                    errCat == AiErrorCategory.NETWORK_ERROR
+                ) {
                     break
                 }
                 val isQuota = StudyErrorFormatter.isQuotaExhaustedError(e)
@@ -703,7 +794,8 @@ class StudyAiService(
                         errorMessage = e.message.orEmpty(),
                         isDailyOrUnavailable = isUnavailable
                     )
-                    // Quota exhausted or model unavailable on this tier -> immediately move to next Gemini version!
+                    retried = true
+                    retryReason = if (isQuota) "429/Quota" else "ModelUnavailable"
                     continue
                 }
                 // Rescue attempt without heavy responseSchema grammar constraint on the same model
@@ -716,7 +808,14 @@ class StudyAiService(
                 val rescueText = rescueResult?.text?.trim()
                 if (!rescueText.isNullOrBlank()) {
                     AiFallbackPolicy.markModelHealthy(modelId)
-                    emitUsage(modelId, taskLabel, rescueResult.usageMetadata)
+                    emitUsage(
+                        modelId = modelId,
+                        taskLabel = taskLabel,
+                        meta = rescueResult.usageMetadata,
+                        durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                        retried = true,
+                        retryReason = "SchemaFreeRescue"
+                    )
                     return@withContext extractJsonObject(rescueText)
                 }
             }
@@ -741,6 +840,12 @@ class StudyAiService(
         textPrompt: String,
         taskLabel: String
     ): Flow<String> = flow {
+        if (!isOnlineProvider()) {
+            throw java.io.IOException("Device is offline — internet connection is required for $taskLabel.")
+        }
+        val startedMs = System.currentTimeMillis()
+        var retried = false
+        var retryReason = ""
         val customApiKey = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
         if (customApiKey.isNotEmpty()) {
             val primaryParts = buildPrimaryRestParts(pdfSources, pageSnapshots)
@@ -757,7 +862,17 @@ class StudyAiService(
                         inlineParts = primaryParts,
                         textPrompt = textPrompt,
                         onCompleted = { usedModel, usage ->
-                            emitUsageValues(usedModel, taskLabel, usage.promptTokens, usage.outputTokens, usage.totalTokens)
+                            emitUsageValues(
+                                modelId = usedModel,
+                                taskLabel = taskLabel,
+                                prompt = usage.promptTokens,
+                                output = usage.outputTokens,
+                                total = usage.totalTokens,
+                                usageMetadataAvailable = usage.usageMetadataAvailable,
+                                durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                                retried = retried,
+                                retryReason = retryReason
+                            )
                         }
                     ).collect { partial ->
                         accumulatedRest.clear()
@@ -770,22 +885,34 @@ class StudyAiService(
                 if (accumulatedRest.isBlank()) {
                     restFailed = true
                     restError = e
+                    retried = true
+                    retryReason = "HTTP ${e.statusCode}"
                 } else throw e
             } catch (e: TimeoutCancellationException) {
                 if (accumulatedRest.isBlank()) {
                     restFailed = true
                     restError = e
+                    retried = true
+                    retryReason = "Timeout"
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 if (accumulatedRest.isBlank()) {
+                    if (e is java.net.UnknownHostException || e is java.net.ConnectException || !isOnlineProvider()) {
+                        throw e
+                    }
                     restFailed = true
                     restError = e
+                    retried = true
+                    retryReason = "StreamError"
                 } else throw e
             }
 
             if (restFailed && accumulatedRest.isBlank()) {
+                if (!isOnlineProvider()) {
+                    throw restError ?: java.io.IOException("Device is offline.")
+                }
                 val compact = buildCompactRestParts(pageSnapshots)
                 val nextCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel)
                 try {
@@ -796,7 +923,17 @@ class StudyAiService(
                             inlineParts = compact,
                             textPrompt = textPrompt,
                             onCompleted = { usedModel, usage ->
-                                emitUsageValues(usedModel, taskLabel, usage.promptTokens, usage.outputTokens, usage.totalTokens)
+                                emitUsageValues(
+                                    modelId = usedModel,
+                                    taskLabel = taskLabel,
+                                    prompt = usage.promptTokens,
+                                    output = usage.outputTokens,
+                                    total = usage.totalTokens,
+                                    usageMetadataAvailable = usage.usageMetadataAvailable,
+                                    durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                                    retried = true,
+                                    retryReason = retryReason
+                                )
                             }
                         ).collect { partial ->
                             accumulatedRest.clear()
@@ -828,6 +965,10 @@ class StudyAiService(
         var actualModelId = candidateIds.first()
 
         for ((idx, modelId) in candidateIds.withIndex()) {
+            if (!isOnlineProvider()) {
+                lastError = java.io.IOException("Connection lost during $taskLabel.")
+                break
+            }
             val model = getGeneralModel(modelId)
             val inputPayload = if (idx == 0) primaryInput else compactInput
             val timeout = if (idx == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
@@ -851,6 +992,8 @@ class StudyAiService(
             } catch (e: TimeoutCancellationException) {
                 if (accumulated.isBlank()) {
                     lastError = e
+                    retried = true
+                    retryReason = "Timeout"
                     Log.w(AI_TAG, "Streaming $taskLabel timed out on $modelId; cascading to next active model", e)
                 } else {
                     break
@@ -861,7 +1004,11 @@ class StudyAiService(
                 if (accumulated.isBlank()) {
                     lastError = e
                     Log.w(AI_TAG, "Streaming $taskLabel failed on $modelId (${e.message}); cascading to next active model", e)
-                    if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
+                    val errCat = AiRequestRetryPolicy.classifyError(e)
+                    if (StudyErrorFormatter.isAuthOrAppCheckError(e) ||
+                        errCat == AiErrorCategory.INVALID_REQUEST ||
+                        errCat == AiErrorCategory.NETWORK_ERROR
+                    ) {
                         break
                     }
                     val isQuota = StudyErrorFormatter.isQuotaExhaustedError(e)
@@ -872,6 +1019,8 @@ class StudyAiService(
                             errorMessage = e.message.orEmpty(),
                             isDailyOrUnavailable = isUnavailable
                         )
+                        retried = true
+                        retryReason = if (isQuota) "429/Quota" else "ModelUnavailable"
                         continue
                     }
                     // Try unary generateContent fallback on the same model before giving up
@@ -884,6 +1033,8 @@ class StudyAiService(
                     if (rescueText.isNotEmpty()) {
                         AiFallbackPolicy.markModelHealthy(modelId)
                         latestMeta = unaryRescue?.usageMetadata
+                        retried = true
+                        retryReason = "UnaryRescue"
                         accumulated.append(rescueText)
                         emit(rescueText)
                         break
@@ -897,7 +1048,14 @@ class StudyAiService(
         if (accumulated.isBlank()) {
             throw lastError ?: IllegalStateException("Gemini AI returned an empty response.")
         }
-        emitUsage(actualModelId, taskLabel, latestMeta)
+        emitUsage(
+            modelId = actualModelId,
+            taskLabel = taskLabel,
+            meta = latestMeta,
+            durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+            retried = retried,
+            retryReason = retryReason
+        )
     }
 
     /**
@@ -916,6 +1074,10 @@ class StudyAiService(
         if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
             throw IllegalStateException("Page bitmap is invalid or recycled for OCR.")
         }
+        if (!isOnlineProvider()) {
+            throw java.io.IOException("Device is offline — internet connection is required for Vision OCR.")
+        }
+        val startedMs = System.currentTimeMillis()
 
         val langHint = if (language == AppLanguage.AR) "Arabic and English" else "English and Arabic"
         val prompt = """
@@ -962,7 +1124,15 @@ class StudyAiService(
                     )
                 }
                 val parsed = parseOcrOutcome(res.text, res.modelUsed)
-                emitUsageValues(res.modelUsed, "VisionOCR", res.usage.promptTokens, res.usage.outputTokens, res.usage.totalTokens)
+                emitUsageValues(
+                    modelId = res.modelUsed,
+                    taskLabel = "VisionOCR",
+                    prompt = res.usage.promptTokens,
+                    output = res.usage.outputTokens,
+                    total = res.usage.totalTokens,
+                    usageMetadataAvailable = res.usage.usageMetadataAvailable,
+                    durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
+                )
                 return@withContext parsed
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
@@ -976,11 +1146,15 @@ class StudyAiService(
                 firstError = e
                 Log.w(AI_TAG, "Custom API Vision OCR HTTP ${e.statusCode} for $fileName p.$pageNumber; retrying compact image", e)
             } catch (e: Exception) {
+                if (e is java.net.UnknownHostException || e is java.net.ConnectException || !isOnlineProvider()) {
+                    throw e
+                }
                 firstError = e
                 Log.w(AI_TAG, "Custom API Vision OCR failed for $fileName p.$pageNumber; retrying compact image", e)
             }
 
             // Compact JPEG retry before surfacing error
+            if (!isOnlineProvider()) throw firstError ?: java.io.IOException("Device is offline.")
             return@withContext try {
                 val compactRes = withTimeout(FALLBACK_TIMEOUT_MS.coerceAtLeast(22_000L)) {
                     GeminiDirectRestClient.generateContent(
@@ -993,7 +1167,17 @@ class StudyAiService(
                     )
                 }
                 val parsed = parseOcrOutcome(compactRes.text, compactRes.modelUsed)
-                emitUsageValues(compactRes.modelUsed, "VisionOCR", compactRes.usage.promptTokens, compactRes.usage.outputTokens, compactRes.usage.totalTokens)
+                emitUsageValues(
+                    modelId = compactRes.modelUsed,
+                    taskLabel = "VisionOCR",
+                    prompt = compactRes.usage.promptTokens,
+                    output = compactRes.usage.outputTokens,
+                    total = compactRes.usage.totalTokens,
+                    usageMetadataAvailable = compactRes.usage.usageMetadataAvailable,
+                    durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                    retried = true,
+                    retryReason = "CompactJpegRetry"
+                )
                 parsed
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
@@ -1007,6 +1191,10 @@ class StudyAiService(
         val ocrCandidates = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
         var lastError: Throwable? = null
         for ((idx, ocrModelId) in ocrCandidates.withIndex()) {
+            if (!isOnlineProvider()) {
+                lastError = java.io.IOException("Connection lost during Vision OCR.")
+                break
+            }
             val ocrModel = getGeneralModel(ocrModelId)
             val payloadBytes = if (idx == 0) primaryJpegBytes else compactJpegBytes
             val attemptTimeout = if (idx == 0) effectiveTimeoutMs else FALLBACK_TIMEOUT_MS
@@ -1021,7 +1209,14 @@ class StudyAiService(
                 }
                 val parsed = parseOcrOutcome(response.text.orEmpty(), ocrModelId)
                 AiFallbackPolicy.markModelHealthy(ocrModelId)
-                emitUsage(ocrModelId, "VisionOCR", response.usageMetadata)
+                emitUsage(
+                    modelId = ocrModelId,
+                    taskLabel = "VisionOCR",
+                    meta = response.usageMetadata,
+                    durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                    retried = idx > 0,
+                    retryReason = if (idx > 0) "ModelFallback" else ""
+                )
                 return@withContext parsed
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
@@ -1029,7 +1224,11 @@ class StudyAiService(
             } catch (e: Exception) {
                 lastError = e
                 Log.w(AI_TAG, "Vision OCR failed on $ocrModelId for $fileName p.$pageNumber: ${e.message}")
-                if (StudyErrorFormatter.isAuthOrAppCheckError(e)) break
+                val errCat = AiRequestRetryPolicy.classifyError(e)
+                if (StudyErrorFormatter.isAuthOrAppCheckError(e) ||
+                    errCat == AiErrorCategory.INVALID_REQUEST ||
+                    errCat == AiErrorCategory.NETWORK_ERROR
+                ) break
                 val isQuota = StudyErrorFormatter.isQuotaExhaustedError(e)
                 val isUnavailable = StudyErrorFormatter.isModelUnavailableOrNotFoundError(e)
                 if (isQuota || isUnavailable) {
@@ -1698,7 +1897,9 @@ class StudyAiService(
         recentHistory: List<TutorChatMessage>,
         language: AppLanguage,
         selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
-        teachingStyle: TutorTeachingStyle = TutorTeachingStyle.SIMPLE
+        teachingStyle: TutorTeachingStyle = TutorTeachingStyle.SIMPLE,
+        subjectMemoryContext: String = "",
+        earlierConversationSummary: String = ""
     ): Flow<String> {
         val sources = formatOptionalSources(retrievedChunks, pdfSources)
         val citationFmt = if (language == AppLanguage.AR) "[اسم الملف - صفحة X]" else "[fileName - p. X]"
@@ -1707,37 +1908,32 @@ class StudyAiService(
         } else {
             "[Supplementary External Scientific Context]"
         }
-        val historyBlock = recentHistory.takeLast(6).joinToString("\n") { msg ->
-            "${if (msg.senderRole == "USER") "Student" else "Tutor"}: ${msg.content.take(400)}"
-        }
+        val historyBlock = buildString {
+            if (earlierConversationSummary.isNotBlank()) {
+                appendLine(earlierConversationSummary)
+            }
+            recentHistory.takeLast(3).forEach { msg ->
+                appendLine("${if (msg.senderRole == "USER") "Student" else "Tutor"}: ${msg.content.take(260)}")
+            }
+        }.trim()
+        val memoryBlock = if (subjectMemoryContext.isNotBlank()) {
+            "\nSUBJECT MEMORY (RELEVANT SLICE):\n$subjectMemoryContext\n"
+        } else ""
         val snippetBlock = if (!selectedSnippet.isNullOrBlank()) {
-            "\nSELECTED EXCERPT BY STUDENT:\n\"$selectedSnippet\"\n"
+            "\nSELECTED EXCERPT:\n\"${selectedSnippet.take(600)}\"\n"
         } else ""
         val scopeNote = if (!scopeFileName.isNullOrBlank()) {
-            "The student scoped this question specifically to file: $scopeFileName."
+            "Scoped to file: $scopeFileName."
         } else {
-            "The student is asking across all uploaded study files in this subject."
+            "Scoped across all uploaded files."
         }
 
         val prompt = """
-            You are an expert, human-sounding university tutor for the subject "$subjectTitle".
-            ${languagePrompt(language)}
-            $scopeNote
-            TEACHING STYLE: ${teachingStyle.promptDirective}
-
-            MANDATORY TUTOR RULES:
-            1. Rely FIRST AND FOREMOST on the student's attached study documents, page images, and excerpts below.
-            2. ALWAYS cite exact sources inline as $citationFmt using the exact fileName and 1-based page number.
-            3. NEVER invent information or attribute any fact to the uploaded files if it is not actually in them.
-            4. If the answer is NOT present in the uploaded files (or no files are uploaded yet), state that explicitly and honestly right away.
-            5. You may add brief external scientific context ONLY to help understanding, clearly labeled under the heading: $externalTag
-            6. Define the concept cleanly first, explain step by step with smooth logical transitions, put equations on standalone $$ ... $$ lines, and avoid repeating the same point in different words.
-
-            RECENT CONVERSATION:
-            $historyBlock
-            $snippetBlock
-            STUDENT QUESTION:
-            $question
+            University tutor for "$subjectTitle". ${languagePrompt(language)}
+            $scopeNote Style: ${teachingStyle.promptDirective}
+            RULES: Cite exact sources as $citationFmt; never fabricate file facts; state honestly if missing from files and tag brief external clarification as $externalTag. Put equations on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines.
+            $memoryBlock${if (historyBlock.isNotBlank()) "RECENT CHAT:\n$historyBlock\n" else ""}$snippetBlock
+            QUESTION: $question
 
             $sources
         """.trimIndent()
@@ -1797,22 +1993,9 @@ class StudyAiService(
 
     private fun languagePrompt(language: AppLanguage, sourceSample: String = ""): String {
         val coreStandards = AcademicWritingDirectives.buildPromptStandards(language, sourceSample)
-        val formattingRule = when (language) {
-            AppLanguage.AR -> """
-                WRITING & BILINGUAL EXCELLENCE STANDARD (ARABIC PRIMARY):
-                $coreStandards
-                - Start by clearly defining the core idea before expanding into details, explain logical transitions between ideas, define any complex term when first introduced, and avoid vague or repetitive filler.
-                - Place every mathematical equation, law, or chemical reaction on its own dedicated line wrapped in ${'$'}${'$'} ... ${'$'}${'$'} (e.g., ${'$'}${'$'}F = m \times a${'$'}${'$'} or ${'$'}${'$'}\frac{x^2 + 2x + 1}{x + 1} = x + 1${'$'}${'$'}) using real mathematical symbols and LaTeX — NEVER write equations as verbal words like "x equals 2 plus 3".
-                - NEVER display JSON fragments, tool names, or internal instructions in your explanation.
-            """.trimIndent()
-            AppLanguage.EN -> """
-                WRITING & BILINGUAL EXCELLENCE STANDARD (ENGLISH PRIMARY):
-                $coreStandards
-                - Start by defining the core concept clearly, build gradually into step-by-step details with explicit transitions, define specialized terminology on first use, use purposeful applied examples, and avoid repetition.
-                - Place mathematical equations, physical laws, and chemical reactions on their own dedicated line wrapped in ${'$'}${'$'} ... ${'$'}${'$'} using true mathematical symbols and LaTeX — NEVER write verbal operator words like "equals" or "times" inside equations.
-                - NEVER output JSON snippets, tool names, or internal prompt directives in student-facing prose.
-            """.trimIndent()
-        }
-        return formattingRule
+        return """
+            $coreStandards
+            FORMATTING: Define core concept before details with smooth transitions. Place math/chemical equations on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines using real symbols/LaTeX. Never output JSON keys or internal prompt directives in student prose.
+        """.trimIndent()
     }
 }

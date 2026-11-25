@@ -13,14 +13,17 @@ import com.example.core.NetworkMonitor
 import com.example.core.PreferencesRepository
 import com.example.core.StudyErrorFormatter
 import com.example.core.ThemePreference
+import com.example.data.ai.AiUsageEvent
 import com.example.data.ai.AiUsageStats
 import com.example.data.ai.AutonomousTeachingSessionEnvelope
 import com.example.data.ai.AutonomousTeachingState
 import com.example.data.ai.AutonomousTeachingStyle
 import com.example.data.ai.AutonomousTurnContext
 import com.example.data.ai.BoardElementType
+import com.example.data.ai.ComparisonTableData
 import com.example.data.ai.ExamDifficulty
 import com.example.data.ai.ExamFeedbackMode
+import com.example.data.ai.Explanation3DScene
 import com.example.data.ai.GeminiModelOption
 import com.example.data.ai.GeneratedQuiz
 import com.example.data.ai.HomeworkFollowUpTurn
@@ -30,6 +33,7 @@ import com.example.data.ai.InterruptAnchor
 import com.example.data.ai.KnowledgeBaseData
 import com.example.data.ai.PdfInlineSource
 import com.example.data.ai.PdfPageSnapshot
+import com.example.data.ai.QaItem
 import com.example.data.ai.QuizQuestion
 import com.example.data.ai.QuizQuestionType
 import com.example.data.ai.SmartboardElement
@@ -43,8 +47,11 @@ import com.example.data.ai.TutorQuestionType
 import com.example.data.ai.TutorStageFocus
 import com.example.data.ai.TutorTeachingStyle
 import com.example.data.ai.WhiteboardInteractionEntry
+import com.example.data.ai.WhiteboardLesson
 import com.example.data.ai.WhiteboardSlide
 import com.example.data.HybridStudyRepository
+import com.example.data.local.AiAnalysisCacheEntity
+import com.example.data.local.AiUsageLogEntity
 import com.example.data.local.AutonomousTutorSessionEntity
 import com.example.data.local.CourseTopicEntity
 import com.example.data.local.HomeworkSolutionEntity
@@ -63,6 +70,12 @@ import com.example.data.remote.StudyFlashcard
 import com.example.data.remote.StudyMode
 import com.example.data.remote.StudySubject
 import com.example.data.remote.TutorChatMessage
+import com.example.domain.ai.ContentHashUtil
+import com.example.domain.ai.InFlightRequestCoordinator
+import com.example.domain.ai.SmartPdfPageFilter
+import com.example.domain.ai.SubjectMemoryData
+import com.example.domain.ai.SubjectMemoryEngine
+import com.example.domain.ai.TaskBudgetProfile
 import com.example.domain.pdf.DocumentFormat
 import com.example.domain.pdf.IngestionProgress
 import com.example.domain.pdf.MaterialPipelineStage
@@ -299,6 +312,9 @@ class StudyAppViewModel(
     val aiUsageStats: StateFlow<AiUsageStats> = prefsRepo.usageStatsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AiUsageStats())
 
+    val aiUsageLogs: StateFlow<List<AiUsageLogEntity>> = cloudRepo.observeAiUsageLogs()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     val isOnline: StateFlow<Boolean> = networkMonitor.isOnlineFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), networkMonitor.isCurrentlyOnline())
 
@@ -387,6 +403,7 @@ class StudyAppViewModel(
     private val _autonomousTutorState = MutableStateFlow(AutonomousTutorUiState())
     val autonomousTutorState: StateFlow<AutonomousTutorUiState> = _autonomousTutorState.asStateFlow()
 
+    private val requestCoordinator = InFlightRequestCoordinator()
     private var examTimerJob: Job? = null
     private var autonomousObserversJob: Job? = null
     private var syllabusPipelineJob: Job? = null
@@ -434,6 +451,7 @@ class StudyAppViewModel(
         com.example.core.AiFallbackPolicy.clearExhaustedModels()
         viewModelScope.launch {
             prefsRepo.resetAiUsage()
+            cloudRepo.clearAiUsageLogs()
         }
     }
 
@@ -516,11 +534,13 @@ class StudyAppViewModel(
         replaceFileId: String? = null
     ) {
         if (uris.isEmpty()) return
-        viewModelScope.launch {
+        val reqKey = "ingest:$subjectId"
+        if (!requestCoordinator.tryAcquire(reqKey)) return
+        pdfIngestionJob = viewModelScope.launch {
             try {
                 val lang = preferences.value.language
                 val selectedModel = preferences.value.selectedModel
-                val online = isOnline.value
+                val online = networkMonitor.isCurrentlyOnline()
                 val summary = ingestionEngine.ingestPdfs(
                     subjectId = subjectId,
                     uris = uris,
@@ -534,6 +554,22 @@ class StudyAppViewModel(
                 )
 
                 val allFiles = localDao.getPdfFiles(subjectId)
+                val allPages = localDao.getPagesForSubject(subjectId)
+                if (summary.succeededCount > 0) {
+                    cloudRepo.invalidateSubjectAnalysisCache(subjectId)
+                    val updatedHash = ContentHashUtil.computeMaterialHash(allFiles, allPages, scopeFileId = null)
+                    val existingMemory = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
+                    val refreshedMemory = SubjectMemoryEngine.mergeFromModeResult(
+                        existing = existingMemory,
+                        subjectId = subjectId,
+                        materialHash = updatedHash,
+                        modeKey = "INGESTION",
+                        resultContent = "",
+                        pages = allPages
+                    )
+                    cloudRepo.saveSubjectMemory(refreshedMemory.toEntity())
+                }
+
                 val totalPages = allFiles.sumOf { it.pageCount }
                 val currentSubject = currentSubjectsList().firstOrNull { it.id == subjectId }
                 val progressPct = computeSubjectProgress(
@@ -598,6 +634,7 @@ class StudyAppViewModel(
                     )
                 }
             } finally {
+                requestCoordinator.release(reqKey)
                 _workspace.update { it.copy(ingestionProgress = null) }
             }
         }
@@ -638,6 +675,7 @@ class StudyAppViewModel(
         viewModelScope.launch {
             storageManager.deleteLocalPdf(pdfFile.localPath)
             localDao.deletePdfFile(pdfFile.id)
+            cloudRepo.invalidateSubjectAnalysisCache(subjectId)
             val remaining = localDao.getPdfFiles(subjectId)
             cloudRepo.updateSubjectProgress(
                 subjectId = subjectId,
@@ -735,7 +773,7 @@ class StudyAppViewModel(
         val fileId = _workspace.value.selectedPdfFileId ?: return
         val pageNum = _workspace.value.currentPageNumber
         val lang = preferences.value.language
-        if (!isOnline.value) {
+        if (!networkMonitor.isCurrentlyOnline()) {
             _workspace.update {
                 it.copy(
                     statusBannerMessage = if (lang == AppLanguage.AR)
@@ -745,8 +783,14 @@ class StudyAppViewModel(
             }
             return
         }
+        val reqKey = "ocr_page:$fileId:$pageNum"
+        if (!requestCoordinator.tryAcquire(reqKey)) return
         viewModelScope.launch {
-            val pdfFile = localDao.getPdfFileById(fileId) ?: return@launch
+            val pdfFile = localDao.getPdfFileById(fileId)
+            if (pdfFile == null) {
+                requestCoordinator.release(reqKey)
+                return@launch
+            }
             _workspace.update { it.copy(isRunningPageOcr = true, statusBannerMessage = null) }
             try {
                 ingestionEngine.runVisionOcrForSinglePage(
@@ -755,6 +799,7 @@ class StudyAppViewModel(
                     language = lang,
                     selectedModel = preferences.value.selectedModel
                 )
+                cloudRepo.invalidateSubjectAnalysisCache(pdfFile.subjectId)
                 val updatedPage = localDao.getPage(fileId, pageNum)
                 refreshExtractionReport(pdfFile.subjectId)
                 _workspace.update {
@@ -785,40 +830,124 @@ class StudyAppViewModel(
                         )
                     )
                 }
+            } finally {
+                requestCoordinator.release(reqKey)
             }
         }
     }
 
     // --- KNOWLEDGE BASE ENGINE ---
-    fun buildSubjectKnowledgeBase() {
+    fun buildSubjectKnowledgeBase(forceRefresh: Boolean = false) {
         val subjectId = _workspace.value.activeSubjectId ?: return
         val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val reqKey = "kb:$subjectId"
+        if (!requestCoordinator.tryAcquire(reqKey)) return
 
         viewModelScope.launch {
             _workspace.update { it.copy(isBuildingKnowledgeBase = true, knowledgeBaseError = null) }
             try {
+                val lang = preferences.value.language
+                val allFiles = localDao.getPdfFiles(subjectId)
+                val allPages = localDao.getPagesForSubject(subjectId)
                 val allChunks = localDao.getChunksForSubject(subjectId)
-                val pdfSources = resolvePdfSources(subjectId, scopeFileId = null)
-                if (allChunks.isEmpty() && pdfSources.isEmpty()) {
+                if (allFiles.isEmpty() && allChunks.isEmpty()) {
                     _workspace.update {
                         it.copy(
                             isBuildingKnowledgeBase = false,
-                            knowledgeBaseError = if (preferences.value.language == AppLanguage.AR)
+                            knowledgeBaseError = if (lang == AppLanguage.AR)
                                 "يرجى رفع ملف PDF واحد على الأقل أولاً."
                             else "Please upload at least one PDF file first."
                         )
                     }
                     return@launch
                 }
-                val selectedChunks = RagRetriever.selectRepresentativeChunks(allChunks, maxTotalChars = 11_000)
-                val pageSnapshots = renderCompactPageSnapshots(subjectId, scopeFileId = null, maxPages = 4)
+
+                val materialHash = ContentHashUtil.computeMaterialHash(allFiles, allPages, scopeFileId = null)
+                val cacheKey = ContentHashUtil.buildAnalysisCacheKey(
+                    subjectId = subjectId,
+                    operationType = "KNOWLEDGE_BASE",
+                    scopeFileId = null,
+                    materialHash = materialHash,
+                    focusKey = "",
+                    languageCode = lang.code
+                )
+
+                // Check content-hash cache BEFORE network call (works offline with 0 API requests!)
+                if (!forceRefresh && materialHash.isNotBlank()) {
+                    val cached = cloudRepo.getCompleteAnalysisCache(cacheKey)
+                    val parsedCached = cached?.let { KnowledgeBaseData.fromJsonString(it.resultJson) }
+                    if (cached != null && parsedCached != null) {
+                        cacheLocalArtifact(
+                            subjectId = subjectId,
+                            mode = "KNOWLEDGE_BASE",
+                            title = cached.title.ifBlank { subject.title },
+                            content = cached.resultJson,
+                            scopeLabel = "Unified"
+                        )
+                        val existingMem = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
+                        val mergedMem = SubjectMemoryEngine.mergeFromKnowledgeBase(
+                            existing = existingMem,
+                            subjectId = subjectId,
+                            materialHash = materialHash,
+                            kb = parsedCached,
+                            pages = allPages
+                        )
+                        cloudRepo.saveSubjectMemory(mergedMem.toEntity())
+                        recordCacheHitTelemetry(
+                            subjectId = subjectId,
+                            operationName = "KnowledgeBase",
+                            modelId = cached.modelUsed.ifBlank { preferences.value.selectedModel.modelId }
+                        )
+                        _workspace.update { it.copy(isBuildingKnowledgeBase = false) }
+                        return@launch
+                    }
+                }
+
+                // Fast-fail immediately if offline before launching API cascade
+                if (!networkMonitor.isCurrentlyOnline()) {
+                    _workspace.update {
+                        it.copy(
+                            isBuildingKnowledgeBase = false,
+                            knowledgeBaseError = if (lang == AppLanguage.AR)
+                                "لا يوجد اتصال بالإنترنت لتحديث قاعدة المعرفة."
+                            else "No internet connection to build Knowledge Base."
+                        )
+                    }
+                    return@launch
+                }
+
+                val selectedChunks = RagRetriever.selectRepresentativeChunks(
+                    allChunks = allChunks,
+                    maxTotalChars = TaskBudgetProfile.KNOWLEDGE_BASE.maxSourceChars
+                )
+                val (pdfSources, pageSnapshots) = resolveSelectiveMultimodalContext(
+                    subjectId = subjectId,
+                    scopeFileId = null,
+                    files = allFiles,
+                    pages = allPages,
+                    chunks = allChunks,
+                    maxSnapshots = 4
+                )
+                if (allChunks.isEmpty() && pdfSources.isEmpty()) {
+                    _workspace.update {
+                        it.copy(
+                            isBuildingKnowledgeBase = false,
+                            knowledgeBaseError = if (lang == AppLanguage.AR)
+                                "يرجى رفع ملف PDF واحد على الأقل أولاً."
+                            else "Please upload at least one PDF file first."
+                        )
+                    }
+                    return@launch
+                }
+
+                val usedModel = preferences.value.selectedModel
                 val kb = aiService.buildKnowledgeBase(
                     subjectTitle = subject.title,
                     pdfSources = pdfSources,
                     pageSnapshots = pageSnapshots,
                     chunks = selectedChunks,
-                    language = preferences.value.language,
-                    selectedModel = preferences.value.selectedModel
+                    language = lang,
+                    selectedModel = usedModel
                 )
                 val kbJson = kb.toJsonString()
                 cacheLocalArtifact(
@@ -837,6 +966,33 @@ class StudyAppViewModel(
                     scopeLabel = "Unified",
                     existingArtifactId = existingKbId
                 )
+                if (materialHash.isNotBlank() && (kb.units.isNotEmpty() || kb.concepts.isNotEmpty() || kb.overview.isNotBlank())) {
+                    cloudRepo.saveAnalysisCache(
+                        AiAnalysisCacheEntity(
+                            cacheKey = cacheKey,
+                            subjectId = subjectId,
+                            operationType = "KNOWLEDGE_BASE",
+                            scopeFileId = "ALL",
+                            materialHash = materialHash,
+                            focusKey = "",
+                            languageCode = lang.code,
+                            title = subject.title,
+                            resultJson = kbJson,
+                            modelUsed = usedModel.modelId,
+                            isComplete = true
+                        )
+                    )
+                }
+                val existingMem = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
+                val mergedMem = SubjectMemoryEngine.mergeFromKnowledgeBase(
+                    existing = existingMem,
+                    subjectId = subjectId,
+                    materialHash = materialHash,
+                    kb = kb,
+                    pages = allPages
+                )
+                cloudRepo.saveSubjectMemory(mergedMem.toEntity())
+
                 val nextPct = (subject.progressPercent + 15).coerceAtMost(100)
                 cloudRepo.updateSubjectProgress(
                     subjectId = subjectId,
@@ -847,7 +1003,7 @@ class StudyAppViewModel(
                     subjectId = subjectId,
                     subjectTitle = subject.title,
                     activityType = "ANALYZE",
-                    detail = if (preferences.value.language == AppLanguage.AR)
+                    detail = if (lang == AppLanguage.AR)
                         "تم بناء قاعدة المعرفة (${kb.units.size} وحدة، ${kb.concepts.size} مفهوم)"
                     else "Built Knowledge Base (${kb.units.size} units, ${kb.concepts.size} concepts)"
                 )
@@ -877,29 +1033,45 @@ class StudyAppViewModel(
                         )
                     )
                 }
+            } finally {
+                requestCoordinator.release(reqKey)
             }
         }
     }
 
     // --- 9 STUDY MODES ---
     fun selectStudyMode(mode: StudyMode) {
-        _workspace.update {
-            it.copy(
+        _workspace.update { state ->
+            var nextQuiz = state.activeQuiz
+            if (mode == StudyMode.QUIZ && nextQuiz.quiz == null) {
+                val savedQuizJson = state.localArtifactsCache[StudyMode.QUIZ.key]?.content
+                    ?: subjectArtifacts.value.firstOrNull { it.mode == StudyMode.QUIZ.key }?.content
+                val parsed = savedQuizJson?.let { GeneratedQuiz.fromJsonString(it) }
+                if (parsed != null) {
+                    nextQuiz = ActiveQuizUiState(quiz = parsed)
+                }
+            }
+            state.copy(
                 activeStudyMode = mode,
                 studyError = null,
-                streamingStudyText = null
+                streamingStudyText = null,
+                activeQuiz = nextQuiz
             )
         }
     }
 
     fun generateActiveStudyMode(
         comparisonFocus: String = "",
-        quizQuestionCount: Int = 8
+        quizQuestionCount: Int = 8,
+        forceRefresh: Boolean = false
     ) {
         val subjectId = _workspace.value.activeSubjectId ?: return
         val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
         val mode = _workspace.value.activeStudyMode
         val scopeId = _workspace.value.scopeFileId
+        val reqKey = "mode:$subjectId:${mode.key}"
+        if (!requestCoordinator.tryAcquire(reqKey)) return
+
         val scopeLabel = subjectPdfFiles.value.firstOrNull { it.id == scopeId }?.displayName
             ?: if (preferences.value.language == AppLanguage.AR) "جميع الملفات" else "All Files"
 
@@ -912,13 +1084,17 @@ class StudyAppViewModel(
                 )
             }
             try {
+                val lang = preferences.value.language
+                val activeModel = preferences.value.selectedModel
+                val allFiles = localDao.getPdfFiles(subjectId)
+                val allPages = localDao.getPagesForSubject(subjectId)
                 val allChunks = localDao.getChunksForSubject(subjectId)
-                val pdfSources = resolvePdfSources(subjectId, scopeFileId = scopeId)
-                if (allChunks.isEmpty() && pdfSources.isEmpty()) {
+
+                if (allFiles.isEmpty() && allChunks.isEmpty()) {
                     _workspace.update {
                         it.copy(
                             isGeneratingStudy = false,
-                            studyError = if (preferences.value.language == AppLanguage.AR)
+                            studyError = if (lang == AppLanguage.AR)
                                 "يرجى رفع ملف PDF للمادة أولاً ليتمكن جيميناي من الشرح."
                             else "Please upload a PDF file first so Gemini can explain it."
                         )
@@ -926,14 +1102,142 @@ class StudyAppViewModel(
                     return@launch
                 }
 
-                val selectedChunks = if (comparisonFocus.isNotBlank() && (mode == StudyMode.COMPARISON || mode == StudyMode.EXPLAIN_3D || mode == StudyMode.WHITEBOARD)) {
-                    RagRetriever.retrieveRelevantChunks(allChunks, comparisonFocus, scopeId, topK = 5)
-                } else {
-                    RagRetriever.selectRepresentativeChunks(allChunks, scopeId, maxTotalChars = 11_000)
+                val materialHash = ContentHashUtil.computeMaterialHash(allFiles, allPages, scopeFileId = scopeId)
+                val focusKey = when (mode) {
+                    StudyMode.COMPARISON, StudyMode.EXPLAIN_3D, StudyMode.WHITEBOARD -> comparisonFocus.trim()
+                    StudyMode.QUIZ -> quizQuestionCount.toString()
+                    else -> ""
                 }
-                val pageSnapshots = renderCompactPageSnapshots(subjectId, scopeFileId = scopeId, maxPages = 4)
-                val lang = preferences.value.language
-                val activeModel = preferences.value.selectedModel
+                val cacheKey = ContentHashUtil.buildAnalysisCacheKey(
+                    subjectId = subjectId,
+                    operationType = mode.key,
+                    scopeFileId = scopeId,
+                    materialHash = materialHash,
+                    focusKey = focusKey,
+                    languageCode = lang.code
+                )
+
+                // Check content-hash cache BEFORE hitting network or Gemini!
+                if (!forceRefresh && materialHash.isNotBlank()) {
+                    val cached = cloudRepo.getCompleteAnalysisCache(cacheKey)
+                    if (cached != null && cached.resultJson.isNotBlank()) {
+                        var cacheSatisfied = false
+                        when (mode) {
+                            StudyMode.QUIZ -> {
+                                val parsedQuiz = GeneratedQuiz.fromJsonString(cached.resultJson)
+                                if (parsedQuiz != null) {
+                                    cacheLocalArtifact(subjectId, mode.key, cached.title, cached.resultJson, scopeLabel)
+                                    _workspace.update {
+                                        it.copy(
+                                            activeQuiz = ActiveQuizUiState(
+                                                quiz = parsedQuiz,
+                                                selectedAnswers = emptyMap(),
+                                                submitted = false,
+                                                score = 0
+                                            )
+                                        )
+                                    }
+                                    cacheSatisfied = true
+                                }
+                            }
+                            StudyMode.FLASHCARDS -> {
+                                if (subjectFlashcards.value.isNotEmpty()) {
+                                    cacheSatisfied = true
+                                }
+                            }
+                            else -> {
+                                cacheLocalArtifact(subjectId, mode.key, cached.title, cached.resultJson, scopeLabel)
+                                if (subjectArtifacts.value.none { it.mode == mode.key }) {
+                                    cloudRepo.saveArtifact(
+                                        subjectId = subjectId,
+                                        mode = mode.key,
+                                        title = cached.title.ifBlank { "${mode.key} - $scopeLabel" },
+                                        content = cached.resultJson,
+                                        scopeLabel = scopeLabel,
+                                        existingArtifactId = null
+                                    )
+                                }
+                                cacheSatisfied = true
+                            }
+                        }
+                        if (cacheSatisfied) {
+                            val existingMem = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
+                            val mergedMem = SubjectMemoryEngine.mergeFromModeResult(
+                                existing = existingMem,
+                                subjectId = subjectId,
+                                materialHash = materialHash,
+                                modeKey = mode.key,
+                                resultContent = cached.resultJson,
+                                pages = allPages
+                            )
+                            cloudRepo.saveSubjectMemory(mergedMem.toEntity())
+                            recordCacheHitTelemetry(
+                                subjectId = subjectId,
+                                operationName = "StudyMode:${mode.key}",
+                                modelId = cached.modelUsed.ifBlank { activeModel.modelId }
+                            )
+                            _workspace.update { it.copy(isGeneratingStudy = false, streamingStudyText = null) }
+                            return@launch
+                        }
+                    }
+                }
+
+                // Offline fast-fail before attempting API calls
+                if (!networkMonitor.isCurrentlyOnline()) {
+                    _workspace.update {
+                        it.copy(
+                            isGeneratingStudy = false,
+                            studyError = if (lang == AppLanguage.AR)
+                                "لا يوجد اتصال بالإنترنت لتوليد محتوى جديد."
+                            else "No internet connection to generate new content."
+                        )
+                    }
+                    return@launch
+                }
+
+                val budget = when (mode) {
+                    StudyMode.SUMMARY -> TaskBudgetProfile.SUMMARY
+                    StudyMode.SIMPLIFIED -> TaskBudgetProfile.SIMPLIFIED
+                    StudyMode.EXPLAIN, StudyMode.EXAM_REVIEW -> TaskBudgetProfile.EXPLAIN
+                    StudyMode.DETAILED -> TaskBudgetProfile.DETAILED
+                    StudyMode.QA -> TaskBudgetProfile.QA
+                    StudyMode.COMPARISON -> TaskBudgetProfile.COMPARISON
+                    StudyMode.QUIZ -> TaskBudgetProfile.QUIZ
+                    StudyMode.FLASHCARDS -> TaskBudgetProfile.FLASHCARDS
+                    StudyMode.EXPLAIN_3D -> TaskBudgetProfile.EXPLAIN_3D
+                    StudyMode.WHITEBOARD -> TaskBudgetProfile.WHITEBOARD
+                }
+
+                val selectedChunks = if (comparisonFocus.isNotBlank() &&
+                    (mode == StudyMode.COMPARISON || mode == StudyMode.EXPLAIN_3D || mode == StudyMode.WHITEBOARD)
+                ) {
+                    RagRetriever.retrieveRelevantChunks(allChunks, comparisonFocus, scopeId, topK = budget.topKChunks)
+                } else {
+                    RagRetriever.selectRepresentativeChunks(allChunks, scopeId, maxTotalChars = budget.maxSourceChars)
+                }
+                val (pdfSources, pageSnapshots) = resolveSelectiveMultimodalContext(
+                    subjectId = subjectId,
+                    scopeFileId = scopeId,
+                    files = allFiles,
+                    pages = allPages,
+                    chunks = allChunks,
+                    maxSnapshots = 4
+                )
+                if (allChunks.isEmpty() && pdfSources.isEmpty()) {
+                    _workspace.update {
+                        it.copy(
+                            isGeneratingStudy = false,
+                            studyError = if (lang == AppLanguage.AR)
+                                "يرجى رفع ملف PDF للمادة أولاً ليتمكن جيميناي من الشرح."
+                            else "Please upload a PDF file first so Gemini can explain it."
+                        )
+                    }
+                    return@launch
+                }
+
+                var generatedContentForCache = ""
+                var generatedTitleForCache = "${mode.key} - $scopeLabel"
+                var cacheShouldBeSaved = false
 
                 when (mode) {
                     StudyMode.EXPLAIN, StudyMode.SUMMARY, StudyMode.SIMPLIFIED,
@@ -971,6 +1275,9 @@ class StudyAppViewModel(
                             existingArtifactId = existingId
                         )
                         recordStudyProgress(subject, "STUDY_MODE", mode.key)
+                        generatedContentForCache = finalContent
+                        generatedTitleForCache = title
+                        cacheShouldBeSaved = finalContent.trim().length >= 30
                     }
 
                     StudyMode.WHITEBOARD -> {
@@ -1009,6 +1316,9 @@ class StudyAppViewModel(
                             )
                         }
                         recordStudyProgress(subject, "STUDY_MODE", "Professor Smartboard")
+                        generatedContentForCache = boardJson
+                        generatedTitleForCache = title
+                        cacheShouldBeSaved = WhiteboardLesson.fromJson(boardJson) != null
                     }
 
                     StudyMode.EXPLAIN_3D -> {
@@ -1039,6 +1349,9 @@ class StudyAppViewModel(
                             existingArtifactId = existingId
                         )
                         recordStudyProgress(subject, "STUDY_MODE", "3D Explanation")
+                        generatedContentForCache = sceneJson
+                        generatedTitleForCache = title
+                        cacheShouldBeSaved = Explanation3DScene.fromJson(sceneJson) != null
                     }
 
                     StudyMode.QA -> {
@@ -1068,6 +1381,9 @@ class StudyAppViewModel(
                             existingArtifactId = existingId
                         )
                         recordStudyProgress(subject, "STUDY_MODE", "Q&A")
+                        generatedContentForCache = qaJson
+                        generatedTitleForCache = title
+                        cacheShouldBeSaved = QaItem.listFromJson(qaJson).isNotEmpty()
                     }
 
                     StudyMode.COMPARISON -> {
@@ -1098,6 +1414,9 @@ class StudyAppViewModel(
                             existingArtifactId = existingId
                         )
                         recordStudyProgress(subject, "STUDY_MODE", "Comparison")
+                        generatedContentForCache = compJson
+                        generatedTitleForCache = title
+                        cacheShouldBeSaved = ComparisonTableData.fromJson(compJson) != null
                     }
 
                     StudyMode.QUIZ -> {
@@ -1110,6 +1429,24 @@ class StudyAppViewModel(
                             language = lang,
                             selectedModel = activeModel
                         )
+                        val quizJson = quiz.toJsonString()
+                        val title = quiz.quizTitle.ifBlank { "Quiz - $scopeLabel" }
+                        cacheLocalArtifact(
+                            subjectId = subjectId,
+                            mode = mode.key,
+                            title = title,
+                            content = quizJson,
+                            scopeLabel = scopeLabel
+                        )
+                        val existingId = subjectArtifacts.value.firstOrNull { it.mode == mode.key }?.id
+                        cloudRepo.saveArtifact(
+                            subjectId = subjectId,
+                            mode = mode.key,
+                            title = title,
+                            content = quizJson,
+                            scopeLabel = scopeLabel,
+                            existingArtifactId = existingId
+                        )
                         _workspace.update {
                             it.copy(
                                 activeQuiz = ActiveQuizUiState(
@@ -1120,6 +1457,9 @@ class StudyAppViewModel(
                                 )
                             )
                         }
+                        generatedContentForCache = quizJson
+                        generatedTitleForCache = title
+                        cacheShouldBeSaved = quiz.questions.isNotEmpty()
                     }
 
                     StudyMode.FLASHCARDS -> {
@@ -1134,7 +1474,38 @@ class StudyAppViewModel(
                         )
                         cloudRepo.addFlashcards(subjectId, cards)
                         recordStudyProgress(subject, "FLASHCARD", "${cards.size} cards")
+                        generatedContentForCache = "${cards.size} flashcards"
+                        generatedTitleForCache = "Flashcards - $scopeLabel"
+                        cacheShouldBeSaved = cards.isNotEmpty()
                     }
+                }
+
+                if (cacheShouldBeSaved && materialHash.isNotBlank() && generatedContentForCache.isNotBlank()) {
+                    cloudRepo.saveAnalysisCache(
+                        AiAnalysisCacheEntity(
+                            cacheKey = cacheKey,
+                            subjectId = subjectId,
+                            operationType = mode.key,
+                            scopeFileId = scopeId ?: "ALL",
+                            materialHash = materialHash,
+                            focusKey = focusKey,
+                            languageCode = lang.code,
+                            title = generatedTitleForCache,
+                            resultJson = generatedContentForCache,
+                            modelUsed = activeModel.modelId,
+                            isComplete = true
+                        )
+                    )
+                    val existingMem = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
+                    val mergedMem = SubjectMemoryEngine.mergeFromModeResult(
+                        existing = existingMem,
+                        subjectId = subjectId,
+                        materialHash = materialHash,
+                        modeKey = mode.key,
+                        resultContent = generatedContentForCache,
+                        pages = allPages
+                    )
+                    cloudRepo.saveSubjectMemory(mergedMem.toEntity())
                 }
 
                 _workspace.update {
@@ -1165,6 +1536,8 @@ class StudyAppViewModel(
                         )
                     )
                 }
+            } finally {
+                requestCoordinator.release(reqKey)
             }
         }
     }
@@ -1181,6 +1554,8 @@ class StudyAppViewModel(
         val subjectId = _workspace.value.activeSubjectId ?: return
         val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
         val scopeId = _workspace.value.scopeFileId
+        val reqKey = "wb_turn:$subjectId:$slideIndex"
+        if (!requestCoordinator.tryAcquire(reqKey)) return
 
         viewModelScope.launch {
             _workspace.update {
@@ -1190,11 +1565,35 @@ class StudyAppViewModel(
                 )
             }
             try {
+                if (!networkMonitor.isCurrentlyOnline()) {
+                    _workspace.update {
+                        it.copy(
+                            isProfessorEvaluating = false,
+                            whiteboardFeedbackError = if (preferences.value.language == AppLanguage.AR)
+                                "لا يوجد اتصال بالإنترنت للتواصل مع الأستاذ."
+                            else "No internet connection to reach the professor."
+                        )
+                    }
+                    return@launch
+                }
+                val allFiles = localDao.getPdfFiles(subjectId)
+                val allPages = localDao.getPagesForSubject(subjectId)
                 val allChunks = localDao.getChunksForSubject(subjectId)
-                val pdfSources = resolvePdfSources(subjectId, scopeFileId = scopeId)
                 val queryForRag = "${slide.title} $trimmed"
-                val relevantChunks = RagRetriever.retrieveRelevantChunks(allChunks, queryForRag, scopeId, topK = 4)
-                val pageSnapshots = renderCompactPageSnapshots(subjectId, scopeFileId = scopeId, maxPages = 3)
+                val relevantChunks = RagRetriever.retrieveRelevantChunks(
+                    allChunks = allChunks,
+                    query = queryForRag,
+                    scopeFileId = scopeId,
+                    topK = 4
+                )
+                val (pdfSources, pageSnapshots) = resolveSelectiveMultimodalContext(
+                    subjectId = subjectId,
+                    scopeFileId = scopeId,
+                    files = allFiles,
+                    pages = allPages,
+                    chunks = allChunks,
+                    maxSnapshots = 3
+                )
                 val recentTurns = _workspace.value.whiteboardTurns[slideIndex].orEmpty()
 
                 val feedback = aiService.evaluateWhiteboardStudentTurn(
@@ -1239,6 +1638,8 @@ class StudyAppViewModel(
                         )
                     )
                 }
+            } finally {
+                requestCoordinator.release(reqKey)
             }
         }
     }
@@ -1321,6 +1722,8 @@ class StudyAppViewModel(
         weakTopicsOnly: Boolean = false
     ) {
         val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val reqKey = "exam:$subjectId"
+        if (!requestCoordinator.tryAcquire(reqKey)) return
         examTimerJob?.cancel()
 
         viewModelScope.launch {
@@ -1333,15 +1736,66 @@ class StudyAppViewModel(
                 isGenerating = true
             )
             try {
+                val lang = preferences.value.language
+                val activeModel = preferences.value.selectedModel
+                val allFiles = localDao.getPdfFiles(subjectId)
+                val allPages = localDao.getPagesForSubject(subjectId)
                 val allChunks = localDao.getChunksForSubject(subjectId)
-                val pdfSources = resolvePdfSources(subjectId, scopeFileId = null)
-                if (allChunks.isEmpty() && pdfSources.isEmpty()) {
+
+                if (allFiles.isEmpty() && allChunks.isEmpty()) {
                     _examLabState.update {
                         it.copy(
                             isGenerating = false,
-                            errorMessage = if (preferences.value.language == AppLanguage.AR)
+                            errorMessage = if (lang == AppLanguage.AR)
                                 "يرجى رفع ملف دراسي واحد على الأقل لهذه المادة أولاً."
                             else "Please upload at least one study document to this subject first."
+                        )
+                    }
+                    return@launch
+                }
+
+                val materialHash = ContentHashUtil.computeMaterialHash(allFiles, allPages, scopeFileId = null)
+                val focusKey = "${questionCount}_${difficulty.name}_${if (weakTopicsOnly) "WEAK" else "ALL"}"
+                val cacheKey = ContentHashUtil.buildAnalysisCacheKey(
+                    subjectId = subjectId,
+                    operationType = "TIMED_EXAM",
+                    scopeFileId = null,
+                    materialHash = materialHash,
+                    focusKey = focusKey,
+                    languageCode = lang.code
+                )
+
+                if (!weakTopicsOnly && materialHash.isNotBlank()) {
+                    val cached = cloudRepo.getCompleteAnalysisCache(cacheKey)
+                    val parsedQuiz = cached?.let { GeneratedQuiz.fromJsonString(it.resultJson) }
+                    if (cached != null && parsedQuiz != null) {
+                        recordCacheHitTelemetry(
+                            subjectId = subjectId,
+                            operationName = "TimedExam",
+                            modelId = cached.modelUsed.ifBlank { activeModel.modelId }
+                        )
+                        _examLabState.update {
+                            it.copy(
+                                quiz = parsedQuiz,
+                                isGenerating = false,
+                                errorMessage = null,
+                                remainingSeconds = timerMinutes * 60
+                            )
+                        }
+                        if (timerMinutes > 0) {
+                            startExamCountdown()
+                        }
+                        return@launch
+                    }
+                }
+
+                if (!networkMonitor.isCurrentlyOnline()) {
+                    _examLabState.update {
+                        it.copy(
+                            isGenerating = false,
+                            errorMessage = if (lang == AppLanguage.AR)
+                                "لا يوجد اتصال بالإنترنت لإنشاء الامتحان."
+                            else "No internet connection to generate the exam."
                         )
                     }
                     return@launch
@@ -1357,20 +1811,72 @@ class StudyAppViewModel(
                 val selectedChunks = if (weakTopics.isNotEmpty()) {
                     RagRetriever.retrieveRelevantChunks(allChunks, weakTopics.joinToString(" "), null, topK = 6)
                 } else {
-                    RagRetriever.selectRepresentativeChunks(allChunks, null, maxTotalChars = 11_000)
+                    RagRetriever.selectRepresentativeChunks(
+                        allChunks = allChunks,
+                        scopeFileId = null,
+                        maxTotalChars = TaskBudgetProfile.TIMED_EXAM.maxSourceChars
+                    )
                 }
-                val snapshots = renderCompactPageSnapshots(subjectId, scopeFileId = null, maxPages = 3)
+                val (pdfSources, snapshots) = resolveSelectiveMultimodalContext(
+                    subjectId = subjectId,
+                    scopeFileId = null,
+                    files = allFiles,
+                    pages = allPages,
+                    chunks = allChunks,
+                    maxSnapshots = 3
+                )
+                if (allChunks.isEmpty() && pdfSources.isEmpty()) {
+                    _examLabState.update {
+                        it.copy(
+                            isGenerating = false,
+                            errorMessage = if (lang == AppLanguage.AR)
+                                "يرجى رفع ملف دراسي واحد على الأقل لهذه المادة أولاً."
+                            else "Please upload at least one study document to this subject first."
+                        )
+                    }
+                    return@launch
+                }
+
                 val quiz = aiService.generateQuiz(
                     subjectTitle = subject.title,
                     pdfSources = pdfSources,
                     pageSnapshots = snapshots,
                     chunks = selectedChunks,
                     questionCount = questionCount,
-                    language = preferences.value.language,
-                    selectedModel = preferences.value.selectedModel,
+                    language = lang,
+                    selectedModel = activeModel,
                     difficulty = difficulty,
                     weakTopicsFocus = weakTopics
                 )
+                if (!weakTopicsOnly && materialHash.isNotBlank() && quiz.questions.isNotEmpty()) {
+                    val quizJson = quiz.toJsonString()
+                    cloudRepo.saveAnalysisCache(
+                        AiAnalysisCacheEntity(
+                            cacheKey = cacheKey,
+                            subjectId = subjectId,
+                            operationType = "TIMED_EXAM",
+                            scopeFileId = "ALL",
+                            materialHash = materialHash,
+                            focusKey = focusKey,
+                            languageCode = lang.code,
+                            title = quiz.quizTitle,
+                            resultJson = quizJson,
+                            modelUsed = activeModel.modelId,
+                            isComplete = true
+                        )
+                    )
+                    val existingMem = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
+                    val mergedMem = SubjectMemoryEngine.mergeFromModeResult(
+                        existing = existingMem,
+                        subjectId = subjectId,
+                        materialHash = materialHash,
+                        modeKey = "QUIZ",
+                        resultContent = quizJson,
+                        pages = allPages,
+                        weakTopics = weakTopics
+                    )
+                    cloudRepo.saveSubjectMemory(mergedMem.toEntity())
+                }
                 _examLabState.update {
                     it.copy(
                         quiz = quiz,
@@ -1397,6 +1903,8 @@ class StudyAppViewModel(
                         )
                     )
                 }
+            } finally {
+                requestCoordinator.release(reqKey)
             }
         }
     }
@@ -1519,8 +2027,20 @@ class StudyAppViewModel(
     ) {
         val cleanText = problemText.trim()
         if (cleanText.isEmpty() && imageUri == null) return
+        val reqKey = "homework_solve"
+        if (!requestCoordinator.tryAcquire(reqKey)) return
 
         viewModelScope.launch {
+            if (!networkMonitor.isCurrentlyOnline()) {
+                requestCoordinator.release(reqKey)
+                _solverState.value = HomeworkSolverUiState(
+                    isSolving = false,
+                    solverError = if (preferences.value.language == AppLanguage.AR)
+                        "لا يوجد اتصال بالإنترنت لحل المسألة."
+                    else "No internet connection to solve the problem."
+                )
+                return@launch
+            }
             _solverState.value = HomeworkSolverUiState(isSolving = true)
             try {
                 val bitmap: Bitmap? = if (imageUri != null) {
@@ -1577,6 +2097,8 @@ class StudyAppViewModel(
                         )
                     )
                 }
+            } finally {
+                requestCoordinator.release(reqKey)
             }
         }
     }
@@ -1723,12 +2245,27 @@ class StudyAppViewModel(
         val subjectId = _workspace.value.activeSubjectId ?: return
         val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
         if (cleanQuestion.isEmpty()) return
+        val reqKey = "chat:$subjectId"
+        if (!requestCoordinator.tryAcquire(reqKey)) return
 
         val scopeId = _workspace.value.scopeFileId
         val scopeName = subjectPdfFiles.value.firstOrNull { it.id == scopeId }?.displayName.orEmpty()
         val snippet = _workspace.value.selectedSnippet.takeIf { it.isNotBlank() }
 
         viewModelScope.launch {
+            if (!networkMonitor.isCurrentlyOnline()) {
+                requestCoordinator.release(reqKey)
+                _workspace.update {
+                    it.copy(
+                        isTutorResponding = false,
+                        tutorError = if (preferences.value.language == AppLanguage.AR)
+                            "لا يوجد اتصال بالإنترنت لإرسال السؤال للمدرّس الذكي."
+                        else "No internet connection to reach AI Tutor."
+                    )
+                }
+                return@launch
+            }
+
             _workspace.update {
                 it.copy(
                     isTutorResponding = true,
@@ -1751,15 +2288,29 @@ class StudyAppViewModel(
             )
 
             try {
+                val allFiles = localDao.getPdfFiles(subjectId)
+                val allPages = localDao.getPagesForSubject(subjectId)
                 val allChunks = localDao.getChunksForSubject(subjectId)
-                val pdfSources = resolvePdfSources(subjectId, scopeFileId = scopeId)
-                val pageSnapshots = renderCompactPageSnapshots(subjectId, scopeFileId = scopeId, maxPages = 3)
+                val (pdfSources, pageSnapshots) = resolveSelectiveMultimodalContext(
+                    subjectId = subjectId,
+                    scopeFileId = scopeId,
+                    files = allFiles,
+                    pages = allPages,
+                    chunks = allChunks,
+                    maxSnapshots = 2
+                )
                 val queryForRag = if (snippet != null) "$cleanQuestion $snippet" else cleanQuestion
                 val relevantChunks = RagRetriever.retrieveRelevantChunks(
                     allChunks = allChunks,
                     query = queryForRag,
                     scopeFileId = scopeId,
-                    topK = 5
+                    topK = TaskBudgetProfile.CHAT_QA.topKChunks
+                )
+                val memoryData = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
+                val contextBundle = SubjectMemoryEngine.selectContextForQuestion(
+                    memory = memoryData,
+                    question = cleanQuestion,
+                    recentMessages = subjectChatMessages.value
                 )
 
                 var fullReply = ""
@@ -1771,10 +2322,12 @@ class StudyAppViewModel(
                     pdfSources = pdfSources,
                     pageSnapshots = pageSnapshots,
                     retrievedChunks = relevantChunks,
-                    recentHistory = subjectChatMessages.value,
+                    recentHistory = contextBundle.trimmedRecentHistory,
                     language = preferences.value.language,
                     selectedModel = preferences.value.selectedModel,
-                    teachingStyle = _workspace.value.tutorTeachingStyle
+                    teachingStyle = _workspace.value.tutorTeachingStyle,
+                    subjectMemoryContext = contextBundle.targetedMemoryBlock,
+                    earlierConversationSummary = contextBundle.earlierConversationSummary
                 ).collect { partial ->
                     fullReply = partial
                     _workspace.update { it.copy(streamingTutorReply = partial) }
@@ -1825,11 +2378,78 @@ class StudyAppViewModel(
                         )
                     )
                 }
+            } finally {
+                requestCoordinator.release(reqKey)
             }
         }
     }
 
     // --- HELPERS ---
+    private suspend fun recordCacheHitTelemetry(
+        subjectId: String,
+        operationName: String,
+        modelId: String
+    ) {
+        val cleanModel = modelId.ifBlank { preferences.value.selectedModel.modelId }
+        prefsRepo.recordAiUsage(
+            AiUsageEvent(
+                modelId = cleanModel,
+                taskLabel = operationName,
+                promptTokens = 0,
+                outputTokens = 0,
+                totalTokens = 0,
+                usageMetadataAvailable = false,
+                apiRequestCount = 0,
+                durationMs = 1L,
+                usedCache = true,
+                reusedPreviousResult = true,
+                status = "CACHE_HIT",
+                subjectId = subjectId
+            )
+        )
+        cloudRepo.recordAiUsageLog(
+            AiUsageLogEntity(
+                id = "log_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}",
+                operationName = operationName,
+                subjectId = subjectId,
+                modelId = cleanModel,
+                apiRequestCount = 0,
+                inputTokens = 0,
+                outputTokens = 0,
+                totalTokens = 0,
+                hasActualUsageMetadata = false,
+                durationMs = 1L,
+                usedCache = true,
+                reusedPreviousResult = true,
+                retried = false,
+                retryReason = "",
+                status = "CACHE_HIT"
+            )
+        )
+    }
+
+    private suspend fun resolveSelectiveMultimodalContext(
+        subjectId: String,
+        scopeFileId: String?,
+        files: List<PdfFileEntity>,
+        pages: List<PdfPageEntity>,
+        chunks: List<com.example.data.local.PdfChunkEntity>,
+        maxSnapshots: Int
+    ): Pair<List<PdfInlineSource>, List<PdfPageSnapshot>> {
+        val needsMultimodal = SmartPdfPageFilter.shouldAttachMultimodalFallback(
+            files = files,
+            pages = pages,
+            chunks = chunks,
+            scopeFileId = scopeFileId
+        )
+        if (!needsMultimodal) {
+            return emptyList<PdfInlineSource>() to emptyList()
+        }
+        val pdfSources = resolvePdfSources(subjectId, scopeFileId = scopeFileId)
+        val snapshots = renderCompactPageSnapshots(subjectId, scopeFileId = scopeFileId, maxPages = maxSnapshots)
+        return pdfSources to snapshots
+    }
+
     private fun cacheLocalArtifact(
         subjectId: String,
         mode: String,
@@ -2070,7 +2690,7 @@ class StudyAppViewModel(
         val subjectId = _workspace.value.activeSubjectId ?: return
         if (_autonomousTutorState.value.isRunningRemainingOcr) return
         val lang = preferences.value.language
-        if (!isOnline.value) {
+        if (!networkMonitor.isCurrentlyOnline()) {
             val msg = if (lang == AppLanguage.AR)
                 "التحليل البصري OCR يتطلب اتصالاً بالإنترنت."
             else "Vision OCR requires an active internet connection."
@@ -2089,6 +2709,7 @@ class StudyAppViewModel(
                     maxPagesPerPass = 25,
                     onProgress = { prog -> _workspace.update { it.copy(ingestionProgress = prog) } }
                 )
+                cloudRepo.invalidateSubjectAnalysisCache(subjectId)
                 refreshExtractionReport(subjectId)
                 val activeFileId = _workspace.value.selectedPdfFileId
                 val activePageNum = _workspace.value.currentPageNumber
@@ -2141,6 +2762,8 @@ class StudyAppViewModel(
         if (currentSt.isBuildingSyllabus || currentSt.isGeneratingTurn || syllabusPipelineJob?.isActive == true) {
             return
         }
+        val reqKey = "syllabus:$subjectId"
+        if (!requestCoordinator.tryAcquire(reqKey)) return
 
         tutorTurnJob?.cancel()
         syllabusPipelineJob = viewModelScope.launch {
@@ -2527,6 +3150,8 @@ class StudyAppViewModel(
                         )
                     )
                 }
+            } finally {
+                requestCoordinator.release(reqKey)
             }
         }
     }
@@ -2743,6 +3368,19 @@ class StudyAppViewModel(
         val activeTopic = st.activeTopic ?: return
         val lang = preferences.value.language
         val isAr = lang == AppLanguage.AR
+        if (!networkMonitor.isCurrentlyOnline()) {
+            _autonomousTutorState.update {
+                it.copy(
+                    isGeneratingTurn = false,
+                    teachingState = AutonomousTeachingState.ERROR,
+                    errorMessage = if (isAr) "لا يوجد اتصال بالإنترنت لتشغيل الدرس التفاعلي."
+                    else "No internet connection for interactive lesson generation."
+                )
+            }
+            return
+        }
+        val reqKey = "tutor_turn:$subjectId"
+        if (!requestCoordinator.tryAcquire(reqKey)) return
         autopilotAdvanceJob?.cancel()
 
         val hasAnswer = !studentInput.isNullOrBlank() && !isInterrupt
@@ -2889,6 +3527,8 @@ class StudyAppViewModel(
                         )
                     )
                 }
+            } finally {
+                requestCoordinator.release(reqKey)
             }
         }
     }
@@ -3253,6 +3893,19 @@ class StudyAppViewModel(
         ) {
             return
         }
+        if (!networkMonitor.isCurrentlyOnline()) {
+            val isAr = preferences.value.language == AppLanguage.AR
+            _autonomousTutorState.update {
+                it.copy(
+                    isGeneratingTurn = false,
+                    errorMessage = if (isAr) "لا يوجد اتصال بالإنترنت لتحضير اللوح التفاعلي."
+                    else "No internet connection to prepare interactive boards."
+                )
+            }
+            return
+        }
+        val reqKey = "prepare_lesson:$subjectId"
+        if (!requestCoordinator.tryAcquire(reqKey)) return
 
         lessonPrefetchJob?.cancel()
         professorActionJob?.cancel()
@@ -3422,6 +4075,8 @@ class StudyAppViewModel(
                         )
                     )
                 }
+            } finally {
+                requestCoordinator.release(reqKey)
             }
         }
     }

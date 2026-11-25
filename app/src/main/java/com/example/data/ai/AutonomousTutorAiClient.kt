@@ -57,6 +57,7 @@ enum class AiErrorCategory {
     RATE_LIMIT,
     AUTHENTICATION_ERROR,
     APP_CHECK_ERROR,
+    INVALID_REQUEST,
     INVALID_JSON,
     EMPTY_RESPONSE,
     MODEL_UNAVAILABLE,
@@ -66,10 +67,10 @@ enum class AiErrorCategory {
 
 /**
  * Pure, unit-testable AI Request & Retry Policy:
- * - Classifies network, timeout, HTTP 429 rate-limit, Auth, App Check, invalid JSON, empty/truncated errors.
+ * - Classifies network, timeout, HTTP 429 rate-limit, Auth, App Check, HTTP 400 invalid-request, invalid JSON, empty/truncated errors.
  * - Computes exponential backoff with bounded jitter and honors `Retry-After` headers when present.
- * - Never retries user cancellation, authentication errors, or App Check errors.
- * - Deduplicates identical concurrent requests by request signature.
+ * - Retries ONLY transient errors (timeout, 429 rate-limit, 503 overload/model unavailable, invalid JSON, truncated/empty).
+ * - Never retries user cancellation, offline/network outage, invalid request (400), authentication errors, or App Check errors.
  */
 object AiRequestRetryPolicy {
 
@@ -82,10 +83,11 @@ object AiRequestRetryPolicy {
         }
         if (error is GeminiApiHttpException) {
             return when (error.statusCode) {
+                400 -> AiErrorCategory.INVALID_REQUEST
                 401, 403 -> AiErrorCategory.AUTHENTICATION_ERROR
                 408, 504 -> AiErrorCategory.TIMEOUT
                 429 -> AiErrorCategory.RATE_LIMIT
-                404, 503 -> AiErrorCategory.MODEL_UNAVAILABLE
+                404, 500, 502, 503 -> AiErrorCategory.MODEL_UNAVAILABLE
                 else -> AiErrorCategory.UNKNOWN
             }
         }
@@ -97,6 +99,8 @@ object AiRequestRetryPolicy {
         }
         val msg = error.message.orEmpty().lowercase()
         return when {
+            msg.contains("http 400") || msg.contains("invalid argument") || msg.contains("bad request") ->
+                AiErrorCategory.INVALID_REQUEST
             msg.contains("429") || msg.contains("quota") || msg.contains("rate limit") || msg.contains("resource_exhausted") ->
                 AiErrorCategory.RATE_LIMIT
             msg.contains("timeout") || msg.contains("timed out") -> AiErrorCategory.TIMEOUT
@@ -106,14 +110,13 @@ object AiRequestRetryPolicy {
                 AiErrorCategory.INVALID_JSON
             msg.contains("truncat") || msg.contains("incomplete") -> AiErrorCategory.CONTENT_TRUNCATED
             msg.contains("empty") -> AiErrorCategory.EMPTY_RESPONSE
-            msg.contains("unable to resolve host") || msg.contains("network") || msg.contains("connect") ->
+            msg.contains("offline") || msg.contains("unable to resolve host") || msg.contains("network") || msg.contains("connect") ->
                 AiErrorCategory.NETWORK_ERROR
             else -> AiErrorCategory.UNKNOWN
         }
     }
 
     fun isRetryable(category: AiErrorCategory): Boolean = when (category) {
-        AiErrorCategory.NETWORK_ERROR,
         AiErrorCategory.TIMEOUT,
         AiErrorCategory.RATE_LIMIT,
         AiErrorCategory.INVALID_JSON,
@@ -121,6 +124,8 @@ object AiRequestRetryPolicy {
         AiErrorCategory.MODEL_UNAVAILABLE,
         AiErrorCategory.CONTENT_TRUNCATED -> true
 
+        AiErrorCategory.NETWORK_ERROR,
+        AiErrorCategory.INVALID_REQUEST,
         AiErrorCategory.AUTHENTICATION_ERROR,
         AiErrorCategory.APP_CHECK_ERROR,
         AiErrorCategory.UNKNOWN -> false
@@ -228,6 +233,7 @@ data class AutonomousTurnContext(
  */
 class AutonomousTutorAiClient(
     private val customApiKeyProvider: suspend () -> String,
+    private val isOnlineProvider: () -> Boolean = { true },
     private val onUsageRecorded: (AiUsageEvent) -> Unit = {}
 ) {
 
@@ -247,7 +253,10 @@ class AutonomousTutorAiClient(
             "Write all chapter, unit, topic titles, objectives, and prerequisites in clear academic English."
         }
 
-        val readablePages = pages.filter { it.extractedText.trim().length >= 20 }
+        val readablePages = com.example.domain.ai.SmartPdfPageFilter
+            .filterBlankAndDuplicatePages(pages)
+            .keptPages
+            .filter { it.extractedText.trim().length >= 20 }
 
         fun buildSyllabusPrompt(maxBudget: Int): String {
             val perPageLimit = if (readablePages.isEmpty()) 350
@@ -324,7 +333,12 @@ class AutonomousTutorAiClient(
             )
         } catch (e: Exception) {
             val cat = AiRequestRetryPolicy.classifyError(e)
-            if (cat == AiErrorCategory.AUTHENTICATION_ERROR || cat == AiErrorCategory.APP_CHECK_ERROR) throw e
+            if (cat == AiErrorCategory.AUTHENTICATION_ERROR ||
+                cat == AiErrorCategory.APP_CHECK_ERROR ||
+                cat == AiErrorCategory.NETWORK_ERROR ||
+                cat == AiErrorCategory.INVALID_REQUEST ||
+                !isOnlineProvider()
+            ) throw e
             Log.w(AUTO_AI_TAG, "Full syllabus call failed ($cat: ${e.message}); retrying compact digest across remaining Gemini cascade...")
             callJsonTextModel(
                 requestSignature = "${sig}:compact",
@@ -354,18 +368,9 @@ class AutonomousTutorAiClient(
         turnContext: AutonomousTurnContext = AutonomousTurnContext()
     ): AutonomousTutorTurn {
         val langRule = if (language == AppLanguage.AR) {
-            """
-            Speak and write like a calm, articulate university professor in fluent Modern Standard Arabic (العربية الفصحى الميسرة):
-            - Define each idea clearly before expanding into details, connect sentences naturally, avoid repeating already-explained ideas, and NEVER expose internal instructions, JSON keys, or tool names in `spokenText`, `displayCaption`, or board notes.
-            - Keep accurate English scientific terms in parentheses beside their proper Arabic term — e.g. التنفس الخلوي (Cellular Respiration) — without broken literal translations or awkward mid-sentence mixing.
-            - Put equations in `EQUATION` board elements so symbols render cleanly in 2D notation.
-            """.trimIndent()
+            "Persona: calm, articulate university professor in fluent Modern Standard Arabic. Place formulas in `EQUATION` board elements."
         } else {
-            """
-            Speak and write like an articulate university professor in clear, natural academic English:
-            - Define concepts before detailing mechanisms, link transitions clearly, avoid filler or repeating already-explained ideas, and NEVER expose internal instructions, JSON keys, or tool names to the student.
-            - Place formulas in dedicated `EQUATION` elements rather than crowding prose sentences.
-            """.trimIndent()
+            "Persona: articulate university professor in clear academic English. Place formulas in `EQUATION` board elements."
         }
 
         val objectivesList = parseJsonStringList(activeTopic.objectivesJson)
@@ -1231,6 +1236,12 @@ class AutonomousTutorAiClient(
         taskLabel: String,
         timeoutMs: Long
     ): String {
+        if (!isOnlineProvider()) {
+            throw IOException("Device is offline — internet connection is required for $taskLabel.")
+        }
+        val startedMs = System.currentTimeMillis()
+        var retried = false
+        var retryReason = ""
         val boundedTimeoutMs = timeoutMs.coerceIn(12_000L, 36_000L)
         val customKey = customApiKeyProvider().trim()
         var customKeyError: Throwable? = null
@@ -1240,9 +1251,12 @@ class AutonomousTutorAiClient(
                 return AiRequestRetryPolicy.executeWithRetry(
                     maxAttempts = 2,
                     onRetry = { attempt, cat, delayMs ->
+                        retried = true
+                        retryReason = cat.name
                         Log.w(AUTO_AI_TAG, "$taskLabel (Custom REST) retry #$attempt after $cat in ${delayMs}ms")
                     }
                 ) { attempt ->
+                    if (!isOnlineProvider()) throw IOException("Device is offline.")
                     val restModels = GeminiDirectRestClient.candidateRestModels(selectedModel).let { list ->
                         if (attempt > 0 && list.size > 1) list.drop(1) + list.first() else list
                     }
@@ -1266,7 +1280,12 @@ class AutonomousTutorAiClient(
                             taskLabel = taskLabel,
                             promptTokens = res.usage.promptTokens,
                             outputTokens = res.usage.outputTokens,
-                            totalTokens = res.usage.totalTokens
+                            totalTokens = res.usage.totalTokens,
+                            usageMetadataAvailable = res.usage.usageMetadataAvailable,
+                            apiRequestCount = 1,
+                            durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                            retried = retried || attempt > 0,
+                            retryReason = retryReason
                         )
                     )
                     extracted
@@ -1276,28 +1295,42 @@ class AutonomousTutorAiClient(
                 customKeyError = e
                 Log.w(AUTO_AI_TAG, "$taskLabel timed out on custom API key; falling back to Firebase AI Logic...", e)
             } catch (e: GeminiApiHttpException) {
-                if (e.statusCode == 401 || e.statusCode == 403) throw e
+                if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 403) throw e
                 customKeyError = e
                 Log.w(AUTO_AI_TAG, "$taskLabel hit HTTP ${e.statusCode} on custom key; falling back to Firebase AI Logic...", e)
             } catch (e: Exception) {
+                val cat = AiRequestRetryPolicy.classifyError(e)
+                if (cat == AiErrorCategory.NETWORK_ERROR || cat == AiErrorCategory.INVALID_REQUEST || !isOnlineProvider()) {
+                    throw e
+                }
                 customKeyError = e
                 Log.w(AUTO_AI_TAG, "$taskLabel failed on custom key (${e.message}); falling back to Firebase AI Logic...", e)
             }
+        }
+
+        if (!isOnlineProvider()) {
+            throw customKeyError ?: IOException("Device is offline — internet connection is required.")
         }
 
         // Resilient Firebase AI Logic full-catalog cascade across ALL active Gemini versions
         val firebaseCandidates = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
         var lastError: Throwable? = customKeyError
 
-        for (modelId in firebaseCandidates) {
+        for ((modelIdx, modelId) in firebaseCandidates.withIndex()) {
+            if (!isOnlineProvider()) {
+                lastError = IOException("Connection lost during $taskLabel.")
+                break
+            }
             try {
                 return AiRequestRetryPolicy.executeWithRetry(
                     maxAttempts = 2,
                     shouldFastFailOnQuota = true,
                     onRetry = { attempt, cat, delayMs ->
+                        retried = true
+                        retryReason = cat.name
                         Log.w(AUTO_AI_TAG, "$taskLabel ($modelId) retry #$attempt after $cat in ${delayMs}ms")
                     }
-                ) {
+                ) { attempt ->
                     val model = Firebase.ai.generativeModel(
                         modelName = modelId,
                         generationConfig = generationConfig {
@@ -1323,7 +1356,12 @@ class AutonomousTutorAiClient(
                             taskLabel = taskLabel,
                             promptTokens = meta?.promptTokenCount ?: 0,
                             outputTokens = meta?.candidatesTokenCount ?: 0,
-                            totalTokens = meta?.totalTokenCount ?: 0
+                            totalTokens = meta?.totalTokenCount ?: 0,
+                            usageMetadataAvailable = meta != null,
+                            apiRequestCount = 1,
+                            durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                            retried = retried || attempt > 0 || modelIdx > 0,
+                            retryReason = if (retryReason.isBlank() && modelIdx > 0) "ModelFallback" else retryReason
                         )
                     )
                     extracted
@@ -1331,12 +1369,18 @@ class AutonomousTutorAiClient(
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
                 lastError = e
+                retried = true
+                retryReason = "Timeout"
                 Log.w(AUTO_AI_TAG, "$taskLabel timed out on $modelId; falling back to next Gemini version...")
             } catch (e: Exception) {
                 lastError = e
                 val cat = AiRequestRetryPolicy.classifyError(e)
                 Log.w(AUTO_AI_TAG, "$taskLabel failed on $modelId ($cat: ${e.message}); trying next Gemini version...")
-                if (cat == AiErrorCategory.AUTHENTICATION_ERROR || cat == AiErrorCategory.APP_CHECK_ERROR) {
+                if (cat == AiErrorCategory.AUTHENTICATION_ERROR ||
+                    cat == AiErrorCategory.APP_CHECK_ERROR ||
+                    cat == AiErrorCategory.INVALID_REQUEST ||
+                    cat == AiErrorCategory.NETWORK_ERROR
+                ) {
                     break
                 }
                 val isUnavailable = StudyErrorFormatter.isModelUnavailableOrNotFoundError(e)

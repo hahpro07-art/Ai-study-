@@ -1,5 +1,7 @@
 package com.example.data
 
+import com.example.data.local.AiAnalysisCacheEntity
+import com.example.data.local.AiUsageLogEntity
 import com.example.data.local.AutonomousTutorSessionEntity
 import com.example.data.local.CourseTopicEntity
 import com.example.data.local.HomeworkSolutionEntity
@@ -11,6 +13,7 @@ import com.example.data.local.LocalQuizResultEntity
 import com.example.data.local.LocalSubjectEntity
 import com.example.data.local.MaterialExtractionReportEntity
 import com.example.data.local.StudyWorkspaceLocalDao
+import com.example.data.local.SubjectMemoryEntity
 import com.example.data.local.TopicMasteryEntity
 import com.example.data.local.encodeCitationsToJson
 import com.example.data.local.toDomain
@@ -178,6 +181,8 @@ class HybridStudyRepository(
             localWorkspaceDao.deleteChatMessagesBySubject(subjectId)
             localWorkspaceDao.deleteActivitiesBySubject(subjectId)
             localWorkspaceDao.deleteTopicMasteryBySubject(subjectId)
+            localWorkspaceDao.invalidateSubjectAnalysisCache(subjectId)
+            localWorkspaceDao.deleteSubjectMemory(subjectId)
             localWorkspaceDao.deleteSubject(subjectId)
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -577,6 +582,47 @@ class HybridStudyRepository(
 
     suspend fun clearAutonomousSession(subjectId: String) {
         localWorkspaceDao.deleteAutonomousSession(subjectId)
+    }
+
+    // --- CONTENT-HASH ANALYSIS CACHE ---
+    suspend fun getCompleteAnalysisCache(cacheKey: String): AiAnalysisCacheEntity? =
+        localWorkspaceDao.getCompleteAnalysisCache(cacheKey)
+
+    suspend fun saveAnalysisCache(entry: AiAnalysisCacheEntity) {
+        if (!entry.isComplete || entry.resultJson.isBlank()) return
+        localWorkspaceDao.upsertAnalysisCache(entry)
+    }
+
+    suspend fun invalidateSubjectAnalysisCache(subjectId: String) {
+        if (subjectId.isNotBlank()) {
+            localWorkspaceDao.invalidateSubjectAnalysisCache(subjectId)
+        }
+    }
+
+    // --- SMART SUBJECT MEMORY ---
+    suspend fun getSubjectMemory(subjectId: String): SubjectMemoryEntity? =
+        localWorkspaceDao.getSubjectMemory(subjectId)
+
+    fun observeSubjectMemory(subjectId: String): Flow<SubjectMemoryEntity?> =
+        localWorkspaceDao.observeSubjectMemory(subjectId)
+
+    suspend fun saveSubjectMemory(memory: SubjectMemoryEntity) {
+        localWorkspaceDao.upsertSubjectMemory(memory)
+    }
+
+    // --- PER-OPERATION AI TELEMETRY LOGS ---
+    fun observeAiUsageLogs(): Flow<List<AiUsageLogEntity>> =
+        localWorkspaceDao.observeAiUsageLogs()
+
+    suspend fun getRecentAiUsageLogs(): List<AiUsageLogEntity> =
+        localWorkspaceDao.getRecentAiUsageLogs()
+
+    suspend fun recordAiUsageLog(log: AiUsageLogEntity) {
+        localWorkspaceDao.insertAiUsageLog(log)
+    }
+
+    suspend fun clearAiUsageLogs() {
+        localWorkspaceDao.clearAiUsageLogs()
     }
 }
 

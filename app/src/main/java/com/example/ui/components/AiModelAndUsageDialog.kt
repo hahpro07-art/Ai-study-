@@ -89,11 +89,15 @@ import com.example.data.ai.AiUsageStats
 import com.example.data.ai.GeminiBillingTier
 import com.example.data.ai.GeminiModelOption
 import com.example.data.ai.ModelQuotaStatus
+import com.example.data.local.AiUsageLogEntity
 import com.example.ui.theme.MidnightNavy
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ScholarAmberLight
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.studioHairlineBorder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun GeminiModelUsageChip(
@@ -155,6 +159,7 @@ fun AiModelAndUsageDialog(
     language: AppLanguage,
     selectedModel: GeminiModelOption,
     usageStats: AiUsageStats,
+    usageLogs: List<AiUsageLogEntity> = emptyList(),
     customApiKey: String = "",
     onSaveApiKey: (String) -> Unit = {},
     onTestApiKey: suspend (String) -> Result<List<String>> = { Result.failure(IllegalStateException("Unavailable")) },
@@ -237,6 +242,13 @@ fun AiModelAndUsageDialog(
                         strings = strings,
                         selectedModel = selectedModel,
                         usageStats = usageStats
+                    )
+
+                    // Section 1.2: Per-Operation Telemetry Logs
+                    PerOperationTelemetrySection(
+                        strings = strings,
+                        isArabic = isAr,
+                        logs = usageLogs
                     )
 
                     // Section 1.5: Live Firebase App Check & Token Diagnostics
@@ -393,7 +405,7 @@ fun AiModelAndUsageDialog(
                 ) {
                     TextButton(
                         onClick = onResetUsage,
-                        enabled = usageStats.totalRequests > 0L || usageStats.totalTokens > 0L,
+                        enabled = usageStats.totalRequests > 0L || usageStats.totalTokens > 0L || usageStats.cacheHitCount > 0L || usageLogs.isNotEmpty(),
                         modifier = Modifier.testTag("reset_ai_usage_button")
                     ) {
                         Icon(
@@ -811,18 +823,31 @@ private fun UsageSummaryHeroCard(
             // KPI Stat Tiles
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val totalTokensDisplay = if (usageStats.totalTokens == 0L && usageStats.unavailableMetadataCount > 0L && usageStats.totalRequests > 0L) {
+                    strings.aiMetadataUnavailable.substringBefore(" ")
+                } else {
+                    usageStats.formatCompactTokens(usageStats.totalTokens)
+                }
                 UsageStatTile(
                     label = strings.aiTotalTokensLabel,
-                    value = usageStats.formatCompactTokens(usageStats.totalTokens),
-                    subValue = "${usageStats.totalTokens}",
+                    value = totalTokensDisplay,
+                    subValue = if (usageStats.unavailableMetadataCount > 0L && usageStats.totalTokens == 0L) {
+                        strings.aiMetadataUnavailable
+                    } else "${usageStats.totalTokens}",
                     modifier = Modifier.weight(1f)
                 )
                 UsageStatTile(
                     label = strings.aiTotalRequestsLabel,
                     value = usageStats.totalRequests.toString(),
                     subValue = selectedModel.shortLabel,
+                    modifier = Modifier.weight(1f)
+                )
+                UsageStatTile(
+                    label = strings.aiCacheHitsLabel,
+                    value = usageStats.cacheHitCount.toString(),
+                    subValue = "0 API req",
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -833,13 +858,14 @@ private fun UsageSummaryHeroCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    val noMetadataYet = usageStats.totalRequests > 0L && usageStats.totalTokens == 0L && usageStats.unavailableMetadataCount > 0L
                     Text(
-                        text = "${strings.aiInputTokensLabel}: ${usageStats.formatCompactTokens(usageStats.totalPromptTokens)}",
+                        text = "${strings.aiInputTokensLabel}: ${if (noMetadataYet) strings.aiMetadataUnavailable else usageStats.formatCompactTokens(usageStats.totalPromptTokens)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.85f)
                     )
                     Text(
-                        text = "${strings.aiOutputTokensLabel}: ${usageStats.formatCompactTokens(usageStats.totalOutputTokens)}",
+                        text = "${strings.aiOutputTokensLabel}: ${if (noMetadataYet) strings.aiMetadataUnavailable else usageStats.formatCompactTokens(usageStats.totalOutputTokens)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = ScholarAmberLight
                     )
@@ -887,10 +913,15 @@ private fun UsageSummaryHeroCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val breakdownText = when {
+                            usageStats.lastUsedCache -> "${strings.aiCachedBadge} • 0 API req • 0 tokens"
+                            !usageStats.lastHasActualUsageMetadata -> strings.aiMetadataUnavailable
+                            else -> "In: ${usageStats.lastPromptTokens}  •  Out: ${usageStats.lastOutputTokens}  •  Total: ${usageStats.lastTotalTokens}"
+                        }
                         Text(
-                            text = "In: ${usageStats.lastPromptTokens}  •  Out: ${usageStats.lastOutputTokens}  •  Total: ${usageStats.lastTotalTokens}",
+                            text = breakdownText,
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.80f)
+                            color = Color.White.copy(alpha = 0.85f)
                         )
                     }
                 } else {
@@ -900,6 +931,152 @@ private fun UsageSummaryHeroCard(
                         color = Color.White.copy(alpha = 0.78f),
                         modifier = Modifier.padding(10.dp)
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PerOperationTelemetrySection(
+    strings: StudyStrings,
+    isArabic: Boolean,
+    logs: List<AiUsageLogEntity>
+) {
+    val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+        border = studioHairlineBorder(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("per_operation_telemetry_section")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = strings.aiOperationLogsTitle,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            if (logs.isEmpty()) {
+                Text(
+                    text = strings.aiNoOperationLogsYet,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                logs.take(12).forEach { log ->
+                    val statusColor = when {
+                        log.usedCache -> SuccessGreen
+                        log.status.startsWith("FAIL") -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.primary
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = log.operationName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "${timeFormatter.format(Date(log.createdAtMillis))} • ${log.durationMs}ms",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = buildString {
+                                    append(log.modelId.ifBlank { "-" })
+                                    append(" • ")
+                                    append(if (isArabic) "طلبات API: ${log.apiRequestCount}" else "API reqs: ${log.apiRequestCount}")
+                                    append(" • ")
+                                    when {
+                                        log.usedCache -> append(strings.aiCachedBadge)
+                                        !log.hasActualUsageMetadata -> append(strings.aiMetadataUnavailable)
+                                        else -> append("In ${log.inputTokens} / Out ${log.outputTokens} / Total ${log.totalTokens}")
+                                    }
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    color = statusColor.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = log.status,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = statusColor,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                if (log.usedCache) {
+                                    Surface(
+                                        color = SuccessGreen.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = strings.aiCachedBadge,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = SuccessGreen,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                if (log.reusedPreviousResult) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = strings.aiReusedBadge,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                if (log.retried) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.errorContainer,
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (log.retryReason.isNotBlank()) {
+                                                "${strings.aiRetriedBadge}: ${log.retryReason}"
+                                            } else strings.aiRetriedBadge,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

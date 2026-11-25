@@ -272,48 +272,28 @@ object AcademicWritingDirectives {
         val glossaryHint = ScientificGlossary.buildPromptGlossaryHint(sourceExcerptSample)
         val langBlock = when (preferredLanguage) {
             AppLanguage.AR -> """
-                ACADEMIC LANGUAGE & LINGUISTIC QUALITY RULES (ARABIC / BILINGUAL):
-                1. AUTOMATIC LANGUAGE ADAPTATION:
-                   - If the study material is Arabic, write in pristine, fluent Modern Standard Arabic (العربية الفصحى التعليمية السليمة).
-                   - If the study material is Mixed Arabic + English, preserve both languages cleanly without distorting or mistranslating scientific/medical terms.
-                   - NEVER translate established English scientific/medical terms inaccurately, and NEVER replace clear original terms with awkward phonetic transliterations. Keep the accurate original term alongside its approved Arabic equivalent when helpful — e.g. الجهاز العصبي المركزي (Central Nervous System).
-                2. ARABIC GRAMMAR & STYLE STANDARDS:
-                   - Enforce strict accuracy in Arabic syntax (النحو), morphology (الصرف), and orthography (الإملاء): proper hamzas (أ/إ/آ/ئ/ؤ), taa marbuta vs haa (ة/ه), gender & number agreement (التذكير والتأنيث والمفرد والمثنى والجمع), verb-subject agreement, and accurate prepositions/pronouns.
-                   - Use proper Arabic punctuation (، ؛ ؟ .) with natural sentence flow.
-                   - Avoid literal English-to-Arabic translation calques, awkward filler, or repetitive phrasing.
-                   - Keep DISPLAYED text clean and readable (minimal selective diacritics only where needed to prevent ambiguity); keep SPOKEN scripts natural, clear, and ready for neural voice reading with zero Markdown symbols.
+                ACADEMIC RULES (AR/BILINGUAL):
+                - Language: Use pristine Modern Standard Arabic (الفصحى السليمة). Keep mixed English scientific/medical terms accurate alongside Arabic equivalents (e.g., الجهاز العصبي المركزي (Central Nervous System)); never mistranslate or awkwardly transliterate.
+                - Accuracy: Enforce correct Arabic grammar (النحو والصرف والإملاء), hamzas, gender/number agreement, punctuation (، ؛ ؟ .). Avoid literal translation calques.
+                - Delivery: Clean readable displayed text (minimal diacritics); zero Markdown symbols inside spoken audio scripts.
             """.trimIndent()
 
             AppLanguage.EN -> """
-                ACADEMIC LANGUAGE & LINGUISTIC QUALITY RULES (ENGLISH / BILINGUAL):
-                1. AUTOMATIC LANGUAGE ADAPTATION:
-                   - Write in clear, natural, university-level academic English suitable for both reading and spoken narration.
-                   - If the material contains Arabic terms alongside English, preserve both accurately without distortion.
-                2. ENGLISH GRAMMAR & STYLE STANDARDS:
-                   - Enforce accurate grammar, verb tenses, subject-verb agreement, articles, punctuation, and precise scientific/medical terminology.
-                   - Prefer concise, well-connected sentences that sound natural when read aloud by a professor.
-                   - Zero Markdown symbols, JSON keys, or internal instructions inside spoken scripts.
+                ACADEMIC RULES (EN/BILINGUAL):
+                - Language: Clear, accurate university-level English; preserve any Arabic terms cleanly.
+                - Accuracy: Exact grammar, tense, agreement, punctuation, and scientific/medical terminology; zero Markdown/JSON inside spoken scripts.
             """.trimIndent()
         }
 
         val scientificPriorityBlock = """
-            SCIENTIFIC ACCURACY PRIORITY ORDER (NON-NEGOTIABLE):
-            1. Scientific & factual accuracy FIRST.
-            2. Exact preservation of source meaning SECOND.
-            3. Linguistic & grammatical correctness THIRD.
-            4. Natural spoken listenability FOURTH.
-            - NEVER invent facts, numbers, formulas, or unsupported citations.
-            - NEVER alter scientific meaning just to simplify phrasing.
-            - Clearly distinguish content directly grounded in the uploaded source vs brief external pedagogical clarification.
-            - If the source contains ambiguity or an apparent contradiction, explicitly flag it for scientific review instead of guessing.
+            PRIORITY: 1. Scientific accuracy > 2. Source fidelity > 3. Grammar > 4. Natural speech flow.
+            Never fabricate facts, formulas, or citations; distinguish source facts from brief clarification and flag source ambiguities.
         """.trimIndent()
 
         return buildString {
             appendLine(langBlock)
-            appendLine()
             append(scientificPriorityBlock)
             if (glossaryHint.isNotBlank()) {
-                appendLine()
                 appendLine()
                 append(glossaryHint)
             }

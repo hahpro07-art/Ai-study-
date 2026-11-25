@@ -186,6 +186,62 @@ data class AutonomousTutorSessionEntity(
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
 
+@Entity(
+    tableName = "ai_analysis_cache",
+    indices = [Index(value = ["subjectId", "operationType"])]
+)
+data class AiAnalysisCacheEntity(
+    @PrimaryKey val cacheKey: String,
+    val subjectId: String,
+    val operationType: String,
+    val scopeFileId: String = "",
+    val materialHash: String,
+    val focusKey: String = "",
+    val languageCode: String = "ar",
+    val title: String = "",
+    val resultJson: String,
+    val modelUsed: String = "",
+    val isComplete: Boolean = true,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "subject_memory")
+data class SubjectMemoryEntity(
+    @PrimaryKey val subjectId: String,
+    val materialHash: String = "",
+    val extractedDigest: String = "",
+    val summaryDigest: String = "",
+    val keyConceptsJson: String = "[]",
+    val terminologyGlossaryJson: String = "[]",
+    val explanationsDigest: String = "",
+    val quizzesDigest: String = "",
+    val weakTopicsJson: String = "[]",
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "ai_usage_logs",
+    indices = [Index(value = ["createdAtMillis"])]
+)
+data class AiUsageLogEntity(
+    @PrimaryKey val id: String,
+    val operationName: String,
+    val subjectId: String = "",
+    val modelId: String = "",
+    val apiRequestCount: Int = 1,
+    val inputTokens: Int = 0,
+    val outputTokens: Int = 0,
+    val totalTokens: Int = 0,
+    val hasActualUsageMetadata: Boolean = true,
+    val durationMs: Long = 0L,
+    val usedCache: Boolean = false,
+    val reusedPreviousResult: Boolean = false,
+    val retried: Boolean = false,
+    val retryReason: String = "",
+    val status: String = "SUCCESS",
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
 private const val LOCAL_GUEST_UID = "local_guest"
 
 private fun Long.toFirebaseTimestamp(): Timestamp =

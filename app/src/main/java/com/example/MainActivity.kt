@@ -80,6 +80,7 @@ import com.example.core.configureAppCheck
 import com.example.core.stringsFor
 import com.example.data.HybridStudyRepository
 import com.example.data.ai.StudyAiService
+import com.example.data.local.AiUsageLogEntity
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfStorageManager
 import com.example.data.local.StudyLocalDatabase
@@ -216,6 +217,7 @@ private fun StudyAppShell(
                 val pageRenderer = PdfPageRenderer()
                 val textExtractor = NativePdfTextExtractor()
                 val prefsRepo = PreferencesRepository(app)
+                val networkMonitor = NetworkMonitor(app)
                 val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
                 com.example.core.AiFallbackPolicy.setExhaustedPersistenceListener { map ->
                     telemetryScope.launch {
@@ -230,9 +232,29 @@ private fun StudyAppShell(
                 }
                 val aiService = StudyAiService(
                     customApiKeyProvider = { prefsRepo.getCustomGeminiApiKeyNow() },
+                    isOnlineProvider = { networkMonitor.isCurrentlyOnline() },
                     onUsageRecorded = { event ->
                         telemetryScope.launch {
                             prefsRepo.recordAiUsage(event)
+                            hybridRepo.recordAiUsageLog(
+                                AiUsageLogEntity(
+                                    id = "log_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(6)}",
+                                    operationName = event.taskLabel,
+                                    subjectId = event.subjectId,
+                                    modelId = event.modelId,
+                                    apiRequestCount = event.apiRequestCount,
+                                    inputTokens = event.promptTokens,
+                                    outputTokens = event.outputTokens,
+                                    totalTokens = event.totalTokens,
+                                    hasActualUsageMetadata = event.usageMetadataAvailable,
+                                    durationMs = event.durationMs,
+                                    usedCache = event.usedCache,
+                                    reusedPreviousResult = event.reusedPreviousResult,
+                                    retried = event.retried,
+                                    retryReason = event.retryReason,
+                                    status = event.status
+                                )
+                            )
                         }
                     }
                 )
@@ -251,7 +273,7 @@ private fun StudyAppShell(
                     pageRenderer = pageRenderer,
                     aiService = aiService,
                     prefsRepo = prefsRepo,
-                    networkMonitor = NetworkMonitor(app),
+                    networkMonitor = networkMonitor,
                     currentUserId = currentUser?.uid
                 )
             }
@@ -260,6 +282,7 @@ private fun StudyAppShell(
 
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val aiUsageStats by viewModel.aiUsageStats.collectAsStateWithLifecycle()
+    val aiUsageLogs by viewModel.aiUsageLogs.collectAsStateWithLifecycle()
     val strings = remember(prefs.language) { stringsFor(prefs.language) }
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val subjectsState by viewModel.subjectsState.collectAsStateWithLifecycle()
@@ -373,9 +396,9 @@ private fun StudyAppShell(
             onJumpToCitation = { fileName, page -> viewModel.jumpToCitation(fileName, page) },
             onSelectScopeFile = { viewModel.setScopeFileId(it) },
             onRunPageOcr = { viewModel.runOcrOnCurrentPage() },
-            onBuildKnowledgeBase = { viewModel.buildSubjectKnowledgeBase() },
+            onBuildKnowledgeBase = { forceRefresh -> viewModel.buildSubjectKnowledgeBase(forceRefresh) },
             onSelectStudyMode = { viewModel.selectStudyMode(it) },
-            onGenerateStudyMode = { focus, count -> viewModel.generateActiveStudyMode(focus, count) },
+            onGenerateStudyMode = { focus, count, forceRefresh -> viewModel.generateActiveStudyMode(focus, count, forceRefresh) },
             onSubmitWhiteboardTurn = { idx, slide, input, isQ ->
                 viewModel.submitWhiteboardStudentTurn(idx, slide, input, isQ)
             },
@@ -744,6 +767,7 @@ private fun StudyAppShell(
             language = prefs.language,
             selectedModel = prefs.selectedModel,
             usageStats = aiUsageStats,
+            usageLogs = aiUsageLogs,
             customApiKey = prefs.customGeminiApiKey,
             onSaveApiKey = { viewModel.saveCustomGeminiApiKey(it) },
             onTestApiKey = { viewModel.testCustomGeminiApiKey(it) },

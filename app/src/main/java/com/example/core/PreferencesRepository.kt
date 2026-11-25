@@ -1,6 +1,7 @@
 package com.example.core
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -51,6 +52,10 @@ class PreferencesRepository(private val context: Context) {
         val LAST_PROMPT_TOKENS = intPreferencesKey("ai_last_prompt_tokens")
         val LAST_OUTPUT_TOKENS = intPreferencesKey("ai_last_output_tokens")
         val LAST_TOTAL_TOKENS = intPreferencesKey("ai_last_total_tokens")
+        val CACHE_HIT_COUNT = longPreferencesKey("ai_cache_hit_count")
+        val UNAVAILABLE_METADATA_COUNT = longPreferencesKey("ai_unavailable_metadata_count")
+        val LAST_HAS_ACTUAL_METADATA = booleanPreferencesKey("ai_last_has_actual_metadata")
+        val LAST_USED_CACHE = booleanPreferencesKey("ai_last_used_cache")
 
         fun modelTokensKey(modelId: String) = longPreferencesKey("ai_tokens_${modelId.replace('.', '_').replace('-', '_')}")
         fun modelRequestsKey(modelId: String) = longPreferencesKey("ai_reqs_${modelId.replace('.', '_').replace('-', '_')}")
@@ -88,6 +93,10 @@ class PreferencesRepository(private val context: Context) {
             totalPromptTokens = prefs[Keys.TOTAL_PROMPT_TOKENS] ?: 0L,
             totalOutputTokens = prefs[Keys.TOTAL_OUTPUT_TOKENS] ?: 0L,
             totalTokens = prefs[Keys.TOTAL_TOKENS] ?: 0L,
+            cacheHitCount = prefs[Keys.CACHE_HIT_COUNT] ?: 0L,
+            unavailableMetadataCount = prefs[Keys.UNAVAILABLE_METADATA_COUNT] ?: 0L,
+            lastHasActualUsageMetadata = prefs[Keys.LAST_HAS_ACTUAL_METADATA] ?: true,
+            lastUsedCache = prefs[Keys.LAST_USED_CACHE] ?: false,
             lastModelId = prefs[Keys.LAST_MODEL_ID].orEmpty(),
             lastTaskLabel = prefs[Keys.LAST_TASK_LABEL].orEmpty(),
             lastPromptTokens = prefs[Keys.LAST_PROMPT_TOKENS] ?: 0,
@@ -168,24 +177,37 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun recordAiUsage(event: AiUsageEvent) {
-        val safePrompt = event.promptTokens.coerceAtLeast(0)
-        val safeOutput = event.outputTokens.coerceAtLeast(0)
-        val safeTotal = event.totalTokens.coerceAtLeast(safePrompt + safeOutput)
+        val safePrompt = if (event.usageMetadataAvailable) event.promptTokens.coerceAtLeast(0) else 0
+        val safeOutput = if (event.usageMetadataAvailable) event.outputTokens.coerceAtLeast(0) else 0
+        val safeTotal = if (event.usageMetadataAvailable) event.totalTokens.coerceAtLeast(safePrompt + safeOutput) else 0
+        val apiCount = event.apiRequestCount.coerceAtLeast(0)
         context.studyPrefsDataStore.edit { prefs ->
-            prefs[Keys.TOTAL_REQUESTS] = (prefs[Keys.TOTAL_REQUESTS] ?: 0L) + 1L
-            prefs[Keys.TOTAL_PROMPT_TOKENS] = (prefs[Keys.TOTAL_PROMPT_TOKENS] ?: 0L) + safePrompt.toLong()
-            prefs[Keys.TOTAL_OUTPUT_TOKENS] = (prefs[Keys.TOTAL_OUTPUT_TOKENS] ?: 0L) + safeOutput.toLong()
-            prefs[Keys.TOTAL_TOKENS] = (prefs[Keys.TOTAL_TOKENS] ?: 0L) + safeTotal.toLong()
+            prefs[Keys.TOTAL_REQUESTS] = (prefs[Keys.TOTAL_REQUESTS] ?: 0L) + apiCount.toLong()
+            if (event.usedCache) {
+                prefs[Keys.CACHE_HIT_COUNT] = (prefs[Keys.CACHE_HIT_COUNT] ?: 0L) + 1L
+            }
+            if (apiCount > 0 && !event.usageMetadataAvailable) {
+                prefs[Keys.UNAVAILABLE_METADATA_COUNT] = (prefs[Keys.UNAVAILABLE_METADATA_COUNT] ?: 0L) + 1L
+            }
+            if (event.usageMetadataAvailable) {
+                prefs[Keys.TOTAL_PROMPT_TOKENS] = (prefs[Keys.TOTAL_PROMPT_TOKENS] ?: 0L) + safePrompt.toLong()
+                prefs[Keys.TOTAL_OUTPUT_TOKENS] = (prefs[Keys.TOTAL_OUTPUT_TOKENS] ?: 0L) + safeOutput.toLong()
+                prefs[Keys.TOTAL_TOKENS] = (prefs[Keys.TOTAL_TOKENS] ?: 0L) + safeTotal.toLong()
+            }
             prefs[Keys.LAST_MODEL_ID] = event.modelId
             prefs[Keys.LAST_TASK_LABEL] = event.taskLabel
             prefs[Keys.LAST_PROMPT_TOKENS] = safePrompt
             prefs[Keys.LAST_OUTPUT_TOKENS] = safeOutput
             prefs[Keys.LAST_TOTAL_TOKENS] = safeTotal
+            prefs[Keys.LAST_HAS_ACTUAL_METADATA] = event.usageMetadataAvailable
+            prefs[Keys.LAST_USED_CACHE] = event.usedCache
 
-            val mTokKey = Keys.modelTokensKey(event.modelId)
-            val mReqKey = Keys.modelRequestsKey(event.modelId)
-            prefs[mTokKey] = (prefs[mTokKey] ?: 0L) + safeTotal.toLong()
-            prefs[mReqKey] = (prefs[mReqKey] ?: 0L) + 1L
+            if (apiCount > 0 && event.modelId.isNotBlank()) {
+                val mTokKey = Keys.modelTokensKey(event.modelId)
+                val mReqKey = Keys.modelRequestsKey(event.modelId)
+                prefs[mTokKey] = (prefs[mTokKey] ?: 0L) + safeTotal.toLong()
+                prefs[mReqKey] = (prefs[mReqKey] ?: 0L) + apiCount.toLong()
+            }
         }
     }
 
@@ -195,6 +217,10 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.TOTAL_PROMPT_TOKENS] = 0L
             prefs[Keys.TOTAL_OUTPUT_TOKENS] = 0L
             prefs[Keys.TOTAL_TOKENS] = 0L
+            prefs[Keys.CACHE_HIT_COUNT] = 0L
+            prefs[Keys.UNAVAILABLE_METADATA_COUNT] = 0L
+            prefs[Keys.LAST_HAS_ACTUAL_METADATA] = true
+            prefs[Keys.LAST_USED_CACHE] = false
             prefs[Keys.LAST_MODEL_ID] = ""
             prefs[Keys.LAST_TASK_LABEL] = ""
             prefs[Keys.LAST_PROMPT_TOKENS] = 0

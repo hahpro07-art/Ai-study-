@@ -220,7 +220,73 @@ data class QuizQuestion(
 data class GeneratedQuiz(
     val quizTitle: String,
     val questions: List<QuizQuestion>
-)
+) {
+    fun toJsonString(): String {
+        val arr = JSONArray()
+        questions.forEach { q ->
+            val opts = JSONArray()
+            q.options.forEach { opts.put(it) }
+            val pairs = JSONArray()
+            q.matchingPairs.forEach { (l, r) ->
+                pairs.put(JSONObject().apply {
+                    put("left", l)
+                    put("right", r)
+                })
+            }
+            arr.put(JSONObject().apply {
+                put("id", q.id)
+                put("type", q.type.name)
+                put("question", q.question)
+                put("options", opts)
+                put("correctAnswer", q.correctAnswer)
+                put("explanation", q.explanation)
+                put("fileName", q.fileName)
+                put("pageNumber", q.pageNumber)
+                put("topicTag", q.topicTag)
+                put("matchingPairs", pairs)
+            })
+        }
+        return JSONObject().apply {
+            put("quizTitle", quizTitle)
+            put("questions", arr)
+        }.toString()
+    }
+
+    companion object {
+        fun fromJsonString(jsonStr: String): GeneratedQuiz? = runCatching {
+            val root = JSONObject(extractJsonObject(jsonStr))
+            val arr = root.optJSONArray("questions") ?: JSONArray()
+            val questions = (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                val optsArr = o.optJSONArray("options") ?: JSONArray()
+                val options = (0 until optsArr.length()).mapNotNull { idx ->
+                    optsArr.optString(idx).takeIf { it.isNotBlank() }
+                }
+                val pairsArr = o.optJSONArray("matchingPairs") ?: JSONArray()
+                val pairs = (0 until pairsArr.length()).mapNotNull { idx ->
+                    val p = pairsArr.optJSONObject(idx) ?: return@mapNotNull null
+                    val l = p.optString("left").trim()
+                    val r = p.optString("right").trim()
+                    if (l.isNotEmpty() && r.isNotEmpty()) l to r else null
+                }
+                QuizQuestion(
+                    id = o.optInt("id", i + 1),
+                    type = QuizQuestionType.fromRaw(o.optString("type", "MCQ")),
+                    question = o.optString("question"),
+                    options = options,
+                    correctAnswer = o.optString("correctAnswer"),
+                    explanation = o.optString("explanation"),
+                    fileName = o.optString("fileName"),
+                    pageNumber = o.optInt("pageNumber", 1).coerceAtLeast(1),
+                    topicTag = o.optString("topicTag"),
+                    matchingPairs = pairs
+                )
+            }.filter { it.question.isNotBlank() }
+            if (questions.isEmpty()) null
+            else GeneratedQuiz(quizTitle = root.optString("quizTitle"), questions = questions)
+        }.getOrNull()
+    }
+}
 
 data class ComparisonTableData(
     val title: String,

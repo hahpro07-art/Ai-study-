@@ -106,7 +106,16 @@ data class AiUsageEvent(
     val taskLabel: String,
     val promptTokens: Int,
     val outputTokens: Int,
-    val totalTokens: Int
+    val totalTokens: Int,
+    val usageMetadataAvailable: Boolean = true,
+    val apiRequestCount: Int = 1,
+    val durationMs: Long = 0L,
+    val usedCache: Boolean = false,
+    val reusedPreviousResult: Boolean = false,
+    val retried: Boolean = false,
+    val retryReason: String = "",
+    val status: String = "SUCCESS",
+    val subjectId: String = ""
 )
 
 @Immutable
@@ -115,6 +124,10 @@ data class AiUsageStats(
     val totalPromptTokens: Long = 0L,
     val totalOutputTokens: Long = 0L,
     val totalTokens: Long = 0L,
+    val cacheHitCount: Long = 0L,
+    val unavailableMetadataCount: Long = 0L,
+    val lastHasActualUsageMetadata: Boolean = true,
+    val lastUsedCache: Boolean = false,
     val lastModelId: String = "",
     val lastTaskLabel: String = "",
     val lastPromptTokens: Int = 0,

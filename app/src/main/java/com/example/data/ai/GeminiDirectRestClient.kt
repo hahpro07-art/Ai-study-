@@ -31,7 +31,8 @@ data class RestInlinePart(
 data class RestUsage(
     val promptTokens: Int = 0,
     val outputTokens: Int = 0,
-    val totalTokens: Int = 0
+    val totalTokens: Int = 0,
+    val usageMetadataAvailable: Boolean = false
 )
 
 data class RestGenerateResult(
@@ -558,6 +559,8 @@ object GeminiDirectRestClient {
                     break
                 } catch (e: Exception) {
                     lastError = e
+                    val isOfflineOrDns = e is java.net.UnknownHostException || e is java.net.ConnectException
+                    if (isOfflineOrDns) throw e
                     break
                 } finally {
                     conn?.disconnect()
@@ -950,7 +953,8 @@ object GeminiDirectRestClient {
                     break
                 } catch (e: Exception) {
                     lastError = e
-                    if (accumulated.isNotBlank()) throw e
+                    val isOfflineOrDns = e is java.net.UnknownHostException || e is java.net.ConnectException
+                    if (accumulated.isNotBlank() || isOfflineOrDns) throw e
                     break
                 } finally {
                     conn?.disconnect()
@@ -1033,12 +1037,17 @@ object GeminiDirectRestClient {
         return sb.toString()
     }
 
-    private fun parseUsageMetadata(meta: JSONObject?): RestUsage {
-        if (meta == null) return RestUsage()
+    internal fun parseUsageMetadata(meta: JSONObject?): RestUsage {
+        if (meta == null) return RestUsage(usageMetadataAvailable = false)
         val prompt = meta.optInt("promptTokenCount", 0)
         val output = meta.optInt("candidatesTokenCount", 0)
         val total = meta.optInt("totalTokenCount", prompt + output)
-        return RestUsage(promptTokens = prompt, outputTokens = output, totalTokens = total)
+        return RestUsage(
+            promptTokens = prompt,
+            outputTokens = output,
+            totalTokens = total,
+            usageMetadataAvailable = true
+        )
     }
 
     private fun parseErrorMessage(body: String, statusCode: Int): String {

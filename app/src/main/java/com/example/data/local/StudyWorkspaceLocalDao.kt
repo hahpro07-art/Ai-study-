@@ -191,5 +191,41 @@ interface StudyWorkspaceLocalDao {
 
     @Query("DELETE FROM autonomous_tutor_sessions WHERE subjectId = :subjectId")
     suspend fun deleteAutonomousSession(subjectId: String)
+
+    // --- CONTENT-HASH ANALYSIS CACHE ---
+    @Query("SELECT * FROM ai_analysis_cache WHERE cacheKey = :cacheKey AND isComplete = 1 LIMIT 1")
+    suspend fun getCompleteAnalysisCache(cacheKey: String): AiAnalysisCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAnalysisCache(entry: AiAnalysisCacheEntity)
+
+    @Query("DELETE FROM ai_analysis_cache WHERE subjectId = :subjectId")
+    suspend fun invalidateSubjectAnalysisCache(subjectId: String)
+
+    // --- SMART SUBJECT MEMORY ---
+    @Query("SELECT * FROM subject_memory WHERE subjectId = :subjectId LIMIT 1")
+    suspend fun getSubjectMemory(subjectId: String): SubjectMemoryEntity?
+
+    @Query("SELECT * FROM subject_memory WHERE subjectId = :subjectId LIMIT 1")
+    fun observeSubjectMemory(subjectId: String): Flow<SubjectMemoryEntity?>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSubjectMemory(memory: SubjectMemoryEntity)
+
+    @Query("DELETE FROM subject_memory WHERE subjectId = :subjectId")
+    suspend fun deleteSubjectMemory(subjectId: String)
+
+    // --- PER-OPERATION AI TELEMETRY LOGS ---
+    @Query("SELECT * FROM ai_usage_logs ORDER BY createdAtMillis DESC LIMIT 60")
+    fun observeAiUsageLogs(): Flow<List<AiUsageLogEntity>>
+
+    @Query("SELECT * FROM ai_usage_logs ORDER BY createdAtMillis DESC LIMIT 60")
+    suspend fun getRecentAiUsageLogs(): List<AiUsageLogEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAiUsageLog(log: AiUsageLogEntity)
+
+    @Query("DELETE FROM ai_usage_logs")
+    suspend fun clearAiUsageLogs()
 }
 

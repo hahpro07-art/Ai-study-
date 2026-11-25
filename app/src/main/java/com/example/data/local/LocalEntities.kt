@@ -23,7 +23,8 @@ data class PdfFileEntity(
     val status: String = "READY", // READY, PROCESSING, ERROR
     val errorMessage: String = "",
     val addedAtMillis: Long = System.currentTimeMillis(),
-    val docFormat: String = "PDF" // PDF, DOCX, PPTX, TXT, IMAGE
+    val docFormat: String = "PDF", // PDF, DOCX, PPTX, TXT, IMAGE
+    val contentHash: String = ""
 ) {
     fun diagramPages(): Set<Int> =
         diagramPageNumbersCsv.split(",")
@@ -55,7 +56,8 @@ data class PdfPageEntity(
     val extractedText: String,
     val headings: String = "",
     val hasDiagramOrImage: Boolean = false,
-    val ocrProcessed: Boolean = false
+    val ocrProcessed: Boolean = false,
+    val pageHash: String = ""
 )
 
 @Entity(

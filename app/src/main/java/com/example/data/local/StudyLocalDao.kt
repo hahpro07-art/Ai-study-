@@ -57,6 +57,9 @@ interface StudyLocalDao {
     @Query("DELETE FROM pdf_pages WHERE pdfFileId = :pdfFileId")
     suspend fun deletePagesForFile(pdfFileId: String)
 
+    @Query("DELETE FROM pdf_pages WHERE pdfFileId = :pdfFileId AND pageNumber > :maxPageNumber")
+    suspend fun deletePagesAboveNumber(pdfFileId: String, maxPageNumber: Int)
+
     @Query(
         "UPDATE pdf_pages SET extractedText = :text, ocrProcessed = :ocrProcessed, hasDiagramOrImage = :hasDiagram " +
             "WHERE pdfFileId = :pdfFileId AND pageNumber = :pageNumber"

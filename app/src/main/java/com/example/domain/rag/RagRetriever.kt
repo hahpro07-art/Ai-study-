@@ -230,8 +230,17 @@ object RagRetriever {
         scopeFileId: String? = null,
         maxTotalChars: Int = 11_000
     ): List<PdfChunkEntity> {
-        val pool = if (scopeFileId.isNullOrBlank()) allChunks else allChunks.filter { it.pdfFileId == scopeFileId }
-        if (pool.isEmpty()) return emptyList()
+        val rawPool = if (scopeFileId.isNullOrBlank()) allChunks else allChunks.filter { it.pdfFileId == scopeFileId }
+        if (rawPool.isEmpty()) return emptyList()
+
+        // Deduplicate near-identical repeated slides/headers across chunks
+        val seenNormalized = HashSet<String>(rawPool.size)
+        val pool = rawPool.filter { chunk ->
+            val trimmed = chunk.text.trim()
+            if (trimmed.length < 16) return@filter false
+            val key = "${chunk.pdfFileId}:${chunk.normalizedText.take(240)}"
+            seenNormalized.add(key)
+        }.ifEmpty { rawPool }
 
         val totalChars = pool.sumOf { it.text.length }
         if (totalChars <= maxTotalChars) return pool

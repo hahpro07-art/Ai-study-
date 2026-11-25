@@ -54,7 +54,7 @@ fun KnowledgeBasePane(
     isBuilding: Boolean,
     errorMessage: String?,
     hasFiles: Boolean,
-    onBuildClick: () -> Unit,
+    onBuildClick: (forceRefresh: Boolean) -> Unit,
     onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit,
     language: AppLanguage = AppLanguage.AR,
     onOpenAiEngineClick: (() -> Unit)? = null,
@@ -77,7 +77,7 @@ fun KnowledgeBasePane(
                     fontWeight = FontWeight.Bold
                 )
                 Button(
-                    onClick = onBuildClick,
+                    onClick = { onBuildClick(knowledgeBase != null) },
                     enabled = !isBuilding && hasFiles,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.testTag("build_knowledge_base_button")
@@ -106,7 +106,7 @@ fun KnowledgeBasePane(
                     message = errorMessage,
                     language = language,
                     onOpenAiEngineClick = onOpenAiEngineClick,
-                    onRetry = if (hasFiles && !isBuilding) onBuildClick else null
+                    onRetry = if (hasFiles && !isBuilding) { { onBuildClick(false) } } else null
                 )
             }
         }
