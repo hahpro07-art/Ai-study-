@@ -3,11 +3,13 @@ package com.example.domain.tutor
 import com.example.data.ai.BoardElementType
 import com.example.data.ai.ChalkColorRole
 import com.example.data.ai.ClassroomBoard
+import com.example.data.ai.ClassroomBoardKind
 import com.example.data.ai.ClassroomTimelineCue
 import com.example.data.ai.IdeaCompletenessChecklist
 import com.example.data.ai.IdeaTeachingStatus
 import com.example.data.ai.PreparedIdeaNode
 import com.example.data.ai.SmartboardElement
+import com.example.data.ai.SpokenBoardSegment
 import com.example.data.ai.VisualCueAction
 
 /**
@@ -489,7 +491,7 @@ object ClassroomTimelineEngine {
         val allSegmentsSpoken = totalSegments > 0 && spokenSet.size >= totalSegments
         val status = when {
             !board.isPrepared && board.segments.isEmpty() -> IdeaTeachingStatus.NOT_STARTED
-            allSegmentsSpoken && checklist.isComplete -> IdeaTeachingStatus.COMPLETED
+            allSegmentsSpoken && (checklist.isComplete || missingPoints.isEmpty()) -> IdeaTeachingStatus.COMPLETED
             spokenSet.isNotEmpty() || activeSegmentIndex > 0 || board.teachingStatus == IdeaTeachingStatus.TEACHING ->
                 IdeaTeachingStatus.TEACHING
             board.isPrepared -> IdeaTeachingStatus.READY
@@ -534,6 +536,61 @@ object ClassroomTimelineEngine {
             teachingStatus = audit.status,
             isExplained = audit.status == IdeaTeachingStatus.COMPLETED,
             checklist = audit.checklist
+        )
+    }
+
+    /**
+     * Synthesizes a live interactive ClassroomBoard whenever the professor has already generated
+     * single-turn explanation segments, smartboard diagrams/equations, or a checkpoint question
+     * before multi-board lesson preparation was triggered — guaranteeing the full-screen chalkboard
+     * is NEVER empty when live teaching content already exists.
+     */
+    fun synthesizeLiveBoardFromTurnState(
+        headline: String,
+        subConcept: String,
+        topicTitle: String,
+        boardElements: List<SmartboardElement>,
+        segments: List<SpokenBoardSegment>,
+        checkpointQuestion: String,
+        isAr: Boolean
+    ): ClassroomBoard? {
+        if (boardElements.isEmpty() && segments.isEmpty() && headline.isBlank() && checkpointQuestion.isBlank()) {
+            return null
+        }
+        val resolvedTitle = headline.trim().ifBlank {
+            topicTitle.trim().ifBlank {
+                if (isAr) "شرح الدرس المباشر على السبورة" else "Live Chalkboard Lesson"
+            }
+        }
+        val effectiveSegments = if (segments.isNotEmpty()) {
+            segments
+        } else {
+            val fallbackText = buildString {
+                if (subConcept.isNotBlank()) append(subConcept.trim())
+                if (checkpointQuestion.isNotBlank()) {
+                    if (isNotEmpty()) append("\n")
+                    append(checkpointQuestion.trim())
+                }
+            }.ifBlank { resolvedTitle }
+            listOf(
+                SpokenBoardSegment(
+                    segmentId = "live_turn_seg_0",
+                    spokenText = fallbackText,
+                    displayCaption = fallbackText,
+                    linkedElementIds = boardElements.map { it.id }
+                )
+            )
+        }
+        return ClassroomBoard(
+            id = "live_turn_board",
+            kind = ClassroomBoardKind.CONCEPT,
+            conceptIndex = 0,
+            title = resolvedTitle,
+            summary = subConcept.trim(),
+            boardElements = boardElements,
+            segments = effectiveSegments,
+            isPrepared = true,
+            teachingStatus = IdeaTeachingStatus.TEACHING
         )
     }
 }

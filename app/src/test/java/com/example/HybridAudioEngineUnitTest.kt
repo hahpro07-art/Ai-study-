@@ -23,6 +23,7 @@ import com.example.domain.voice.ProfessorAudioHardwareDriver
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import org.junit.Assert.assertNull
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -442,12 +443,10 @@ class HybridAudioEngineUnitTest {
         assertTrue(allCompleted)
         assertEquals(AudioPlaybackState.IDLE, engine.playbackState.value)
         assertEquals(2, engine.activeSegmentIndex.value)
-        // Segment 0 resumed + segment 1 + segment 2 all played (strip optional spoken-only tashkeel)
-        val stripTashkeel = Regex("[\\u064B-\\u065F\\u0670]")
-        val normalizedPlayed = playedTexts.map { it.replace(stripTashkeel, "") }
-        assertTrue(normalizedPlayed.any { it.contains("الذرة") })
-        assertTrue(normalizedPlayed.any { it.contains("الإلكترونات") })
-        assertTrue(normalizedPlayed.any { it.contains("الروابط") })
+        // Segment 0 resumed + segment 1 + segment 2 all played
+        assertTrue(playedTexts.any { it.contains("الذرة") })
+        assertTrue(playedTexts.any { it.contains("الإلكترونات") })
+        assertTrue(playedTexts.any { it.contains("الروابط") })
         engine.release()
     }
 
@@ -956,126 +955,68 @@ class HybridAudioEngineUnitTest {
     }
 
     @Test
-    fun arabicDiacritizationRatioSpeechNormalizationAndStandardizedAuditionSampleWorkOfflineOnly() {
-        val originalDisplay = "ضغط الدم 120/80 mmHg في الخلية وDNA"
-        val spoken = com.example.domain.voice.ScientificSpeechNormalizer.normalizeForSpeech(
-            raw = originalDisplay,
-            language = AppLanguage.AR
+    fun audioBackendSelectorPrioritizesSherpaOnnxOverLocalAndNeverCallsCloudInOfflineMode() {
+        val diagBothReady = AudioDiagnostics(
+            sherpaArabicReady = true,
+            sherpaEnglishReady = false,
+            localReady = true,
+            localArabicSupported = true,
+            localEnglishSupported = true
         )
-        // Original display string is untouched; spoken text expands ratios, units, and key academic diacritics
-        assertEquals("ضغط الدم 120/80 mmHg في الخلية وDNA", originalDisplay)
-        assertTrue("Expected numeric ratio spoken as 'على'", spoken.contains("120 على 80"))
-        assertTrue("Expected selective Arabic diacritization on الخلية", spoken.contains("الخَلِيَّة"))
-
-        val arSample = com.example.domain.voice.StandardizedAuditionSamples.forLanguage(AppLanguage.AR)
-        val enSample = com.example.domain.voice.StandardizedAuditionSamples.forLanguage(AppLanguage.EN)
-        assertTrue(arSample.contains("الميتوكوندريا") && arSample.contains("120/80"))
-        assertTrue(enSample.contains("Mitochondria") && enSample.contains("120/80"))
-
-        val labelAr = com.example.domain.voice.LocalVoiceQualityRanker.buildHumanVoiceLabel(
-            engineLabel = "Google Speech Services",
-            localeTag = "ar-EG",
-            rawVoiceName = "ar-xa-x-arz-local",
-            isNeural = true,
-            isAr = true
+        assertEquals(
+            AudioEngineBackend.SHERPA_ONNX_NEURAL_TTS,
+            AudioBackendSelector.choosePrimaryBackend(diagBothReady, AppLanguage.AR, isOnline = true, offlineOnlyMode = true)
         )
-        assertTrue("Label should honestly mark HQ Candidate without claiming verified Gemini parity", labelAr.contains("مرشح عالي الجودة"))
+        // English falls back smoothly to local Android TTS when only Sherpa Arabic is downloaded
+        assertEquals(
+            AudioEngineBackend.LOCAL_ANDROID_TTS,
+            AudioBackendSelector.choosePrimaryBackend(diagBothReady, AppLanguage.EN, isOnline = true, offlineOnlyMode = true)
+        )
+
+        val diagNoneReady = AudioDiagnostics(
+            sherpaArabicReady = false,
+            localReady = true,
+            localArabicSupported = false
+        )
+        assertEquals(
+            AudioEngineBackend.UNAVAILABLE,
+            AudioBackendSelector.choosePrimaryBackend(diagNoneReady, AppLanguage.AR, isOnline = true, offlineOnlyMode = true)
+        )
     }
 
     @Test
-    fun auditionVoiceUsesFixedComparisonSampleAndMarksVoiceVerifiedAfterPlayback() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        val voice = com.example.domain.voice.LocalTtsVoiceInfo(
-            id = "com.google.android.tts|ar-xa-x-arz-local",
-            rawVoiceName = "ar-xa-x-arz-local",
-            displayName = "العربية (مصر) — مرشح عالي الجودة",
-            enginePackage = "com.google.android.tts",
-            engineLabel = "Google Speech Services",
-            localeTag = "ar-EG",
-            language = AppLanguage.AR,
-            qualityScore = 82,
-            isNeuralCandidate = true,
-            genderHint = "أكاديمي",
-            isOfflineInstalled = true,
-            isVerifiedByTest = false
-        )
-        val driver = object : ProfessorAudioHardwareDriver {
-            val spokenTexts = mutableListOf<String>()
-            private var catalogCallback: ((List<com.example.domain.voice.LocalTtsVoiceInfo>, List<com.example.domain.voice.LocalTtsEngineSummary>, String) -> Unit)? = null
-
-            override fun setOnCatalogUpdated(callback: (List<com.example.domain.voice.LocalTtsVoiceInfo>, List<com.example.domain.voice.LocalTtsEngineSummary>, String) -> Unit) {
-                catalogCallback = callback
-            }
-
-            override fun initialize(onInitialized: (Boolean, String, Boolean, Boolean, String?) -> Unit) {
-                catalogCallback?.invoke(
-                    listOf(voice),
-                    listOf(com.example.domain.voice.LocalTtsEngineSummary(voice.enginePackage, voice.engineLabel, 1, 0, true)),
-                    voice.id
-                )
-                onInitialized(true, voice.enginePackage, true, true, null)
-            }
-
-            override fun requestAudioFocus(onFocusLost: () -> Unit) = Unit
-            override fun abandonAudioFocus() = Unit
-            override fun speakLocal(
-                text: String,
-                language: AppLanguage,
-                speechRate: Float,
-                onStarted: () -> Unit,
-                onRangeProgress: (Float) -> Unit,
-                onDone: () -> Unit,
-                onError: (String) -> Unit
-            ): AudioPlaybackOutcome {
-                spokenTexts.add(text)
-                onStarted()
-                onRangeProgress(1f)
-                onDone()
-                return AudioPlaybackOutcome(succeeded = true, initStatus = "Audition OK")
-            }
-
-            override suspend fun playCloudAudio(
-                payload: CloudAudioPayload,
-                classified: ClassifiedAudioPayload,
-                speechRate: Float,
-                onPlaybackStarted: (String) -> Unit,
-                onPlaybackProgress: (Float, Float) -> Unit
-            ): AudioPlaybackOutcome = AudioPlaybackOutcome(succeeded = false, initStatus = "Disabled")
-
-            override fun pauseActivePlayback() = Unit
-            override fun stopActivePlayback() = Unit
-            override fun setLocalSpeechRate(rate: Float) = Unit
-            override fun release() = Unit
-        }
-
-        var cloudCalls = 0
-        val engine = HybridProfessorAudioEngine(
-            driver = driver,
-            isOnlineProvider = { true },
-            cloudTtsProvider = { _, _ ->
-                cloudCalls++
-                CloudTtsResult.Failure("Cloud TTS forbidden")
-            },
-            dispatcher = dispatcher,
-            offlineOnlyMode = true
+    fun sherpaVoiceCatalogSanitizesPathsConvertsPcmAndSelectsPreferredModel() {
+        // Zip-Slip path traversal protection
+        assertNull(com.example.domain.voice.SherpaVoiceCatalog.sanitizeTarEntryRelativePath("../evil.onnx"))
+        assertNull(com.example.domain.voice.SherpaVoiceCatalog.sanitizeTarEntryRelativePath("model/../../etc/passwd"))
+        assertEquals(
+            "vits-piper-ar_JO-kareem-medium/ar_JO-kareem-medium.onnx",
+            com.example.domain.voice.SherpaVoiceCatalog.sanitizeTarEntryRelativePath("./vits-piper-ar_JO-kareem-medium/ar_JO-kareem-medium.onnx")
         )
 
-        // Initially unverified (estimated only)
-        assertFalse(engine.availableVoices.value.first().isVerifiedByTest)
+        // Float -> PCM16 LE conversion & real RMS amplitude extraction
+        val samples = floatArrayOf(0f, 0.5f, -0.5f, 1.0f, -1.0f)
+        val pcm16 = com.example.domain.voice.SherpaVoiceCatalog.floatSamplesToPcm16Le(samples)
+        assertEquals(samples.size * 2, pcm16.size)
+        val rms = com.example.domain.voice.SherpaVoiceCatalog.computeRmsAmplitude(samples)
+        assertTrue("Expected positive RMS amplitude, got $rms", rms > 0.5f && rms <= 1.0f)
+        assertEquals(0f, com.example.domain.voice.SherpaVoiceCatalog.computeRmsAmplitude(floatArrayOf(0f, 0f, 0f)), 0.001f)
 
-        // Run fixed standardized audition sample
-        engine.auditionVoice(voice, AppLanguage.AR)
-        advanceUntilIdle()
-
-        assertEquals(0, cloudCalls)
-        assertEquals(1, driver.spokenTexts.size)
-        assertTrue(
-            "Audition must speak normalized standardized Arabic comparison sample",
-            driver.spokenTexts.first().contains("120 على 80")
+        // Model selection honors preference and falls back to highest quality installed for language
+        val installed = setOf("vits-piper-ar_JO-kareem-low", "vits-piper-ar_JO-kareem-medium")
+        val pickedDefault = com.example.domain.voice.SherpaVoiceCatalog.chooseInstalledModelForLanguage(
+            installedModelIds = installed,
+            preferredModelId = "",
+            language = AppLanguage.AR
         )
-        val updatedVoice = engine.availableVoices.value.first { it.id == voice.id }
-        assertTrue("Voice must be marked verified ONLY after real audition playback succeeds", updatedVoice.isVerifiedByTest)
-        assertTrue(updatedVoice.lastAuditionStatus.contains("✓"))
-        engine.release()
+        assertEquals("vits-piper-ar_JO-kareem-medium", pickedDefault?.id)
+
+        val pickedPreferred = com.example.domain.voice.SherpaVoiceCatalog.chooseInstalledModelForLanguage(
+            installedModelIds = installed,
+            preferredModelId = "vits-piper-ar_JO-kareem-low",
+            language = AppLanguage.AR
+        )
+        assertEquals("vits-piper-ar_JO-kareem-low", pickedPreferred?.id)
     }
 }
+

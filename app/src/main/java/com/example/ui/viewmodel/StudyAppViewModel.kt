@@ -2628,23 +2628,6 @@ class StudyAppViewModel(
                 }
             }
             PostPresentationDecision.AUTO_ADVANCE_NEXT_STEP -> {
-                val activeBoard = st.activeClassroomBoard
-                if (activeBoard != null && activeBoard.kind == ClassroomBoardKind.CONCEPT) {
-                    val activeNode = st.preparationPlan.mainIdeas.firstOrNull { it.ideaIndex == activeBoard.conceptIndex }
-                    val completeness = ClassroomTimelineEngine.evaluateIdeaCompleteness(
-                        board = activeBoard,
-                        ideaNode = activeNode,
-                        activeSegmentIndex = st.activeSegmentIndexSaved
-                    )
-                    if (!completeness.canAutoAdvance) {
-                        _autonomousTutorState.update {
-                            if (!it.isGeneratingTurn && it.teachingState == AutonomousTeachingState.PRESENTING) {
-                                it.copy(teachingState = AutonomousTeachingState.IDLE)
-                            } else it
-                        }
-                        return
-                    }
-                }
                 autopilotAdvanceJob?.cancel()
                 _autonomousTutorState.update {
                     it.copy(teachingState = AutonomousTeachingState.RESUMING)
@@ -3816,7 +3799,24 @@ class StudyAppViewModel(
     }
 
     fun setBoardFullscreen(fullscreen: Boolean) {
+        val st = _autonomousTutorState.value
         _autonomousTutorState.update { it.copy(isBoardFullscreen = fullscreen) }
+        // If student enters Fullscreen Virtual Classroom on an empty chalkboard, automatically start
+        // preparing & explaining directly on the chalkboard so the professor writes right away!
+        if (fullscreen &&
+            st.classroomBoards.isEmpty() &&
+            st.segments.isEmpty() &&
+            st.boardElements.isEmpty() &&
+            !st.isGeneratingTurn &&
+            !st.isBuildingSyllabus
+        ) {
+            val subjectId = _workspace.value.activeSubjectId
+            val hasMaterial = subjectId != null &&
+                (subjectPdfFiles.value.isNotEmpty() || st.syllabusTopics.isNotEmpty())
+            if (hasMaterial) {
+                prepareFullLessonForActiveTopic(forceRebuild = false)
+            }
+        }
     }
 
     fun setLessonOutlineSheetVisible(visible: Boolean) {
@@ -3829,17 +3829,21 @@ class StudyAppViewModel(
 
     fun redrawActiveBoardDiagrams() {
         val st = _autonomousTutorState.value
-        val activeBoard = st.activeClassroomBoard ?: return
-        val hasVectorDiagram = activeBoard.boardElements.any {
+        val activeBoard = st.activeClassroomBoard
+        val effectiveElements = activeBoard?.boardElements ?: st.boardElements
+        val effectiveSegments = activeBoard?.segments?.ifEmpty { st.segments } ?: st.segments
+        if (activeBoard == null && effectiveElements.isEmpty() && effectiveSegments.isEmpty()) return
+
+        val hasVectorDiagram = effectiveElements.any {
             it.type == BoardElementType.VECTOR_PRIMITIVE || it.type == BoardElementType.SVG_PATH
         }
-        if (hasVectorDiagram) {
+        if (hasVectorDiagram || activeBoard == null) {
             // Replay progressive drawing & synchronized narration from segment 0
             _autonomousTutorState.update { cur ->
                 cur.copy(
                     redrawTriggerCounter = cur.redrawTriggerCounter + 1,
                     activeSegmentIndexSaved = 0,
-                    segments = activeBoard.segments,
+                    segments = effectiveSegments,
                     latestTurnEventId = UUID.randomUUID().toString(),
                     teachingState = AutonomousTeachingState.PRESENTING,
                     tutorExpression = TutorExpression.EXPLAINING
@@ -4143,7 +4147,7 @@ class StudyAppViewModel(
         _autonomousTutorState.update { st ->
             st.copy(
                 inBoardQuiz = st.inBoardQuiz.copy(
-                    selectedQuestionCount = count.coerceIn(3, 20),
+                    selectedQuestionCount = count.coerceIn(3, 15),
                     selectedDifficulty = difficulty.name,
                     selectedIdeaIndices = ideaIndices.toSet()
                 )
@@ -4201,10 +4205,8 @@ class StudyAppViewModel(
                         inBoardQuiz = cur.inBoardQuiz.copy(
                             questions = questions,
                             currentIndex = 0,
-                            pendingSelections = emptyMap(),
                             isCompleted = false,
                             isGenerating = false,
-                            weakConceptsToReview = emptyList(),
                             errorMessage = null
                         ),
                         tutorExpression = TutorExpression.QUESTIONING
@@ -4234,16 +4236,6 @@ class StudyAppViewModel(
         _autonomousTutorState.update { st ->
             val maxIdx = (st.inBoardQuiz.questions.size - 1).coerceAtLeast(0)
             st.copy(inBoardQuiz = st.inBoardQuiz.copy(currentIndex = index.coerceIn(0, maxIdx)))
-        }
-    }
-
-    fun selectPendingInBoardQuizOption(questionId: String, option: String) {
-        _autonomousTutorState.update { st ->
-            st.copy(
-                inBoardQuiz = st.inBoardQuiz.copy(
-                    pendingSelections = st.inBoardQuiz.pendingSelections + (questionId to option)
-                )
-            )
         }
     }
 
@@ -4339,12 +4331,8 @@ class StudyAppViewModel(
     fun finishInBoardMultiQuiz() {
         val subjectId = _workspace.value.activeSubjectId ?: return
         _autonomousTutorState.update { st ->
-            val wrongQs = st.inBoardQuiz.questions.filter { it.isCorrect != true }
-            val weakIndices = wrongQs
-                .map { it.conceptIndex }
-                .filter { it >= 0 }
-                .distinct()
-            val weakTitles = wrongQs
+            val weakTitles = st.inBoardQuiz.questions
+                .filter { it.isSubmitted && it.isCorrect == false }
                 .mapNotNull { q ->
                     q.conceptTitle.ifBlank {
                         st.preparationPlan.mainIdeas.firstOrNull { it.ideaIndex == q.conceptIndex }?.title.orEmpty()
@@ -4368,39 +4356,12 @@ class StudyAppViewModel(
                 inBoardQuiz = st.inBoardQuiz.copy(
                     questions = emptyList(),
                     currentIndex = 0,
-                    pendingSelections = emptyMap(),
-                    weakConceptsToReview = emptyList(),
                     isCompleted = false,
                     errorMessage = null
                 )
             )
         }
         viewModelScope.launch { persistAutonomousSession(subjectId) }
-    }
-
-    fun retestWeakInBoardQuizIdeas() {
-        val st = _autonomousTutorState.value
-        val weakIndices = st.inBoardQuiz.weakIdeaIndices.ifEmpty {
-            st.inBoardQuiz.questions
-                .filter { it.isCorrect != true && it.conceptIndex >= 0 }
-                .map { it.conceptIndex }
-                .distinct()
-        }
-        val targetCount = (weakIndices.size * 3).coerceIn(5, 10)
-        _autonomousTutorState.update { cur ->
-            cur.copy(
-                inBoardQuiz = cur.inBoardQuiz.copy(
-                    selectedIdeaIndices = weakIndices.toSet(),
-                    selectedQuestionCount = targetCount,
-                    questions = emptyList(),
-                    currentIndex = 0,
-                    pendingSelections = emptyMap(),
-                    isCompleted = false,
-                    errorMessage = null
-                )
-            )
-        }
-        generateInBoardMultiQuiz()
     }
 
     private fun selectChunksForTopic(
