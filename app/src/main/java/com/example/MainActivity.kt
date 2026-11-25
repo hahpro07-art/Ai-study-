@@ -417,10 +417,12 @@ private fun StudyAppShell(
                 onUpdateQuizConfig = { cnt, diff, ids -> viewModel.updateInBoardQuizConfig(cnt, diff, ids) },
                 onGenerateMultiQuiz = { viewModel.generateInBoardMultiQuiz() },
                 onSelectQuizQuestion = { idx -> viewModel.selectInBoardQuizQuestion(idx) },
+                onSelectPendingQuizOption = { qId, opt -> viewModel.selectPendingInBoardQuizOption(qId, opt) },
                 onSubmitQuizAnswer = { qId, ans -> viewModel.submitInBoardQuizAnswer(qId, ans) },
                 onRevealQuizHint = { qId -> viewModel.revealInBoardQuizHint(qId) },
                 onFinishMultiQuiz = { viewModel.finishInBoardMultiQuiz() },
-                onResetMultiQuiz = { viewModel.resetInBoardMultiQuiz() }
+                onResetMultiQuiz = { viewModel.resetInBoardMultiQuiz() },
+                onRetestWeakQuizIdeas = { viewModel.retestWeakInBoardQuizIdeas() }
             )
         )
     } else {

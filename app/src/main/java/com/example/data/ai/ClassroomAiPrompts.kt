@@ -255,12 +255,16 @@ object ClassroomAiPrompts {
             }
 
             MANDATORY VISUAL DRAWING & TIMELINE RULES:
-            - You MUST include AT LEAST ONE rich `VECTOR_PRIMITIVE` element (with 5 to 12 well-spaced normalized 0.05..0.95 primitives: ELLIPSE/CIRCLE/RECT/TRIANGLE/AXES/CURVE/ARROW/LINE/LABEL) illustrating the actual concept visually (e.g., cell organelles, circuit, process flow, anatomical structure, graph with AXES+CURVE, geometry, chemical pathway, or mechanism). Never leave the board as plain text cards!
-            - Provide `timelineCues` linking each `segmentIndex` (0..N-1) to the exact `primitiveIndices` or `targetElementId` drawn/highlighted while that segment is spoken, so each visual part draws live ONLY when the professor explains it.
-            - Generate 4 to 6 rich `segments` (total ~380-550 spoken words) covering: (1) definition & core drawing, (2) step-by-step relationships/components, (3) concrete worked example, (4) clarifying difficult misconceptions & recap.
+            - You MUST include AT LEAST ONE rich `VECTOR_PRIMITIVE` element (with 6 to 12 well-spaced normalized 0.05..0.95 primitives: ELLIPSE/CIRCLE/RECT/TRIANGLE/AXES/CURVE/ARROW/LINE/LABEL) illustrating the ACTUAL scientific/academic structure visually:
+              * For Biology / Cell topics: draw outer membrane (ELLIPSE), cytoplasm region (ELLIPSE filled), nucleus (CIRCLE), organelles (OVAL/RECT), and labeled callouts with ARROWs.
+              * For Nervous System / Physiology / Pathways: draw ordered structural nodes (e.g. dendrites -> cell body -> axon -> synapse) connected by directional signal ARROWs and labeled roles.
+              * For Math / Physics / Chemistry Equations: include BOTH a step-by-step `EQUATION` element (`flowSteps` showing each algebraic derivation step sequentially) AND a `VECTOR_PRIMITIVE` diagram (`AXES`+`CURVE` or step boxes with directional `ARROW`s).
+              * NEVER leave the board as plain text paragraphs!
+            - Provide `timelineCues` linking each `segmentIndex` (0..N-1) to the exact `primitiveIndices` or `targetElementId` drawn (`DRAW_STEP`), highlighted (`HIGHLIGHT`), labeled (`ADD_LABEL`), or colored (`COLOR_REGION`) while that segment is spoken, so each visual part draws live ONLY when the professor explains it.
+            - Generate 4 to 6 rich `segments` (total ~380-550 spoken words) covering ALL 5 mandatory teaching milestones: (1) core definition & initial drawing, (2) step-by-step components & relationships, (3) concrete worked example, (4) clarifying difficult misconceptions, and (5) crisp summary recap.
             - Clearly distinguish source-backed content (`"isFromSource": true`) from helpful supplemental analogies (`"isFromSource": false`).
             - NEVER put markdown symbols (*, **, #, `) inside `spokenText` so Android offline TTS reads smoothly.
-            - Generate 2 to 3 grounded `questions` and at least 2 concrete `examples`.
+            - Generate 2 to 3 grounded `questions` (preferring 4-option MCQ) and at least 2 concrete `examples`.
         """.trimIndent()
     }
 
@@ -440,28 +444,33 @@ object ClassroomAiPrompts {
         questionCount: Int,
         difficulty: ExamDifficulty,
         chunks: List<PdfChunkEntity>,
-        language: AppLanguage
+        language: AppLanguage,
+        avoidPrompts: List<String> = emptyList()
     ): String {
         val langRule = if (language == AppLanguage.AR) {
-            "Write all quiz questions, options, hints, and explanations in clear Modern Standard Arabic (keeping technical terms when useful)."
+            "Write all quiz questions, 4 options, hints, and explanations in clear Modern Standard Arabic (keeping technical terms when useful)."
         } else {
-            "Write all quiz questions, options, hints, and explanations in clear academic English."
+            "Write all quiz questions, 4 options, hints, and explanations in clear academic English."
         }
         val coveredIdeas = plan.mainIdeas
             .filter { ideaIndices.isEmpty() || it.ideaIndex in ideaIndices }
             .joinToString("\n") { "- Idea #${it.ideaIndex}: ${it.title} (${it.subPoints.joinToString(", ")})" }
-        val sourceText = buildChunksContext(chunks, maxChars = 10_000)
+        val sourceText = buildChunksContext(chunks, maxChars = 10_500)
+        val avoidBlock = if (avoidPrompts.isNotEmpty()) {
+            "\nDO NOT REPEAT OR PARAPHRASE THESE ALREADY-GENERATED QUESTIONS:\n" +
+                avoidPrompts.take(15).joinToString("\n") { "- $it" }
+        } else ""
 
         return """
-            You are creating an interactive in-board multi-question classroom quiz grounded strictly in the lesson material.
+            You are creating an official university-grade MULTIPLE-CHOICE ONLY (MCQ) classroom exam grounded strictly in the lesson material.
             $langRule
 
             SUBJECT: $subjectTitle
             LESSON: ${plan.lessonTitle}
-            QUESTION COUNT: $questionCount
+            REQUIRED QUESTION COUNT: $questionCount
             DIFFICULTY: ${difficulty.name}
             IDEAS TO COVER:
-            $coveredIdeas
+            $coveredIdeas$avoidBlock
 
             SOURCE MATERIAL:
             $sourceText
@@ -471,29 +480,55 @@ object ClassroomAiPrompts {
               "questions": [
                 {
                   "id": "quiz_q_1",
-                  "type": "MCQ | TRUE_FALSE | FILL_BLANK | SHORT_ANSWER | COMPREHENSION | APPLICATION | CONCEPT_LINK",
+                  "type": "MCQ",
                   "conceptIndex": 0,
                   "conceptTitle": "Idea title",
-                  "prompt": "Clear question text",
-                  "options": ["Option A", "Option B", "Option C", "Option D"],
-                  "correctAnswer": "Exact matching option text (for MCQ/TRUE_FALSE) or canonical expected answer",
-                  "hint": "Pedagogical hint that nudges thinking without giving away the answer",
-                  "explanation": "Concise authoritative explanation of the right answer",
+                  "prompt": "Clear, unambiguous multiple-choice question text",
+                  "options": [
+                    "First distinct option",
+                    "Second distinct option",
+                    "Third distinct option",
+                    "Fourth distinct option"
+                  ],
+                  "correctAnswer": "EXACT verbatim copy of the single correct option from options[]",
+                  "hint": "Helpful pedagogical hint without giving away the answer",
+                  "explanation": "Clear authoritative explanation of why this option is right and why distractors are wrong",
                   "difficulty": "${difficulty.name}"
                 }
               ]
             }
 
-            RULES:
-            - Generate EXACTLY $questionCount distinct questions.
-            - Mix question types naturally: include MCQ (4 options), TRUE_FALSE (options: ["${if (language == AppLanguage.AR) "صحيح" else "True"}", "${if (language == AppLanguage.AR) "خطأ" else "False"}"]), FILL_BLANK, and at least one COMPREHENSION, APPLICATION, or CONCEPT_LINK question.
-            - Every question MUST specify the accurate `conceptIndex` from the covered ideas list above.
+            STRICT MANDATORY RULES (ZERO EXCEPTIONS):
+            1. EVERY SINGLE QUESTION MUST BE `"type": "MCQ"` ONLY.
+            2. STRICTLY FORBIDDEN: TRUE_FALSE, FILL_BLANK, SHORT_ANSWER, essay, or open-ended written questions. Any non-MCQ question will be rejected by our validator.
+            3. EVERY question MUST have AT LEAST 4 clear, plausible, DISTINCT options in `"options"` (no duplicate or empty options, no "All of the above" filler unless scientifically meaningful).
+            4. `"correctAnswer"` MUST be an EXACT verbatim copy of ONE of the 4 options in `"options"`.
+            5. Generate EXACTLY $questionCount distinct MCQ questions distributed across the covered ideas with accurate `conceptIndex`.
+            6. Include a clear, educational `"explanation"` for EVERY question so the student learns from every answer.
         """.trimIndent()
+    }
+
+    /**
+     * Pure-Kotlin strict MCQ validator & filter (100% unit-testable on JVM):
+     * - Rejects any question whose type != MCQ.
+     * - Rejects any question with fewer than 4 distinct non-blank options.
+     * - Rejects any question whose correctAnswer cannot be unambiguously matched to 1 option.
+     * - Deduplicates repeated prompts.
+     */
+    fun validateAndFilterStrictMcq(questions: List<InBoardQuestion>): List<InBoardQuestion> {
+        val seenPrompts = mutableSetOf<String>()
+        return questions.mapNotNull { q ->
+            val normalized = q.normalizedMcqOrNull() ?: return@mapNotNull null
+            val key = normalized.prompt.lowercase().replace(Regex("\\s+"), " ")
+            if (!seenPrompts.add(key)) return@mapNotNull null
+            normalized
+        }
     }
 
     fun parseInBoardQuizQuestions(rawJson: String): List<InBoardQuestion> {
         val root = JSONObject(rawJson)
-        return InBoardQuestion.listFromJsonArray(root.optJSONArray("questions"))
+        val parsed = InBoardQuestion.listFromJsonArray(root.optJSONArray("questions"))
+        return validateAndFilterStrictMcq(parsed)
     }
 
     fun buildEvaluateAnswerPrompt(
@@ -574,9 +609,10 @@ object ClassroomAiPrompts {
     }
 
     /**
-     * Synthesizes a clean, progressive multi-node vector concept diagram from the board's
-     * real extracted key points and definitions when the AI omitted explicit vector primitives,
-     * ensuring every lesson board has a real drawn chalkboard structure.
+     * Synthesizes a rich, domain-aware, progressive multi-step vector diagram strictly from
+     * the board's real extracted title, key points, and definitions when Gemini omits explicit
+     * vector primitives — ensuring every lesson board (Cell biology, Nervous pathways, Equations,
+     * or General concepts) always draws a real interactive chalkboard figure step-by-step.
      */
     fun synthesizeConceptVectorDiagram(
         elementId: String,
@@ -584,59 +620,205 @@ object ClassroomAiPrompts {
         keyPoints: List<String>,
         definitions: List<ConceptDefinition>
     ): SmartboardElement {
-        val primitives = mutableListOf<WhiteboardDrawingPrimitive>()
-        // Central concept hub
-        primitives.add(
-            WhiteboardDrawingPrimitive(
-                type = DrawingPrimitiveType.ELLIPSE,
-                x1 = 0.34f,
-                y1 = 0.08f,
-                x2 = 0.66f,
-                y2 = 0.28f,
-                label = title.take(36),
-                colorRole = ChalkColorRole.CHALK_YELLOW,
-                filled = true
-            )
-        )
+        val combinedLower = (listOf(title) + keyPoints + definitions.map { "${it.term} ${it.definition}" })
+            .joinToString(" ")
+            .lowercase()
+
         val branchItems = buildList {
-            keyPoints.take(4).forEach { add(it to "") }
-            if (size < 3) {
-                definitions.take(4 - size).forEach { add(it.term to it.definition.take(28)) }
+            keyPoints.take(4).forEach { add(it.trim() to "") }
+            if (size < 4) {
+                definitions.take(4 - size).forEach { add(it.term.trim() to it.definition.trim().take(28)) }
             }
-        }.ifEmpty { listOf(title to "") }.take(4)
+        }.filter { it.first.isNotEmpty() }.ifEmpty { listOf(title to "") }.take(4)
 
-        val slots = listOf(
-            QuadSlot(0.05f, 0.44f, 0.30f, 0.68f, 0.38f, 0.27f, 0.18f, 0.43f, ChalkColorRole.CHALK_CYAN),
-            QuadSlot(0.36f, 0.46f, 0.64f, 0.70f, 0.50f, 0.28f, 0.50f, 0.45f, ChalkColorRole.CHALK_GREEN),
-            QuadSlot(0.70f, 0.44f, 0.95f, 0.68f, 0.62f, 0.27f, 0.82f, 0.43f, ChalkColorRole.CHALK_CORAL),
-            QuadSlot(0.28f, 0.75f, 0.72f, 0.93f, 0.50f, 0.70f, 0.50f, 0.75f, ChalkColorRole.CHALK_YELLOW)
-        )
+        val primitives = mutableListOf<WhiteboardDrawingPrimitive>()
 
-        branchItems.forEachIndexed { idx, (label, sub) ->
-            val slot = slots[idx % slots.size]
-            primitives.add(
-                WhiteboardDrawingPrimitive(
-                    type = DrawingPrimitiveType.ARROW,
-                    x1 = slot.ax1,
-                    y1 = slot.ay1,
-                    x2 = slot.ax2,
-                    y2 = slot.ay2,
-                    colorRole = ChalkColorRole.CHALK_WHITE
+        val isCellTopic = listOf("خلية", "الخلية", "cell", "غشاء", "نواة", "nucleus", "membrane", "cytoplasm", "سيتوبلازم", "ميتوكوندريا", "organelle")
+            .any { combinedLower.contains(it) }
+        val isNeuralOrPathwayTopic = listOf("عصب", "العصبي", "nervous", "neuron", "axon", "synapse", "سيال", "مسار", "pathway", "signal", "دورة", "مراحل")
+            .any { combinedLower.contains(it) }
+        val isEquationTopic = listOf("معادلة", "المعادلة", "equation", "formula", "قانون", "حل", "solve", "=")
+            .any { combinedLower.contains(it) }
+
+        when {
+            isCellTopic -> {
+                // Concentric Cell Architecture: Membrane -> Cytoplasm -> Nucleus -> Organelle Callouts
+                primitives.add(
+                    WhiteboardDrawingPrimitive(
+                        type = DrawingPrimitiveType.ELLIPSE,
+                        x1 = 0.08f, y1 = 0.12f, x2 = 0.64f, y2 = 0.88f,
+                        label = branchItems.getOrNull(0)?.first?.take(28) ?: title.take(28),
+                        colorRole = ChalkColorRole.CHALK_CYAN,
+                        filled = true
+                    )
                 )
-            )
-            primitives.add(
-                WhiteboardDrawingPrimitive(
-                    type = DrawingPrimitiveType.RECT,
-                    x1 = slot.x1,
-                    y1 = slot.y1,
-                    x2 = slot.x2,
-                    y2 = slot.y2,
-                    label = label.take(34),
-                    subLabel = sub.take(28),
-                    colorRole = slot.color,
-                    filled = true
+                primitives.add(
+                    WhiteboardDrawingPrimitive(
+                        type = DrawingPrimitiveType.CIRCLE,
+                        x1 = 0.36f, y1 = 0.48f, radius = 0.13f,
+                        label = branchItems.getOrNull(1)?.first?.take(22) ?: "Nucleus",
+                        colorRole = ChalkColorRole.CHALK_YELLOW,
+                        filled = true
+                    )
                 )
-            )
+                val organelleSlots = listOf(
+                    Triple(0.18f, 0.28f, ChalkColorRole.CHALK_GREEN),
+                    Triple(0.50f, 0.72f, ChalkColorRole.CHALK_CORAL)
+                )
+                branchItems.drop(2).take(2).forEachIndexed { idx, (lbl, sub) ->
+                    val (ox, oy, col) = organelleSlots[idx]
+                    primitives.add(
+                        WhiteboardDrawingPrimitive(
+                            type = DrawingPrimitiveType.ELLIPSE,
+                            x1 = ox - 0.06f, y1 = oy - 0.05f, x2 = ox + 0.06f, y2 = oy + 0.05f,
+                            colorRole = col,
+                            filled = true
+                        )
+                    )
+                    val boxY1 = if (idx == 0) 0.16f else 0.56f
+                    primitives.add(
+                        WhiteboardDrawingPrimitive(
+                            type = DrawingPrimitiveType.ARROW,
+                            x1 = ox + 0.06f, y1 = oy, x2 = 0.69f, y2 = boxY1 + 0.10f,
+                            colorRole = ChalkColorRole.CHALK_WHITE
+                        )
+                    )
+                    primitives.add(
+                        WhiteboardDrawingPrimitive(
+                            type = DrawingPrimitiveType.RECT,
+                            x1 = 0.70f, y1 = boxY1, x2 = 0.96f, y2 = boxY1 + 0.24f,
+                            label = lbl.take(26),
+                            subLabel = sub.take(24),
+                            colorRole = col,
+                            filled = true
+                        )
+                    )
+                }
+            }
+
+            isNeuralOrPathwayTopic -> {
+                // Directional Signal Pathway: Ordered nodes connected with signal-direction arrows
+                val count = branchItems.size.coerceIn(2, 4)
+                val nodeW = if (count <= 3) 0.24f else 0.19f
+                val gap = if (count <= 3) 0.09f else 0.055f
+                val totalW = count * nodeW + (count - 1) * gap
+                val startX = ((1f - totalW) / 2f).coerceAtLeast(0.04f)
+                val colors = listOf(
+                    ChalkColorRole.CHALK_CYAN,
+                    ChalkColorRole.CHALK_YELLOW,
+                    ChalkColorRole.CHALK_GREEN,
+                    ChalkColorRole.CHALK_CORAL
+                )
+                primitives.add(
+                    WhiteboardDrawingPrimitive(
+                        type = DrawingPrimitiveType.LABEL,
+                        x1 = 0.50f, y1 = 0.12f,
+                        label = title.take(36),
+                        colorRole = ChalkColorRole.CHALK_YELLOW
+                    )
+                )
+                branchItems.take(count).forEachIndexed { idx, (lbl, sub) ->
+                    val x1 = startX + idx * (nodeW + gap)
+                    val x2 = x1 + nodeW
+                    primitives.add(
+                        WhiteboardDrawingPrimitive(
+                            type = if (idx == 0) DrawingPrimitiveType.ELLIPSE else DrawingPrimitiveType.RECT,
+                            x1 = x1, y1 = 0.34f, x2 = x2, y2 = 0.72f,
+                            label = lbl.take(26),
+                            subLabel = sub.take(22),
+                            colorRole = colors[idx % colors.size],
+                            filled = true
+                        )
+                    )
+                    if (idx < count - 1) {
+                        primitives.add(
+                            WhiteboardDrawingPrimitive(
+                                type = DrawingPrimitiveType.ARROW,
+                                x1 = x2 + 0.005f, y1 = 0.53f,
+                                x2 = x2 + gap - 0.005f, y2 = 0.53f,
+                                label = "→",
+                                colorRole = ChalkColorRole.CHALK_YELLOW
+                            )
+                        )
+                    }
+                }
+            }
+
+            isEquationTopic -> {
+                // Step-by-Step Equation Derivation Stack with Sequential Highlight Arrows
+                val steps = branchItems.take(4)
+                val stepH = 0.15f
+                val gapY = 0.07f
+                val colors = listOf(
+                    ChalkColorRole.CHALK_YELLOW,
+                    ChalkColorRole.CHALK_CYAN,
+                    ChalkColorRole.CHALK_GREEN,
+                    ChalkColorRole.CHALK_CORAL
+                )
+                steps.forEachIndexed { idx, (lbl, sub) ->
+                    val y1 = 0.08f + idx * (stepH + gapY)
+                    val y2 = (y1 + stepH).coerceAtMost(0.94f)
+                    primitives.add(
+                        WhiteboardDrawingPrimitive(
+                            type = DrawingPrimitiveType.RECT,
+                            x1 = 0.10f, y1 = y1, x2 = 0.90f, y2 = y2,
+                            label = "${idx + 1}. ${lbl.take(40)}",
+                            subLabel = sub.take(32),
+                            colorRole = colors[idx % colors.size],
+                            filled = true
+                        )
+                    )
+                    if (idx < steps.lastIndex) {
+                        primitives.add(
+                            WhiteboardDrawingPrimitive(
+                                type = DrawingPrimitiveType.ARROW,
+                                x1 = 0.50f, y1 = y2 + 0.005f,
+                                x2 = 0.50f, y2 = (y2 + gapY - 0.005f).coerceAtMost(0.95f),
+                                colorRole = ChalkColorRole.CHALK_WHITE
+                            )
+                        )
+                    }
+                }
+            }
+
+            else -> {
+                // Central concept hub with branching labeled nodes
+                primitives.add(
+                    WhiteboardDrawingPrimitive(
+                        type = DrawingPrimitiveType.ELLIPSE,
+                        x1 = 0.34f, y1 = 0.08f, x2 = 0.66f, y2 = 0.28f,
+                        label = title.take(36),
+                        colorRole = ChalkColorRole.CHALK_YELLOW,
+                        filled = true
+                    )
+                )
+                val slots = listOf(
+                    QuadSlot(0.05f, 0.44f, 0.30f, 0.68f, 0.38f, 0.27f, 0.18f, 0.43f, ChalkColorRole.CHALK_CYAN),
+                    QuadSlot(0.36f, 0.46f, 0.64f, 0.70f, 0.50f, 0.28f, 0.50f, 0.45f, ChalkColorRole.CHALK_GREEN),
+                    QuadSlot(0.70f, 0.44f, 0.95f, 0.68f, 0.62f, 0.27f, 0.82f, 0.43f, ChalkColorRole.CHALK_CORAL),
+                    QuadSlot(0.28f, 0.75f, 0.72f, 0.93f, 0.50f, 0.70f, 0.50f, 0.75f, ChalkColorRole.CHALK_YELLOW)
+                )
+                branchItems.forEachIndexed { idx, (label, sub) ->
+                    val slot = slots[idx % slots.size]
+                    primitives.add(
+                        WhiteboardDrawingPrimitive(
+                            type = DrawingPrimitiveType.ARROW,
+                            x1 = slot.ax1, y1 = slot.ay1, x2 = slot.ax2, y2 = slot.ay2,
+                            colorRole = ChalkColorRole.CHALK_WHITE
+                        )
+                    )
+                    primitives.add(
+                        WhiteboardDrawingPrimitive(
+                            type = DrawingPrimitiveType.RECT,
+                            x1 = slot.x1, y1 = slot.y1, x2 = slot.x2, y2 = slot.y2,
+                            label = label.take(34),
+                            subLabel = sub.take(28),
+                            colorRole = slot.color,
+                            filled = true
+                        )
+                    )
+                }
+            }
         }
 
         return SmartboardElement(

@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -208,7 +209,7 @@ fun DynamicSmartboardCanvas(
             .fillMaxWidth()
             .testTag("dynamic_smartboard_canvas")
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = if (fullBleed) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
             // Smartboard Toolbar (Header + Live Drawing Progress + Redraw/Zoom/Reset/Clear Controls)
             Row(
                 modifier = Modifier
@@ -350,7 +351,7 @@ fun DynamicSmartboardCanvas(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 240.dp)
+                    .then(if (fullBleed) Modifier.weight(1f) else Modifier.heightIn(min = 240.dp))
                     .clipToBounds()
                     .pointerInput(Unit) {
                         detectTransformGestures { _, pan, zoom, _ ->
@@ -367,7 +368,7 @@ fun DynamicSmartboardCanvas(
                             }
                         }
                     }
-                    .padding(12.dp)
+                    .padding(if (fullBleed) 8.dp else 12.dp)
             ) {
                 if (elements.isEmpty()) {
                     EmptySmartboardPlaceholder(isAr = isAr)
@@ -376,6 +377,7 @@ fun DynamicSmartboardCanvas(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .then(if (fullBleed) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                             .animateContentSize(animationSpec = tween(300))
                             .graphicsLayer(
                                 scaleX = zoomScale,
@@ -773,6 +775,40 @@ private fun SmartboardElementCard(
                                     strokeWidth = 3.dp.toPx(),
                                     cap = StrokeCap.Round
                                 )
+                            }
+                            // Progressive step-by-step equation derivation lines synchronized to narration
+                            if (element.flowSteps.isNotEmpty()) {
+                                val visibleStepCount = ceil(element.flowSteps.size * revealProgress)
+                                    .toInt()
+                                    .coerceIn(1, element.flowSteps.size)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    element.flowSteps.take(visibleStepCount).forEachIndexed { stepIdx, stepText ->
+                                        val isCurrentStep = isActive && stepIdx == visibleStepCount - 1
+                                        Surface(
+                                            color = if (isCurrentStep) accentColor.copy(alpha = 0.16f)
+                                            else Color(0xFF0E2420),
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(
+                                                width = if (isCurrentStep) 1.2.dp else 0.6.dp,
+                                                color = if (isCurrentStep) accentColor else Color.White.copy(alpha = 0.12f)
+                                            ),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = "${stepIdx + 1}. $stepText",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = if (isCurrentStep) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (isCurrentStep) Color(0xFFFFF8E1) else Color(0xFFD0ECE7),
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

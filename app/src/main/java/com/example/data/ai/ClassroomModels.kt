@@ -227,7 +227,7 @@ data class IdeaCompletenessChecklist(
     }
 
     val isComplete: Boolean
-        get() = missingPoints().isEmpty() && definitionCovered && visualDrawn && (exampleCovered || summaryCovered)
+        get() = missingPoints().isEmpty() && definitionCovered && visualDrawn && exampleCovered && summaryCovered
 
     fun toJsonObject(): JSONObject = JSONObject().apply {
         put("requiredPoints", JSONArray().apply { requiredPoints.forEach { put(it) } })
@@ -310,6 +310,40 @@ data class InBoardQuestion(
     val hintRevealed: Boolean = false,
     val attempts: Int = 0
 ) {
+    /**
+     * Strictly validates that this question is a genuine 4+ option single-choice MCQ
+     * with 1 unambiguous correct answer matching one of its options.
+     */
+    fun isValidStrictMcq(): Boolean = normalizedMcqOrNull() != null
+
+    /**
+     * Normalizes option formatting and resolves letter/prefix correct answers (e.g. "A", "أ", "B) ...")
+     * against the options list. Returns null if the question is non-MCQ, has fewer than 4 distinct
+     * non-blank options, or lacks a single unambiguous matching correct option.
+     */
+    fun normalizedMcqOrNull(): InBoardQuestion? {
+        if (type != InBoardQuestionType.MCQ) return null
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.isEmpty()) return null
+
+        val distinctOptions = options
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+        if (distinctOptions.size < 4) return null
+
+        val rawCorrect = correctAnswer.trim()
+        if (rawCorrect.isEmpty()) return null
+
+        val matchedOption = resolveMatchingMcqOption(distinctOptions, rawCorrect) ?: return null
+        return copy(
+            type = InBoardQuestionType.MCQ,
+            prompt = cleanPrompt,
+            options = distinctOptions,
+            correctAnswer = matchedOption
+        )
+    }
+
     fun toJsonObject(): JSONObject = JSONObject().apply {
         put("id", id)
         put("type", type.key)
@@ -634,10 +668,11 @@ data class BusyActivityItem(
 )
 
 data class MultiQuestionQuizState(
-    val selectedQuestionCount: Int = 5,
+    val selectedQuestionCount: Int = 10,
     val selectedDifficulty: String = "MEDIUM",
     val selectedIdeaIndices: Set<Int> = emptySet(),
     val questions: List<InBoardQuestion> = emptyList(),
+    val pendingSelections: Map<String, String> = emptyMap(),
     val currentIndex: Int = 0,
     val isGenerating: Boolean = false,
     val isCompleted: Boolean = false,
@@ -648,6 +683,11 @@ data class MultiQuestionQuizState(
     val correctCount: Int get() = questions.count { it.isCorrect == true }
     val scorePercent: Int
         get() = if (questions.isEmpty()) 0 else ((correctCount * 100) / questions.size).coerceIn(0, 100)
+    val weakIdeaIndices: List<Int>
+        get() = questions
+            .filter { it.isSubmitted && it.isCorrect != true && it.conceptIndex >= 0 }
+            .map { it.conceptIndex }
+            .distinct()
 
     fun toJsonObject(): JSONObject = JSONObject().apply {
         put("selectedQuestionCount", selectedQuestionCount)
@@ -667,16 +707,54 @@ data class MultiQuestionQuizState(
                 for (i in 0 until arr.length()) ideaSet.add(arr.optInt(i))
             }
             return MultiQuestionQuizState(
-                selectedQuestionCount = obj.optInt("selectedQuestionCount", 5).coerceIn(3, 15),
+                selectedQuestionCount = obj.optInt("selectedQuestionCount", 10).coerceIn(3, 20),
                 selectedDifficulty = obj.optString("selectedDifficulty", "MEDIUM"),
                 selectedIdeaIndices = ideaSet,
-                questions = InBoardQuestion.listFromJsonArray(obj.optJSONArray("questions")),
+                questions = InBoardQuestion.listFromJsonArray(obj.optJSONArray("questions"))
+                    .mapNotNull { it.normalizedMcqOrNull() },
                 currentIndex = obj.optInt("currentIndex", 0),
                 isCompleted = obj.optBoolean("isCompleted", false),
                 weakConceptsToReview = parseStrArray(obj.optJSONArray("weakConceptsToReview"))
             )
         }
     }
+}
+
+private fun resolveMatchingMcqOption(options: List<String>, rawCorrect: String): String? {
+    fun stripPrefix(s: String): String = s
+        .trim()
+        .replace(Regex("^(?:[A-Da-d]|[أبجد1-4])[\\)\\.\\-:\\s]+"), "")
+        .trim()
+        .lowercase()
+
+    // 1. Exact match (case-insensitive)
+    options.firstOrNull { it.equals(rawCorrect, ignoreCase = true) }?.let { return it }
+
+    // 2. Prefix-stripped exact match
+    val strippedCorrect = stripPrefix(rawCorrect)
+    if (strippedCorrect.isNotEmpty()) {
+        options.firstOrNull { stripPrefix(it) == strippedCorrect }?.let { return it }
+    }
+
+    // 3. Single letter / index reference (A/B/C/D or أ/ب/ج/د or 1/2/3/4)
+    val letterIndex = when (rawCorrect.trim().uppercase().removeSuffix(")").removeSuffix(".")) {
+        "A", "أ", "ا", "1" -> 0
+        "B", "ب", "2" -> 1
+        "C", "ج", "3" -> 2
+        "D", "د", "4" -> 3
+        else -> -1
+    }
+    if (letterIndex in options.indices) return options[letterIndex]
+
+    // 4. Unambiguous substring match (only if exactly one option matches)
+    if (strippedCorrect.length >= 4) {
+        val matches = options.filter { opt ->
+            val cleanOpt = stripPrefix(opt)
+            cleanOpt.contains(strippedCorrect) || strippedCorrect.contains(cleanOpt)
+        }
+        if (matches.size == 1) return matches.first()
+    }
+    return null
 }
 
 private fun parseStrArray(arr: JSONArray?): List<String> {

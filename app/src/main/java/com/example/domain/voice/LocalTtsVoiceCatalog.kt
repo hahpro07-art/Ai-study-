@@ -17,8 +17,25 @@ data class LocalTtsVoiceInfo(
     val qualityScore: Int,
     val isNeuralCandidate: Boolean,
     val genderHint: String,
-    val isOfflineInstalled: Boolean = true
+    val isOfflineInstalled: Boolean = true,
+    val isVerifiedByTest: Boolean = false,
+    val lastAuditionStatus: String = ""
 )
+
+object StandardizedAuditionSamples {
+    /**
+     * Fixed standardized Arabic academic comparison sample used identically across EVERY
+     * discovered voice so the student can fairly compare pronunciation, pacing, and naturalness.
+     */
+    const val ARABIC_COMPARISON_SAMPLE =
+        "أهلاً بكم في الفصل الدراسي الذكي. تقوم الميتوكوندريا بإنتاج طاقة ATP عبر التنفس الخلوي، ويبلغ ضغط الدم الطبيعي 120/80 mmHg."
+
+    const val ENGLISH_COMPARISON_SAMPLE =
+        "Welcome to the smart virtual classroom. Mitochondria produce ATP energy through cellular respiration, while normal blood pressure is 120/80 mmHg."
+
+    fun forLanguage(language: AppLanguage): String =
+        if (language == AppLanguage.AR) ARABIC_COMPARISON_SAMPLE else ENGLISH_COMPARISON_SAMPLE
+}
 
 /**
  * Summary of an installed local Android TTS engine discovered via `TextToSpeech.engines`.
@@ -193,7 +210,7 @@ object LocalVoiceQualityRanker {
             .take(12)
             .takeIf { it.isNotBlank() && !it.equals("local", ignoreCase = true) && !it.equals("network", ignoreCase = true) }
         val neuralTag = if (isNeural) {
-            if (isAr) "عصبي محلي" else "Neural Offline"
+            if (isAr) "مرشح عالي الجودة" else "HQ Candidate"
         } else {
             if (isAr) "محلي" else "Offline"
         }

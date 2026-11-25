@@ -32,6 +32,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,6 +44,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -53,6 +58,7 @@ import com.example.core.AppLanguage
 import com.example.domain.voice.AudioDiagnostics
 import com.example.domain.voice.LocalTtsEngineSummary
 import com.example.domain.voice.LocalTtsVoiceInfo
+import com.example.domain.voice.StandardizedAuditionSamples
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.studioHairlineBorder
 import kotlin.math.roundToInt
@@ -87,6 +93,13 @@ fun VoicePickerSheet(
     val arabicVoices = availableVoices.filter { it.language == AppLanguage.AR }
     val englishVoices = availableVoices.filter { it.language == AppLanguage.EN }
     val hasNeuralArabic = arabicVoices.any { it.isNeuralCandidate }
+    var genderFilter by remember { mutableStateOf("ALL") }
+    val distinctRealGenders = remember(availableVoices) {
+        availableVoices.map { it.genderHint.trim() }
+            .filter { it.isNotBlank() && !it.contains("غير محدد") && !it.equals("Auto", ignoreCase = true) }
+            .distinct()
+    }
+    val standardizedSample = remember(language) { StandardizedAuditionSamples.forLanguage(language) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -298,10 +311,59 @@ fun VoicePickerSheet(
                 }
             }
 
+            // Standardized Fixed Audition Sentence Banner (fair side-by-side comparison)
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f),
+                shape = RoundedCornerShape(12.dp),
+                border = studioHairlineBorder(),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = if (isAr) "جملة المقارنة الثابتة عند الضغط على «جرّب»:" else "Fixed Comparison Sample for Voice Audition:",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "«$standardizedSample»",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Real Gender Filter Chips (shown ONLY when real installed voices expose >1 gender)
+            if (distinctRealGenders.size > 1) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilterChip(
+                        selected = genderFilter == "ALL",
+                        onClick = { genderFilter = "ALL" },
+                        label = { Text(if (isAr) "الكل" else "All", style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.testTag("voice_gender_filter_all")
+                    )
+                    distinctRealGenders.forEach { gender ->
+                        FilterChip(
+                            selected = genderFilter == gender,
+                            onClick = { genderFilter = gender },
+                            label = { Text(gender, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+            }
+
             HorizontalDivider()
 
-            // Real Discovered Voices List
-            val orderedList = arabicVoices + englishVoices
+            // Real Discovered Voices List (filtered cleanly if gender filter active)
+            val orderedList = (arabicVoices + englishVoices).filter { v ->
+                genderFilter == "ALL" || v.genderHint.equals(genderFilter, ignoreCase = true)
+            }
             if (orderedList.isEmpty()) {
                 Column(
                     modifier = Modifier
@@ -361,7 +423,7 @@ fun VoicePickerSheet(
                                 )
                                 Column(
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     Text(
                                         text = voice.displayName,
@@ -370,22 +432,22 @@ fun VoicePickerSheet(
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Row(
+                                    FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
-                                            text = "${voice.genderHint} • ${voice.localeTag} • ${if (isAr) "الجودة" else "Quality"} ${voice.qualityScore}/100",
+                                            text = "${voice.genderHint} • ${voice.localeTag} • ${if (isAr) "تقدير مبدئي" else "Est."} ${voice.qualityScore}/100",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
-                                        if (voice.isNeuralCandidate) {
+                                        if (voice.isVerifiedByTest) {
                                             Surface(
                                                 color = SuccessGreen.copy(alpha = 0.16f),
                                                 shape = RoundedCornerShape(999.dp)
                                             ) {
                                                 Text(
-                                                    text = if (isAr) "عصبي عالي الجودة" else "Neural HQ",
+                                                    text = if (isAr) "تم اختباره ✓" else "Tested ✓",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = SuccessGreen,
                                                     fontWeight = FontWeight.Bold,
@@ -393,6 +455,41 @@ fun VoicePickerSheet(
                                                 )
                                             }
                                         }
+                                        if (isSelected) {
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                                shape = RoundedCornerShape(999.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (isAr) "محفوظ تلقائياً" else "Saved Default",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                        if (voice.isNeuralCandidate) {
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                                                shape = RoundedCornerShape(999.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (isAr) "مرشح عالي الجودة" else "HQ Candidate",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (voice.lastAuditionStatus.isNotBlank()) {
+                                        Text(
+                                            text = voice.lastAuditionStatus,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (voice.isVerifiedByTest) SuccessGreen else MaterialTheme.colorScheme.error
+                                        )
                                     }
                                 }
                                 FilledTonalButton(

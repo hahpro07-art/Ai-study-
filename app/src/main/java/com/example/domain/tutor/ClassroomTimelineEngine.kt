@@ -489,7 +489,7 @@ object ClassroomTimelineEngine {
         val allSegmentsSpoken = totalSegments > 0 && spokenSet.size >= totalSegments
         val status = when {
             !board.isPrepared && board.segments.isEmpty() -> IdeaTeachingStatus.NOT_STARTED
-            allSegmentsSpoken && (checklist.isComplete || missingPoints.isEmpty()) -> IdeaTeachingStatus.COMPLETED
+            allSegmentsSpoken && checklist.isComplete -> IdeaTeachingStatus.COMPLETED
             spokenSet.isNotEmpty() || activeSegmentIndex > 0 || board.teachingStatus == IdeaTeachingStatus.TEACHING ->
                 IdeaTeachingStatus.TEACHING
             board.isPrepared -> IdeaTeachingStatus.READY

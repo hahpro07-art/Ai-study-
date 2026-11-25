@@ -1423,7 +1423,8 @@ class HybridProfessorAudioEngine internal constructor(
     private val cloudTtsProvider: suspend (text: String, language: AppLanguage) -> CloudTtsResult,
     dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val diskCacheDir: File? = null,
-    private val offlineOnlyMode: Boolean = false
+    private val offlineOnlyMode: Boolean = false,
+    private val prefs: android.content.SharedPreferences? = null
 ) {
     constructor(
         context: Context,
@@ -1435,7 +1436,8 @@ class HybridProfessorAudioEngine internal constructor(
         cloudTtsProvider = cloudTtsProvider,
         dispatcher = Dispatchers.Main.immediate,
         diskCacheDir = File(context.applicationContext.cacheDir, "professor_tts_cache"),
-        offlineOnlyMode = true
+        offlineOnlyMode = true,
+        prefs = context.applicationContext.getSharedPreferences(OFFLINE_TTS_PREFS_NAME, Context.MODE_PRIVATE)
     )
 
     private val engineScope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -1519,19 +1521,49 @@ class HybridProfessorAudioEngine internal constructor(
         val onError: ((String) -> Unit)?
     )
 
+    private val verifiedVoiceIds = mutableSetOf<String>()
+    private val auditionStatusByVoiceId = mutableMapOf<String, String>()
+    private var activeAuditionVoiceId: String? = null
+    private var savedPreferredVoiceId: String = ""
+    private var restoredSavedVoiceApplied: Boolean = false
+
     init {
+        prefs?.let { sp ->
+            savedPreferredVoiceId = sp.getString(PREF_KEY_VOICE_ID, "").orEmpty()
+            val savedRate = sp.getFloat(PREF_KEY_SPEECH_RATE, 1.0f).coerceIn(0.7f, 1.5f)
+            val savedPitch = sp.getFloat(PREF_KEY_SPEECH_PITCH, 0.98f).coerceIn(0.8f, 1.2f)
+            _speechRate.value = savedRate
+            _speechPitch.value = savedPitch
+            driver.setLocalSpeechRate(savedRate)
+            driver.setLocalSpeechPitch(savedPitch)
+            sp.getStringSet(PREF_KEY_VERIFIED_VOICES, emptySet())?.let { verifiedVoiceIds.addAll(it) }
+        }
         driver.setOnCatalogUpdated { voices, engines, activeId ->
-            _availableVoices.value = voices
+            val annotatedVoices = voices.map { v ->
+                v.copy(
+                    isVerifiedByTest = v.id in verifiedVoiceIds,
+                    lastAuditionStatus = auditionStatusByVoiceId[v.id].orEmpty()
+                )
+            }
+            _availableVoices.value = annotatedVoices
             _installedEngines.value = engines
             _selectedVoiceId.value = activeId
-            val activeVoice = voices.firstOrNull { it.id == activeId }
+            val activeVoice = annotatedVoices.firstOrNull { it.id == activeId }
             _diagnostics.value = _diagnostics.value.copy(
                 localEngineLabel = activeVoice?.engineLabel ?: LocalVoiceQualityRanker.buildHumanEngineLabel(_diagnostics.value.localEnginePackage),
                 activeVoiceName = activeVoice?.displayName.orEmpty(),
                 activeVoiceIsNeural = activeVoice?.isNeuralCandidate == true,
-                discoveredArabicVoiceCount = voices.count { it.language == AppLanguage.AR },
+                discoveredArabicVoiceCount = annotatedVoices.count { it.language == AppLanguage.AR },
                 discoveredEngineCount = engines.size
             )
+            // Restore persisted user-chosen voice preference once discovered on startup
+            if (!restoredSavedVoiceApplied && savedPreferredVoiceId.isNotBlank() && savedPreferredVoiceId != activeId) {
+                val savedVoice = annotatedVoices.firstOrNull { it.id == savedPreferredVoiceId }
+                if (savedVoice != null) {
+                    restoredSavedVoiceApplied = true
+                    selectLocalVoice(savedVoice, resumeIfPlaying = false)
+                }
+            }
         }
         initializeLocalTtsDriver()
     }
@@ -1583,6 +1615,12 @@ class HybridProfessorAudioEngine internal constructor(
         val wasPlaying = _playbackState.value == AudioPlaybackState.PLAYING
         if (wasPlaying) pause()
         _selectedVoiceId.value = voice.id
+        savedPreferredVoiceId = voice.id
+        restoredSavedVoiceApplied = true
+        prefs?.edit()
+            ?.putString(PREF_KEY_VOICE_ID, voice.id)
+            ?.putString(PREF_KEY_ENGINE_PKG, voice.enginePackage)
+            ?.apply()
         driver.selectLocalVoice(voice) { ok, pkg, arOk, enOk, err ->
             if (ok) {
                 _diagnostics.value = _diagnostics.value.copy(
@@ -1606,16 +1644,20 @@ class HybridProfessorAudioEngine internal constructor(
     }
 
     /**
-     * Auditions a real discovered local offline voice with an Arabic + medical/scientific sample
-     * (DNA, ATP, mitochondria) so the student hears real pronunciation quality immediately.
+     * Auditions a real discovered local offline voice using the FIXED standardized Arabic/English
+     * academic comparison sentence (`StandardizedAuditionSamples`) so the student can fairly
+     * compare every installed voice side by side. Marks the voice verified ONLY after real playback starts.
      */
     fun auditionVoice(voice: LocalTtsVoiceInfo, language: AppLanguage = voice.language) {
         if (_isMuted.value) _isMuted.value = false
-        val auditionText = if (language == AppLanguage.AR) {
-            "أهلاً بكم في المحاضرة. تقوم الميتوكوندريا بإنتاج جزيئات ATP اللازمة لطاقة الخلية، بينما يحمل الـ DNA الشيفرة الوراثية بدقة متناهية."
-        } else {
-            "Welcome to class. Mitochondria generate ATP energy molecules for the cell, while DNA stores the genetic code with remarkable precision."
-        }
+        val auditionText = StandardizedAuditionSamples.forLanguage(language)
+        activeAuditionVoiceId = voice.id
+        savedPreferredVoiceId = voice.id
+        restoredSavedVoiceApplied = true
+        prefs?.edit()
+            ?.putString(PREF_KEY_VOICE_ID, voice.id)
+            ?.putString(PREF_KEY_ENGINE_PKG, voice.enginePackage)
+            ?.apply()
         driver.selectLocalVoice(voice) { ok, pkg, arOk, enOk, err ->
             if (ok) {
                 _selectedVoiceId.value = voice.id
@@ -1639,11 +1681,38 @@ class HybridProfessorAudioEngine internal constructor(
                         )
                     ),
                     language = language,
-                    startIndex = 0
+                    startIndex = 0,
+                    onComplete = {
+                        markVoiceAuditionOutcome(
+                            voiceId = voice.id,
+                            verified = true,
+                            statusText = if (language == AppLanguage.AR) "تم اختباره بنجاح ✓" else "Verified playback ✓"
+                        )
+                    },
+                    onError = { errReason ->
+                        markVoiceAuditionOutcome(
+                            voiceId = voice.id,
+                            verified = false,
+                            statusText = if (language == AppLanguage.AR) "تعذر النطق: $errReason" else "Playback failed: $errReason"
+                        )
+                    }
                 )
             } else if (!err.isNullOrBlank()) {
+                markVoiceAuditionOutcome(voice.id, verified = false, statusText = err)
                 _diagnostics.value = _diagnostics.value.copy(lastError = err)
             }
+        }
+    }
+
+    private fun markVoiceAuditionOutcome(voiceId: String, verified: Boolean, statusText: String) {
+        if (verified) {
+            verifiedVoiceIds.add(voiceId)
+            prefs?.edit()?.putStringSet(PREF_KEY_VERIFIED_VOICES, verifiedVoiceIds.toSet())?.apply()
+        }
+        auditionStatusByVoiceId[voiceId] = statusText
+        _availableVoices.value = _availableVoices.value.map { v ->
+            if (v.id == voiceId) v.copy(isVerifiedByTest = v.id in verifiedVoiceIds, lastAuditionStatus = statusText)
+            else v
         }
     }
 
@@ -2353,6 +2422,7 @@ class HybridProfessorAudioEngine internal constructor(
     fun setSpeechRate(rate: Float) {
         val clamped = rate.coerceIn(0.7f, 1.5f)
         _speechRate.value = clamped
+        prefs?.edit()?.putFloat(PREF_KEY_SPEECH_RATE, clamped)?.apply()
         driver.setLocalSpeechRate(clamped)
         if (_playbackState.value == AudioPlaybackState.PLAYING) {
             speakCurrentChunk()
@@ -2362,6 +2432,7 @@ class HybridProfessorAudioEngine internal constructor(
     fun setSpeechPitch(pitch: Float) {
         val clamped = pitch.coerceIn(0.8f, 1.2f)
         _speechPitch.value = clamped
+        prefs?.edit()?.putFloat(PREF_KEY_SPEECH_PITCH, clamped)?.apply()
         driver.setLocalSpeechPitch(clamped)
         if (_playbackState.value == AudioPlaybackState.PLAYING) {
             speakCurrentChunk()
@@ -2491,6 +2562,12 @@ class HybridProfessorAudioEngine internal constructor(
     }
 
     companion object {
+        private const val OFFLINE_TTS_PREFS_NAME = "scholar_offline_tts_prefs"
+        private const val PREF_KEY_VOICE_ID = "selected_voice_id"
+        private const val PREF_KEY_ENGINE_PKG = "selected_engine_pkg"
+        private const val PREF_KEY_SPEECH_RATE = "speech_rate"
+        private const val PREF_KEY_SPEECH_PITCH = "speech_pitch"
+        private const val PREF_KEY_VERIFIED_VOICES = "verified_voice_ids"
         private const val CLOUD_TTS_BATCH_MAX_CHARS = 1_650
         private const val MAX_MEMORY_CACHE_ENTRIES = 24
         private const val MAX_DISK_CACHE_FILES = 36

@@ -745,23 +745,54 @@ class AutonomousTutorAiClient(
         language: AppLanguage,
         selectedModel: GeminiModelOption
     ): List<InBoardQuestion> {
+        val targetCount = questionCount.coerceIn(3, 20)
         val prompt = ClassroomAiPrompts.buildInBoardMultiQuizPrompt(
             subjectTitle = subjectTitle,
             plan = plan,
             ideaIndices = ideaIndices,
-            questionCount = questionCount,
+            questionCount = targetCount,
             difficulty = difficulty,
             chunks = chunks,
             language = language
         )
         val rawJson = callJsonTextModel(
-            requestSignature = "inboard_quiz_${plan.topicId}_${questionCount}_${difficulty.name}_${ideaIndices.joinToString("-")}",
+            requestSignature = "inboard_quiz_${plan.topicId}_${targetCount}_${difficulty.name}_${ideaIndices.joinToString("-")}",
             prompt = prompt,
             selectedModel = selectedModel,
             taskLabel = "InBoardQuiz",
-            timeoutMs = 34_000L
+            timeoutMs = 38_000L
         )
-        return ClassroomAiPrompts.parseInBoardQuizQuestions(rawJson)
+        val firstBatch = ClassroomAiPrompts.parseInBoardQuizQuestions(rawJson)
+        if (firstBatch.size >= targetCount) {
+            return firstBatch.take(targetCount)
+        }
+
+        // Strict MCQ Repair/Top-Up: if any invalid/non-MCQ items were rejected by validator,
+        // automatically request the remaining count as strict 4-option MCQs (max 1 retry).
+        val remaining = (targetCount - firstBatch.size).coerceAtLeast(1)
+        val topUpBatch = runCatching {
+            val topUpPrompt = ClassroomAiPrompts.buildInBoardMultiQuizPrompt(
+                subjectTitle = subjectTitle,
+                plan = plan,
+                ideaIndices = ideaIndices,
+                questionCount = remaining,
+                difficulty = difficulty,
+                chunks = chunks,
+                language = language,
+                avoidPrompts = firstBatch.map { it.prompt }
+            )
+            val topUpJson = callJsonTextModel(
+                requestSignature = "inboard_quiz_topup_${plan.topicId}_${remaining}_${System.currentTimeMillis() % 10_000}",
+                prompt = topUpPrompt,
+                selectedModel = selectedModel,
+                taskLabel = "InBoardQuizTopUp",
+                timeoutMs = 32_000L
+            )
+            ClassroomAiPrompts.parseInBoardQuizQuestions(topUpJson)
+        }.getOrDefault(emptyList())
+
+        return ClassroomAiPrompts.validateAndFilterStrictMcq(firstBatch + topUpBatch)
+            .take(targetCount)
     }
 
     /**

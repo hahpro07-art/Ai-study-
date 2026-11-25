@@ -89,10 +89,12 @@ data class ClassroomActions(
     val onUpdateQuizConfig: (count: Int, difficulty: ExamDifficulty, ideaIndices: List<Int>) -> Unit = { _, _, _ -> },
     val onGenerateMultiQuiz: () -> Unit = {},
     val onSelectQuizQuestion: (index: Int) -> Unit = {},
+    val onSelectPendingQuizOption: (questionId: String, option: String) -> Unit = { _, _ -> },
     val onSubmitQuizAnswer: (questionId: String, answer: String) -> Unit = { _, _ -> },
     val onRevealQuizHint: (questionId: String) -> Unit = {},
     val onFinishMultiQuiz: () -> Unit = {},
-    val onResetMultiQuiz: () -> Unit = {}
+    val onResetMultiQuiz: () -> Unit = {},
+    val onRetestWeakQuizIdeas: () -> Unit = {}
 )
 
 /**

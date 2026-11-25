@@ -148,7 +148,7 @@ class ProfessorTtsEngine(context: Context) {
     }
 
     fun speak(text: String, preferredLanguage: AppLanguage, onDone: (() -> Unit)? = null) {
-        val cleanText = sanitizeForSpeech(text)
+        val cleanText = ScientificSpeechNormalizer.normalizeForSpeech(text, preferredLanguage)
         if (cleanText.isBlank()) {
             onDone?.invoke()
             return
@@ -169,8 +169,13 @@ class ProfessorTtsEngine(context: Context) {
             onDone?.invoke()
             return
         }
-        engine.setSpeechRate(_speechRate.value)
-        engine.setPitch(0.98f)
+        val sp = runCatching {
+            appContext.getSharedPreferences("scholar_offline_tts_prefs", Context.MODE_PRIVATE)
+        }.getOrNull()
+        val effectiveRate = sp?.getFloat("speech_rate", _speechRate.value)?.coerceIn(0.7f, 1.5f) ?: _speechRate.value
+        val effectivePitch = sp?.getFloat("speech_pitch", 0.98f)?.coerceIn(0.8f, 1.2f) ?: 0.98f
+        engine.setSpeechRate(effectiveRate)
+        engine.setPitch(effectivePitch)
 
         val uttId = "prof_${UUID.randomUUID()}"
         activeUtteranceId = uttId

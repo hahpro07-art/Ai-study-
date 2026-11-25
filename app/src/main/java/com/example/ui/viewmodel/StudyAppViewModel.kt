@@ -2628,6 +2628,23 @@ class StudyAppViewModel(
                 }
             }
             PostPresentationDecision.AUTO_ADVANCE_NEXT_STEP -> {
+                val activeBoard = st.activeClassroomBoard
+                if (activeBoard != null && activeBoard.kind == ClassroomBoardKind.CONCEPT) {
+                    val activeNode = st.preparationPlan.mainIdeas.firstOrNull { it.ideaIndex == activeBoard.conceptIndex }
+                    val completeness = ClassroomTimelineEngine.evaluateIdeaCompleteness(
+                        board = activeBoard,
+                        ideaNode = activeNode,
+                        activeSegmentIndex = st.activeSegmentIndexSaved
+                    )
+                    if (!completeness.canAutoAdvance) {
+                        _autonomousTutorState.update {
+                            if (!it.isGeneratingTurn && it.teachingState == AutonomousTeachingState.PRESENTING) {
+                                it.copy(teachingState = AutonomousTeachingState.IDLE)
+                            } else it
+                        }
+                        return
+                    }
+                }
                 autopilotAdvanceJob?.cancel()
                 _autonomousTutorState.update {
                     it.copy(teachingState = AutonomousTeachingState.RESUMING)
@@ -4126,7 +4143,7 @@ class StudyAppViewModel(
         _autonomousTutorState.update { st ->
             st.copy(
                 inBoardQuiz = st.inBoardQuiz.copy(
-                    selectedQuestionCount = count.coerceIn(3, 15),
+                    selectedQuestionCount = count.coerceIn(3, 20),
                     selectedDifficulty = difficulty.name,
                     selectedIdeaIndices = ideaIndices.toSet()
                 )
@@ -4184,8 +4201,10 @@ class StudyAppViewModel(
                         inBoardQuiz = cur.inBoardQuiz.copy(
                             questions = questions,
                             currentIndex = 0,
+                            pendingSelections = emptyMap(),
                             isCompleted = false,
                             isGenerating = false,
+                            weakConceptsToReview = emptyList(),
                             errorMessage = null
                         ),
                         tutorExpression = TutorExpression.QUESTIONING
@@ -4215,6 +4234,16 @@ class StudyAppViewModel(
         _autonomousTutorState.update { st ->
             val maxIdx = (st.inBoardQuiz.questions.size - 1).coerceAtLeast(0)
             st.copy(inBoardQuiz = st.inBoardQuiz.copy(currentIndex = index.coerceIn(0, maxIdx)))
+        }
+    }
+
+    fun selectPendingInBoardQuizOption(questionId: String, option: String) {
+        _autonomousTutorState.update { st ->
+            st.copy(
+                inBoardQuiz = st.inBoardQuiz.copy(
+                    pendingSelections = st.inBoardQuiz.pendingSelections + (questionId to option)
+                )
+            )
         }
     }
 
@@ -4310,8 +4339,12 @@ class StudyAppViewModel(
     fun finishInBoardMultiQuiz() {
         val subjectId = _workspace.value.activeSubjectId ?: return
         _autonomousTutorState.update { st ->
-            val weakTitles = st.inBoardQuiz.questions
-                .filter { it.isSubmitted && it.isCorrect == false }
+            val wrongQs = st.inBoardQuiz.questions.filter { it.isCorrect != true }
+            val weakIndices = wrongQs
+                .map { it.conceptIndex }
+                .filter { it >= 0 }
+                .distinct()
+            val weakTitles = wrongQs
                 .mapNotNull { q ->
                     q.conceptTitle.ifBlank {
                         st.preparationPlan.mainIdeas.firstOrNull { it.ideaIndex == q.conceptIndex }?.title.orEmpty()
@@ -4335,12 +4368,39 @@ class StudyAppViewModel(
                 inBoardQuiz = st.inBoardQuiz.copy(
                     questions = emptyList(),
                     currentIndex = 0,
+                    pendingSelections = emptyMap(),
+                    weakConceptsToReview = emptyList(),
                     isCompleted = false,
                     errorMessage = null
                 )
             )
         }
         viewModelScope.launch { persistAutonomousSession(subjectId) }
+    }
+
+    fun retestWeakInBoardQuizIdeas() {
+        val st = _autonomousTutorState.value
+        val weakIndices = st.inBoardQuiz.weakIdeaIndices.ifEmpty {
+            st.inBoardQuiz.questions
+                .filter { it.isCorrect != true && it.conceptIndex >= 0 }
+                .map { it.conceptIndex }
+                .distinct()
+        }
+        val targetCount = (weakIndices.size * 3).coerceIn(5, 10)
+        _autonomousTutorState.update { cur ->
+            cur.copy(
+                inBoardQuiz = cur.inBoardQuiz.copy(
+                    selectedIdeaIndices = weakIndices.toSet(),
+                    selectedQuestionCount = targetCount,
+                    questions = emptyList(),
+                    currentIndex = 0,
+                    pendingSelections = emptyMap(),
+                    isCompleted = false,
+                    errorMessage = null
+                )
+            )
+        }
+        generateInBoardMultiQuiz()
     }
 
     private fun selectChunksForTopic(

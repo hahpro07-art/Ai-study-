@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -73,17 +74,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.ai.ProfessorVerdict
+import com.example.data.ai.TutorExpression
+import com.example.data.ai.TutorStageFocus
 import com.example.data.ai.WhiteboardInteractionEntry
 import com.example.data.ai.WhiteboardLesson
 import com.example.data.ai.WhiteboardSlide
+import com.example.domain.voice.MouthViseme
 import com.example.domain.voice.ProfessorTtsEngine
 import com.example.domain.voice.StudentSpeechInputController
 import com.example.ui.theme.ErrorCoral
@@ -346,24 +352,97 @@ fun ProfessorWhiteboardPane(
             }
         }
 
-        // 2. Interactive Chalkboard Surface (with Live Animated Vector Drawing)
-        WhiteboardCanvasSection(
-            slide = currentSlide,
-            slideIndex = safeIndex,
-            totalSlides = lesson.slides.size,
-            revealCharCount = revealCharCount,
-            totalBoardChars = totalBoardChars,
-            isSpeaking = isSpeaking,
-            isWriting = isWritingActive,
-            liveAdditions = liveAdditions,
-            liveDrawingAdditions = liveDrawingAdditions,
-            strings = strings,
-            onRevealAllClick = {
-                revealCharCount = totalBoardChars
-                isWritingActive = false
-            },
-            onJumpToCitation = onJumpToCitation
-        )
+        // 2. Horizontal Sibling Row: 80% Interactive Chalkboard Surface + 20% Full-Body Standing Professor
+        val isRtlLayout = LocalLayoutDirection.current == LayoutDirection.Rtl
+        val liveExpression = when {
+            isListening -> TutorExpression.LISTENING
+            isProfessorEvaluating -> TutorExpression.THINKING
+            isSpeaking && isWritingActive -> TutorExpression.POINTING_BOARD
+            isSpeaking -> TutorExpression.EXPLAINING
+            else -> TutorExpression.IDLE
+        }
+        val liveViseme = if (isSpeaking) {
+            when (((spokenProgress * 20f).toInt()) % 4) {
+                0 -> MouthViseme.OPEN_AH
+                1 -> MouthViseme.WIDE_EE
+                2 -> MouthViseme.SMALL_ROUND
+                else -> MouthViseme.ROUND_OO
+            }
+        } else {
+            MouthViseme.CLOSED
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(480.dp)
+                .testTag("whiteboard_stage_horizontal_row"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            if (isRtlLayout) {
+                AnimatedTutorStudioCard(
+                    expression = liveExpression,
+                    viseme = liveViseme,
+                    audioAmplitude = if (isSpeaking) 0.58f else 0f,
+                    studentMicRms = if (isListening) 0.5f else 0f,
+                    isSpeaking = isSpeaking,
+                    isListening = isListening,
+                    isThinking = isProfessorEvaluating,
+                    stageFocus = TutorStageFocus.TUTOR_AND_BOARD,
+                    language = language,
+                    standingFullBody = true,
+                    pointTowardLeft = true,
+                    onToggleStageFocus = {},
+                    modifier = Modifier
+                        .weight(0.20f)
+                        .fillMaxHeight()
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(0.80f)
+                    .fillMaxHeight()
+            ) {
+                WhiteboardCanvasSection(
+                    slide = currentSlide,
+                    slideIndex = safeIndex,
+                    totalSlides = lesson.slides.size,
+                    revealCharCount = revealCharCount,
+                    totalBoardChars = totalBoardChars,
+                    isSpeaking = isSpeaking,
+                    isWriting = isWritingActive,
+                    liveAdditions = liveAdditions,
+                    liveDrawingAdditions = liveDrawingAdditions,
+                    strings = strings,
+                    onRevealAllClick = {
+                        revealCharCount = totalBoardChars
+                        isWritingActive = false
+                    },
+                    onJumpToCitation = onJumpToCitation
+                )
+            }
+
+            if (!isRtlLayout) {
+                AnimatedTutorStudioCard(
+                    expression = liveExpression,
+                    viseme = liveViseme,
+                    audioAmplitude = if (isSpeaking) 0.58f else 0f,
+                    studentMicRms = if (isListening) 0.5f else 0f,
+                    isSpeaking = isSpeaking,
+                    isListening = isListening,
+                    isThinking = isProfessorEvaluating,
+                    stageFocus = TutorStageFocus.TUTOR_AND_BOARD,
+                    language = language,
+                    standingFullBody = true,
+                    pointTowardLeft = true,
+                    onToggleStageFocus = {},
+                    modifier = Modifier
+                        .weight(0.20f)
+                        .fillMaxHeight()
+                )
+            }
+        }
 
         // 3. Voice & Board Transport Control Bar
         Surface(

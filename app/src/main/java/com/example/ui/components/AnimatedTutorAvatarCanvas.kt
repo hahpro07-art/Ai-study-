@@ -115,6 +115,8 @@ fun AnimatedTutorStudioCard(
     stageFocus: TutorStageFocus,
     language: AppLanguage,
     compactHeight: Boolean = false,
+    standingFullBody: Boolean = false,
+    pointTowardLeft: Boolean = true,
     onToggleStageFocus: () -> Unit,
     onTutorTapped: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -178,7 +180,82 @@ fun AnimatedTutorStudioCard(
             .fillMaxWidth()
             .testTag("animated_tutor_studio_card")
     ) {
-        if (compactHeight) {
+        if (standingFullBody) {
+            // Full-height Standing Virtual Professor docked beside the Smartboard (20% Row sibling)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(StudioBgTop, StudioBgBottom, Color(0xFF081714))))
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Surface(
+                    color = auraColor.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(999.dp),
+                    border = BorderStroke(0.8.dp, auraColor.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(auraColor)
+                        )
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFE0F2F1),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
+                            tapPulseTrigger++
+                            onTutorTapped()
+                        }
+                        .testTag("animated_tutor_avatar_canvas")
+                ) {
+                    AnimatedProfessorAvatarCanvas(
+                        expression = expression,
+                        viseme = viseme,
+                        audioAmplitude = audioAmplitude,
+                        isSpeaking = isSpeaking,
+                        isListening = isListening,
+                        isThinking = isThinking,
+                        auraColor = auraColor,
+                        tapBounce = tapBounce.value,
+                        standingFullBody = true,
+                        pointTowardLeft = pointTowardLeft,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                LiveAudioWaveformBar(
+                    level = if (isListening) studentMicRms else audioAmplitude,
+                    isActive = isSpeaking || isListening,
+                    accentColor = auraColor,
+                    barCount = 15,
+                    barHeight = 22.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("tutor_live_waveform")
+                )
+            }
+        } else if (compactHeight) {
             // Sleek horizontal studio card for Phones so the character sits gracefully above the Smartboard without hiding content
             Row(
                 modifier = Modifier
@@ -629,6 +706,8 @@ private fun AnimatedProfessorAvatarCanvas(
     isThinking: Boolean,
     auraColor: Color,
     tapBounce: Float,
+    standingFullBody: Boolean = false,
+    pointTowardLeft: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val infinite = rememberInfiniteTransition(label = "professor_idle")
@@ -711,10 +790,11 @@ private fun AnimatedProfessorAvatarCanvas(
         label = "head_tilt"
     )
 
+    val boardDir = if (pointTowardLeft) -1f else 1f
     val targetGazeX = when {
-        expression == TutorExpression.POINTING_BOARD -> 0.28f
-        isThinking || expression == TutorExpression.THINKING -> -0.22f
-        else -> 0f
+        expression == TutorExpression.POINTING_BOARD || (standingFullBody && isSpeaking) -> 0.30f * boardDir
+        isThinking || expression == TutorExpression.THINKING -> -0.22f * boardDir
+        else -> if (standingFullBody) 0.14f * boardDir else 0f
     }
     val gazeX by animateFloatAsState(
         targetValue = targetGazeX,
@@ -746,7 +826,12 @@ private fun AnimatedProfessorAvatarCanvas(
     )
 
     val pointingBlend by animateFloatAsState(
-        targetValue = if (expression == TutorExpression.POINTING_BOARD) 1f else 0f,
+        targetValue = when {
+            expression == TutorExpression.POINTING_BOARD -> 1f
+            standingFullBody && isSpeaking -> 0.72f
+            standingFullBody -> 0.28f
+            else -> 0f
+        },
         animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow),
         label = "pointing_blend"
     )
@@ -755,7 +840,7 @@ private fun AnimatedProfessorAvatarCanvas(
         val w = size.width
         val h = size.height
         val cx = w * 0.5f
-        val unit = minOf(w, h)
+        val unit = if (standingFullBody) minOf(w * 0.92f, h * 0.42f) else minOf(w, h)
         val breathOffset = sin(breathPhase) * unit * 0.012f
         val speakBob = if (isSpeaking) sin(gesturePhase * 2f) * audioAmplitude * unit * 0.012f else 0f
         val nodOffset = -tapBounce * unit * 0.03f
@@ -784,77 +869,221 @@ private fun AnimatedProfessorAvatarCanvas(
             )
         }
 
-        // 2. Tailored Academic Shoulders & Blazer (moves softly with breathing)
-        val shoulderTopY = h * 0.67f + breathOffset
-        val blazerPath = Path().apply {
-            moveTo(cx - unit * 0.42f, h + unit * 0.05f)
-            quadraticTo(cx - unit * 0.38f, shoulderTopY, cx - unit * 0.14f, shoulderTopY - unit * 0.03f)
-            lineTo(cx + unit * 0.14f, shoulderTopY - unit * 0.03f)
-            quadraticTo(cx + unit * 0.38f, shoulderTopY, cx + unit * 0.42f, h + unit * 0.05f)
-            close()
+        // 2. Tailored Academic Body (Full Standing Figure vs Bust Portrait)
+        val headCenter: Offset
+        val headRx: Float
+        val headRy: Float
+
+        if (standingFullBody) {
+            val floorY = h * 0.94f
+            // Soft classroom studio floor shadow beneath standing feet
+            drawOval(
+                color = Color.Black.copy(alpha = 0.36f),
+                topLeft = Offset(cx - unit * 0.36f, floorY - unit * 0.045f),
+                size = Size(unit * 0.72f, unit * 0.09f)
+            )
+
+            // Standing Trousers & Shoes (lower body: 0.57h..0.94h)
+            val waistY = h * 0.565f + breathOffset * 0.5f
+            val trouserColor = Color(0xFF152433)
+            val trouserShade = Color(0xFF0E1924)
+            val shoeColor = Color(0xFF1E1B18)
+            val legW = unit * 0.135f
+            val legGap = unit * 0.035f
+            // Left leg
+            drawRoundRect(
+                color = trouserColor,
+                topLeft = Offset(cx - legGap / 2f - legW, waistY),
+                size = Size(legW, (floorY - waistY - unit * 0.04f).coerceAtLeast(10f)),
+                cornerRadius = CornerRadius(unit * 0.04f, unit * 0.04f)
+            )
+            // Right leg
+            drawRoundRect(
+                color = trouserShade,
+                topLeft = Offset(cx + legGap / 2f, waistY),
+                size = Size(legW, (floorY - waistY - unit * 0.04f).coerceAtLeast(10f)),
+                cornerRadius = CornerRadius(unit * 0.04f, unit * 0.04f)
+            )
+            // Shoes
+            drawOval(
+                color = shoeColor,
+                topLeft = Offset(cx - legGap / 2f - legW * 1.15f, floorY - unit * 0.075f),
+                size = Size(legW * 1.25f, unit * 0.078f)
+            )
+            drawOval(
+                color = shoeColor,
+                topLeft = Offset(cx + legGap / 2f - legW * 0.05f, floorY - unit * 0.075f),
+                size = Size(legW * 1.25f, unit * 0.078f)
+            )
+
+            // Tailored Full-Length Academic Blazer Torso (0.29h..0.59h)
+            val shoulderTopY = h * 0.295f + breathOffset
+            val blazerBottomY = h * 0.595f + breathOffset * 0.5f
+            val shoulderHalfW = unit * 0.34f
+            val waistHalfW = unit * 0.25f
+            val blazerPath = Path().apply {
+                moveTo(cx - waistHalfW, blazerBottomY)
+                lineTo(cx - shoulderHalfW, shoulderTopY + unit * 0.06f)
+                quadraticTo(cx - shoulderHalfW * 0.85f, shoulderTopY - unit * 0.01f, cx - unit * 0.13f, shoulderTopY - unit * 0.025f)
+                lineTo(cx + unit * 0.13f, shoulderTopY - unit * 0.025f)
+                quadraticTo(cx + shoulderHalfW * 0.85f, shoulderTopY - unit * 0.01f, cx + shoulderHalfW, shoulderTopY + unit * 0.06f)
+                lineTo(cx + waistHalfW, blazerBottomY)
+                close()
+            }
+            drawPath(blazerPath, color = BlazerMain)
+
+            // Non-pointing resting arm (on side away from Smartboard)
+            val restDir = -boardDir
+            val restShoulder = Offset(cx + restDir * shoulderHalfW * 0.86f, shoulderTopY + unit * 0.08f)
+            val restElbow = Offset(cx + restDir * (shoulderHalfW * 1.02f), h * 0.455f + breathOffset)
+            val restHand = Offset(cx + restDir * (waistHalfW * 0.92f), h * 0.575f + breathOffset)
+            drawLine(
+                color = BlazerShadow,
+                start = restShoulder,
+                end = restElbow,
+                strokeWidth = unit * 0.115f,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = BlazerShadow,
+                start = restElbow,
+                end = restHand,
+                strokeWidth = unit * 0.10f,
+                cap = StrokeCap.Round
+            )
+            drawCircle(color = SkinBase, radius = unit * 0.048f, center = restHand)
+
+            // Shirt V-neck & tie
+            val shirtPath = Path().apply {
+                moveTo(cx - unit * 0.095f, shoulderTopY - unit * 0.02f)
+                lineTo(cx, shoulderTopY + unit * 0.21f)
+                lineTo(cx + unit * 0.095f, shoulderTopY - unit * 0.02f)
+                close()
+            }
+            drawPath(shirtPath, color = ShirtWhite)
+
+            val tiePath = Path().apply {
+                moveTo(cx - unit * 0.022f, shoulderTopY + unit * 0.015f)
+                lineTo(cx + unit * 0.022f, shoulderTopY + unit * 0.015f)
+                lineTo(cx + unit * 0.028f, shoulderTopY + unit * 0.19f)
+                lineTo(cx, shoulderTopY + unit * 0.23f)
+                lineTo(cx - unit * 0.028f, shoulderTopY + unit * 0.19f)
+                close()
+            }
+            drawPath(tiePath, color = TieAccent)
+
+            // Blazer lapels & buttons
+            val leftLapel = Path().apply {
+                moveTo(cx - unit * 0.11f, shoulderTopY - unit * 0.02f)
+                lineTo(cx - unit * 0.012f, shoulderTopY + unit * 0.19f)
+                lineTo(cx - unit * 0.145f, shoulderTopY + unit * 0.14f)
+                close()
+            }
+            val rightLapel = Path().apply {
+                moveTo(cx + unit * 0.11f, shoulderTopY - unit * 0.02f)
+                lineTo(cx + unit * 0.012f, shoulderTopY + unit * 0.19f)
+                lineTo(cx + unit * 0.145f, shoulderTopY + unit * 0.14f)
+                close()
+            }
+            drawPath(leftLapel, color = BlazerLapel)
+            drawPath(rightLapel, color = BlazerLapel)
+            drawCircle(
+                color = ChalkGlowGold,
+                radius = unit * 0.014f,
+                center = Offset(cx + unit * 0.095f, shoulderTopY + unit * 0.095f)
+            )
+            // Blazer center seam + 2 buttons
+            drawLine(
+                color = BlazerShadow,
+                start = Offset(cx, shoulderTopY + unit * 0.22f),
+                end = Offset(cx, blazerBottomY),
+                strokeWidth = unit * 0.012f
+            )
+            drawCircle(color = BlazerShadow, radius = unit * 0.014f, center = Offset(cx + unit * 0.026f, shoulderTopY + unit * 0.27f))
+            drawCircle(color = BlazerShadow, radius = unit * 0.014f, center = Offset(cx + unit * 0.026f, shoulderTopY + unit * 0.36f))
+
+            // Neck
+            drawRoundRect(
+                color = SkinBase,
+                topLeft = Offset(cx - unit * 0.062f, h * 0.235f + breathOffset),
+                size = Size(unit * 0.124f, unit * 0.13f),
+                cornerRadius = CornerRadius(unit * 0.045f, unit * 0.045f)
+            )
+            drawOval(
+                color = SkinShadow.copy(alpha = 0.45f),
+                topLeft = Offset(cx - unit * 0.066f, h * 0.245f + breathOffset),
+                size = Size(unit * 0.132f, unit * 0.06f)
+            )
+
+            headCenter = Offset(cx, h * 0.168f + breathOffset + speakBob + nodOffset)
+            headRx = unit * 0.185f
+            headRy = unit * 0.215f
+        } else {
+            val shoulderTopY = h * 0.67f + breathOffset
+            val blazerPath = Path().apply {
+                moveTo(cx - unit * 0.42f, h + unit * 0.05f)
+                quadraticTo(cx - unit * 0.38f, shoulderTopY, cx - unit * 0.14f, shoulderTopY - unit * 0.03f)
+                lineTo(cx + unit * 0.14f, shoulderTopY - unit * 0.03f)
+                quadraticTo(cx + unit * 0.38f, shoulderTopY, cx + unit * 0.42f, h + unit * 0.05f)
+                close()
+            }
+            drawPath(blazerPath, color = BlazerMain)
+
+            val shirtPath = Path().apply {
+                moveTo(cx - unit * 0.105f, shoulderTopY - unit * 0.025f)
+                lineTo(cx, shoulderTopY + unit * 0.19f)
+                lineTo(cx + unit * 0.105f, shoulderTopY - unit * 0.025f)
+                close()
+            }
+            drawPath(shirtPath, color = ShirtWhite)
+
+            val tiePath = Path().apply {
+                moveTo(cx - unit * 0.024f, shoulderTopY + unit * 0.015f)
+                lineTo(cx + unit * 0.024f, shoulderTopY + unit * 0.015f)
+                lineTo(cx + unit * 0.032f, shoulderTopY + unit * 0.19f)
+                lineTo(cx, shoulderTopY + unit * 0.23f)
+                lineTo(cx - unit * 0.032f, shoulderTopY + unit * 0.19f)
+                close()
+            }
+            drawPath(tiePath, color = TieAccent)
+
+            val leftLapel = Path().apply {
+                moveTo(cx - unit * 0.12f, shoulderTopY - unit * 0.025f)
+                lineTo(cx - unit * 0.015f, shoulderTopY + unit * 0.18f)
+                lineTo(cx - unit * 0.155f, shoulderTopY + unit * 0.14f)
+                close()
+            }
+            val rightLapel = Path().apply {
+                moveTo(cx + unit * 0.12f, shoulderTopY - unit * 0.025f)
+                lineTo(cx + unit * 0.015f, shoulderTopY + unit * 0.18f)
+                lineTo(cx + unit * 0.155f, shoulderTopY + unit * 0.14f)
+                close()
+            }
+            drawPath(leftLapel, color = BlazerLapel)
+            drawPath(rightLapel, color = BlazerLapel)
+
+            drawCircle(
+                color = ChalkGlowGold,
+                radius = unit * 0.014f,
+                center = Offset(cx + unit * 0.105f, shoulderTopY + unit * 0.095f)
+            )
+
+            drawRoundRect(
+                color = SkinBase,
+                topLeft = Offset(cx - unit * 0.068f, h * 0.54f + breathOffset),
+                size = Size(unit * 0.136f, unit * 0.15f),
+                cornerRadius = CornerRadius(unit * 0.05f, unit * 0.05f)
+            )
+            drawOval(
+                color = SkinShadow.copy(alpha = 0.45f),
+                topLeft = Offset(cx - unit * 0.072f, h * 0.56f + breathOffset),
+                size = Size(unit * 0.144f, unit * 0.075f)
+            )
+
+            headCenter = Offset(cx, h * 0.415f + breathOffset + speakBob + nodOffset)
+            headRx = unit * 0.195f
+            headRy = unit * 0.228f
         }
-        drawPath(blazerPath, color = BlazerMain)
-
-        // Shirt V-neck & subtle tie
-        val shirtPath = Path().apply {
-            moveTo(cx - unit * 0.105f, shoulderTopY - unit * 0.025f)
-            lineTo(cx, shoulderTopY + unit * 0.19f)
-            lineTo(cx + unit * 0.105f, shoulderTopY - unit * 0.025f)
-            close()
-        }
-        drawPath(shirtPath, color = ShirtWhite)
-
-        // Tie
-        val tiePath = Path().apply {
-            moveTo(cx - unit * 0.024f, shoulderTopY + unit * 0.015f)
-            lineTo(cx + unit * 0.024f, shoulderTopY + unit * 0.015f)
-            lineTo(cx + unit * 0.032f, shoulderTopY + unit * 0.19f)
-            lineTo(cx, shoulderTopY + unit * 0.23f)
-            lineTo(cx - unit * 0.032f, shoulderTopY + unit * 0.19f)
-            close()
-        }
-        drawPath(tiePath, color = TieAccent)
-
-        // Left & Right Blazer Lapels
-        val leftLapel = Path().apply {
-            moveTo(cx - unit * 0.12f, shoulderTopY - unit * 0.025f)
-            lineTo(cx - unit * 0.015f, shoulderTopY + unit * 0.18f)
-            lineTo(cx - unit * 0.155f, shoulderTopY + unit * 0.14f)
-            close()
-        }
-        val rightLapel = Path().apply {
-            moveTo(cx + unit * 0.12f, shoulderTopY - unit * 0.025f)
-            lineTo(cx + unit * 0.015f, shoulderTopY + unit * 0.18f)
-            lineTo(cx + unit * 0.155f, shoulderTopY + unit * 0.14f)
-            close()
-        }
-        drawPath(leftLapel, color = BlazerLapel)
-        drawPath(rightLapel, color = BlazerLapel)
-
-        // Gold academic lapel badge
-        drawCircle(
-            color = ChalkGlowGold,
-            radius = unit * 0.014f,
-            center = Offset(cx + unit * 0.105f, shoulderTopY + unit * 0.095f)
-        )
-
-        // Neck with soft jaw shadow
-        drawRoundRect(
-            color = SkinBase,
-            topLeft = Offset(cx - unit * 0.068f, h * 0.54f + breathOffset),
-            size = Size(unit * 0.136f, unit * 0.15f),
-            cornerRadius = CornerRadius(unit * 0.05f, unit * 0.05f)
-        )
-        drawOval(
-            color = SkinShadow.copy(alpha = 0.45f),
-            topLeft = Offset(cx - unit * 0.072f, h * 0.56f + breathOffset),
-            size = Size(unit * 0.144f, unit * 0.075f)
-        )
-
-        // 3. Head, Hair, Glasses, Eyes, Eyebrows & Lip-Synced Mouth (with tilt + breathing + nod)
-        val headCenter = Offset(cx, h * 0.415f + breathOffset + speakBob + nodOffset)
-        val headRx = unit * 0.195f
-        val headRy = unit * 0.228f
 
         withTransform({
             rotate(degrees = headTilt + sin(breathPhase) * 1.1f, pivot = headCenter)
@@ -1042,31 +1271,78 @@ private fun AnimatedProfessorAvatarCanvas(
             )
         }
 
-        // 4. Expressive Gestures: Pointing Chalk Stylus (POINTING_BOARD) or Thought Rings (THINKING)
-        if (pointingBlend > 0.04f) {
-            val wave = sin(gesturePhase) * unit * 0.018f
-            val handCenter = Offset(
-                x = cx + unit * (0.28f + 0.04f * pointingBlend),
-                y = h * (0.76f - 0.18f * pointingBlend) + wave
+        // 4. Expressive Gestures: Board-side Gesturing Arm & Chalk Pointer aimed toward the Smartboard
+        if (standingFullBody) {
+            val wave = if (isSpeaking) sin(gesturePhase) * unit * 0.024f else sin(breathPhase) * unit * 0.008f
+            val armShoulder = Offset(cx + boardDir * unit * 0.30f, h * 0.33f + breathOffset)
+            val armElbow = Offset(
+                x = cx + boardDir * unit * (0.37f + 0.05f * pointingBlend),
+                y = h * (0.46f - 0.04f * pointingBlend) + wave * 0.5f
             )
-            // Raised forearm sleeve
+            val handCenter = Offset(
+                x = cx + boardDir * unit * (0.36f + 0.14f * pointingBlend),
+                y = h * (0.50f - 0.15f * pointingBlend) + wave
+            )
             drawLine(
                 color = BlazerShadow,
-                start = Offset(cx + unit * 0.24f, h * 0.96f),
+                start = armShoulder,
+                end = armElbow,
+                strokeWidth = unit * 0.115f,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = BlazerMain,
+                start = armElbow,
+                end = handCenter,
+                strokeWidth = unit * 0.10f,
+                cap = StrokeCap.Round
+            )
+            // Academic wooden/gold pointer extending toward the Smartboard edge
+            val tip = Offset(
+                x = (handCenter.x + boardDir * unit * (0.20f + 0.08f * pointingBlend)).coerceIn(w * 0.03f, w * 0.97f),
+                y = handCenter.y - unit * (0.14f + 0.06f * pointingBlend)
+            )
+            drawLine(
+                color = ChalkGlowGold,
+                start = handCenter,
+                end = tip,
+                strokeWidth = unit * 0.022f,
+                cap = StrokeCap.Round
+            )
+            if (isSpeaking || expression == TutorExpression.POINTING_BOARD) {
+                drawCircle(
+                    color = ChalkGlowGold.copy(alpha = 0.36f * pointingBlend),
+                    radius = unit * 0.046f,
+                    center = tip
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = unit * 0.016f,
+                    center = tip
+                )
+            }
+            drawCircle(color = SkinBase, radius = unit * 0.048f, center = handCenter)
+        } else if (pointingBlend > 0.04f) {
+            val wave = sin(gesturePhase) * unit * 0.018f
+            val handCenter = Offset(
+                x = cx + boardDir * unit * (0.28f + 0.04f * pointingBlend),
+                y = h * (0.76f - 0.18f * pointingBlend) + wave
+            )
+            drawLine(
+                color = BlazerShadow,
+                start = Offset(cx + boardDir * unit * 0.24f, h * 0.96f),
                 end = handCenter,
                 strokeWidth = unit * 0.085f,
                 cap = StrokeCap.Round
             )
-            // Stylus / Chalk pointer angled toward Smartboard
-            val tip = Offset(handCenter.x + unit * 0.12f, handCenter.y - unit * 0.12f)
+            val tip = Offset(handCenter.x + boardDir * unit * 0.12f, handCenter.y - unit * 0.12f)
             drawLine(
                 color = ChalkGlowGold,
-                start = Offset(handCenter.x - unit * 0.02f, handCenter.y + unit * 0.02f),
+                start = Offset(handCenter.x - boardDir * unit * 0.02f, handCenter.y + unit * 0.02f),
                 end = tip,
                 strokeWidth = unit * 0.020f,
                 cap = StrokeCap.Round
             )
-            // Soft chalk tip glow
             drawCircle(
                 color = ChalkGlowGold.copy(alpha = 0.35f * pointingBlend),
                 radius = unit * 0.042f,
@@ -1077,7 +1353,6 @@ private fun AnimatedProfessorAvatarCanvas(
                 radius = unit * 0.015f,
                 center = tip
             )
-            // Hand holding stylus
             drawCircle(
                 color = SkinBase,
                 radius = unit * 0.048f,

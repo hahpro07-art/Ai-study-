@@ -442,10 +442,12 @@ class HybridAudioEngineUnitTest {
         assertTrue(allCompleted)
         assertEquals(AudioPlaybackState.IDLE, engine.playbackState.value)
         assertEquals(2, engine.activeSegmentIndex.value)
-        // Segment 0 resumed + segment 1 + segment 2 all played
-        assertTrue(playedTexts.any { it.contains("الذرة") })
-        assertTrue(playedTexts.any { it.contains("الإلكترونات") })
-        assertTrue(playedTexts.any { it.contains("الروابط") })
+        // Segment 0 resumed + segment 1 + segment 2 all played (strip optional spoken-only tashkeel)
+        val stripTashkeel = Regex("[\\u064B-\\u065F\\u0670]")
+        val normalizedPlayed = playedTexts.map { it.replace(stripTashkeel, "") }
+        assertTrue(normalizedPlayed.any { it.contains("الذرة") })
+        assertTrue(normalizedPlayed.any { it.contains("الإلكترونات") })
+        assertTrue(normalizedPlayed.any { it.contains("الروابط") })
         engine.release()
     }
 
@@ -952,5 +954,128 @@ class HybridAudioEngineUnitTest {
         assertEquals(listOf(0, 1, 2), completedIndices)
         engine.release()
     }
-}
 
+    @Test
+    fun arabicDiacritizationRatioSpeechNormalizationAndStandardizedAuditionSampleWorkOfflineOnly() {
+        val originalDisplay = "ضغط الدم 120/80 mmHg في الخلية وDNA"
+        val spoken = com.example.domain.voice.ScientificSpeechNormalizer.normalizeForSpeech(
+            raw = originalDisplay,
+            language = AppLanguage.AR
+        )
+        // Original display string is untouched; spoken text expands ratios, units, and key academic diacritics
+        assertEquals("ضغط الدم 120/80 mmHg في الخلية وDNA", originalDisplay)
+        assertTrue("Expected numeric ratio spoken as 'على'", spoken.contains("120 على 80"))
+        assertTrue("Expected selective Arabic diacritization on الخلية", spoken.contains("الخَلِيَّة"))
+
+        val arSample = com.example.domain.voice.StandardizedAuditionSamples.forLanguage(AppLanguage.AR)
+        val enSample = com.example.domain.voice.StandardizedAuditionSamples.forLanguage(AppLanguage.EN)
+        assertTrue(arSample.contains("الميتوكوندريا") && arSample.contains("120/80"))
+        assertTrue(enSample.contains("Mitochondria") && enSample.contains("120/80"))
+
+        val labelAr = com.example.domain.voice.LocalVoiceQualityRanker.buildHumanVoiceLabel(
+            engineLabel = "Google Speech Services",
+            localeTag = "ar-EG",
+            rawVoiceName = "ar-xa-x-arz-local",
+            isNeural = true,
+            isAr = true
+        )
+        assertTrue("Label should honestly mark HQ Candidate without claiming verified Gemini parity", labelAr.contains("مرشح عالي الجودة"))
+    }
+
+    @Test
+    fun auditionVoiceUsesFixedComparisonSampleAndMarksVoiceVerifiedAfterPlayback() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val voice = com.example.domain.voice.LocalTtsVoiceInfo(
+            id = "com.google.android.tts|ar-xa-x-arz-local",
+            rawVoiceName = "ar-xa-x-arz-local",
+            displayName = "العربية (مصر) — مرشح عالي الجودة",
+            enginePackage = "com.google.android.tts",
+            engineLabel = "Google Speech Services",
+            localeTag = "ar-EG",
+            language = AppLanguage.AR,
+            qualityScore = 82,
+            isNeuralCandidate = true,
+            genderHint = "أكاديمي",
+            isOfflineInstalled = true,
+            isVerifiedByTest = false
+        )
+        val driver = object : ProfessorAudioHardwareDriver {
+            val spokenTexts = mutableListOf<String>()
+            private var catalogCallback: ((List<com.example.domain.voice.LocalTtsVoiceInfo>, List<com.example.domain.voice.LocalTtsEngineSummary>, String) -> Unit)? = null
+
+            override fun setOnCatalogUpdated(callback: (List<com.example.domain.voice.LocalTtsVoiceInfo>, List<com.example.domain.voice.LocalTtsEngineSummary>, String) -> Unit) {
+                catalogCallback = callback
+            }
+
+            override fun initialize(onInitialized: (Boolean, String, Boolean, Boolean, String?) -> Unit) {
+                catalogCallback?.invoke(
+                    listOf(voice),
+                    listOf(com.example.domain.voice.LocalTtsEngineSummary(voice.enginePackage, voice.engineLabel, 1, 0, true)),
+                    voice.id
+                )
+                onInitialized(true, voice.enginePackage, true, true, null)
+            }
+
+            override fun requestAudioFocus(onFocusLost: () -> Unit) = Unit
+            override fun abandonAudioFocus() = Unit
+            override fun speakLocal(
+                text: String,
+                language: AppLanguage,
+                speechRate: Float,
+                onStarted: () -> Unit,
+                onRangeProgress: (Float) -> Unit,
+                onDone: () -> Unit,
+                onError: (String) -> Unit
+            ): AudioPlaybackOutcome {
+                spokenTexts.add(text)
+                onStarted()
+                onRangeProgress(1f)
+                onDone()
+                return AudioPlaybackOutcome(succeeded = true, initStatus = "Audition OK")
+            }
+
+            override suspend fun playCloudAudio(
+                payload: CloudAudioPayload,
+                classified: ClassifiedAudioPayload,
+                speechRate: Float,
+                onPlaybackStarted: (String) -> Unit,
+                onPlaybackProgress: (Float, Float) -> Unit
+            ): AudioPlaybackOutcome = AudioPlaybackOutcome(succeeded = false, initStatus = "Disabled")
+
+            override fun pauseActivePlayback() = Unit
+            override fun stopActivePlayback() = Unit
+            override fun setLocalSpeechRate(rate: Float) = Unit
+            override fun release() = Unit
+        }
+
+        var cloudCalls = 0
+        val engine = HybridProfessorAudioEngine(
+            driver = driver,
+            isOnlineProvider = { true },
+            cloudTtsProvider = { _, _ ->
+                cloudCalls++
+                CloudTtsResult.Failure("Cloud TTS forbidden")
+            },
+            dispatcher = dispatcher,
+            offlineOnlyMode = true
+        )
+
+        // Initially unverified (estimated only)
+        assertFalse(engine.availableVoices.value.first().isVerifiedByTest)
+
+        // Run fixed standardized audition sample
+        engine.auditionVoice(voice, AppLanguage.AR)
+        advanceUntilIdle()
+
+        assertEquals(0, cloudCalls)
+        assertEquals(1, driver.spokenTexts.size)
+        assertTrue(
+            "Audition must speak normalized standardized Arabic comparison sample",
+            driver.spokenTexts.first().contains("120 على 80")
+        )
+        val updatedVoice = engine.availableVoices.value.first { it.id == voice.id }
+        assertTrue("Voice must be marked verified ONLY after real audition playback succeeds", updatedVoice.isVerifiedByTest)
+        assertTrue(updatedVoice.lastAuditionStatus.contains("✓"))
+        engine.release()
+    }
+}

@@ -76,17 +76,28 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.example.core.AppLanguage
 import com.example.data.ai.AutonomousTeachingState
 import com.example.data.ai.ClassroomBoard
@@ -169,6 +180,17 @@ fun ClassroomBoardWorkspace(
                 decorFitsSystemWindows = false
             )
         ) {
+            val dialogView = LocalView.current
+            DisposableEffect(dialogView) {
+                val window = (dialogView.parent as? DialogWindowProvider)?.window
+                val controller = window?.let { WindowCompat.getInsetsController(it, dialogView) }
+                controller?.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller?.hide(WindowInsetsCompat.Type.systemBars())
+                onDispose {
+                    controller?.show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
             contentBlock(true)
         }
     } else {
@@ -590,118 +612,73 @@ private fun ClassroomBoardCore(
                 }
             }
 
-            // 2. FULL-BLEED SMARTBOARD + SIDE-STANDING PROFESSOR (RIGHT or LEFT EDGE, NEVER OVERLAPPING)
-            BoxWithConstraints(
+            // 2. MANDATORY HORIZONTAL SIBLING ROW: 80% FULL-HEIGHT SMARTBOARD + 20% FULL-BODY STANDING PROFESSOR
+            // Never collapses vertically below the board; both siblings share the exact same Row & fill available height.
+            val isRtlLayout = LocalLayoutDirection.current == LayoutDirection.Rtl
+            val showProf = state.showProfessorInBoard
+            val placeProfessorFirst = if (isRtlLayout) {
+                state.professorDockSide == ProfessorDockSide.RIGHT
+            } else {
+                state.professorDockSide == ProfessorDockSide.LEFT
+            }
+            val pointTowardLeft = state.professorDockSide == ProfessorDockSide.RIGHT
+
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (isFullscreen) Modifier.weight(1f) else Modifier.heightIn(min = 420.dp))
+                    .then(if (isFullscreen) Modifier.weight(1f) else Modifier.height(540.dp))
+                    .padding(horizontal = if (isFullscreen) 4.dp else 0.dp)
+                    .testTag("classroom_stage_horizontal_row"),
+                horizontalArrangement = Arrangement.spacedBy(if (isFullscreen) 6.dp else 8.dp),
+                verticalAlignment = Alignment.Top
             ) {
-                val isWideTablet = maxWidth >= 600.dp
-                val showProf = state.showProfessorInBoard
-                val professorWidth = if (isFullscreen) {
-                    (maxWidth * 0.19f).coerceIn(178.dp, 224.dp)
-                } else {
-                    218.dp
+                if (showProf && placeProfessorFirst) {
+                    EmbeddedProfessorBay(
+                        presentation = presentation,
+                        studentMicRms = studentMicRms,
+                        statusLabel = professorStateLabel,
+                        language = language,
+                        isFullscreen = isFullscreen,
+                        pointTowardLeft = pointTowardLeft,
+                        onFlipSide = { actions.onFlipProfessorSide() },
+                        onHideProfessor = { actions.onToggleProfessorInBoard() },
+                        modifier = Modifier
+                            .weight(0.20f)
+                            .fillMaxHeight()
+                    )
                 }
 
-                if (isWideTablet && showProf) {
-                    // Wide Tablet (Huawei MatePad 11.5): Board gets 81-84% width; Professor stands cleanly on Right or Left edge!
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(if (isFullscreen) Modifier.fillMaxHeight() else Modifier)
-                            .padding(horizontal = if (isFullscreen) 6.dp else 0.dp),
-                        horizontalArrangement = Arrangement.spacedBy(if (isFullscreen) 8.dp else 10.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        val professorBay: @Composable () -> Unit = {
-                            EmbeddedProfessorBay(
-                                presentation = presentation,
-                                studentMicRms = studentMicRms,
-                                statusLabel = professorStateLabel,
-                                language = language,
-                                compact = false,
-                                isFullscreen = isFullscreen,
-                                onFlipSide = { actions.onFlipProfessorSide() },
-                                onHideProfessor = { actions.onToggleProfessorInBoard() },
-                                modifier = Modifier
-                                    .width(professorWidth)
-                                    .then(if (isFullscreen) Modifier.fillMaxHeight() else Modifier)
-                            )
-                        }
-                        val boardStage: @Composable () -> Unit = {
-                            SmartboardStageArea(
-                                state = state,
-                                activeBoard = activeBoard,
-                                presentation = presentation,
-                                language = language,
-                                isFullscreen = isFullscreen,
-                                actions = actions,
-                                onSpeakSegmentAt = onSpeakSegmentAt,
-                                onLoadSourcePageBitmap = onLoadSourcePageBitmap,
-                                onJumpToCitation = onJumpToCitation,
-                                onRetryScientificImage = onRetryScientificImage,
-                                onClearSmartboard = onClearSmartboard,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .then(if (isFullscreen) Modifier.fillMaxHeight() else Modifier)
-                            )
-                        }
+                SmartboardStageArea(
+                    state = state,
+                    activeBoard = activeBoard,
+                    presentation = presentation,
+                    language = language,
+                    isFullscreen = isFullscreen,
+                    actions = actions,
+                    onSpeakSegmentAt = onSpeakSegmentAt,
+                    onLoadSourcePageBitmap = onLoadSourcePageBitmap,
+                    onJumpToCitation = onJumpToCitation,
+                    onRetryScientificImage = onRetryScientificImage,
+                    onClearSmartboard = onClearSmartboard,
+                    modifier = Modifier
+                        .weight(if (showProf) 0.80f else 1f)
+                        .fillMaxHeight()
+                )
 
-                        // Honor explicit dock side (in RTL Arabic, first child in Row sits on RIGHT edge; second on LEFT edge)
-                        val placeProfessorFirst = if (isAr) {
-                            state.professorDockSide == ProfessorDockSide.RIGHT
-                        } else {
-                            state.professorDockSide == ProfessorDockSide.LEFT
-                        }
-                        if (placeProfessorFirst) {
-                            professorBay()
-                            boardStage()
-                        } else {
-                            boardStage()
-                            professorBay()
-                        }
-                    }
-                } else {
-                    // Compact portrait OR Professor hidden (Board expands to 100% edge-to-edge width!)
-                    Column(
+                if (showProf && !placeProfessorFirst) {
+                    EmbeddedProfessorBay(
+                        presentation = presentation,
+                        studentMicRms = studentMicRms,
+                        statusLabel = professorStateLabel,
+                        language = language,
+                        isFullscreen = isFullscreen,
+                        pointTowardLeft = pointTowardLeft,
+                        onFlipSide = { actions.onFlipProfessorSide() },
+                        onHideProfessor = { actions.onToggleProfessorInBoard() },
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .then(if (isFullscreen) Modifier.fillMaxHeight() else Modifier),
-                        verticalArrangement = Arrangement.spacedBy(if (isFullscreen) 4.dp else 8.dp)
-                    ) {
-                        AnimatedVisibility(visible = showProf) {
-                            EmbeddedProfessorBay(
-                                presentation = presentation,
-                                studentMicRms = studentMicRms,
-                                statusLabel = professorStateLabel,
-                                language = language,
-                                compact = true,
-                                isFullscreen = isFullscreen,
-                                onFlipSide = { actions.onFlipProfessorSide() },
-                                onHideProfessor = { actions.onToggleProfessorInBoard() },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = if (isFullscreen) 6.dp else 0.dp)
-                            )
-                        }
-                        SmartboardStageArea(
-                            state = state,
-                            activeBoard = activeBoard,
-                            presentation = presentation,
-                            language = language,
-                            isFullscreen = isFullscreen,
-                            actions = actions,
-                            onSpeakSegmentAt = onSpeakSegmentAt,
-                            onLoadSourcePageBitmap = onLoadSourcePageBitmap,
-                            onJumpToCitation = onJumpToCitation,
-                            onRetryScientificImage = onRetryScientificImage,
-                            onClearSmartboard = onClearSmartboard,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .then(if (isFullscreen) Modifier.weight(1f) else Modifier)
-                        )
-                    }
+                            .weight(0.20f)
+                            .fillMaxHeight()
+                    )
                 }
             }
 
@@ -865,8 +842,8 @@ private fun EmbeddedProfessorBay(
     studentMicRms: Float,
     statusLabel: String,
     language: AppLanguage,
-    compact: Boolean,
     isFullscreen: Boolean,
+    pointTowardLeft: Boolean,
     onFlipSide: () -> Unit,
     onHideProfessor: () -> Unit,
     modifier: Modifier = Modifier
@@ -874,15 +851,15 @@ private fun EmbeddedProfessorBay(
     val isAr = language == AppLanguage.AR
     Surface(
         color = Color(0xFF0C201D),
-        shape = RoundedCornerShape(if (isFullscreen) 12.dp else 16.dp),
+        shape = RoundedCornerShape(if (isFullscreen) 10.dp else 14.dp),
         border = BorderStroke(1.dp, ClassroomToolbarBorder),
         modifier = modifier.testTag("embedded_professor_bay")
     ) {
         Column(
             modifier = Modifier
-                .padding(8.dp)
-                .then(if (isFullscreen && !compact) Modifier.verticalScroll(rememberScrollState()) else Modifier),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .fillMaxSize()
+                .padding(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -895,13 +872,13 @@ private fun EmbeddedProfessorBay(
                     modifier = Modifier.weight(1f, fill = false)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(7.dp)
+                                .size(6.dp)
                                 .clip(CircleShape)
                                 .background(
                                     when {
@@ -924,7 +901,7 @@ private fun EmbeddedProfessorBay(
                 Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
                     IconButton(
                         onClick = onFlipSide,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
                             Icons.Rounded.SwapHoriz,
@@ -935,7 +912,7 @@ private fun EmbeddedProfessorBay(
                     }
                     IconButton(
                         onClick = onHideProfessor,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
                             Icons.Rounded.PersonOff,
@@ -947,6 +924,7 @@ private fun EmbeddedProfessorBay(
                 }
             }
 
+            // Full-body standing professor fills the vertical 20% column beside the Smartboard
             AnimatedTutorStudioCard(
                 expression = presentation.professorExpression,
                 viseme = presentation.effectiveViseme,
@@ -957,27 +935,31 @@ private fun EmbeddedProfessorBay(
                 isThinking = presentation.isThinking,
                 stageFocus = TutorStageFocus.TUTOR_AND_BOARD,
                 language = language,
-                compactHeight = compact,
+                compactHeight = false,
+                standingFullBody = true,
+                pointTowardLeft = pointTowardLeft,
                 onToggleStageFocus = onHideProfessor,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
             )
 
-            // Live synchronized spoken caption right beneath the standing professor
+            // Compact synchronized live caption strip beneath standing professor
             val caption = presentation.activeSegment?.displayCaption.orEmpty()
             if (caption.isNotBlank()) {
                 Surface(
                     color = Color(0xFF132F2B),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(0.8.dp, ClassroomAccentGold.copy(alpha = 0.28f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = caption,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFFE6F7F2),
-                        maxLines = if (compact) 2 else 6,
+                        maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(8.dp)
+                        modifier = Modifier.padding(6.dp)
                     )
                 }
             }
@@ -1001,7 +983,10 @@ private fun SmartboardStageArea(
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
-    val scrollModifier = if (isFullscreen) Modifier.verticalScroll(rememberScrollState()) else Modifier
+    val useTabbedFixedStage = activeBoard != null &&
+        activeBoard.kind != ClassroomBoardKind.QUIZ &&
+        activeBoard.kind != ClassroomBoardKind.PRACTICE_QA
+    var stageTabIndex by remember(activeBoard?.id) { mutableIntStateOf(0) }
 
     // Compute real-time synchronized whiteboard drawing timeline for the active board
     val effectiveSegIndex = when {
@@ -1038,16 +1023,16 @@ private fun SmartboardStageArea(
 
     Surface(
         color = stageContainerColor,
-        shape = RoundedCornerShape(if (isFullscreen) 10.dp else 16.dp),
+        shape = RoundedCornerShape(if (isFullscreen) 10.dp else 14.dp),
         border = if (isFullscreen) BorderStroke(1.dp, ClassroomToolbarBorder) else studioHairlineBorder(),
         modifier = modifier.testTag("smartboard_stage_area")
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .then(scrollModifier)
-                .padding(if (isFullscreen) 8.dp else 12.dp),
-            verticalArrangement = Arrangement.spacedBy(if (isFullscreen) 10.dp else 12.dp)
+                .fillMaxSize()
+                .then(if (!useTabbedFixedStage) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .padding(if (isFullscreen) 6.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isFullscreen) 6.dp else 8.dp)
         ) {
             if (activeBoard == null) {
                 Column(
@@ -1217,223 +1202,279 @@ private fun SmartboardStageArea(
                 }
 
                 else -> {
-                    // CENTERPIECE CHALKBOARD: Progressive Vector Diagrams, SVG Paths, Equations, Tables, Flowcharts
-                    if (activeBoard.boardElements.isNotEmpty()) {
-                        DynamicSmartboardCanvas(
-                            elements = activeBoard.boardElements,
-                            activeLinkedElementIds = presentation.activeLinkedElementIds,
-                            isProfessorSpeaking = presentation.isSpeaking,
-                            generatingImageElementIds = state.generatingImageElementIds,
-                            imageErrorsByElementId = state.imageErrorsByElementId,
-                            language = language,
-                            onLoadSourcePageBitmap = onLoadSourcePageBitmap,
-                            onJumpToCitation = onJumpToCitation,
-                            onRetryScientificImage = onRetryScientificImage,
-                            onClearBoard = onClearSmartboard,
-                            segments = activeBoard.segments,
-                            activeSegmentIndex = effectiveSegIndex,
-                            segmentProgress = effectiveSegProgress,
-                            timelineState = timelineState,
-                            fullBleed = isFullscreen,
-                            onRedrawDiagrams = { actions.onRedrawActiveDiagram() },
-                            onTapElementPrimitive = { elementId, primitiveIndex ->
-                                // Interactive Tap-to-Explain: find matching cue or linked segment and speak it!
-                                val cues = ClassroomTimelineEngine.resolveEffectiveCues(activeBoard)
-                                val matchingCue = cues.firstOrNull { cue ->
-                                    cue.targetElementId == elementId &&
-                                        (primitiveIndex in cue.primitiveIndices || cue.primitiveIndices.isEmpty())
-                                }
-                                val targetSegIdx = matchingCue?.segmentIndex
-                                    ?: activeBoard.segments.indexOfFirst { elementId in it.linkedElementIds }
-                                        .takeIf { it >= 0 }
-                                    ?: 0
-                                if (activeBoard.segments.isNotEmpty()) {
-                                    val clamped = targetSegIdx.coerceIn(0, activeBoard.segments.lastIndex)
-                                    actions.onRecordSegmentPosition(activeBoard.id, clamped)
-                                    onSpeakSegmentAt(clamped)
-                                }
-                            }
+                    // Clean Classroom Stage Switcher: keeps the Chalkboard Drawing Canvas fixed & full-height
+                    // without turning the virtual classroom into a long scrolled webpage!
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .testTag("smartboard_stage_tabs"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val tabs = listOf(
+                            0 to (if (isAr) "اللوح والرسم" else "Board & Drawing"),
+                            1 to (if (isAr) "النقاط والأمثلة" else "Notes & Examples"),
+                            2 to (if (isAr) "فقرات الشرح (${activeBoard.segments.size})" else "Segments (${activeBoard.segments.size})"),
+                            3 to (if (isAr) "أسئلة الفكرة (${activeBoard.questions.size})" else "Idea Qs (${activeBoard.questions.size})")
                         )
-                    }
-
-                    // Structured Key Points
-                    if (activeBoard.keyPoints.isNotEmpty()) {
-                        Surface(
-                            color = if (isFullscreen) Color(0xFF102823) else MaterialTheme.colorScheme.surfaceContainerLow,
-                            shape = RoundedCornerShape(12.dp),
-                            border = if (isFullscreen) BorderStroke(0.8.dp, ClassroomToolbarBorder) else null,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Text(
-                                    text = if (isAr) "النقاط الأساسية في هذه اللوحة" else "Key Takeaways",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isFullscreen) ClassroomAccentGold else MaterialTheme.colorScheme.primary
-                                )
-                                activeBoard.keyPoints.forEach { pt ->
-                                    Text(
-                                        text = "• $pt",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = stageTitleColor
+                        tabs.forEach { (idx, label) ->
+                            FilterChip(
+                                selected = stageTabIndex == idx,
+                                onClick = { stageTabIndex = idx },
+                                colors = if (isFullscreen) {
+                                    FilterChipDefaults.filterChipColors(
+                                        containerColor = Color(0xFF102A25),
+                                        labelColor = ClassroomInkMuted,
+                                        selectedContainerColor = Color(0xFF1E5246),
+                                        selectedLabelColor = ClassroomAccentGold
                                     )
-                                }
-                            }
+                                } else {
+                                    FilterChipDefaults.filterChipColors()
+                                },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold) },
+                                modifier = Modifier.testTag("smartboard_stage_tab_$idx")
+                            )
                         }
                     }
 
-                    // Key Definitions
-                    if (activeBoard.definitions.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = if (isAr) "المفاهيم والتعريفات المهمة" else "Key Definitions",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isFullscreen) Color(0xFF4DD0E1) else MaterialTheme.colorScheme.secondary
+                    when (stageTabIndex) {
+                        0 -> {
+                            // CENTERPIECE FIXED CHALKBOARD: fills full remaining vertical & horizontal space (80% sibling)
+                            DynamicSmartboardCanvas(
+                                elements = activeBoard.boardElements,
+                                activeLinkedElementIds = presentation.activeLinkedElementIds,
+                                isProfessorSpeaking = presentation.isSpeaking,
+                                generatingImageElementIds = state.generatingImageElementIds,
+                                imageErrorsByElementId = state.imageErrorsByElementId,
+                                language = language,
+                                onLoadSourcePageBitmap = onLoadSourcePageBitmap,
+                                onJumpToCitation = onJumpToCitation,
+                                onRetryScientificImage = onRetryScientificImage,
+                                onClearBoard = onClearSmartboard,
+                                segments = activeBoard.segments,
+                                activeSegmentIndex = effectiveSegIndex,
+                                segmentProgress = effectiveSegProgress,
+                                timelineState = timelineState,
+                                fullBleed = true,
+                                onRedrawDiagrams = { actions.onRedrawActiveDiagram() },
+                                onTapElementPrimitive = { elementId, primitiveIndex ->
+                                    val cues = ClassroomTimelineEngine.resolveEffectiveCues(activeBoard)
+                                    val matchingCue = cues.firstOrNull { cue ->
+                                        cue.targetElementId == elementId &&
+                                            (primitiveIndex in cue.primitiveIndices || cue.primitiveIndices.isEmpty())
+                                    }
+                                    val targetSegIdx = matchingCue?.segmentIndex
+                                        ?: activeBoard.segments.indexOfFirst { elementId in it.linkedElementIds }
+                                            .takeIf { it >= 0 }
+                                        ?: 0
+                                    if (activeBoard.segments.isNotEmpty()) {
+                                        val clamped = targetSegIdx.coerceIn(0, activeBoard.segments.lastIndex)
+                                        actions.onRecordSegmentPosition(activeBoard.id, clamped)
+                                        onSpeakSegmentAt(clamped)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
                             )
-                            activeBoard.definitions.forEach { def ->
-                                Surface(
-                                    color = if (isFullscreen) Color(0xFF112D28) else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.32f),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(10.dp)) {
+                        }
+
+                        1 -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (activeBoard.keyPoints.isNotEmpty()) {
+                                    Surface(
+                                        color = if (isFullscreen) Color(0xFF102823) else MaterialTheme.colorScheme.surfaceContainerLow,
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = if (isFullscreen) BorderStroke(0.8.dp, ClassroomToolbarBorder) else null,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isAr) "النقاط الأساسية في هذه اللوحة" else "Key Takeaways",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isFullscreen) ClassroomAccentGold else MaterialTheme.colorScheme.primary
+                                            )
+                                            activeBoard.keyPoints.forEach { pt ->
+                                                Text(
+                                                    text = "• $pt",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = stageTitleColor
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (activeBoard.definitions.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(
-                                            text = def.term,
+                                            text = if (isAr) "المفاهيم والتعريفات المهمة" else "Key Definitions",
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.Bold,
-                                            color = stageTitleColor
+                                            color = if (isFullscreen) Color(0xFF4DD0E1) else MaterialTheme.colorScheme.secondary
                                         )
+                                        activeBoard.definitions.forEach { def ->
+                                            Surface(
+                                                color = if (isFullscreen) Color(0xFF112D28) else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.32f),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Column(modifier = Modifier.padding(10.dp)) {
+                                                    Text(
+                                                        text = def.term,
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = stageTitleColor
+                                                    )
+                                                    Text(
+                                                        text = def.definition,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = stageSubColor
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if (activeBoard.examples.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(
-                                            text = def.definition,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = stageSubColor
+                                            text = if (isAr) "أمثلة تطبيقية مشروحة" else "Worked Examples",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isFullscreen) ClassroomAccentGold else MaterialTheme.colorScheme.tertiary
                                         )
+                                        activeBoard.examples.forEachIndexed { idx, ex ->
+                                            Surface(
+                                                color = if (isFullscreen) Color(0xFF132F28) else MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = "${idx + 1}. $ex",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = stageTitleColor,
+                                                    modifier = Modifier.padding(10.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    // Worked Examples
-                    if (activeBoard.examples.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = if (isAr) "أمثلة تطبيقية مشروحة" else "Worked Examples",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isFullscreen) ClassroomAccentGold else MaterialTheme.colorScheme.tertiary
-                            )
-                            activeBoard.examples.forEachIndexed { idx, ex ->
-                                Surface(
-                                    color = if (isFullscreen) Color(0xFF132F28) else MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f),
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "${idx + 1}. $ex",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = stageTitleColor,
-                                        modifier = Modifier.padding(10.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Interactive Clickable Spoken Script Segments (tap any point to hear & draw from there)
-                    if (activeBoard.segments.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = if (isAr) "فقرات الشرح المتزامنة مع الرسم (اضغط على أي فقرة للبدء منها)"
-                                else "Drawing-Synchronized Spoken Segments (tap any segment to play)",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = stageTitleColor
-                            )
-                            activeBoard.segments.forEachIndexed { idx, seg ->
-                                val isCurrent = idx == effectiveSegIndex
-                                val isCompleted = idx in activeBoard.spokenSegmentIndices
-                                Surface(
-                                    color = when {
-                                        isCurrent && isFullscreen -> Color(0xFF1A433A)
-                                        isCurrent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-                                        isFullscreen -> Color(0xFF0F2521)
-                                        else -> MaterialTheme.colorScheme.surfaceContainerLow
-                                    },
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = BorderStroke(
-                                        width = if (isCurrent) 1.5.dp else 1.dp,
+                        2 -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (isAr) "فقرات الشرح المتزامنة مع الرسم (اضغط على أي فقرة للبدء منها)"
+                                    else "Drawing-Synchronized Spoken Segments (tap any segment to play)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = stageTitleColor
+                                )
+                                activeBoard.segments.forEachIndexed { idx, seg ->
+                                    val isCurrent = idx == effectiveSegIndex
+                                    val isCompleted = idx in activeBoard.spokenSegmentIndices
+                                    Surface(
                                         color = when {
-                                            isCurrent && isFullscreen -> ClassroomAccentGold
-                                            isCurrent -> MaterialTheme.colorScheme.primary
-                                            isFullscreen -> ClassroomToolbarBorder
-                                            else -> MaterialTheme.colorScheme.outlineVariant
-                                        }
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            actions.onRecordSegmentPosition(activeBoard.id, idx)
-                                            onSpeakSegmentAt(idx)
-                                        }
-                                        .testTag("board_segment_${activeBoard.id}_$idx")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(10.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.Top
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isCompleted && !isCurrent) Icons.Rounded.CheckCircle else Icons.AutoMirrored.Rounded.VolumeUp,
-                                            contentDescription = null,
-                                            tint = when {
-                                                isCompleted && !isCurrent -> SuccessGreen
+                                            isCurrent && isFullscreen -> Color(0xFF1A433A)
+                                            isCurrent -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                            isFullscreen -> Color(0xFF0F2521)
+                                            else -> MaterialTheme.colorScheme.surfaceContainerLow
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(
+                                            width = if (isCurrent) 1.5.dp else 1.dp,
+                                            color = when {
                                                 isCurrent && isFullscreen -> ClassroomAccentGold
                                                 isCurrent -> MaterialTheme.colorScheme.primary
-                                                isFullscreen -> ClassroomInkMuted
-                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            modifier = Modifier
-                                                .padding(top = 2.dp)
-                                                .size(18.dp)
-                                        )
-                                        Text(
-                                            text = seg.displayCaption.ifBlank { seg.spokenText },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = stageTitleColor,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                                isFullscreen -> ClassroomToolbarBorder
+                                                else -> MaterialTheme.colorScheme.outlineVariant
+                                            }
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                actions.onRecordSegmentPosition(activeBoard.id, idx)
+                                                onSpeakSegmentAt(idx)
+                                            }
+                                            .testTag("board_segment_${activeBoard.id}_$idx")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(10.dp),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.Top
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isCompleted && !isCurrent) Icons.Rounded.CheckCircle else Icons.AutoMirrored.Rounded.VolumeUp,
+                                                contentDescription = null,
+                                                tint = when {
+                                                    isCompleted && !isCurrent -> SuccessGreen
+                                                    isCurrent && isFullscreen -> ClassroomAccentGold
+                                                    isCurrent -> MaterialTheme.colorScheme.primary
+                                                    isFullscreen -> ClassroomInkMuted
+                                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier
+                                                    .padding(top = 2.dp)
+                                                    .size(18.dp)
+                                            )
+                                            Text(
+                                                text = seg.displayCaption.ifBlank { seg.spokenText },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = stageTitleColor,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    // Inline Idea Understanding Questions
-                    if (activeBoard.questions.isNotEmpty()) {
-                        HorizontalDivider(color = if (isFullscreen) ClassroomToolbarBorder else MaterialTheme.colorScheme.outlineVariant)
-                        Text(
-                            text = if (isAr) "تحقق من فهمك لهذه الفكرة" else "Check Your Understanding",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = stageTitleColor
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            activeBoard.questions.forEach { q ->
-                                InBoardQuestionCard(
-                                    question = q,
-                                    isEvaluating = q.id in state.evaluatingQuestionIds,
-                                    language = language,
-                                    onSubmitAnswer = { ans ->
-                                        actions.onSubmitBoardQuestionAnswer(activeBoard.id, q.id, ans)
-                                    },
-                                    onRevealHint = { actions.onRevealBoardQuestionHint(activeBoard.id, q.id) },
-                                    onRetry = { actions.onRetryBoardQuestion(activeBoard.id, q.id) }
-                                )
+                        else -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (activeBoard.questions.isEmpty()) {
+                                    Text(
+                                        text = if (isAr) "لا توجد أسئلة فورية لهذه اللوحة؛ استخدم تبويب الاختبار لاختبار MCQ شامل."
+                                        else "No inline checkpoint questions on this board; use the Quiz tab for a full MCQ test.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = stageSubColor
+                                    )
+                                } else {
+                                    activeBoard.questions.forEach { q ->
+                                        InBoardQuestionCard(
+                                            question = q,
+                                            isEvaluating = q.id in state.evaluatingQuestionIds,
+                                            language = language,
+                                            onSubmitAnswer = { ans ->
+                                                actions.onSubmitBoardQuestionAnswer(activeBoard.id, q.id, ans)
+                                            },
+                                            onRevealHint = { actions.onRevealBoardQuestionHint(activeBoard.id, q.id) },
+                                            onRetry = { actions.onRetryBoardQuestion(activeBoard.id, q.id) }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

@@ -1302,6 +1302,180 @@ class StudyEngineUnitTest {
         assertTrue(afterSeg2.isExplained)
         assertTrue(com.example.domain.tutor.ClassroomTimelineEngine.evaluateIdeaCompleteness(afterSeg2).canAutoAdvance)
     }
+
+    @Test
+    fun strictMcqValidatorRejectsNonMcqAndNormalizesLetterKeysForTenPlusQuestions() {
+        val rawCandidates = mutableListOf<com.example.data.ai.InBoardQuestion>()
+        // 11 valid MCQs (including letter-key 'A'/'أ' answers that must normalize to full option text)
+        for (i in 1..11) {
+            val opts = listOf(
+                "الإجابة الصحيحة رقم $i",
+                "خيار مشتت أول $i",
+                "خيار مشتت ثانٍ $i",
+                "خيار مشتت ثالث $i"
+            )
+            val answer = when {
+                i == 1 -> "أ"
+                i == 2 -> "A"
+                else -> opts[0]
+            }
+            rawCandidates.add(
+                com.example.data.ai.InBoardQuestion(
+                    id = "q_$i",
+                    type = com.example.data.ai.InBoardQuestionType.MCQ,
+                    prompt = "ما المفهوم الدقيق في السؤال رقم $i؟",
+                    options = opts,
+                    correctAnswer = answer,
+                    explanation = "شرح مفصل للسؤال $i"
+                )
+            )
+        }
+        // Invalid/non-MCQ questions that MUST be rejected completely
+        rawCandidates.add(
+            com.example.data.ai.InBoardQuestion(
+                id = "bad_tf",
+                type = com.example.data.ai.InBoardQuestionType.TRUE_FALSE,
+                prompt = "سؤال صح وخطأ ممنوع",
+                options = listOf("صح", "خطأ"),
+                correctAnswer = "صح"
+            )
+        )
+        rawCandidates.add(
+            com.example.data.ai.InBoardQuestion(
+                id = "bad_short",
+                type = com.example.data.ai.InBoardQuestionType.SHORT_ANSWER,
+                prompt = "اكتب تعريفاً نصياً",
+                options = emptyList(),
+                correctAnswer = "نص حر"
+            )
+        )
+        rawCandidates.add(
+            com.example.data.ai.InBoardQuestion(
+                id = "bad_fill",
+                type = com.example.data.ai.InBoardQuestionType.FILL_BLANK,
+                prompt = "أكمل الفراغ ____",
+                options = listOf("أ", "ب", "ج", "د"),
+                correctAnswer = "أ"
+            )
+        )
+        rawCandidates.add(
+            com.example.data.ai.InBoardQuestion(
+                id = "bad_3opts",
+                type = com.example.data.ai.InBoardQuestionType.MCQ,
+                prompt = "سؤال بثلاثة خيارات فقط",
+                options = listOf("خيار 1", "خيار 2", "خيار 3"),
+                correctAnswer = "خيار 1"
+            )
+        )
+        rawCandidates.add(
+            com.example.data.ai.InBoardQuestion(
+                id = "bad_unmatched_ans",
+                type = com.example.data.ai.InBoardQuestionType.MCQ,
+                prompt = "سؤال إجابته غير موجودة ضمن الخيارات",
+                options = listOf("خيار 1", "خيار 2", "خيار 3", "خيار 4"),
+                correctAnswer = "خيار خامس غير موجود"
+            )
+        )
+
+        val validated = com.example.data.ai.ClassroomAiPrompts.validateAndFilterStrictMcq(rawCandidates)
+        assertEquals("Exactly 11 valid strict MCQs should survive", 11, validated.size)
+        assertTrue(validated.all { it.type == com.example.data.ai.InBoardQuestionType.MCQ })
+        assertTrue(validated.all { it.options.size >= 4 && it.isValidStrictMcq() })
+        assertEquals("Letter key 'أ' must resolve to first option", "الإجابة الصحيحة رقم 1", validated[0].correctAnswer)
+        assertEquals("Letter key 'A' must resolve to first option", "الإجابة الصحيحة رقم 2", validated[1].correctAnswer)
+        assertFalse(validated.any { it.id.startsWith("bad_") })
+    }
+
+    @Test
+    fun domainAwareVectorDiagramSynthesizerProducesStructuredDrawingsForCellNervousSystemAndEquations() {
+        val cellDiagram = com.example.data.ai.ClassroomAiPrompts.synthesizeConceptVectorDiagram(
+            elementId = "el_cell",
+            title = "تركيب الخلية الحيوانية والنواة",
+            keyPoints = listOf("الغشاء البلازمي ينظم المرور", "السيتوبلازم يحوي العضيات", "الميتوكوندريا تنتج الطاقة", "النواة تتحكم بالخلية"),
+            definitions = listOf(com.example.data.ai.ConceptDefinition("النواة", "مركز التحكم الوراثي"))
+        )
+        assertEquals(com.example.data.ai.BoardElementType.VECTOR_PRIMITIVE, cellDiagram.type)
+        assertTrue(
+            "Cell diagram should contain concentric ELLIPSE/CIRCLE primitives for membrane, nucleus, and organelles",
+            cellDiagram.primitives.count {
+                it.type == com.example.data.ai.DrawingPrimitiveType.CIRCLE ||
+                    it.type == com.example.data.ai.DrawingPrimitiveType.ELLIPSE
+            } >= 3
+        )
+
+        val nervousDiagram = com.example.data.ai.ClassroomAiPrompts.synthesizeConceptVectorDiagram(
+            elementId = "el_nervous",
+            title = "الجهاز العصبي وانتقال السيال العصبي",
+            keyPoints = listOf("المستقبلات الحسية تستقبل المنبه", "العصبون الحسي ينقل الإشارة", "الدماغ يعالج الأمر", "الاستجابة الحركية للعضلة"),
+            definitions = emptyList()
+        )
+        assertEquals(com.example.data.ai.BoardElementType.VECTOR_PRIMITIVE, nervousDiagram.type)
+        assertTrue("Nervous pathway diagram should have directional ARROW primitives", nervousDiagram.primitives.count { it.type == com.example.data.ai.DrawingPrimitiveType.ARROW } >= 2)
+        assertTrue(nervousDiagram.primitives.any { it.label.contains("المستقبلات") })
+
+        val equationDiagram = com.example.data.ai.ClassroomAiPrompts.synthesizeConceptVectorDiagram(
+            elementId = "el_eq",
+            title = "معادلة قانون نيوتن الثاني F = m * a",
+            keyPoints = listOf("المعطيات: الكتلة والتسارع", "التعويض: F = m × a", "النتيجة: القوة بالنيوتن"),
+            definitions = emptyList()
+        )
+        assertEquals(com.example.data.ai.BoardElementType.VECTOR_PRIMITIVE, equationDiagram.type)
+        assertTrue("Equation diagram should have progressive derivation steps", equationDiagram.primitives.count { it.type == com.example.data.ai.DrawingPrimitiveType.RECT } >= 3)
+        assertTrue("Equation diagram should connect derivation steps with arrows", equationDiagram.primitives.any { it.type == com.example.data.ai.DrawingPrimitiveType.ARROW })
+    }
+
+    @Test
+    fun strictFivePointCompletenessBlocksPrematureAdvancementWhenMilestonesMissing() {
+        // Board where primitive index 1 has NO cue drawn yet when segment 0 & 1 complete -> visualDrawn MUST be false
+        val incompleteVisualBoard = com.example.data.ai.ClassroomBoard(
+            id = "concept_strict",
+            kind = com.example.data.ai.ClassroomBoardKind.CONCEPT,
+            conceptIndex = 0,
+            title = "تركيب الخلية",
+            keyPoints = listOf("الغشاء البلازمي", "النواة"),
+            examples = listOf("مثال على الخلية العصبية"),
+            summary = "الخلية وحدة البناء والوظيفة",
+            boardElements = listOf(
+                com.example.data.ai.SmartboardElement(
+                    id = "el_cell_strict",
+                    type = com.example.data.ai.BoardElementType.VECTOR_PRIMITIVE,
+                    title = "رسم الخلية",
+                    primitives = listOf(
+                        com.example.data.ai.WhiteboardDrawingPrimitive(com.example.data.ai.DrawingPrimitiveType.CIRCLE, x1 = 0.5f, y1 = 0.5f, radius = 0.25f, label = "غشاء"),
+                        com.example.data.ai.WhiteboardDrawingPrimitive(com.example.data.ai.DrawingPrimitiveType.CIRCLE, x1 = 0.5f, y1 = 0.5f, radius = 0.10f, label = "نواة")
+                    )
+                )
+            ),
+            segments = listOf(
+                com.example.data.ai.SpokenBoardSegment("s0", "أولاً نشرح الغشاء البلازمي.", "الغشاء", linkedElementIds = listOf("el_cell_strict")),
+                com.example.data.ai.SpokenBoardSegment("s1", "ثانياً نذكر مثالاً ونلخص النواة.", "النواة", linkedElementIds = listOf("el_cell_strict"))
+            ),
+            // Cue ONLY draws primitive 0, leaving primitive 1 undrawn!
+            timelineCues = listOf(
+                com.example.data.ai.ClassroomTimelineCue("c0", segmentIndex = 0, startFraction = 0f, endFraction = 1f, action = com.example.data.ai.VisualCueAction.DRAW_STEP, targetElementId = "el_cell_strict", primitiveIndices = listOf(0))
+            ),
+            spokenSegmentIndices = setOf(0, 1),
+            isPrepared = true,
+            teachingStatus = com.example.data.ai.IdeaTeachingStatus.TEACHING
+        )
+
+        val blockedAudit = com.example.domain.tutor.ClassroomTimelineEngine.evaluateIdeaCompleteness(incompleteVisualBoard)
+        assertFalse("Undrawn visual primitive must keep visualDrawn == false", blockedAudit.visualDrawn)
+        assertFalse("Missing visual milestone must block premature auto-advance", blockedAudit.canAutoAdvance)
+        assertEquals(com.example.data.ai.IdeaTeachingStatus.TEACHING, blockedAudit.status)
+
+        // Now add cue drawing primitive 1 -> ALL 5 milestones (definition, points, visualDrawn, example, summary) satisfied!
+        val completeBoard = incompleteVisualBoard.copy(
+            timelineCues = incompleteVisualBoard.timelineCues + com.example.data.ai.ClassroomTimelineCue(
+                "c1", segmentIndex = 1, startFraction = 0f, endFraction = 1f, action = com.example.data.ai.VisualCueAction.DRAW_STEP, targetElementId = "el_cell_strict", primitiveIndices = listOf(1)
+            )
+        )
+        val passedAudit = com.example.domain.tutor.ClassroomTimelineEngine.evaluateIdeaCompleteness(completeBoard)
+        assertTrue(passedAudit.visualDrawn)
+        assertTrue(passedAudit.checklist.isComplete)
+        assertEquals(com.example.data.ai.IdeaTeachingStatus.COMPLETED, passedAudit.status)
+        assertTrue(passedAudit.canAutoAdvance)
+    }
 }
 
 

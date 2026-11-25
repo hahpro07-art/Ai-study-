@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -11,9 +12,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
@@ -582,7 +585,277 @@ fun InBoardQuestionCard(
 }
 
 /**
- * Full Multi-Question Configurable Quiz embedded right inside the Smartboard.
+ * Strict Multiple-Choice (MCQ ONLY) Question Card for Official Multi-Question Quizzes:
+ * - ZERO text inputs, ZERO fill-in-the-blank, ZERO open-ended fields.
+ * - Single-choice tap selection + explicit "تأكيد الإجابة" (Confirm Answer) button.
+ * - Immediate color-coded feedback + explanation reveal after confirmation.
+ */
+@Composable
+private fun StrictMcqQuizQuestionCard(
+    question: InBoardQuestion,
+    questionNumber: Int,
+    pendingOption: String,
+    isEvaluating: Boolean,
+    language: AppLanguage,
+    onSelectOption: (String) -> Unit,
+    onConfirmAnswer: (String) -> Unit,
+    onRevealHint: () -> Unit,
+    onReviewRelatedIdea: ((Int) -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val isAr = language == AppLanguage.AR
+    val optionLetters = if (isAr) listOf("أ", "ب", "ج", "د", "هـ") else listOf("A", "B", "C", "D", "E")
+    val activeSelection = if (question.isSubmitted) question.studentAnswer else pendingOption
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest),
+        border = BorderStroke(
+            width = if (question.isSubmitted) 1.6.dp else 1.dp,
+            color = when {
+                question.isSubmitted && question.isCorrect == true -> SuccessGreen
+                question.isSubmitted && question.isCorrect == false -> ErrorCoral
+                else -> MaterialTheme.colorScheme.outlineVariant
+            }
+        ),
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("strict_mcq_card_${question.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = if (isAr) "سؤال #$questionNumber • اختيار من متعدد (MCQ)" else "Q#$questionNumber • Multiple Choice (MCQ)",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                if (question.isSubmitted && question.isCorrect != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (question.isCorrect) Icons.Rounded.CheckCircle else Icons.Rounded.Close,
+                            contentDescription = null,
+                            tint = if (question.isCorrect) SuccessGreen else ErrorCoral,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (question.isCorrect) (if (isAr) "إجابة صحيحة" else "Correct")
+                            else (if (isAr) "إجابة خاطئة" else "Incorrect"),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (question.isCorrect) SuccessGreen else ErrorCoral
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = question.prompt,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            // Strict MCQ Options ONLY (zero OutlinedTextField!)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                question.options.forEachIndexed { idx, opt ->
+                    val isSelected = activeSelection.equals(opt, ignoreCase = true)
+                    val isCorrectOption = opt.trim().equals(question.correctAnswer.trim(), ignoreCase = true)
+                    val bgColor = when {
+                        question.isSubmitted && isCorrectOption -> SuccessGreen.copy(alpha = 0.16f)
+                        question.isSubmitted && isSelected && !isCorrectOption -> ErrorCoral.copy(alpha = 0.16f)
+                        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        else -> MaterialTheme.colorScheme.surfaceContainerLow
+                    }
+                    val borderColor = when {
+                        question.isSubmitted && isCorrectOption -> SuccessGreen
+                        question.isSubmitted && isSelected && !isCorrectOption -> ErrorCoral
+                        isSelected -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.outlineVariant
+                    }
+                    val badgeLetter = optionLetters.getOrElse(idx) { "${idx + 1}" }
+
+                    Surface(
+                        color = bgColor,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            width = if (isSelected || (question.isSubmitted && isCorrectOption)) 1.6.dp else 1.dp,
+                            color = borderColor
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable(enabled = !question.isSubmitted && !isEvaluating) {
+                                onSelectOption(opt)
+                            }
+                            .testTag("mcq_option_${question.id}_$idx")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            RadioButton(
+                                selected = isSelected,
+                                onClick = if (!question.isSubmitted && !isEvaluating) {
+                                    { onSelectOption(opt) }
+                                } else null
+                            )
+                            Surface(
+                                color = borderColor.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = badgeLetter,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = borderColor,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                            Text(
+                                text = opt,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (question.isSubmitted && isCorrectOption) {
+                                Icon(
+                                    Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = SuccessGreen,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else if (question.isSubmitted && isSelected && !isCorrectOption) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = null,
+                                    tint = ErrorCoral,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = question.hintRevealed && question.hint.isNotBlank()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Icon(
+                            Icons.Rounded.Lightbulb,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = question.hint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    }
+                }
+            }
+
+            if (!question.isSubmitted) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (question.hint.isNotBlank() && !question.hintRevealed) {
+                        OutlinedButton(
+                            onClick = onRevealHint,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("mcq_hint_${question.id}")
+                        ) {
+                            Icon(Icons.Rounded.Lightbulb, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isAr) "تلميح" else "Hint")
+                        }
+                    }
+                    Button(
+                        onClick = { onConfirmAnswer(pendingOption) },
+                        enabled = pendingOption.isNotBlank() && !isEvaluating,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("mcq_confirm_answer_${question.id}")
+                    ) {
+                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isAr) "تأكيد الإجابة" else "Confirm Answer", fontWeight = FontWeight.Bold)
+                    }
+                }
+            } else {
+                // Explanation revealed right after confirmation
+                val explanationBody = question.aiFeedback.ifBlank { question.explanation }
+                if (explanationBody.isNotBlank()) {
+                    Surface(
+                        color = if (question.isCorrect == true) SuccessGreen.copy(alpha = 0.12f)
+                        else ErrorCoral.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = if (isAr) "تفسير الإجابة:" else "Answer Explanation:",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (question.isCorrect == true) SuccessGreen else ErrorCoral
+                            )
+                            Text(
+                                text = explanationBody,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+                if (onReviewRelatedIdea != null && question.conceptIndex >= 0) {
+                    FilledTonalButton(
+                        onClick = { onReviewRelatedIdea(question.conceptIndex) },
+                        modifier = Modifier.testTag("mcq_review_idea_${question.id}")
+                    ) {
+                        Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isAr) "راجع الفكرة #${question.conceptIndex + 1} على السبورة" else "Review Idea #${question.conceptIndex + 1}")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Official Multi-Question Configurable Quiz embedded right inside the Smartboard.
+ * Strictly 100% Multiple Choice (MCQ ONLY) with 5/10/15/20 questions, question navigator pills,
+ * explicit Confirm Answer flow, full explanation report, and 1-tap Retest Weak Ideas!
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -603,7 +876,7 @@ fun InBoardMultiQuizPane(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (quizState.questions.isEmpty()) {
-            // Quiz Configurator
+            // Strict MCQ Quiz Configurator
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                 border = studioHairlineBorder(),
@@ -619,24 +892,32 @@ fun InBoardMultiQuizPane(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(Icons.Rounded.Quiz, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Text(
-                            text = if (isAr) "إعداد اختبار تفاعلي متعدد الأسئلة" else "Configure Multi-Question Quiz",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Column {
+                            Text(
+                                text = if (isAr) "اختبار متعدد الأسئلة (اختيار من متعدد فقط - MCQ)" else "Multi-Question Quiz (Strict MCQ Only)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (isAr) "4 خيارات واضحة لكل سؤال • إجابة واحدة صحيحة • تصحيح فوري وشرح مفصّل"
+                                else "4 clear options per question • 1 exact answer • instant grading & explanations",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
 
                     val currentDifficulty = ExamDifficulty.entries.firstOrNull {
                         it.name.equals(quizState.selectedDifficulty, ignoreCase = true)
                     } ?: ExamDifficulty.MEDIUM
 
-                    // Question count chips
+                    // Question count chips (supports 10+ questions cleanly!)
                     Text(
-                        text = if (isAr) "عدد الأسئلة:" else "Number of Questions:",
+                        text = if (isAr) "عدد أسئلة الاختبار:" else "Number of MCQ Questions:",
                         style = MaterialTheme.typography.labelLarge
                     )
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(3, 5, 7, 10).forEach { cnt ->
+                        listOf(5, 10, 15, 20).forEach { cnt ->
                             FilterChip(
                                 selected = quizState.selectedQuestionCount == cnt,
                                 onClick = {
@@ -674,7 +955,7 @@ fun InBoardMultiQuizPane(
                     // Ideas filter
                     if (plan.mainIdeas.isNotEmpty()) {
                         Text(
-                            text = if (isAr) "الأفكار المشمولة (اتركه فارغاً ليشمل كل الدرس):" else "Covered Ideas (leave empty for full lesson):",
+                            text = if (isAr) "نطاق الأفكار المشمولة (اتركه فارغاً ليشمل كل الدرس):" else "Covered Ideas (leave empty for full lesson):",
                             style = MaterialTheme.typography.labelLarge
                         )
                         FlowRow(
@@ -712,6 +993,7 @@ fun InBoardMultiQuizPane(
                         enabled = !quizState.isGenerating,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .testTag("generate_inboard_quiz_button")
                     ) {
                         if (quizState.isGenerating) {
@@ -721,24 +1003,26 @@ fun InBoardMultiQuizPane(
                                 color = MaterialTheme.colorScheme.onPrimary
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text(if (isAr) "جاري إعداد أسئلة الاختبار من المادة..." else "Generating grounded quiz questions...")
+                            Text(if (isAr) "جاري توليد ${quizState.selectedQuestionCount} سؤال MCQ من المادة..." else "Generating ${quizState.selectedQuestionCount} grounded MCQs...")
                         } else {
                             Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(if (isAr) "بدء الاختبار الآن" else "Start Interactive Quiz")
+                            Text(if (isAr) "بدء اختبار الاختيار من متعدد (${quizState.selectedQuestionCount} أسئلة)" else "Start MCQ Quiz (${quizState.selectedQuestionCount} Qs)")
                         }
                     }
                 }
             }
         } else if (quizState.isCompleted) {
-            // Detailed Quiz Result Summary & Weak Topics Review
+            // Detailed Quiz Result Summary, Weak Topics & Retest Weak Ideas CTA
             val total = quizState.questions.size.coerceAtLeast(1)
             val correct = quizState.correctCount
             val pct = (correct * 100) / total
-            val weakIdeaIndices: List<Int> = quizState.questions
-                .filter { it.isCorrect != true && it.conceptIndex >= 0 }
-                .map { it.conceptIndex }
-                .distinct()
+            val weakIdeaIndices: List<Int> = quizState.weakIdeaIndices.ifEmpty {
+                quizState.questions
+                    .filter { it.isCorrect != true && it.conceptIndex >= 0 }
+                    .map { it.conceptIndex }
+                    .distinct()
+            }
 
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
@@ -753,7 +1037,7 @@ fun InBoardMultiQuizPane(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = if (isAr) "نتيجة الاختبار: $correct / $total ($pct%)" else "Quiz Score: $correct / $total ($pct%)",
+                        text = if (isAr) "النتيجة النهائية: $correct / $total ($pct%)" else "Final Score: $correct / $total ($pct%)",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
                         color = if (pct >= 70) SuccessGreen else MaterialTheme.colorScheme.primary
@@ -768,7 +1052,7 @@ fun InBoardMultiQuizPane(
 
                     if (weakIdeaIndices.isNotEmpty()) {
                         Text(
-                            text = if (isAr) "نقاط يُنصح بمراجعتها على السبورة:" else "Concepts recommended to review:",
+                            text = if (isAr) "نقاط الضعف التي يُنصح بمراجعتها وإعادة اختبارها:" else "Weak ideas to review & retest:",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
@@ -787,9 +1071,24 @@ fun InBoardMultiQuizPane(
                                 )
                             }
                         }
+
+                        Button(
+                            onClick = { actions.onRetestWeakQuizIdeas() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("retest_weak_ideas_button")
+                        ) {
+                            Icon(Icons.Rounded.Replay, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (isAr) "إعادة اختبار الأفكار التي أخطأت فيها" else "Retest Weak Ideas",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     } else {
                         Text(
-                            text = if (isAr) "أداء رائع! أتقنت جميع الأفكار المختبرة." else "Outstanding mastery across all tested ideas!",
+                            text = if (isAr) "أداء ممتاز! أتقنت جميع الأفكار المختبرة بدون أخطاء." else "Outstanding mastery across all tested ideas!",
                             style = MaterialTheme.typography.bodyMedium,
                             color = SuccessGreen,
                             fontWeight = FontWeight.SemiBold
@@ -798,12 +1097,18 @@ fun InBoardMultiQuizPane(
 
                     HorizontalDivider()
 
-                    // Review each question explanation briefly
+                    Text(
+                        text = if (isAr) "مراجعة تفصيلية لجميع الأسئلة والتفسيرات:" else "Detailed Review & Explanations:",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+
                     quizState.questions.forEachIndexed { idx, q ->
+                        val ok = q.isCorrect == true
                         Surface(
                             color = MaterialTheme.colorScheme.surface,
                             shape = RoundedCornerShape(10.dp),
-                            border = studioHairlineBorder(),
+                            border = BorderStroke(1.dp, if (ok) SuccessGreen.copy(alpha = 0.4f) else ErrorCoral.copy(alpha = 0.4f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -815,14 +1120,23 @@ fun InBoardMultiQuizPane(
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.SemiBold
                                 )
-                                Text(
-                                    text = if (isAr) "الإجابة الصحيحة: ${q.correctAnswer}" else "Correct: ${q.correctAnswer}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = SuccessGreen
-                                )
-                                if (q.aiFeedback.isNotBlank()) {
+                                if (q.studentAnswer.isNotBlank()) {
                                     Text(
-                                        text = q.aiFeedback,
+                                        text = if (isAr) "إجابتك: ${q.studentAnswer}" else "Your answer: ${q.studentAnswer}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (ok) SuccessGreen else ErrorCoral
+                                    )
+                                }
+                                Text(
+                                    text = if (isAr) "الإجابة الصحيحة: ${q.correctAnswer}" else "Correct answer: ${q.correctAnswer}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SuccessGreen,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                val exp = q.explanation.ifBlank { q.aiFeedback }
+                                if (exp.isNotBlank()) {
+                                    Text(
+                                        text = exp,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -831,24 +1145,24 @@ fun InBoardMultiQuizPane(
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = { actions.onResetMultiQuiz() },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("reset_inboard_quiz_button")
-                        ) {
-                            Icon(Icons.Rounded.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (isAr) "إنشاء اختبار جديد" else "New Quiz")
-                        }
+                    OutlinedButton(
+                        onClick = { actions.onResetMultiQuiz() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("reset_inboard_quiz_button")
+                    ) {
+                        Icon(Icons.Rounded.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isAr) "إنشاء اختبار MCQ جديد" else "Create New MCQ Quiz")
                     }
                 }
             }
         } else {
-            // Active Step-by-Step Quiz
+            // Active Step-by-Step Strict MCQ Quiz
             val idx = quizState.currentIndex.coerceIn(0, quizState.questions.lastIndex)
             val currentQ = quizState.questions[idx]
+            val pendingForCurrent = quizState.pendingSelections[currentQ.id].orEmpty()
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -861,26 +1175,53 @@ fun InBoardMultiQuizPane(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = if (isAr) "تمت الإجابة: ${quizState.answeredCount}/${quizState.questions.size}" else "Answered: ${quizState.answeredCount}/${quizState.questions.size}",
+                    text = if (isAr) "تمت الإجابة: ${quizState.answeredCount} من ${quizState.questions.size}" else "Answered: ${quizState.answeredCount}/${quizState.questions.size}",
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
             LinearProgressIndicator(
-                progress = { (idx + 1f) / quizState.questions.size.coerceAtLeast(1) },
+                progress = { (quizState.answeredCount.toFloat() / quizState.questions.size.coerceAtLeast(1)).coerceIn(0.04f, 1f) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp)
                     .clip(RoundedCornerShape(4.dp))
             )
 
-            InBoardQuestionCard(
+            // Numbered Question Navigator Strip (instant jump across all 10-20 MCQ questions)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .testTag("quiz_question_navigator"),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                quizState.questions.forEachIndexed { qIdx, q ->
+                    val selectedNow = qIdx == idx
+                    val dotLabel = when {
+                        q.isSubmitted && q.isCorrect == true -> "${qIdx + 1} ✓"
+                        q.isSubmitted && q.isCorrect == false -> "${qIdx + 1} ✗"
+                        else -> "${qIdx + 1}"
+                    }
+                    FilterChip(
+                        selected = selectedNow,
+                        onClick = { actions.onSelectQuizQuestion(qIdx) },
+                        label = { Text(dotLabel, style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.testTag("quiz_nav_pill_$qIdx")
+                    )
+                }
+            }
+
+            StrictMcqQuizQuestionCard(
                 question = currentQ,
+                questionNumber = idx + 1,
+                pendingOption = pendingForCurrent,
                 isEvaluating = currentQ.id in evaluatingQuestionIds,
                 language = language,
-                onSubmitAnswer = { ans -> actions.onSubmitQuizAnswer(currentQ.id, ans) },
+                onSelectOption = { opt -> actions.onSelectPendingQuizOption(currentQ.id, opt) },
+                onConfirmAnswer = { ans -> actions.onSubmitQuizAnswer(currentQ.id, ans) },
                 onRevealHint = { actions.onRevealQuizHint(currentQ.id) },
-                onRetry = {},
                 onReviewRelatedIdea = { ideaIdx -> actions.onJumpToOutlineIdea(ideaIdx) }
             )
 
@@ -891,7 +1232,9 @@ fun InBoardMultiQuizPane(
                 OutlinedButton(
                     onClick = { actions.onSelectQuizQuestion(idx - 1) },
                     enabled = idx > 0,
-                    modifier = Modifier.testTag("quiz_prev_q_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("quiz_prev_q_button")
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.NavigateBefore, contentDescription = null, modifier = Modifier.size(18.dp))
                     Text(if (isAr) "السابق" else "Previous")
@@ -900,15 +1243,19 @@ fun InBoardMultiQuizPane(
                 if (idx < quizState.questions.lastIndex) {
                     Button(
                         onClick = { actions.onSelectQuizQuestion(idx + 1) },
-                        modifier = Modifier.testTag("quiz_next_q_button")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("quiz_next_q_button")
                     ) {
-                        Text(if (isAr) "التالي" else "Next")
+                        Text(if (isAr) "السؤال التالي" else "Next Question")
                         Icon(Icons.AutoMirrored.Rounded.NavigateNext, contentDescription = null, modifier = Modifier.size(18.dp))
                     }
                 } else {
                     Button(
                         onClick = { actions.onFinishMultiQuiz() },
-                        modifier = Modifier.testTag("quiz_finish_button")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("quiz_finish_button")
                     ) {
                         Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))

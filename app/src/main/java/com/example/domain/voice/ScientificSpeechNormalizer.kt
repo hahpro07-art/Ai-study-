@@ -76,7 +76,39 @@ object ScientificSpeechNormalizer {
         Regex("\\bH2\\b") to "إتش تو الهيدروجين",
         Regex("\\bNH3\\b") to "إن إتش ثري الأمونيا",
         Regex("\\bNaCl\\b") to "كلوريد الصوديوم",
-        Regex("\\bHCl\\b") to "حمض الهيدروكلوريك"
+        Regex("\\bHCl\\b") to "حمض الهيدروكلوريك",
+        Regex("\\bm/s\\b") to "متر لكل ثانية",
+        Regex("\\bg/mol\\b", RegexOption.IGNORE_CASE) to "غرام لكل مول",
+        Regex("\\bkg\\b") to "كيلوغرام",
+        Regex("\\bmg\\b") to "ملليغرام",
+        Regex("\\bcm\\b") to "سنتيمتر",
+        Regex("\\bkm\\b") to "كيلومتر"
+    )
+
+    /**
+     * Selective Arabic vocalization (التشكيل العربي الانتقائي) applied ONLY to the spoken TTS stream
+     * (never altering displayed Smartboard text) so local Android TTS engines pronounce ambiguous
+     * medical, biological, physical, and mathematical words naturally instead of flat monotone guesses.
+     */
+    private val ARABIC_ACADEMIC_DIACRITICS: List<Pair<Regex, String>> = listOf(
+        Regex("(?<![\\u0600-\\u06FF])الخلية(?![\\u0600-\\u06FF])") to "الخَلِيَّة",
+        Regex("(?<![\\u0600-\\u06FF])خلية(?![\\u0600-\\u06FF])") to "خَلِيَّة",
+        Regex("(?<![\\u0600-\\u06FF])النواة(?![\\u0600-\\u06FF])") to "النَّوَاة",
+        Regex("(?<![\\u0600-\\u06FF])الغشاء(?![\\u0600-\\u06FF])") to "الغِشَاء",
+        Regex("(?<![\\u0600-\\u06FF])الجهاز العصبي(?![\\u0600-\\u06FF])") to "الجِهَاز العَصَبِي",
+        Regex("(?<![\\u0600-\\u06FF])التنفس الخلوي(?![\\u0600-\\u06FF])") to "التَّنَفُّس الخَلَوِي",
+        Regex("(?<![\\u0600-\\u06FF])المعادلة(?![\\u0600-\\u06FF])") to "المُعَادَلَة",
+        Regex("(?<![\\u0600-\\u06FF])الشرايين(?![\\u0600-\\u06FF])") to "الشَّرَايِين",
+        Regex("(?<![\\u0600-\\u06FF])الأوردة(?![\\u0600-\\u06FF])") to "الأَوْرِدَة",
+        Regex("(?<![\\u0600-\\u06FF])العضلات(?![\\u0600-\\u06FF])") to "العَضَلَات",
+        Regex("(?<![\\u0600-\\u06FF])الإنزيمات(?![\\u0600-\\u06FF])") to "الإِنْزِيمَات",
+        Regex("(?<![\\u0600-\\u06FF])البروتينات(?![\\u0600-\\u06FF])") to "البُرُوتِينَات",
+        Regex("(?<![\\u0600-\\u06FF])الذرة(?![\\u0600-\\u06FF])") to "الذَّرَّة",
+        Regex("(?<![\\u0600-\\u06FF])الإلكترونات(?![\\u0600-\\u06FF])") to "الإِلِكْتْرُونَات",
+        Regex("(?<![\\u0600-\\u06FF])الخلوي(?![\\u0600-\\u06FF])") to "الخَلَوِي",
+        Regex("(?<![\\u0600-\\u06FF])العصبية(?![\\u0600-\\u06FF])") to "العَصَبِيَّة",
+        Regex("(?<![\\u0600-\\u06FF])السيال العصبي(?![\\u0600-\\u06FF])") to "السَّيَّال العَصَبِي",
+        Regex("(?<![\\u0600-\\u06FF])المحور العصبي(?![\\u0600-\\u06FF])") to "المِحْوَر العَصَبِي"
     )
 
     private val MEDICAL_ACRONYMS_EN: List<Pair<Regex, String>> = listOf(
@@ -172,6 +204,13 @@ object ScientificSpeechNormalizer {
             .replace("°", if (isAr) " درجة " else " degrees ")
             .replace("%", if (isAr) " بالمئة " else " percent ")
 
+        // Convert numeric ratios/fractions (e.g., 120/80 -> 120 على 80) BEFORE generic word slash handling
+        text = Regex("(\\d+(?:\\.\\d+)?)\\s*/\\s*(\\d+(?:\\.\\d+)?)").replace(text) { m ->
+            val num = m.groupValues[1]
+            val den = m.groupValues[2]
+            if (isAr) "$num على $den" else "$num over $den"
+        }
+
         // Remove robotic punctuation & symbols that cause OEM TTS engines to stutter or read symbol names aloud
         text = text
             .replace("<", " ")
@@ -194,6 +233,13 @@ object ScientificSpeechNormalizer {
             .replace(Regex("\\s+([.!؟?،,])"), "$1")
             .replace(Regex("\\s+"), " ")
             .trim()
+
+        // Apply selective Arabic academic diacritization to improve offline pronunciation clarity
+        if (isAr) {
+            for ((regex, vocalized) in ARABIC_ACADEMIC_DIACRITICS) {
+                text = text.replace(regex, vocalized)
+            }
+        }
 
         return text
     }
