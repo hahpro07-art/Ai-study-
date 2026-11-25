@@ -768,7 +768,14 @@ data class AutonomousTeachingSessionEnvelope(
     val questionType: TutorQuestionType = TutorQuestionType.QUICK_CHECK,
     val currentHeadline: String = "",
     val isAutopilotEnabled: Boolean = true,
-    val isVoiceAutoListenEnabled: Boolean = true
+    val isVoiceAutoListenEnabled: Boolean = true,
+    val preparationPlan: LessonPreparationPlan = LessonPreparationPlan(),
+    val classroomBoards: List<ClassroomBoard> = emptyList(),
+    val activeBoardId: String = "",
+    val activeSegmentIndexSaved: Int = 0,
+    val showProfessorInBoard: Boolean = true,
+    val previousBoardIdBeforeQuiz: String = "",
+    val inBoardQuiz: MultiQuestionQuizState = MultiQuestionQuizState()
 ) {
     fun toJsonString(): String {
         val interruptsArr = JSONArray()
@@ -811,6 +818,13 @@ data class AutonomousTeachingSessionEnvelope(
             .put("currentHeadline", currentHeadline)
             .put("isAutopilotEnabled", isAutopilotEnabled)
             .put("isVoiceAutoListenEnabled", isVoiceAutoListenEnabled)
+            .put("preparationPlan", preparationPlan.toJsonObject())
+            .put("classroomBoards", ClassroomBoard.listToJsonArray(classroomBoards))
+            .put("activeBoardId", activeBoardId)
+            .put("activeSegmentIndexSaved", activeSegmentIndexSaved)
+            .put("showProfessorInBoard", showProfessorInBoard)
+            .put("previousBoardIdBeforeQuiz", previousBoardIdBeforeQuiz)
+            .put("inBoardQuiz", inBoardQuiz.toJsonObject())
             .toString()
     }
 
@@ -868,7 +882,14 @@ data class AutonomousTeachingSessionEnvelope(
                 questionType = TutorQuestionType.fromKey(root.optString("questionType")),
                 currentHeadline = root.optString("currentHeadline"),
                 isAutopilotEnabled = root.optBoolean("isAutopilotEnabled", true),
-                isVoiceAutoListenEnabled = root.optBoolean("isVoiceAutoListenEnabled", true)
+                isVoiceAutoListenEnabled = root.optBoolean("isVoiceAutoListenEnabled", true),
+                preparationPlan = LessonPreparationPlan.fromJsonObject(root.optJSONObject("preparationPlan")),
+                classroomBoards = ClassroomBoard.listFromJsonArray(root.optJSONArray("classroomBoards")),
+                activeBoardId = root.optString("activeBoardId"),
+                activeSegmentIndexSaved = root.optInt("activeSegmentIndexSaved", 0),
+                showProfessorInBoard = root.optBoolean("showProfessorInBoard", true),
+                previousBoardIdBeforeQuiz = root.optString("previousBoardIdBeforeQuiz"),
+                inBoardQuiz = MultiQuestionQuizState.fromJsonObject(root.optJSONObject("inBoardQuiz"))
             )
         }.getOrDefault(AutonomousTeachingSessionEnvelope())
     }

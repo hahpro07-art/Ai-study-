@@ -146,6 +146,7 @@ fun StudyModesPane(
     onResetQuiz: () -> Unit,
     onToggleFlashcardMastery: (StudyFlashcard, Boolean) -> Unit,
     onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit,
+    classroomActions: ClassroomActions = ClassroomActions(),
     modifier: Modifier = Modifier
 ) {
     val modeLabels = listOf(
@@ -407,7 +408,8 @@ fun StudyModesPane(
                             onSynthesizeCloudSpeech = onSynthesizeCloudSpeech,
                             onJumpToCitation = onJumpToCitation,
                             onOpen3DLab = { onSelectMode(StudyMode.EXPLAIN_3D) },
-                            onOpenAiEngineClick = onOpenAiEngineClick
+                            onOpenAiEngineClick = onOpenAiEngineClick,
+                            classroomActions = classroomActions
                         )
                     }
                 }

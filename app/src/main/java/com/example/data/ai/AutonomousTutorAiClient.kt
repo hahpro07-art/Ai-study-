@@ -631,6 +631,166 @@ class AutonomousTutorAiClient(
     }
 
     /**
+     * Phases 1 & 2 of Smart Lesson Pre-Preparation:
+     * Analyzes the full topic chunks and constructs the ordered educational structure
+     * (main ideas, sub-points, difficult concepts, definitions, relationships, starter questions).
+     */
+    suspend fun generateLessonBlueprint(
+        subjectTitle: String,
+        topicId: String,
+        topicTitle: String,
+        chunks: List<PdfChunkEntity>,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption
+    ): Pair<LessonPreparationPlan, List<InBoardQuestion>> {
+        val prompt = ClassroomAiPrompts.buildLessonBlueprintPrompt(
+            subjectTitle = subjectTitle,
+            topicTitle = topicTitle,
+            chunks = chunks,
+            language = language
+        )
+        val rawJson = callJsonTextModel(
+            requestSignature = "blueprint_${topicId}_${language.name}_${chunks.size}",
+            prompt = prompt,
+            selectedModel = selectedModel,
+            taskLabel = "LessonBlueprint",
+            timeoutMs = 34_000L
+        )
+        return ClassroomAiPrompts.parseLessonBlueprint(
+            rawJson = rawJson,
+            topicId = topicId,
+            fallbackTopicTitle = topicTitle
+        )
+    }
+
+    /**
+     * Phase 3 & Background Prefetch:
+     * Deeply prepares one main idea board (multi-segment natural spoken explanation,
+     * Smartboard cards, explicit link to previous idea, worked examples, and interactive questions).
+     */
+    suspend fun generatePreparedIdeaBoard(
+        subjectTitle: String,
+        plan: LessonPreparationPlan,
+        ideaIndex: Int,
+        chunks: List<PdfChunkEntity>,
+        preferredStyle: AutonomousTeachingStyle,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption
+    ): ClassroomBoard {
+        val prompt = ClassroomAiPrompts.buildPreparedIdeaBoardPrompt(
+            subjectTitle = subjectTitle,
+            plan = plan,
+            ideaIndex = ideaIndex,
+            chunks = chunks,
+            preferredStyle = preferredStyle,
+            language = language
+        )
+        val rawJson = callJsonTextModel(
+            requestSignature = "idea_board_${plan.topicId}_${ideaIndex}_${preferredStyle.key}_${language.name}",
+            prompt = prompt,
+            selectedModel = selectedModel,
+            taskLabel = "IdeaBoard#$ideaIndex",
+            timeoutMs = 36_000L
+        )
+        return ClassroomAiPrompts.parsePreparedIdeaBoard(
+            rawJson = rawJson,
+            plan = plan,
+            ideaIndex = ideaIndex
+        )
+    }
+
+    /**
+     * Targeted professor control action (re-explain current point only, extra example,
+     * simplify, more detail, summarize) without restarting the lesson.
+     */
+    suspend fun generateTargetedBoardAction(
+        action: ProfessorControlAction,
+        board: ClassroomBoard,
+        currentSegmentText: String,
+        chunks: List<PdfChunkEntity>,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption
+    ): Triple<List<SpokenBoardSegment>, List<SmartboardElement>, String> {
+        val prompt = ClassroomAiPrompts.buildTargetedActionPrompt(
+            action = action,
+            board = board,
+            currentSegmentText = currentSegmentText,
+            chunks = chunks,
+            language = language
+        )
+        val rawJson = callJsonTextModel(
+            requestSignature = "targeted_${board.id}_${action.name}_${currentSegmentText.hashCode()}",
+            prompt = prompt,
+            selectedModel = selectedModel,
+            taskLabel = "ProfessorAction_${action.name}",
+            timeoutMs = 28_000L
+        )
+        return ClassroomAiPrompts.parseTargetedActionResponse(
+            rawJson = rawJson,
+            action = action,
+            boardId = board.id
+        )
+    }
+
+    /**
+     * Generates a configurable multi-question quiz embedded directly inside the Smartboard.
+     */
+    suspend fun generateInBoardMultiQuiz(
+        subjectTitle: String,
+        plan: LessonPreparationPlan,
+        ideaIndices: List<Int>,
+        questionCount: Int,
+        difficulty: ExamDifficulty,
+        chunks: List<PdfChunkEntity>,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption
+    ): List<InBoardQuestion> {
+        val prompt = ClassroomAiPrompts.buildInBoardMultiQuizPrompt(
+            subjectTitle = subjectTitle,
+            plan = plan,
+            ideaIndices = ideaIndices,
+            questionCount = questionCount,
+            difficulty = difficulty,
+            chunks = chunks,
+            language = language
+        )
+        val rawJson = callJsonTextModel(
+            requestSignature = "inboard_quiz_${plan.topicId}_${questionCount}_${difficulty.name}_${ideaIndices.joinToString("-")}",
+            prompt = prompt,
+            selectedModel = selectedModel,
+            taskLabel = "InBoardQuiz",
+            timeoutMs = 34_000L
+        )
+        return ClassroomAiPrompts.parseInBoardQuizQuestions(rawJson)
+    }
+
+    /**
+     * Semantically grades open-ended in-board questions and generates professor feedback.
+     */
+    suspend fun evaluateInBoardQuestionAnswer(
+        question: InBoardQuestion,
+        studentAnswer: String,
+        chunks: List<PdfChunkEntity>,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption
+    ): Pair<Boolean, String> {
+        val prompt = ClassroomAiPrompts.buildEvaluateAnswerPrompt(
+            question = question,
+            studentAnswer = studentAnswer,
+            chunks = chunks,
+            language = language
+        )
+        val rawJson = callJsonTextModel(
+            requestSignature = "eval_q_${question.id}_${studentAnswer.trim().hashCode()}",
+            prompt = prompt,
+            selectedModel = selectedModel,
+            taskLabel = "EvaluateInBoardAnswer",
+            timeoutMs = 22_000L
+        )
+        return ClassroomAiPrompts.parseAnswerEvaluation(rawJson, question.explanation)
+    }
+
+    /**
      * Generates a high-clarity educational scientific / anatomical illustration via Gemini Image
      * (`gemini-nano-banana-2.1`) asynchronously with realistic 35-second timeout. Fails visibly on error.
      */

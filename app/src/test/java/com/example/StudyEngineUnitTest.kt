@@ -1102,6 +1102,114 @@ class StudyEngineUnitTest {
         com.example.data.ai.GeminiDirectRestClient.setResolvedEndpointModeForTesting(aqStudioKey, null)
         com.example.data.ai.GeminiDirectRestClient.setResolvedEndpointModeForTesting(aqVertexKey, null)
     }
+
+    @Test
+    fun lessonPreparationEngineBuildsMultiBoardsMergesPrefetchAndGeneratesGroundedActivities() {
+        val plan = com.example.data.ai.LessonPreparationPlan(
+            topicId = "topic_cell",
+            lessonTitle = "تركيب الخلية",
+            analysisSummary = "دراسة مكونات الخلية الحيوانية والنباتية ووظائفها.",
+            mainIdeas = listOf(
+                com.example.data.ai.PreparedIdeaNode(
+                    ideaIndex = 0,
+                    title = "الغشاء البلازمي",
+                    subPoints = listOf("النفاذية الاختيارية", "الطبقة الدهنية المزدوجة"),
+                    isPrepared = true,
+                    isExplained = true
+                ),
+                com.example.data.ai.PreparedIdeaNode(
+                    ideaIndex = 1,
+                    title = "الميتوكوندريا وإنتاج الطاقة",
+                    subPoints = listOf("التنفس الخلوي", "الأعراف الداخلية"),
+                    definitions = listOf(
+                        com.example.data.ai.ConceptDefinition("ATP", "عملة الطاقة في الخلية الحية")
+                    ),
+                    relationsNote = "بعد دخول المغذيات عبر الغشاء البلازمي، تحولها الميتوكوندريا إلى طاقة.",
+                    isPrepared = false,
+                    isExplained = false
+                )
+            )
+        )
+
+        val starterQ = com.example.data.ai.InBoardQuestion(
+            id = "q_1",
+            type = com.example.data.ai.InBoardQuestionType.TRUE_FALSE,
+            conceptIndex = 0,
+            prompt = "ينظم الغشاء البلازمي مرور المواد بخاصية النفاذية الاختيارية.",
+            options = listOf("صحيح", "خطأ"),
+            correctAnswer = "صحيح",
+            explanation = "نعم، هذه الوظيفة الأساسية للغشاء البلازمي."
+        )
+
+        val initialBoards = com.example.domain.tutor.LessonPreparationEngine.buildInitialBoardsFromPlan(
+            plan = plan,
+            language = com.example.core.AppLanguage.AR,
+            starterQuestions = listOf(starterQ)
+        )
+        // Expect INTRO + 2 CONCEPT + COMPARISON + PRACTICE_QA + QUIZ = 6 boards
+        assertEquals(6, initialBoards.size)
+        assertTrue(initialBoards.any { it.kind == com.example.data.ai.ClassroomBoardKind.INTRO })
+        assertTrue(initialBoards.any { it.kind == com.example.data.ai.ClassroomBoardKind.COMPARISON })
+        assertTrue(initialBoards.any { it.kind == com.example.data.ai.ClassroomBoardKind.PRACTICE_QA })
+        assertTrue(initialBoards.any { it.kind == com.example.data.ai.ClassroomBoardKind.QUIZ })
+
+        // Mark starterQ as submitted in practice board, then merge background-prepared Idea #2
+        val answeredBoards = initialBoards.map { b ->
+            if (b.kind == com.example.data.ai.ClassroomBoardKind.PRACTICE_QA) {
+                b.copy(questions = b.questions.map { it.copy(studentAnswer = "صحيح", isSubmitted = true, isCorrect = true) })
+            } else b
+        }
+        val preparedIdea2 = com.example.data.ai.ClassroomBoard(
+            id = com.example.domain.tutor.LessonPreparationEngine.conceptBoardId(1),
+            kind = com.example.data.ai.ClassroomBoardKind.CONCEPT,
+            conceptIndex = 1,
+            title = "الميتوكوندريا وإنتاج الطاقة",
+            keyPoints = listOf("تنتج ATP", "تحتوي على DNA خاص"),
+            questions = listOf(
+                com.example.data.ai.InBoardQuestion(
+                    id = "q_2",
+                    type = com.example.data.ai.InBoardQuestionType.MCQ,
+                    conceptIndex = 1,
+                    prompt = "ما الجزيء المسؤول عن الطاقة في الميتوكوندريا؟",
+                    options = listOf("ATP", "DNA", "RNA", "H2O"),
+                    correctAnswer = "ATP"
+                )
+            ),
+            isPrepared = true,
+            isExplained = false
+        )
+
+        val mergedBoards = com.example.domain.tutor.LessonPreparationEngine.mergePreparedIdeaBoard(answeredBoards, preparedIdea2)
+        val qaBoard = mergedBoards.first { it.kind == com.example.data.ai.ClassroomBoardKind.PRACTICE_QA }
+        assertEquals(2, qaBoard.questions.size)
+        // Must preserve student's previous answer on q_1!
+        assertTrue(qaBoard.questions.first { it.id == "q_1" }.isSubmitted)
+
+        // Grounded busy-time learning activities must come strictly from real lesson definitions/questions/points
+        val busyActivities = com.example.domain.tutor.LessonPreparationEngine.buildGroundedBusyActivities(
+            boards = mergedBoards,
+            plan = plan,
+            language = com.example.core.AppLanguage.AR
+        )
+        assertTrue(busyActivities.isNotEmpty())
+        assertTrue(busyActivities.any { it.frontPrompt.contains("ATP") || it.backAnswer.contains("ATP") })
+
+        // Local objective answer grading (Arabic True/False + MCQ + open-ended delegation)
+        assertEquals(true, com.example.domain.tutor.LessonPreparationEngine.evaluateObjectiveAnswerLocally(starterQ, "صح"))
+        assertEquals(false, com.example.domain.tutor.LessonPreparationEngine.evaluateObjectiveAnswerLocally(starterQ, "خطأ"))
+        assertEquals(true, com.example.domain.tutor.LessonPreparationEngine.evaluateObjectiveAnswerLocally(preparedIdea2.questions.first(), "atp"))
+        val openQ = com.example.data.ai.InBoardQuestion(
+            id = "q_open",
+            type = com.example.data.ai.InBoardQuestionType.COMPREHENSION,
+            prompt = "اشرح العلاقة بين الغشاء والميتوكوندريا.",
+            correctAnswer = "يدخل الغشاء المغذيات وتنتج الميتوكوندريا الطاقة."
+        )
+        assertEquals(null, com.example.domain.tutor.LessonPreparationEngine.evaluateObjectiveAnswerLocally(openQ, "إجابة الطالب"))
+
+        // Real progress calculation (> 0% since Idea 0 is explained and q_1 is solved, < 100% since Idea 1 not yet explained)
+        val progress = com.example.domain.tutor.LessonPreparationEngine.computeLessonProgressPercent(mergedBoards, plan)
+        assertTrue("Expected progress between 1 and 99, got $progress", progress in 1..99)
+    }
 }
 
 

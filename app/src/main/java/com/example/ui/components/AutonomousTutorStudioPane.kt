@@ -181,6 +181,7 @@ fun AutonomousTutorStudioPane(
     onToggleLessonPause: () -> Unit = {},
     onConsumeAutoListenTrigger: () -> Unit = {},
     onListeningStateChanged: (Boolean) -> Unit = {},
+    classroomActions: ClassroomActions = ClassroomActions(),
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -360,6 +361,13 @@ fun AutonomousTutorStudioPane(
                 )
                 onConsumeTurnEvent()
             }
+        }
+    }
+
+    // Persist exact spoken segment index inside active classroom board so returning resumes cleanly
+    LaunchedEffect(activeSegmentIndex, state.activeBoardId) {
+        if (state.activeBoardId.isNotBlank() && activeSegmentIndex >= 0 && state.classroomBoards.isNotEmpty()) {
+            classroomActions.onRecordSegmentPosition(state.activeBoardId, activeSegmentIndex)
         }
     }
 
@@ -928,190 +936,66 @@ fun AutonomousTutorStudioPane(
                 audioEngine.runLiveAudioSelfTest(language)
             },
             onInstallTtsData = {
-                runCatching { context.startActivity(HybridProfessorAudioEngine.createInstallTtsDataIntent()) }
+                HybridProfessorAudioEngine.openTtsSettingsOrInstall(context)
+            },
+            onRefreshLocalTts = {
+                audioEngine.refreshLocalTtsEngines()
             }
         )
 
-        // 6. Adaptive Interactive Visual Teaching Stage: Animated AI Tutor + Live Synchronized Smartboard
-        val onToggleStageFocusAction = {
-            userStageOverride = if (effectiveStageFocus == TutorStageFocus.BOARD_FULL_FOCUS) {
-                TutorStageFocus.TUTOR_AND_BOARD
-            } else {
-                TutorStageFocus.BOARD_FULL_FOCUS
-            }
-        }
-        val onTutorCharacterTapped = {
-            when {
-                isSpeaking -> audioEngine.pause()
-                state.segments.isNotEmpty() -> {
-                    val idx = activeSegmentIndex.coerceIn(0, state.segments.lastIndex)
-                    audioEngine.speakSegments(state.segments, language, startIndex = idx)
-                }
-                state.syllabusTopics.isNotEmpty() && !state.isGeneratingTurn -> {
-                    onRequestNextTurn(null, false)
-                }
-                else -> Unit
-            }
-        }
-
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val isWideStage = maxWidth >= 680.dp
-            when {
-                effectiveStageFocus == TutorStageFocus.BOARD_FULL_FOCUS ||
-                    (effectiveStageFocus == TutorStageFocus.VISUAL_IMAGE_FOCUS && !isWideStage) -> {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        CompactTutorPipChip(
-                            expression = effectiveExpression,
-                            viseme = effectiveViseme,
-                            audioAmplitude = effectiveAudioAmplitude,
-                            studentMicRms = studentMicRms,
-                            isSpeaking = isSpeaking,
-                            isListening = isListening,
-                            isThinking = isTutorThinking,
-                            language = language,
-                            onExpandTutor = { userStageOverride = TutorStageFocus.TUTOR_AND_BOARD }
-                        )
-                        DynamicSmartboardCanvas(
-                            elements = state.boardElements,
-                            activeLinkedElementIds = activeLinkedElementIds,
-                            isProfessorSpeaking = isSpeaking,
-                            generatingImageElementIds = state.generatingImageElementIds,
-                            imageErrorsByElementId = state.imageErrorsByElementId,
-                            language = language,
-                            onLoadSourcePageBitmap = onLoadSourcePageBitmap,
-                            onJumpToCitation = onJumpToCitation,
-                            onRetryScientificImage = onRetryScientificImage,
-                            onClearBoard = onClearSmartboard,
-                            segments = state.segments,
-                            activeSegmentIndex = activeSegmentIndex,
-                            segmentProgress = segmentProgress
-                        )
-                    }
-                }
-
-                effectiveStageFocus == TutorStageFocus.TUTOR_SPOTLIGHT -> {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        AnimatedTutorStudioCard(
-                            expression = effectiveExpression,
-                            viseme = effectiveViseme,
-                            audioAmplitude = effectiveAudioAmplitude,
-                            studentMicRms = studentMicRms,
-                            isSpeaking = isSpeaking,
-                            isListening = isListening,
-                            isThinking = isTutorThinking,
-                            stageFocus = effectiveStageFocus,
-                            language = language,
-                            compactHeight = false,
-                            onToggleStageFocus = onToggleStageFocusAction,
-                            onTutorTapped = onTutorCharacterTapped,
-                            modifier = Modifier.widthIn(max = 360.dp)
-                        )
-                        if (state.boardElements.isNotEmpty()) {
-                            DynamicSmartboardCanvas(
-                                elements = state.boardElements,
-                                activeLinkedElementIds = activeLinkedElementIds,
-                                isProfessorSpeaking = isSpeaking,
-                                generatingImageElementIds = state.generatingImageElementIds,
-                                imageErrorsByElementId = state.imageErrorsByElementId,
-                                language = language,
-                                onLoadSourcePageBitmap = onLoadSourcePageBitmap,
-                                onJumpToCitation = onJumpToCitation,
-                                onRetryScientificImage = onRetryScientificImage,
-                                onClearBoard = onClearSmartboard,
-                                segments = state.segments,
-                                activeSegmentIndex = activeSegmentIndex,
-                                segmentProgress = segmentProgress
-                            )
+        // 6. Centerpiece Interactive Multi-Board Smartboard Workspace (Embedded Show/Hide Professor, Fullscreen, Outline, Controls & In-Board Quizzes)
+        val activeBoardSegments = state.activeClassroomBoard?.segments?.ifEmpty { state.segments } ?: state.segments
+        ClassroomBoardWorkspace(
+            state = state,
+            presentation = classroomState,
+            playbackState = playbackState,
+            studentMicRms = studentMicRms,
+            language = language,
+            actions = classroomActions,
+            onPlayOrResumeVoice = {
+                when (playbackState) {
+                    AudioPlaybackState.PAUSED -> audioEngine.resume()
+                    else -> {
+                        if (activeBoardSegments.isNotEmpty()) {
+                            val startIdx = state.activeSegmentIndexSaved.coerceIn(0, activeBoardSegments.lastIndex)
+                            audioEngine.speakSegments(activeBoardSegments, language, startIndex = startIdx)
                         }
                     }
                 }
-
-                isWideStage -> {
-                    // Tablet / Foldable Side-by-Side Interactive Classroom (Tutor beside Board without obstructing)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        AnimatedTutorStudioCard(
-                            expression = effectiveExpression,
-                            viseme = effectiveViseme,
-                            audioAmplitude = effectiveAudioAmplitude,
-                            studentMicRms = studentMicRms,
-                            isSpeaking = isSpeaking,
-                            isListening = isListening,
-                            isThinking = isTutorThinking,
-                            stageFocus = effectiveStageFocus,
-                            language = language,
-                            compactHeight = false,
-                            onToggleStageFocus = onToggleStageFocusAction,
-                            onTutorTapped = onTutorCharacterTapped,
-                            modifier = Modifier.weight(0.32f)
-                        )
-                        DynamicSmartboardCanvas(
-                            elements = state.boardElements,
-                            activeLinkedElementIds = activeLinkedElementIds,
-                            isProfessorSpeaking = isSpeaking,
-                            generatingImageElementIds = state.generatingImageElementIds,
-                            imageErrorsByElementId = state.imageErrorsByElementId,
-                            language = language,
-                            onLoadSourcePageBitmap = onLoadSourcePageBitmap,
-                            onJumpToCitation = onJumpToCitation,
-                            onRetryScientificImage = onRetryScientificImage,
-                            onClearBoard = onClearSmartboard,
-                            segments = state.segments,
-                            activeSegmentIndex = activeSegmentIndex,
-                            segmentProgress = segmentProgress,
-                            modifier = Modifier.weight(0.68f)
-                        )
-                    }
+            },
+            onPauseVoice = { audioEngine.pause() },
+            onSpeakSegmentAt = { idx ->
+                if (activeBoardSegments.isNotEmpty()) {
+                    audioEngine.speakSegments(
+                        segments = activeBoardSegments,
+                        language = language,
+                        startIndex = idx.coerceIn(0, activeBoardSegments.lastIndex)
+                    )
                 }
+            },
+            onLoadSourcePageBitmap = onLoadSourcePageBitmap,
+            onJumpToCitation = onJumpToCitation,
+            onRetryScientificImage = onRetryScientificImage,
+            onClearSmartboard = onClearSmartboard
+        )
 
-                else -> {
-                    // Phone Classroom: Compact Animated Professor Studio above Full-Width Synchronized Smartboard
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        AnimatedTutorStudioCard(
-                            expression = effectiveExpression,
-                            viseme = effectiveViseme,
-                            audioAmplitude = effectiveAudioAmplitude,
-                            studentMicRms = studentMicRms,
-                            isSpeaking = isSpeaking,
-                            isListening = isListening,
-                            isThinking = isTutorThinking,
-                            stageFocus = effectiveStageFocus,
-                            language = language,
-                            compactHeight = true,
-                            onToggleStageFocus = onToggleStageFocusAction,
-                            onTutorTapped = onTutorCharacterTapped
-                        )
-                        DynamicSmartboardCanvas(
-                            elements = state.boardElements,
-                            activeLinkedElementIds = activeLinkedElementIds,
-                            isProfessorSpeaking = isSpeaking,
-                            generatingImageElementIds = state.generatingImageElementIds,
-                            imageErrorsByElementId = state.imageErrorsByElementId,
-                            language = language,
-                            onLoadSourcePageBitmap = onLoadSourcePageBitmap,
-                            onJumpToCitation = onJumpToCitation,
-                            onRetryScientificImage = onRetryScientificImage,
-                            onClearBoard = onClearSmartboard,
-                            segments = state.segments,
-                            activeSegmentIndex = activeSegmentIndex,
-                            segmentProgress = segmentProgress
-                        )
-                    }
-                }
-            }
+        // Preserve legacy single-turn Smartboard display if user generated a single turn before running 3-phase multi-board preparation
+        if (state.classroomBoards.isEmpty() && state.boardElements.isNotEmpty()) {
+            DynamicSmartboardCanvas(
+                elements = state.boardElements,
+                activeLinkedElementIds = activeLinkedElementIds,
+                isProfessorSpeaking = isSpeaking,
+                generatingImageElementIds = state.generatingImageElementIds,
+                imageErrorsByElementId = state.imageErrorsByElementId,
+                language = language,
+                onLoadSourcePageBitmap = onLoadSourcePageBitmap,
+                onJumpToCitation = onJumpToCitation,
+                onRetryScientificImage = onRetryScientificImage,
+                onClearBoard = onClearSmartboard,
+                segments = state.segments,
+                activeSegmentIndex = activeSegmentIndex,
+                segmentProgress = segmentProgress
+            )
         }
 
         // Autonomous 3D Lab recommendation banner whenever the AI Tutor identifies a spatial 3D concept
@@ -1640,13 +1524,14 @@ private fun HybridAudioControlBar(
     onSelectSpeed: (Float) -> Unit,
     onToggleDiagnostics: () -> Unit,
     onRunSelfTest: () -> Unit,
-    onInstallTtsData: () -> Unit
+    onInstallTtsData: () -> Unit,
+    onRefreshLocalTts: () -> Unit = {}
 ) {
     val backendBadgeText = when (diagnostics.activeBackend) {
-        AudioEngineBackend.LOCAL_ANDROID_TTS -> if (isAr) "صوت Android محلي" else "Local Android TTS"
-        AudioEngineBackend.CLOUD_GEMINI_TTS -> if (isAr) "صوت Gemini السحابي" else "Gemini Cloud TTS"
-        AudioEngineBackend.INITIALIZING -> if (isAr) "تهيئة محرك الصوت..." else "Initializing Audio..."
-        AudioEngineBackend.UNAVAILABLE -> if (isAr) "الصوت غير متاح" else "Audio Unavailable"
+        AudioEngineBackend.LOCAL_ANDROID_TTS -> if (isAr) "صوت محلي بدون إنترنت (Android TTS)" else "Offline Android TTS"
+        AudioEngineBackend.CLOUD_GEMINI_TTS -> if (isAr) "صوت سحابي" else "Cloud TTS"
+        AudioEngineBackend.INITIALIZING -> if (isAr) "جاري اكتشاف أصوات الجهاز..." else "Scanning Device Voices..."
+        AudioEngineBackend.UNAVAILABLE -> if (isAr) "حزمة الصوت المحلي غير مفعّلة" else "Local Voice Pack Missing"
     }
 
     Surface(
@@ -1874,17 +1759,33 @@ private fun HybridAudioControlBar(
                                 color = MaterialTheme.colorScheme.error
                             )
                         }
-                        if (!diagnostics.localArabicSupported) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             TextButton(
-                                onClick = onInstallTtsData,
-                                modifier = Modifier.testTag("install_tts_voice_data_button")
+                                onClick = onRefreshLocalTts,
+                                modifier = Modifier.testTag("refresh_local_tts_button")
                             ) {
-                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = if (isAr) "تثبيت حزمة الصوت العربي من إعدادات Android" else "Install Android TTS Voice Data",
+                                    text = if (isAr) "إعادة فحص محرك الصوت المحلي" else "Re-scan Local TTS",
                                     style = MaterialTheme.typography.labelSmall
                                 )
+                            }
+                            if (!diagnostics.localArabicSupported) {
+                                TextButton(
+                                    onClick = onInstallTtsData,
+                                    modifier = Modifier.testTag("install_tts_voice_data_button")
+                                ) {
+                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = if (isAr) "إعدادات الصوت العربي في الجهاز" else "Device TTS Settings",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
                             }
                         }
                     }

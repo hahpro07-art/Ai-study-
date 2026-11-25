@@ -394,7 +394,27 @@ private fun StudyAppShell(
             onSendTutorQuestion = { viewModel.sendTutorQuestion(it) },
             onSelectTutorStyle = { viewModel.setTutorTeachingStyle(it) },
             onSetSelectedSnippet = { viewModel.setSelectedSnippet(it) },
-            onDismissBanner = { viewModel.dismissBanner() }
+            onDismissBanner = { viewModel.dismissBanner() },
+            classroomActions = com.example.ui.components.ClassroomActions(
+                onPrepareFullLesson = { force -> viewModel.prepareFullLessonForActiveTopic(force) },
+                onSwitchBoard = { boardId, speak -> viewModel.switchClassroomBoard(boardId, speak) },
+                onJumpToOutlineIdea = { idx -> viewModel.jumpToOutlineIdea(idx) },
+                onToggleProfessorInBoard = { viewModel.toggleProfessorInBoard() },
+                onSetBoardFullscreen = { full -> viewModel.setBoardFullscreen(full) },
+                onSetOutlineVisible = { visible -> viewModel.setLessonOutlineSheetVisible(visible) },
+                onRecordSegmentPosition = { boardId, segIdx -> viewModel.recordActiveBoardSegmentPosition(boardId, segIdx) },
+                onProfessorControlAction = { act, segText -> viewModel.runProfessorControlAction(act, segText) },
+                onSubmitBoardQuestionAnswer = { boardId, qId, ans -> viewModel.submitInBoardQuestionAnswer(boardId, qId, ans) },
+                onRevealBoardQuestionHint = { boardId, qId -> viewModel.revealInBoardQuestionHint(boardId, qId) },
+                onRetryBoardQuestion = { boardId, qId -> viewModel.retryInBoardQuestion(boardId, qId) },
+                onUpdateQuizConfig = { cnt, diff, ids -> viewModel.updateInBoardQuizConfig(cnt, diff, ids) },
+                onGenerateMultiQuiz = { viewModel.generateInBoardMultiQuiz() },
+                onSelectQuizQuestion = { idx -> viewModel.selectInBoardQuizQuestion(idx) },
+                onSubmitQuizAnswer = { qId, ans -> viewModel.submitInBoardQuizAnswer(qId, ans) },
+                onRevealQuizHint = { qId -> viewModel.revealInBoardQuizHint(qId) },
+                onFinishMultiQuiz = { viewModel.finishInBoardMultiQuiz() },
+                onResetMultiQuiz = { viewModel.resetInBoardMultiQuiz() }
+            )
         )
     } else {
         BackHandler(enabled = activeNavTab != AppNavTab.HOME) {

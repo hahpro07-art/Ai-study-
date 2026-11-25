@@ -317,10 +317,14 @@ object AudioBackendSelector {
     fun choosePrimaryBackend(
         diagnostics: AudioDiagnostics,
         language: AppLanguage,
-        isOnline: Boolean
+        isOnline: Boolean,
+        offlineOnlyMode: Boolean = false
     ): AudioEngineBackend {
         if (isLocalLanguageSupported(diagnostics, language)) {
             return AudioEngineBackend.LOCAL_ANDROID_TTS
+        }
+        if (offlineOnlyMode) {
+            return AudioEngineBackend.UNAVAILABLE
         }
         if (isOnline) {
             return AudioEngineBackend.CLOUD_GEMINI_TTS
@@ -339,7 +343,13 @@ object AudioBackendSelector {
         }
     }
 
-    fun chooseFallbackAfterLocalFailure(isOnline: Boolean): AudioEngineBackend {
+    fun chooseFallbackAfterLocalFailure(
+        isOnline: Boolean,
+        offlineOnlyMode: Boolean = false
+    ): AudioEngineBackend {
+        if (offlineOnlyMode) {
+            return AudioEngineBackend.UNAVAILABLE
+        }
         return if (isOnline) {
             AudioEngineBackend.CLOUD_GEMINI_TTS
         } else {
@@ -431,11 +441,19 @@ private class AndroidProfessorAudioDriver(
                     val engine = tts ?: return@OnInitListener
                     runCatching { engine.setAudioAttributes(speechAudioAttributes) }
                     val defaultPkg = runCatching { engine.defaultEngine.orEmpty() }.getOrDefault("")
+                    val arLocales = listOf(
+                        Locale.forLanguageTag("ar-SA"),
+                        Locale.forLanguageTag("ar-EG"),
+                        Locale.forLanguageTag("ar-AE"),
+                        Locale.forLanguageTag("ar-JO"),
+                        Locale.forLanguageTag("ar-XA"),
+                        Locale.forLanguageTag("ar")
+                    )
                     val arAvail = probeLocaleAvailable(
                         engine = engine,
                         enginePkg = defaultPkg,
                         langCode = "ar",
-                        locales = listOf(Locale.forLanguageTag("ar-SA"), Locale.forLanguageTag("ar-EG"), Locale.forLanguageTag("ar"))
+                        locales = arLocales
                     )
                     val enAvail = probeLocaleAvailable(
                         engine = engine,
@@ -1040,36 +1058,72 @@ private class AndroidProfessorAudioDriver(
         if (langCode.equals("ar", ignoreCase = true) && enginePkg.contains("pico", ignoreCase = true)) {
             return false
         }
-        val langAvailable = locales.any { loc ->
+        val voices = runCatching { engine.voices }.getOrNull().orEmpty()
+        val matchingVoices = voices.filter { v ->
+            v.locale?.language.equals(langCode, ignoreCase = true)
+        }
+        if (matchingVoices.isNotEmpty()) {
+            val hasOfflineInstalled = matchingVoices.any { v ->
+                val notInstalled = v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) == true
+                !notInstalled && !v.isNetworkConnectionRequired
+            }
+            if (hasOfflineInstalled) return true
+            val online = isOnlineProvider()
+            val hasAnyUsable = matchingVoices.any { v ->
+                val notInstalled = v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) == true
+                !notInstalled && (!v.isNetworkConnectionRequired || online)
+            }
+            if (hasAnyUsable) return true
+        }
+        // On Huawei HarmonyOS (com.huawei.hiai) and some OEM engines, installed language packs
+        // are reported via isLanguageAvailable() even when not enumerated in engine.voices.
+        return locales.any { loc ->
             val res = runCatching { engine.isLanguageAvailable(loc) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
             res >= TextToSpeech.LANG_AVAILABLE
         }
-        if (!langAvailable) return false
-
-        val voices = runCatching { engine.voices }.getOrNull()
-        if (!voices.isNullOrEmpty()) {
-            val online = isOnlineProvider()
-            val hasUsableVoice = voices.any { v ->
-                val matchesLang = v.locale?.language.equals(langCode, ignoreCase = true)
-                val notInstalled = v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) == true
-                val usableConnectivity = !v.isNetworkConnectionRequired || online
-                matchesLang && !notInstalled && usableConnectivity
-            }
-            return hasUsableVoice
-        }
-        return true
     }
 
     /**
-     * Strictly applies a locale matching ONLY the requested language.
+     * Strictly applies an offline-capable voice & locale matching ONLY the requested language.
      * NEVER falls back to English when Arabic is requested.
      */
     private fun applyStrictLocale(engine: TextToSpeech, language: AppLanguage): Locale? {
+        val langCode = if (language == AppLanguage.AR) "ar" else "en"
         val candidates = if (language == AppLanguage.AR) {
-            listOf(Locale.forLanguageTag("ar-SA"), Locale.forLanguageTag("ar-EG"), Locale.forLanguageTag("ar"))
+            listOf(
+                Locale.forLanguageTag("ar-SA"),
+                Locale.forLanguageTag("ar-EG"),
+                Locale.forLanguageTag("ar-AE"),
+                Locale.forLanguageTag("ar-JO"),
+                Locale.forLanguageTag("ar-XA"),
+                Locale.forLanguageTag("ar")
+            )
         } else {
             listOf(Locale.US, Locale.UK, Locale.ENGLISH)
         }
+
+        // Prefer the highest-quality local offline Voice matching the requested language
+        val bestVoice = runCatching {
+            engine.voices.orEmpty()
+                .filter { v ->
+                    v.locale?.language.equals(langCode, ignoreCase = true) &&
+                        v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true &&
+                        !v.isNetworkConnectionRequired
+                }
+                .sortedWith(
+                    compareByDescending<android.speech.tts.Voice> { it.quality }
+                        .thenBy { it.latency }
+                )
+                .firstOrNull()
+        }.getOrNull()
+
+        if (bestVoice != null) {
+            val voiceRes = runCatching { engine.setVoice(bestVoice) }.getOrDefault(TextToSpeech.ERROR)
+            if (voiceRes == TextToSpeech.SUCCESS) {
+                return bestVoice.locale ?: candidates.first()
+            }
+        }
+
         for (loc in candidates) {
             val avail = runCatching { engine.isLanguageAvailable(loc) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
             if (avail >= TextToSpeech.LANG_AVAILABLE) {
@@ -1084,18 +1138,19 @@ private class AndroidProfessorAudioDriver(
 }
 
 /**
- * Real-device hardened, dual-engine professor audio engine:
- *  - Local Android TextToSpeech ONLY when the device genuinely supports the segment's language.
- *  - Cloud Gemini 3.8 TTS (`gemini-3.8-flash-tts` with `gemini-3.8-flash-lite-tts` fallback)
- *    with WAV container playback via verified MediaPlayer and raw PCM fallback via verified AudioTrack.
- *  - Full diagnostic visibility: HTTP status, Gemini failure reason, MIME type, byte size,
- *    active backend, player init/start status, and real verified self-test outcomes.
+ * Real-device hardened Offline Native Android TextToSpeech professor audio engine:
+ *  - Uses Android Native TextToSpeech exclusively in offline-first mode (zero Gemini TTS API calls,
+ *    zero automatic cloud fallback) supporting Arabic & English with automatic language detection,
+ *    long-text safe chunking, single-request exclusivity, natural inter-segment breath pauses,
+ *    and Play / Pause / Resume / Replay / Jump controls.
  */
 class HybridProfessorAudioEngine internal constructor(
     private val driver: ProfessorAudioHardwareDriver,
     private val isOnlineProvider: () -> Boolean,
     private val cloudTtsProvider: suspend (text: String, language: AppLanguage) -> CloudTtsResult,
-    dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate
+    dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private val diskCacheDir: File? = null,
+    private val offlineOnlyMode: Boolean = false
 ) {
     constructor(
         context: Context,
@@ -1105,13 +1160,16 @@ class HybridProfessorAudioEngine internal constructor(
         driver = AndroidProfessorAudioDriver(context, isOnlineProvider),
         isOnlineProvider = isOnlineProvider,
         cloudTtsProvider = cloudTtsProvider,
-        dispatcher = Dispatchers.Main.immediate
+        dispatcher = Dispatchers.Main.immediate,
+        diskCacheDir = File(context.applicationContext.cacheDir, "professor_tts_cache"),
+        offlineOnlyMode = true
     )
 
     private val engineScope = CoroutineScope(SupervisorJob() + dispatcher)
     private var cloudPlaybackJob: Job? = null
     private var localSpeechMotionJob: Job? = null
     private var localStartWatchdogJob: Job? = null
+    private var naturalPauseJob: Job? = null
 
     private val _diagnostics = MutableStateFlow(AudioDiagnostics())
     val diagnostics: StateFlow<AudioDiagnostics> = _diagnostics.asStateFlow()
@@ -1140,10 +1198,24 @@ class HybridProfessorAudioEngine internal constructor(
     private val _activeViseme = MutableStateFlow(MouthViseme.CLOSED)
     val activeViseme: StateFlow<MouthViseme> = _activeViseme.asStateFlow()
 
+    private data class CloudSegmentSpan(
+        val segmentIndex: Int,
+        val segment: SpokenBoardSegment,
+        val startFraction: Float,
+        val endFraction: Float
+    )
+
+    private val memoryAudioCache = object : LinkedHashMap<String, CloudAudioPayload>(24, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CloudAudioPayload>?): Boolean =
+            size > MAX_MEMORY_CACHE_ENTRIES
+    }
+
     private var queuedSegments: List<SpokenBoardSegment> = emptyList()
     private var currentLanguage: AppLanguage = AppLanguage.AR
     private var activeChunks: List<String> = emptyList()
     private var activeChunkIndex: Int = 0
+    private var activeBatchSpans: List<CloudSegmentSpan> = emptyList()
+    private var activeBatchEndSegmentIndex: Int = -1
     private var onQueueComplete: (() -> Unit)? = null
     private var onQueueError: ((String) -> Unit)? = null
     private var wasPlayingBeforeLifecyclePause: Boolean = false
@@ -1161,10 +1233,14 @@ class HybridProfessorAudioEngine internal constructor(
     )
 
     init {
+        initializeLocalTtsDriver()
+    }
+
+    private fun initializeLocalTtsDriver() {
         driver.initialize { localReady, pkg, arAvail, enAvail, initErr ->
             val initialBackend = when {
                 localReady && (arAvail || enAvail) -> AudioEngineBackend.LOCAL_ANDROID_TTS
-                isOnlineProvider() -> AudioEngineBackend.CLOUD_GEMINI_TTS
+                !offlineOnlyMode && isOnlineProvider() -> AudioEngineBackend.CLOUD_GEMINI_TTS
                 else -> AudioEngineBackend.UNAVAILABLE
             }
             _diagnostics.value = _diagnostics.value.copy(
@@ -1173,7 +1249,7 @@ class HybridProfessorAudioEngine internal constructor(
                 localReady = localReady,
                 localArabicSupported = arAvail,
                 localEnglishSupported = enAvail,
-                lastError = if (!localReady && !isOnlineProvider()) initErr else null
+                lastError = if (!localReady && (offlineOnlyMode || !isOnlineProvider())) initErr else null
             )
             pendingStartRequest?.let { req ->
                 pendingStartRequest = null
@@ -1186,6 +1262,19 @@ class HybridProfessorAudioEngine internal constructor(
                 )
             }
         }
+    }
+
+    /**
+     * Re-scans installed Android/Huawei Native TextToSpeech engines & voices (e.g., after installing
+     * an Arabic voice pack in system settings) without restarting the app.
+     */
+    fun refreshLocalTtsEngines() {
+        stopInternal(resetQueue = false)
+        _diagnostics.value = _diagnostics.value.copy(
+            activeBackend = AudioEngineBackend.INITIALIZING,
+            lastError = null
+        )
+        initializeLocalTtsDriver()
     }
 
     fun speakSegments(
@@ -1229,9 +1318,92 @@ class HybridProfessorAudioEngine internal constructor(
         val seg = queuedSegments[safeIdx]
         _activeSegment.value = seg
         _segmentProgress.value = 0f
+        activeBatchSpans = emptyList()
+        activeBatchEndSegmentIndex = safeIdx
 
         val normalized = ScientificSpeechNormalizer.normalizeForSpeech(seg.spokenText, currentLanguage)
-        activeChunks = ScientificSpeechNormalizer.splitIntoSafeSpeechChunks(normalized)
+        if (normalized.isBlank()) {
+            activeChunks = emptyList()
+            activeChunkIndex = 0
+            advanceChunkOrSegment()
+            return
+        }
+
+        val segLang = ScientificSpeechNormalizer.detectPrimaryLocaleLanguage(normalized, currentLanguage)
+        val primaryBackend = AudioBackendSelector.choosePrimaryBackend(
+            diagnostics = _diagnostics.value,
+            language = segLang,
+            isOnline = isOnlineProvider(),
+            offlineOnlyMode = offlineOnlyMode
+        )
+
+        if (primaryBackend == AudioEngineBackend.CLOUD_GEMINI_TTS && !offlineOnlyMode) {
+            // Quota-Saver: Batch contiguous same-language segments into a SINGLE Cloud Gemini TTS request
+            // (up to 1,650 chars) and map MediaPlayer playback progress across each segment window so
+            // whiteboard sync & avatar lip-sync remain exact while cutting daily API usage by 5x-8x!
+            val batchPieces = mutableListOf<Pair<Int, String>>()
+            var totalChars = 0
+            var cursor = safeIdx
+            while (cursor < queuedSegments.size) {
+                val candSeg = queuedSegments[cursor]
+                val candNorm = ScientificSpeechNormalizer.normalizeForSpeech(candSeg.spokenText, currentLanguage)
+                if (candNorm.isBlank()) {
+                    if (batchPieces.isEmpty()) {
+                        cursor++
+                        continue
+                    } else {
+                        break
+                    }
+                }
+                val candLang = ScientificSpeechNormalizer.detectPrimaryLocaleLanguage(candNorm, currentLanguage)
+                val candBackend = AudioBackendSelector.choosePrimaryBackend(
+                    diagnostics = _diagnostics.value,
+                    language = candLang,
+                    isOnline = isOnlineProvider(),
+                    offlineOnlyMode = offlineOnlyMode
+                )
+                if (batchPieces.isNotEmpty()) {
+                    if (candLang != segLang || candBackend != AudioEngineBackend.CLOUD_GEMINI_TTS) break
+                    if (totalChars + candNorm.length + 2 > CLOUD_TTS_BATCH_MAX_CHARS) break
+                }
+                batchPieces.add(cursor to candNorm)
+                totalChars += candNorm.length + 2
+                cursor++
+                if (totalChars >= CLOUD_TTS_BATCH_MAX_CHARS) break
+            }
+
+            if (batchPieces.size > 1) {
+                val sumLens = batchPieces.sumOf { it.second.length.coerceAtLeast(1) }.toFloat()
+                var acc = 0f
+                activeBatchSpans = batchPieces.map { (segIdx, txt) ->
+                    val startFrac = acc / sumLens
+                    acc += txt.length.coerceAtLeast(1).toFloat()
+                    val endFrac = (acc / sumLens).coerceIn(startFrac + 0.01f, 1f)
+                    CloudSegmentSpan(
+                        segmentIndex = segIdx,
+                        segment = queuedSegments[segIdx],
+                        startFraction = startFrac,
+                        endFraction = endFrac
+                    )
+                }
+                activeBatchEndSegmentIndex = batchPieces.last().first
+                val batchedText = batchPieces.joinToString("\n\n") { it.second }
+                activeChunks = ScientificSpeechNormalizer.splitIntoSafeSpeechChunks(
+                    batchedText,
+                    maxChunkChars = CLOUD_TTS_BATCH_MAX_CHARS
+                )
+            } else {
+                activeBatchSpans = emptyList()
+                activeBatchEndSegmentIndex = safeIdx
+                activeChunks = ScientificSpeechNormalizer.splitIntoSafeSpeechChunks(
+                    normalized,
+                    maxChunkChars = CLOUD_TTS_BATCH_MAX_CHARS
+                )
+            }
+        } else {
+            activeChunks = ScientificSpeechNormalizer.splitIntoSafeSpeechChunks(normalized)
+        }
+
         activeChunkIndex = 0
         if (activeChunks.isEmpty()) {
             advanceChunkOrSegment()
@@ -1258,12 +1430,24 @@ class HybridProfessorAudioEngine internal constructor(
         val segLang = ScientificSpeechNormalizer.detectPrimaryLocaleLanguage(chunkText, currentLanguage)
         val diag = _diagnostics.value
         val online = isOnlineProvider()
-        val chosen = AudioBackendSelector.choosePrimaryBackend(diag, segLang, online)
+        val chosen = AudioBackendSelector.choosePrimaryBackend(
+            diagnostics = diag,
+            language = segLang,
+            isOnline = online,
+            offlineOnlyMode = offlineOnlyMode
+        )
 
         driver.requestAudioFocus { pause() }
         when (chosen) {
             AudioEngineBackend.LOCAL_ANDROID_TTS -> speakWithLocalTts(chunkText, segLang)
-            AudioEngineBackend.CLOUD_GEMINI_TTS -> speakWithCloudFallback(chunkText, segLang)
+            AudioEngineBackend.CLOUD_GEMINI_TTS -> if (!offlineOnlyMode) {
+                speakWithCloudFallback(chunkText, segLang)
+            } else {
+                reportUnavailableError(
+                    language = segLang,
+                    detail = buildNoCompatibleEngineMessage(segLang, online = online, cloudReason = null)
+                )
+            }
             else -> reportUnavailableError(
                 language = segLang,
                 detail = buildNoCompatibleEngineMessage(segLang, online = online, cloudReason = null)
@@ -1425,14 +1609,68 @@ class HybridProfessorAudioEngine internal constructor(
         safeLogW("Local TTS failure ($language): $reason")
         val chunkText = activeChunks.getOrNull(activeChunkIndex)
         val online = isOnlineProvider()
-        val fallback = AudioBackendSelector.chooseFallbackAfterLocalFailure(online)
-        if (!cloudAttemptedForCurrentChunk && !chunkText.isNullOrBlank() && fallback == AudioEngineBackend.CLOUD_GEMINI_TTS) {
+        val fallback = AudioBackendSelector.chooseFallbackAfterLocalFailure(online, offlineOnlyMode = offlineOnlyMode)
+        if (!offlineOnlyMode && !cloudAttemptedForCurrentChunk && !chunkText.isNullOrBlank() && fallback == AudioEngineBackend.CLOUD_GEMINI_TTS) {
             speakWithCloudFallback(chunkText, language)
         } else {
             reportUnavailableError(
                 language = language,
                 detail = buildNoCompatibleEngineMessage(language, online = online, cloudReason = reason)
             )
+        }
+    }
+
+    private fun buildAudioCacheKey(text: String, language: AppLanguage): String {
+        val normalizedKey = "${language.name}|${text.trim()}"
+        val digest = runCatching {
+            java.security.MessageDigest.getInstance("SHA-256")
+                .digest(normalizedKey.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+        }.getOrElse { normalizedKey.hashCode().toString() }
+        return "${language.name.lowercase()}_${digest.take(24)}"
+    }
+
+    private fun readCachedCloudAudio(cacheKey: String): CloudAudioPayload? {
+        synchronized(memoryAudioCache) {
+            memoryAudioCache[cacheKey]?.let { return it }
+        }
+        val dir = diskCacheDir ?: return null
+        val file = File(dir, "$cacheKey.wav")
+        if (!file.exists() || file.length() <= 44L) return null
+        return runCatching {
+            val bytes = file.readBytes()
+            if (bytes.size <= 44) return null
+            val payload = CloudAudioPayload(
+                bytes = bytes,
+                mimeType = "audio/wav",
+                modelUsed = "gemini-3.8-tts-cache",
+                transport = "Cached Audio"
+            )
+            synchronized(memoryAudioCache) {
+                memoryAudioCache[cacheKey] = payload
+            }
+            payload
+        }.getOrNull()
+    }
+
+    private fun writeCachedCloudAudio(cacheKey: String, payload: CloudAudioPayload) {
+        if (payload.bytes.size <= 44) return
+        val cachedCopy = payload.copy(
+            transport = if (payload.transport.contains("Cached", ignoreCase = true)) payload.transport else "${payload.transport} (Cached)"
+        )
+        synchronized(memoryAudioCache) {
+            memoryAudioCache[cacheKey] = cachedCopy
+        }
+        val dir = diskCacheDir ?: return
+        runCatching {
+            if (!dir.exists()) dir.mkdirs()
+            val target = File(dir, "$cacheKey.wav")
+            target.writeBytes(payload.bytes)
+            // Keep disk cache bounded (max 36 clips)
+            val files = dir.listFiles()?.sortedByDescending { it.lastModified() }.orEmpty()
+            if (files.size > MAX_DISK_CACHE_FILES) {
+                files.drop(MAX_DISK_CACHE_FILES).forEach { runCatching { it.delete() } }
+            }
         }
     }
 
@@ -1445,21 +1683,36 @@ class HybridProfessorAudioEngine internal constructor(
             lastError = null
         )
 
+        val cacheKey = buildAudioCacheKey(text, language)
         cloudPlaybackJob = engineScope.launch {
             try {
-                val result = cloudTtsProvider(text, language)
+                val cachedPayload = readCachedCloudAudio(cacheKey)
+                val result = if (cachedPayload != null) {
+                    CloudTtsResult.Success(cachedPayload)
+                } else {
+                    cloudTtsProvider(text, language).also { res ->
+                        if (res is CloudTtsResult.Success && res.payload.bytes.size > 44) {
+                            writeCachedCloudAudio(cacheKey, res.payload)
+                        }
+                    }
+                }
                 when (result) {
                     is CloudTtsResult.Failure -> {
+                        val friendlyReason = formatCloudFailureMessage(
+                            rawReason = result.reason,
+                            httpStatusCode = result.httpStatusCode,
+                            language = language
+                        )
                         _diagnostics.value = _diagnostics.value.copy(
                             lastCloudModelUsed = result.modelAttempted,
                             lastCloudTransport = result.transport,
                             lastHttpStatusCode = result.httpStatusCode,
-                            lastGeminiFailureReason = result.reason
+                            lastGeminiFailureReason = friendlyReason
                         )
                         safeLogE(
                             "Cloud Gemini TTS failed (model=${result.modelAttempted}, http=${result.httpStatusCode}): ${result.reason}"
                         )
-                        handleCloudFailure(text, language, result.reason)
+                        handleCloudFailure(text, language, friendlyReason)
                     }
 
                     is CloudTtsResult.Success -> {
@@ -1501,9 +1754,22 @@ class HybridProfessorAudioEngine internal constructor(
                             onPlaybackProgress = { chunkProg, amp ->
                                 if (_playbackState.value == AudioPlaybackState.PLAYING) {
                                     val totalChunks = activeChunks.size.coerceAtLeast(1)
-                                    val segProg = ((activeChunkIndex + chunkProg) / totalChunks).coerceIn(0f, 0.99f)
-                                    if (segProg >= _segmentProgress.value || activeChunkIndex == 0) {
-                                        _segmentProgress.value = segProg
+                                    val combinedProg = ((activeChunkIndex + chunkProg) / totalChunks).coerceIn(0f, 0.99f)
+                                    if (activeBatchSpans.isNotEmpty()) {
+                                        val span = activeBatchSpans.firstOrNull {
+                                            combinedProg >= it.startFraction && combinedProg < it.endFraction
+                                        } ?: activeBatchSpans.last()
+                                        if (_activeSegmentIndex.value != span.segmentIndex) {
+                                            _activeSegmentIndex.value = span.segmentIndex
+                                            _activeSegment.value = span.segment
+                                        }
+                                        val spanWidth = (span.endFraction - span.startFraction).coerceAtLeast(0.01f)
+                                        val localSpanProg = ((combinedProg - span.startFraction) / spanWidth).coerceIn(0.02f, 0.99f)
+                                        _segmentProgress.value = localSpanProg
+                                    } else {
+                                        if (combinedProg >= _segmentProgress.value || activeChunkIndex == 0) {
+                                            _segmentProgress.value = combinedProg
+                                        }
                                     }
                                     _audioAmplitude.value = amp
                                     _activeViseme.value = AudioSpeechEnvelope.estimateVisemeForTextPosition(text, chunkProg, amp)
@@ -1519,6 +1785,11 @@ class HybridProfessorAudioEngine internal constructor(
                             if (_playbackState.value != AudioPlaybackState.PAUSED &&
                                 _playbackState.value != AudioPlaybackState.IDLE
                             ) {
+                                if (activeBatchSpans.isNotEmpty() && activeChunkIndex + 1 >= activeChunks.size) {
+                                    val lastSpan = activeBatchSpans.last()
+                                    _activeSegmentIndex.value = lastSpan.segmentIndex
+                                    _activeSegment.value = lastSpan.segment
+                                }
                                 _segmentProgress.value =
                                     ((activeChunkIndex + 1).toFloat() / activeChunks.size.coerceAtLeast(1)).coerceIn(0f, 1f)
                                 advanceChunkOrSegment()
@@ -1562,11 +1833,34 @@ class HybridProfessorAudioEngine internal constructor(
             _playbackState.value == AudioPlaybackState.ERROR
         ) return
 
+        val nextSegIdx = maxOf(_activeSegmentIndex.value, activeBatchEndSegmentIndex) + 1
         if (activeChunkIndex + 1 < activeChunks.size) {
             activeChunkIndex++
-            speakCurrentChunk()
-        } else if (_activeSegmentIndex.value + 1 < queuedSegments.size) {
-            playSegmentAt(_activeSegmentIndex.value + 1)
+            if (offlineOnlyMode) {
+                // Natural micro-breath pause between spoken chunks so speech sounds human, never rushed
+                naturalPauseJob?.cancel()
+                naturalPauseJob = engineScope.launch {
+                    delay(170L)
+                    if (_playbackState.value == AudioPlaybackState.PLAYING) {
+                        speakCurrentChunk()
+                    }
+                }
+            } else {
+                speakCurrentChunk()
+            }
+        } else if (nextSegIdx < queuedSegments.size) {
+            if (offlineOnlyMode) {
+                // Natural human teacher pause between ideas/segments
+                naturalPauseJob?.cancel()
+                naturalPauseJob = engineScope.launch {
+                    delay(340L)
+                    if (_playbackState.value == AudioPlaybackState.PLAYING) {
+                        playSegmentAt(nextSegIdx)
+                    }
+                }
+            } else {
+                playSegmentAt(nextSegIdx)
+            }
         } else {
             stopSpeechTelemetry()
             _segmentProgress.value = 1f
@@ -1653,6 +1947,8 @@ class HybridProfessorAudioEngine internal constructor(
 
     private fun stopInternal(resetQueue: Boolean) {
         pendingStartRequest = null
+        naturalPauseJob?.cancel()
+        naturalPauseJob = null
         stopSpeechTelemetry()
         cloudPlaybackJob?.cancel()
         cloudPlaybackJob = null
@@ -1662,6 +1958,8 @@ class HybridProfessorAudioEngine internal constructor(
             queuedSegments = emptyList()
             activeChunks = emptyList()
             activeChunkIndex = 0
+            activeBatchSpans = emptyList()
+            activeBatchEndSegmentIndex = -1
             _activeSegmentIndex.value = -1
             _activeSegment.value = null
             _segmentProgress.value = 0f
@@ -1776,6 +2074,13 @@ class HybridProfessorAudioEngine internal constructor(
     ): String {
         val langLabelAr = if (language == AppLanguage.AR) "العربية" else "الإنجليزية"
         val langLabelEn = if (language == AppLanguage.AR) "Arabic" else "English"
+        if (offlineOnlyMode) {
+            return if (language == AppLanguage.AR) {
+                "الصوت المحلي للغة $langLabelAr غير مفعّل في محرك النظام (${_diagnostics.value.localEnginePackage.ifBlank { "Android TTS" }}). تأكد من اختيار المحرك المثبت عليه حزمة اللغة $langLabelAr في إعدادات تحويل النص إلى كلام ثم اضغط «تحديث المحرك»."
+            } else {
+                "Offline Android TTS voice for $langLabelEn is not active in system TTS (${_diagnostics.value.localEnginePackage.ifBlank { "Android TTS" }}). Open Android Text-to-Speech settings to select an engine with $langLabelEn voice data, then tap Refresh."
+            }
+        }
         return when {
             !online -> if (language == AppLanguage.AR) {
                 "تعذّر تشغيل الصوت: لا توجد حزمة صوت محلية متوافقة للغة $langLabelAr على الجهاز، ولا يوجد اتصال إنترنت لتشغيل صوت Gemini السحابي."
@@ -1796,9 +2101,83 @@ class HybridProfessorAudioEngine internal constructor(
     }
 
     companion object {
+        private const val CLOUD_TTS_BATCH_MAX_CHARS = 1_650
+        private const val MAX_MEMORY_CACHE_ENTRIES = 24
+        private const val MAX_DISK_CACHE_FILES = 36
+
+        internal fun formatCloudFailureMessage(
+            rawReason: String,
+            httpStatusCode: Int?,
+            language: AppLanguage
+        ): String {
+            val lower = rawReason.lowercase()
+            val isQuota = httpStatusCode == 429 ||
+                lower.contains("429") ||
+                lower.contains("quota") ||
+                lower.contains("rate-limit") ||
+                lower.contains("resource_exhausted") ||
+                lower.contains("requests per day")
+            if (isQuota) {
+                val retryHuman = extractHumanRetryWindow(rawReason, language)
+                return if (language == AppLanguage.AR) {
+                    val waitPart = if (retryHuman != null) " (تُعاد الحصة خلال $retryHuman)" else ""
+                    "انتهت الحصة اليومية المجانية لصوت Gemini السحابي (10 طلبات/يوم لكل نموذج في الخطة المجانية)$waitPart. تم تفعيل تجميع المقاطع والتخزين المؤقت لتقليل الاستهلاك، وللصوت اللامحدود ثبّت حزمة صوت عربي محلية أو استخدم مفتاح API بحصة أعلى."
+                } else {
+                    val waitPart = if (retryHuman != null) " (resets in $retryHuman)" else ""
+                    "Free-tier Gemini Cloud TTS daily quota reached (10 requests/day per model)$waitPart. Smart turn batching & caching are enabled; install a local voice pack or switch API key for unlimited playback."
+                }
+            }
+            // Strip any raw documentation URLs from non-quota errors too
+            return rawReason.replace(Regex("https?://\\S+"), "").replace(Regex("\\s{2,}"), " ").trim()
+        }
+
+        private fun extractHumanRetryWindow(raw: String, language: AppLanguage): String? {
+            val hms = Regex("retry in\\s+(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)(?:\\.\\d+)?s)?", RegexOption.IGNORE_CASE)
+                .find(raw) ?: return null
+            val hours = hms.groupValues.getOrNull(1)?.toIntOrNull() ?: 0
+            val mins = hms.groupValues.getOrNull(2)?.toIntOrNull() ?: 0
+            val secs = hms.groupValues.getOrNull(3)?.toIntOrNull() ?: 0
+            if (hours == 0 && mins == 0 && secs == 0) return null
+            return if (language == AppLanguage.AR) {
+                when {
+                    hours > 0 && mins > 0 -> "$hours ساعة و$mins دقيقة"
+                    hours > 0 -> "$hours ساعة"
+                    mins > 0 -> "$mins دقيقة"
+                    else -> "$secs ثانية"
+                }
+            } else {
+                when {
+                    hours > 0 && mins > 0 -> "${hours}h ${mins}m"
+                    hours > 0 -> "${hours}h"
+                    mins > 0 -> "${mins} min"
+                    else -> "${secs}s"
+                }
+            }
+        }
+
         fun createInstallTtsDataIntent(): Intent =
             Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+
+        /**
+         * Huawei HarmonyOS / EMUI safe TTS settings launcher: tries Android TTS settings first
+         * (so users on Huawei MatePad can switch engine or download an Arabic voice pack),
+         * falling back to ACTION_INSTALL_TTS_DATA and Accessibility Settings.
+         */
+        fun openTtsSettingsOrInstall(context: Context) {
+            val intents = listOf(
+                Intent("com.android.settings.TTS_SETTINGS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                createInstallTtsDataIntent(),
+                Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            for (intent in intents) {
+                val launched = runCatching {
+                    context.startActivity(intent)
+                    true
+                }.getOrDefault(false)
+                if (launched) return
+            }
+        }
     }
 }

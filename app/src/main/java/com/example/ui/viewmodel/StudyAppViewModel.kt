@@ -74,7 +74,16 @@ import com.example.domain.pdf.PdfPageRenderer
 import com.example.domain.rag.PdfCitation
 import com.example.domain.rag.RagRetriever
 import com.example.domain.study.RecallQuality
+import com.example.data.ai.BusyActivityItem
+import com.example.data.ai.ClassroomBoard
+import com.example.data.ai.ClassroomBoardKind
+import com.example.data.ai.InBoardQuestion
+import com.example.data.ai.LessonPreparationPlan
+import com.example.data.ai.MultiQuestionQuizState
+import com.example.data.ai.PreparationStage
+import com.example.data.ai.ProfessorControlAction
 import com.example.domain.tutor.AutonomousTeachingStateMachine
+import com.example.domain.tutor.LessonPreparationEngine
 import com.example.domain.tutor.PostPresentationDecision
 import com.example.domain.tutor.SmartboardValidator
 import com.example.domain.voice.CloudTtsResult
@@ -178,13 +187,41 @@ data class AutonomousTutorUiState(
     val pipelineState: MaterialPipelineState = MaterialPipelineState(),
     val generatingImageElementIds: Set<String> = emptySet(),
     val imageErrorsByElementId: Map<String, String> = emptyMap(),
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    // Interactive Multi-Board Classroom, 3-Phase Preparation & In-Board Quiz State
+    val preparationPlan: LessonPreparationPlan = LessonPreparationPlan(),
+    val classroomBoards: List<ClassroomBoard> = emptyList(),
+    val activeBoardId: String = "",
+    val activeSegmentIndexSaved: Int = 0,
+    val showProfessorInBoard: Boolean = true,
+    val isBoardFullscreen: Boolean = false,
+    val showLessonOutlineSheet: Boolean = false,
+    val previousBoardIdBeforeQuiz: String = "",
+    val inBoardQuiz: MultiQuestionQuizState = MultiQuestionQuizState(),
+    val busyActivities: List<BusyActivityItem> = emptyList(),
+    val isPrefetchingNextIdea: Boolean = false,
+    val prefetchStatusLabel: String = "",
+    val isApplyingProfessorAction: Boolean = false,
+    val evaluatingQuestionIds: Set<String> = emptySet()
 ) {
     val activeTopic: CourseTopicEntity?
         get() = syllabusTopics.firstOrNull { it.id == activeTopicId } ?: syllabusTopics.firstOrNull()
 
     val masteredTopicsCount: Int
         get() = syllabusTopics.count { it.coverageStatus == TopicCoverageStatus.MASTERED.key }
+
+    val activeClassroomBoard: ClassroomBoard?
+        get() = classroomBoards.firstOrNull { it.id == activeBoardId } ?: classroomBoards.firstOrNull()
+
+    val hasPreparedClassroom: Boolean
+        get() = classroomBoards.isNotEmpty()
+
+    val lessonProgressPercent: Int
+        get() = if (classroomBoards.isNotEmpty() || preparationPlan.mainIdeas.isNotEmpty()) {
+            LessonPreparationEngine.computeLessonProgressPercent(classroomBoards, preparationPlan)
+        } else {
+            realCoveragePercent
+        }
 
     val realCoveragePercent: Int
         get() {
@@ -346,6 +383,8 @@ class StudyAppViewModel(
     private var autonomousObserversJob: Job? = null
     private var syllabusPipelineJob: Job? = null
     private var tutorTurnJob: Job? = null
+    private var lessonPrefetchJob: Job? = null
+    private var professorActionJob: Job? = null
     private var autopilotAdvanceJob: Job? = null
     private var lastCompletedPresentationEventId: String? = null
     private var pdfIngestionJob: Job? = null
@@ -1928,6 +1967,14 @@ class StudyAppViewModel(
                 val savedSession = cloudRepo.getAutonomousSession(subjectId)
                 if (savedSession != null) {
                     val envelope = AutonomousTeachingSessionEnvelope.fromJsonString(savedSession.interruptStackJson)
+                    val restoredBoards = envelope.classroomBoards
+                    val restoredActiveBoard = restoredBoards.firstOrNull { it.id == envelope.activeBoardId }
+                        ?: restoredBoards.firstOrNull()
+                    val restoredBusy = LessonPreparationEngine.buildGroundedBusyActivities(
+                        boards = restoredBoards,
+                        plan = envelope.preparationPlan,
+                        language = preferences.value.language
+                    )
                     _autonomousTutorState.update { st ->
                         st.copy(
                             sessionId = envelope.sessionId.ifBlank { "session_${subjectId.take(10)}" },
@@ -1939,10 +1986,16 @@ class StudyAppViewModel(
                             isAutopilotEnabled = envelope.isAutopilotEnabled,
                             isVoiceAutoListenEnabled = envelope.isVoiceAutoListenEnabled,
                             turnCount = savedSession.turnCount,
-                            currentHeadline = envelope.currentHeadline.ifBlank { st.currentHeadline },
+                            currentHeadline = envelope.currentHeadline.ifBlank {
+                                restoredActiveBoard?.title ?: st.currentHeadline
+                            },
                             currentSubConcept = envelope.currentSubConcept,
-                            boardElements = SmartboardElement.listFromJson(savedSession.boardElementsJson),
-                            segments = SpokenBoardSegment.listFromJson(savedSession.segmentsHistoryJson),
+                            boardElements = restoredActiveBoard?.boardElements?.ifEmpty {
+                                SmartboardElement.listFromJson(savedSession.boardElementsJson)
+                            } ?: SmartboardElement.listFromJson(savedSession.boardElementsJson),
+                            segments = restoredActiveBoard?.segments?.ifEmpty {
+                                SpokenBoardSegment.listFromJson(savedSession.segmentsHistoryJson)
+                            } ?: SpokenBoardSegment.listFromJson(savedSession.segmentsHistoryJson),
                             interruptStack = envelope.interruptStack,
                             completedObjectivesList = envelope.completedObjectives,
                             remainingObjectivesList = envelope.remainingObjectives,
@@ -1953,7 +2006,15 @@ class StudyAppViewModel(
                             reteachAttemptsByConcept = envelope.reteachAttemptsByConcept,
                             checkpointQuestion = envelope.checkpointQuestion,
                             checkpointHint = envelope.checkpointHint,
-                            questionType = envelope.questionType
+                            questionType = envelope.questionType,
+                            preparationPlan = envelope.preparationPlan,
+                            classroomBoards = restoredBoards,
+                            activeBoardId = restoredActiveBoard?.id.orEmpty(),
+                            activeSegmentIndexSaved = envelope.activeSegmentIndexSaved.coerceAtLeast(0),
+                            showProfessorInBoard = envelope.showProfessorInBoard,
+                            previousBoardIdBeforeQuiz = envelope.previousBoardIdBeforeQuiz,
+                            inBoardQuiz = envelope.inBoardQuiz,
+                            busyActivities = restoredBusy
                         )
                     }
                 }
@@ -3091,7 +3152,14 @@ class StudyAppViewModel(
             questionType = st.questionType,
             currentHeadline = st.currentHeadline,
             isAutopilotEnabled = st.isAutopilotEnabled,
-            isVoiceAutoListenEnabled = st.isVoiceAutoListenEnabled
+            isVoiceAutoListenEnabled = st.isVoiceAutoListenEnabled,
+            preparationPlan = st.preparationPlan,
+            classroomBoards = st.classroomBoards,
+            activeBoardId = st.activeBoardId,
+            activeSegmentIndexSaved = st.activeSegmentIndexSaved,
+            showProfessorInBoard = st.showProfessorInBoard,
+            previousBoardIdBeforeQuiz = st.previousBoardIdBeforeQuiz,
+            inBoardQuiz = st.inBoardQuiz
         )
         runCatching {
             cloudRepo.saveAutonomousSession(
@@ -3103,11 +3171,968 @@ class StudyAppViewModel(
                     boardElementsJson = SmartboardElement.listToJson(st.boardElements),
                     segmentsHistoryJson = SpokenBoardSegment.listToJson(st.segments),
                     interruptStackJson = envelope.toJsonString(),
-                    lastSegmentIndex = 0,
+                    lastSegmentIndex = st.activeSegmentIndexSaved,
                     updatedAtMillis = System.currentTimeMillis()
                 )
             )
         }
+    }
+
+    // --- INTERACTIVE MULTI-BOARD CLASSROOM, 3-PHASE PREPARATION & IN-BOARD QUIZ ---
+
+    /**
+     * Runs the 3-phase smart pre-preparation flow for the active topic:
+     *  - Phase 1 & 2: Full content analysis -> ordered lesson blueprint, sub-points, definitions, relations, starter Qs
+     *  - Build dynamic multi-boards (Intro, Idea 1..N, Comparison, Practice Q&A, Quiz)
+     *  - Phase 3: Deeply prepare Idea #1 and immediately begin teaching it
+     *  - Background Prefetch: Automatically prepare Idea #2, #3... while the professor teaches,
+     *    updating grounded busy-time learning activities and persisting progress after each idea.
+     */
+    fun prepareFullLessonForActiveTopic(forceRebuild: Boolean = false) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val currentSt = _autonomousTutorState.value
+        val activeTopic = currentSt.activeTopic
+        if (currentSt.isGeneratingTurn || currentSt.isApplyingProfessorAction) return
+        if (!forceRebuild && currentSt.classroomBoards.isNotEmpty() &&
+            currentSt.preparationPlan.topicId == (activeTopic?.id ?: subjectId)
+        ) {
+            return
+        }
+
+        lessonPrefetchJob?.cancel()
+        professorActionJob?.cancel()
+        tutorTurnJob?.cancel()
+
+        tutorTurnJob = viewModelScope.launch {
+            val lang = preferences.value.language
+            val isAr = lang == AppLanguage.AR
+            val topicId = activeTopic?.id ?: "topic_$subjectId"
+            val topicTitle = activeTopic?.topicTitle ?: subject.title
+
+            _autonomousTutorState.update { st ->
+                st.copy(
+                    isGeneratingTurn = true,
+                    errorMessage = null,
+                    teachingState = AutonomousTeachingState.GENERATING,
+                    tutorExpression = TutorExpression.THINKING,
+                    preparationPlan = st.preparationPlan.copy(
+                        topicId = topicId,
+                        lessonTitle = topicTitle,
+                        stage = PreparationStage.ANALYZING_MATERIAL
+                    ),
+                    prefetchStatusLabel = if (isAr) "المرحلة 1/3: تحليل محتوى الدرس بالكامل..." else "Phase 1/3: Analyzing full lesson content..."
+                )
+            }
+
+            try {
+                val allChunks = localDao.getChunksForSubject(subjectId)
+                val topicChunks = if (activeTopic != null) {
+                    selectChunksForTopic(allChunks, activeTopic, null)
+                } else {
+                    allChunks.take(16)
+                }
+                if (topicChunks.isEmpty()) {
+                    throw IllegalStateException(
+                        if (isAr) "لا يوجد نص مستخرج بعد. ارفع ملفاً دراسياً أو حلّل المادة أولاً."
+                        else "No extracted text available yet. Upload a study file or analyze material first."
+                    )
+                }
+
+                // Phase 1 & 2: Blueprint + Educational Structure
+                _autonomousTutorState.update { st ->
+                    st.copy(
+                        preparationPlan = st.preparationPlan.copy(stage = PreparationStage.BUILDING_STRUCTURE),
+                        prefetchStatusLabel = if (isAr) "المرحلة 2/3: بناء مخطط الأفكار والألواح المتعددة..." else "Phase 2/3: Building lesson outline & multi-boards..."
+                    )
+                }
+                val (blueprintPlan, starterQuestions) = aiService.autonomousTutorClient.generateLessonBlueprint(
+                    subjectTitle = subject.title,
+                    topicId = topicId,
+                    topicTitle = topicTitle,
+                    chunks = topicChunks,
+                    language = lang,
+                    selectedModel = preferences.value.selectedModel
+                )
+                val initialBoards = LessonPreparationEngine.buildInitialBoardsFromPlan(
+                    plan = blueprintPlan,
+                    language = lang,
+                    starterQuestions = starterQuestions
+                )
+                val initialBusy = LessonPreparationEngine.buildGroundedBusyActivities(
+                    boards = initialBoards,
+                    plan = blueprintPlan,
+                    language = lang
+                )
+
+                // Publish blueprint + intro immediately so student can inspect outline & busy activities during Phase 3!
+                _autonomousTutorState.update { st ->
+                    st.copy(
+                        preparationPlan = blueprintPlan.copy(stage = PreparationStage.PREPARING_FIRST_IDEA),
+                        classroomBoards = initialBoards,
+                        activeBoardId = LessonPreparationEngine.BOARD_ID_INTRO,
+                        busyActivities = initialBusy,
+                        currentHeadline = blueprintPlan.lessonTitle,
+                        prefetchStatusLabel = if (isAr) "المرحلة 3/3: تحضير الفكرة الأولى بعمق للبدء بالشرح..." else "Phase 3/3: Deeply preparing Idea #1..."
+                    )
+                }
+                persistAutonomousSession(subjectId)
+
+                // Phase 3: Deeply prepare Idea #1 so professor starts explaining richly right away
+                val firstIdeaIndex = blueprintPlan.mainIdeas.firstOrNull()?.ideaIndex ?: 0
+                val preparedFirstBoard = aiService.autonomousTutorClient.generatePreparedIdeaBoard(
+                    subjectTitle = subject.title,
+                    plan = blueprintPlan,
+                    ideaIndex = firstIdeaIndex,
+                    chunks = topicChunks,
+                    preferredStyle = _autonomousTutorState.value.preferredStyle,
+                    language = lang,
+                    selectedModel = preferences.value.selectedModel
+                ).copy(isExplained = true)
+
+                val mergedBoards = LessonPreparationEngine.mergePreparedIdeaBoard(
+                    existingBoards = _autonomousTutorState.value.classroomBoards,
+                    preparedBoard = preparedFirstBoard
+                )
+                val updatedMainIdeas = blueprintPlan.mainIdeas.map { node ->
+                    if (node.ideaIndex == firstIdeaIndex) {
+                        node.copy(
+                            isPrepared = true,
+                            isExplained = true,
+                            questionCount = preparedFirstBoard.questions.size
+                        )
+                    } else node
+                }
+                val updatedPlan = blueprintPlan.copy(
+                    stage = if (updatedMainIdeas.size > 1) PreparationStage.PREFETCHING_NEXT_IDEAS else PreparationStage.FULLY_PREPARED,
+                    preparedCount = updatedMainIdeas.count { it.isPrepared },
+                    mainIdeas = updatedMainIdeas
+                )
+                val refreshedBusy = LessonPreparationEngine.buildGroundedBusyActivities(
+                    boards = mergedBoards,
+                    plan = updatedPlan,
+                    language = lang
+                )
+                val turnEventId = UUID.randomUUID().toString()
+
+                _autonomousTutorState.update { st ->
+                    st.copy(
+                        preparationPlan = updatedPlan,
+                        classroomBoards = mergedBoards,
+                        activeBoardId = preparedFirstBoard.id,
+                        activeSegmentIndexSaved = 0,
+                        boardElements = preparedFirstBoard.boardElements,
+                        segments = preparedFirstBoard.segments,
+                        currentHeadline = preparedFirstBoard.title,
+                        currentSubConcept = preparedFirstBoard.summary,
+                        latestTurnEventId = turnEventId,
+                        teachingState = AutonomousTeachingState.PRESENTING,
+                        tutorExpression = TutorExpression.EXPLAINING,
+                        isGeneratingTurn = false,
+                        busyActivities = refreshedBusy,
+                        errorMessage = null,
+                        prefetchStatusLabel = if (updatedPlan.mainIdeas.size > 1) {
+                            if (isAr) "الأستاذ يحضّر الفكرة التالية في الخلفية..." else "Professor is preparing the next idea in the background..."
+                        } else ""
+                    )
+                }
+                persistAutonomousSession(subjectId)
+
+                // Launch non-blocking background prefetch for Ideas #2..N while professor explains Idea #1
+                if (updatedPlan.mainIdeas.size > 1) {
+                    launchBackgroundIdeaPrefetch(
+                        subjectId = subjectId,
+                        subjectTitle = subject.title,
+                        plan = updatedPlan,
+                        chunks = topicChunks,
+                        language = lang
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _autonomousTutorState.update { st ->
+                    st.copy(
+                        isGeneratingTurn = false,
+                        teachingState = AutonomousTeachingState.IDLE,
+                        tutorExpression = TutorExpression.IDLE,
+                        prefetchStatusLabel = "",
+                        errorMessage = formatDetailedError(
+                            e,
+                            fallbackAr = "تعذّر تحضير هيكل الدرس والألواح التفاعلية.",
+                            fallbackEn = "Could not prepare interactive lesson boards."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun launchBackgroundIdeaPrefetch(
+        subjectId: String,
+        subjectTitle: String,
+        plan: LessonPreparationPlan,
+        chunks: List<com.example.data.local.PdfChunkEntity>,
+        language: AppLanguage
+    ) {
+        lessonPrefetchJob?.cancel()
+        lessonPrefetchJob = viewModelScope.launch(Dispatchers.IO) {
+            val isAr = language == AppLanguage.AR
+            val remainingIdeas = plan.mainIdeas.filter { !it.isPrepared }
+            if (remainingIdeas.isEmpty()) return@launch
+
+            _autonomousTutorState.update { it.copy(isPrefetchingNextIdea = true) }
+            try {
+                for (idea in remainingIdeas) {
+                    // Stop cleanly if user switched subject or topic
+                    if (_workspace.value.activeSubjectId != subjectId) break
+                    if (_autonomousTutorState.value.preparationPlan.topicId != plan.topicId) break
+                    val alreadyPrepared = _autonomousTutorState.value.classroomBoards
+                        .firstOrNull { it.conceptIndex == idea.ideaIndex }?.isPrepared == true
+                    if (alreadyPrepared) continue
+
+                    _autonomousTutorState.update {
+                        it.copy(
+                            isPrefetchingNextIdea = true,
+                            preparationPlan = it.preparationPlan.copy(currentlyPreparingIdeaTitle = idea.title),
+                            prefetchStatusLabel = if (isAr) {
+                                "الأستاذ يحضّر الفكرة ${idea.ideaIndex + 1} (${idea.title}) في الخلفية..."
+                            } else {
+                                "Professor is preparing Idea ${idea.ideaIndex + 1} (${idea.title}) in background..."
+                            }
+                        )
+                    }
+
+                    val prepared = runCatching {
+                        aiService.autonomousTutorClient.generatePreparedIdeaBoard(
+                            subjectTitle = subjectTitle,
+                            plan = _autonomousTutorState.value.preparationPlan,
+                            ideaIndex = idea.ideaIndex,
+                            chunks = chunks,
+                            preferredStyle = _autonomousTutorState.value.preferredStyle,
+                            language = language,
+                            selectedModel = preferences.value.selectedModel
+                        )
+                    }.getOrNull() ?: continue
+
+                    _autonomousTutorState.update { st ->
+                        if (st.preparationPlan.topicId != plan.topicId) return@update st
+                        val merged = LessonPreparationEngine.mergePreparedIdeaBoard(st.classroomBoards, prepared)
+                        val updatedMainIdeas = st.preparationPlan.mainIdeas.map { node ->
+                            if (node.ideaIndex == idea.ideaIndex) {
+                                node.copy(isPrepared = true, questionCount = prepared.questions.size)
+                            } else node
+                        }
+                        val preparedCount = updatedMainIdeas.count { it.isPrepared }
+                        val allDone = updatedMainIdeas.isNotEmpty() && preparedCount >= updatedMainIdeas.size
+                        val nextPlan = st.preparationPlan.copy(
+                            preparedCount = preparedCount,
+                            currentlyPreparingIdeaTitle = if (allDone) "" else st.preparationPlan.currentlyPreparingIdeaTitle,
+                            stage = if (allDone) PreparationStage.FULLY_PREPARED else PreparationStage.PREFETCHING_NEXT_IDEAS,
+                            mainIdeas = updatedMainIdeas
+                        )
+                        val nextBusy = LessonPreparationEngine.buildGroundedBusyActivities(merged, nextPlan, language)
+                        st.copy(
+                            preparationPlan = nextPlan,
+                            classroomBoards = merged,
+                            busyActivities = nextBusy
+                        )
+                    }
+                    persistAutonomousSession(subjectId)
+                    // Polite pause between background calls to preserve API quota & keep UI smooth
+                    delay(1200L)
+                }
+            } finally {
+                _autonomousTutorState.update { st ->
+                    val allReady = st.preparationPlan.mainIdeas.isNotEmpty() &&
+                        st.preparationPlan.mainIdeas.all { it.isPrepared }
+                    st.copy(
+                        isPrefetchingNextIdea = false,
+                        preparationPlan = st.preparationPlan.copy(currentlyPreparingIdeaTitle = ""),
+                        prefetchStatusLabel = if (allReady) {
+                            if (isAr) "جميع أفكار الدرس جاهزة للشرح الفوري" else "All lesson ideas are prepared and ready"
+                        } else ""
+                    )
+                }
+            }
+        }
+    }
+
+    fun switchClassroomBoard(boardId: String, autoSpeak: Boolean = false) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val st = _autonomousTutorState.value
+        val target = st.classroomBoards.firstOrNull { it.id == boardId } ?: return
+
+        // If this concept board is not yet prepared by background prefetch, prepare it on-demand now
+        if (target.kind == ClassroomBoardKind.CONCEPT && !target.isPrepared && target.conceptIndex >= 0) {
+            prepareSingleIdeaOnDemand(target.conceptIndex, autoSpeak = true)
+            return
+        }
+
+        val updatedBoards = st.classroomBoards.map { b ->
+            if (b.id == boardId && (b.kind == ClassroomBoardKind.CONCEPT || b.kind == ClassroomBoardKind.INTRO)) {
+                b.copy(isExplained = true)
+            } else b
+        }
+        val updatedPlan = if (target.conceptIndex >= 0) {
+            st.preparationPlan.copy(
+                mainIdeas = st.preparationPlan.mainIdeas.map { node ->
+                    if (node.ideaIndex == target.conceptIndex) node.copy(isExplained = true) else node
+                }
+            )
+        } else st.preparationPlan
+
+        val nextEventId = if (autoSpeak && target.segments.isNotEmpty()) UUID.randomUUID().toString() else st.latestTurnEventId
+        val nextBusy = LessonPreparationEngine.buildGroundedBusyActivities(
+            boards = updatedBoards,
+            plan = updatedPlan,
+            language = preferences.value.language
+        )
+
+        _autonomousTutorState.update { cur ->
+            cur.copy(
+                classroomBoards = updatedBoards,
+                preparationPlan = updatedPlan,
+                activeBoardId = boardId,
+                activeSegmentIndexSaved = target.lastSpokenSegmentIndex.coerceIn(0, (target.segments.size - 1).coerceAtLeast(0)),
+                boardElements = target.boardElements,
+                segments = target.segments,
+                currentHeadline = target.title,
+                currentSubConcept = target.summary,
+                latestTurnEventId = nextEventId,
+                teachingState = if (target.kind == ClassroomBoardKind.PRACTICE_QA || target.kind == ClassroomBoardKind.QUIZ) {
+                    AutonomousTeachingState.LISTENING
+                } else {
+                    AutonomousTeachingState.PRESENTING
+                },
+                tutorExpression = if (target.kind == ClassroomBoardKind.PRACTICE_QA || target.kind == ClassroomBoardKind.QUIZ) {
+                    TutorExpression.QUESTIONING
+                } else {
+                    TutorExpression.EXPLAINING
+                },
+                showLessonOutlineSheet = false,
+                busyActivities = nextBusy
+            )
+        }
+        viewModelScope.launch { persistAutonomousSession(subjectId) }
+    }
+
+    private fun prepareSingleIdeaOnDemand(ideaIndex: Int, autoSpeak: Boolean) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val st = _autonomousTutorState.value
+        val plan = st.preparationPlan
+        val lang = preferences.value.language
+        val isAr = lang == AppLanguage.AR
+        val boardId = LessonPreparationEngine.conceptBoardId(ideaIndex)
+
+        professorActionJob?.cancel()
+        professorActionJob = viewModelScope.launch {
+            _autonomousTutorState.update { cur ->
+                cur.copy(
+                    activeBoardId = boardId,
+                    showLessonOutlineSheet = false,
+                    isApplyingProfessorAction = true,
+                    tutorExpression = TutorExpression.THINKING,
+                    prefetchStatusLabel = if (isAr) "الأستاذ يجهّز هذه الفكرة الآن..." else "Professor is preparing this idea now..."
+                )
+            }
+            try {
+                val allChunks = localDao.getChunksForSubject(subjectId)
+                val topicChunks = st.activeTopic?.let { selectChunksForTopic(allChunks, it, null) } ?: allChunks.take(16)
+                val prepared = aiService.autonomousTutorClient.generatePreparedIdeaBoard(
+                    subjectTitle = subject.title,
+                    plan = plan,
+                    ideaIndex = ideaIndex,
+                    chunks = topicChunks,
+                    preferredStyle = st.preferredStyle,
+                    language = lang,
+                    selectedModel = preferences.value.selectedModel
+                ).copy(isExplained = true)
+
+                _autonomousTutorState.update { cur ->
+                    val merged = LessonPreparationEngine.mergePreparedIdeaBoard(cur.classroomBoards, prepared)
+                    val updatedMainIdeas = cur.preparationPlan.mainIdeas.map { node ->
+                        if (node.ideaIndex == ideaIndex) {
+                            node.copy(isPrepared = true, isExplained = true, questionCount = prepared.questions.size)
+                        } else node
+                    }
+                    val nextPlan = cur.preparationPlan.copy(
+                        preparedCount = updatedMainIdeas.count { it.isPrepared },
+                        mainIdeas = updatedMainIdeas
+                    )
+                    val nextBusy = LessonPreparationEngine.buildGroundedBusyActivities(merged, nextPlan, lang)
+                    cur.copy(
+                        preparationPlan = nextPlan,
+                        classroomBoards = merged,
+                        activeBoardId = prepared.id,
+                        activeSegmentIndexSaved = 0,
+                        boardElements = prepared.boardElements,
+                        segments = prepared.segments,
+                        currentHeadline = prepared.title,
+                        currentSubConcept = prepared.summary,
+                        latestTurnEventId = if (autoSpeak && prepared.segments.isNotEmpty()) UUID.randomUUID().toString() else cur.latestTurnEventId,
+                        teachingState = AutonomousTeachingState.PRESENTING,
+                        tutorExpression = TutorExpression.EXPLAINING,
+                        isApplyingProfessorAction = false,
+                        prefetchStatusLabel = "",
+                        busyActivities = nextBusy
+                    )
+                }
+                persistAutonomousSession(subjectId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _autonomousTutorState.update { cur ->
+                    cur.copy(
+                        isApplyingProfessorAction = false,
+                        prefetchStatusLabel = "",
+                        errorMessage = formatDetailedError(
+                            e,
+                            fallbackAr = "تعذّر تحضير هذه الفكرة الآن.",
+                            fallbackEn = "Could not prepare this idea right now."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun jumpToOutlineIdea(ideaIndex: Int) {
+        switchClassroomBoard(LessonPreparationEngine.conceptBoardId(ideaIndex), autoSpeak = true)
+    }
+
+    fun goToNextIdeaBoard() {
+        val st = _autonomousTutorState.value
+        val boards = st.classroomBoards
+        if (boards.isEmpty()) {
+            requestNextAutonomousTurn(studentInput = null, isInterrupt = false)
+            return
+        }
+        val currentIdx = boards.indexOfFirst { it.id == st.activeBoardId }.coerceAtLeast(0)
+        val nextBoard = boards.getOrNull(currentIdx + 1) ?: return
+        switchClassroomBoard(nextBoard.id, autoSpeak = true)
+    }
+
+    fun goToPreviousIdeaBoard() {
+        val st = _autonomousTutorState.value
+        val boards = st.classroomBoards
+        if (boards.isEmpty()) return
+        val currentIdx = boards.indexOfFirst { it.id == st.activeBoardId }.coerceAtLeast(0)
+        val prevBoard = boards.getOrNull(currentIdx - 1) ?: return
+        switchClassroomBoard(prevBoard.id, autoSpeak = false)
+    }
+
+    fun jumpToQuestionsBoard() {
+        val st = _autonomousTutorState.value
+        val currentId = st.activeBoardId
+        val targetId = st.classroomBoards.firstOrNull { it.kind == ClassroomBoardKind.PRACTICE_QA }?.id
+            ?: st.classroomBoards.firstOrNull { it.kind == ClassroomBoardKind.QUIZ }?.id
+            ?: return
+        if (currentId != targetId) {
+            _autonomousTutorState.update { it.copy(previousBoardIdBeforeQuiz = currentId) }
+        }
+        switchClassroomBoard(targetId, autoSpeak = false)
+    }
+
+    fun returnToExplanationFromQuestions() {
+        val st = _autonomousTutorState.value
+        val backId = st.previousBoardIdBeforeQuiz.takeIf { id ->
+            st.classroomBoards.any { it.id == id }
+        } ?: st.classroomBoards.firstOrNull { it.kind == ClassroomBoardKind.CONCEPT }?.id
+            ?: st.classroomBoards.firstOrNull()?.id
+            ?: return
+        switchClassroomBoard(backId, autoSpeak = false)
+    }
+
+    fun toggleProfessorInBoard() {
+        val subjectId = _workspace.value.activeSubjectId
+        _autonomousTutorState.update { it.copy(showProfessorInBoard = !it.showProfessorInBoard) }
+        if (subjectId != null) {
+            viewModelScope.launch { persistAutonomousSession(subjectId) }
+        }
+    }
+
+    fun setBoardFullscreen(fullscreen: Boolean) {
+        _autonomousTutorState.update { it.copy(isBoardFullscreen = fullscreen) }
+    }
+
+    fun setLessonOutlineSheetVisible(visible: Boolean) {
+        _autonomousTutorState.update { it.copy(showLessonOutlineSheet = visible) }
+    }
+
+    fun recordActiveBoardSegmentPosition(boardId: String, segmentIndex: Int) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val clamped = segmentIndex.coerceAtLeast(0)
+        _autonomousTutorState.update { st ->
+            st.copy(
+                activeSegmentIndexSaved = clamped,
+                classroomBoards = st.classroomBoards.map { b ->
+                    if (b.id == boardId) b.copy(lastSpokenSegmentIndex = clamped) else b
+                }
+            )
+        }
+        viewModelScope.launch { persistAutonomousSession(subjectId) }
+    }
+
+    fun runProfessorControlAction(action: ProfessorControlAction, currentSegmentText: String) {
+        when (action) {
+            ProfessorControlAction.NEXT_IDEA -> {
+                goToNextIdeaBoard()
+                return
+            }
+            ProfessorControlAction.PREVIOUS_IDEA -> {
+                goToPreviousIdeaBoard()
+                return
+            }
+            ProfessorControlAction.JUMP_TO_QUESTIONS -> {
+                jumpToQuestionsBoard()
+                return
+            }
+            ProfessorControlAction.RETURN_TO_EXPLANATION -> {
+                returnToExplanationFromQuestions()
+                return
+            }
+            else -> Unit
+        }
+
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val st = _autonomousTutorState.value
+        val activeBoard = st.activeClassroomBoard
+        if (activeBoard == null) {
+            val lang = preferences.value.language
+            val prompt = when (action) {
+                ProfessorControlAction.RE_EXPLAIN_CURRENT ->
+                    if (lang == AppLanguage.AR) "أعد شرح النقطة الحالية بأسلوب أوضح ومختلف دون إعادة الدرس من البداية."
+                    else "Re-explain the current point in a clearer way without restarting the lesson."
+                ProfessorControlAction.EXTRA_EXAMPLE ->
+                    if (lang == AppLanguage.AR) "أعطني مثالاً تطبيقياً إضافياً على هذه الفكرة."
+                    else "Give me an extra worked example for this idea."
+                ProfessorControlAction.SIMPLIFY_IDEA ->
+                    if (lang == AppLanguage.AR) "بسّط هذه الفكرة بمستوى سهل جداً وتشبيه واضح."
+                    else "Simplify this idea with beginner-friendly language and a clear analogy."
+                ProfessorControlAction.MORE_DETAIL ->
+                    if (lang == AppLanguage.AR) "اشرح هذه الفكرة بتفصيل أكاديمي أعمق."
+                    else "Explain this idea in deeper academic detail."
+                ProfessorControlAction.SUMMARIZE_IDEA ->
+                    if (lang == AppLanguage.AR) "لخّص هذه الفكرة في نقاط مركزة."
+                    else "Summarize this idea into concise key takeaways."
+                else -> ""
+            }
+            if (prompt.isNotBlank()) requestNextAutonomousTurn(studentInput = prompt, isInterrupt = true)
+            return
+        }
+
+        if (st.isApplyingProfessorAction) return
+        professorActionJob?.cancel()
+        professorActionJob = viewModelScope.launch {
+            val lang = preferences.value.language
+            val isAr = lang == AppLanguage.AR
+            _autonomousTutorState.update { cur ->
+                cur.copy(
+                    isApplyingProfessorAction = true,
+                    tutorExpression = TutorExpression.THINKING,
+                    prefetchStatusLabel = if (isAr) "الأستاذ يجهّز استجابة مخصّصة لطلبك..." else "Professor is preparing your targeted explanation..."
+                )
+            }
+            try {
+                val allChunks = localDao.getChunksForSubject(subjectId)
+                val topicChunks = st.activeTopic?.let { selectChunksForTopic(allChunks, it, currentSegmentText) }
+                    ?: allChunks.take(12)
+                val (newSegments, newElements, addedExample) = aiService.autonomousTutorClient.generateTargetedBoardAction(
+                    action = action,
+                    board = activeBoard,
+                    currentSegmentText = currentSegmentText,
+                    chunks = topicChunks,
+                    language = lang,
+                    selectedModel = preferences.value.selectedModel
+                )
+                val updatedBoard = activeBoard.copy(
+                    boardElements = (activeBoard.boardElements + newElements).distinctBy { it.id },
+                    segments = if (newSegments.isNotEmpty()) activeBoard.segments + newSegments else activeBoard.segments,
+                    examples = if (addedExample.isNotBlank()) (activeBoard.examples + addedExample).distinct() else activeBoard.examples
+                )
+                val startPlayIdx = activeBoard.segments.size.coerceAtMost((updatedBoard.segments.size - 1).coerceAtLeast(0))
+
+                _autonomousTutorState.update { cur ->
+                    cur.copy(
+                        classroomBoards = cur.classroomBoards.map { if (it.id == activeBoard.id) updatedBoard else it },
+                        boardElements = updatedBoard.boardElements,
+                        segments = newSegments.ifEmpty { updatedBoard.segments },
+                        activeSegmentIndexSaved = startPlayIdx,
+                        latestTurnEventId = UUID.randomUUID().toString(),
+                        teachingState = AutonomousTeachingState.PRESENTING,
+                        tutorExpression = TutorExpression.EXPLAINING,
+                        isApplyingProfessorAction = false,
+                        prefetchStatusLabel = ""
+                    )
+                }
+                persistAutonomousSession(subjectId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _autonomousTutorState.update { cur ->
+                    cur.copy(
+                        isApplyingProfessorAction = false,
+                        prefetchStatusLabel = "",
+                        errorMessage = formatDetailedError(
+                            e,
+                            fallbackAr = "تعذّر تنفيذ طلب الأستاذ حالياً.",
+                            fallbackEn = "Could not complete the professor action."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun revealInBoardQuestionHint(boardId: String, questionId: String) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        _autonomousTutorState.update { st ->
+            st.copy(
+                classroomBoards = st.classroomBoards.map { board ->
+                    if (board.id == boardId || board.kind == ClassroomBoardKind.PRACTICE_QA) {
+                        board.copy(
+                            questions = board.questions.map { q ->
+                                if (q.id == questionId) q.copy(hintRevealed = true) else q
+                            }
+                        )
+                    } else board
+                }
+            )
+        }
+        viewModelScope.launch { persistAutonomousSession(subjectId) }
+    }
+
+    fun retryInBoardQuestion(boardId: String, questionId: String) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        _autonomousTutorState.update { st ->
+            st.copy(
+                classroomBoards = st.classroomBoards.map { board ->
+                    if (board.id == boardId || board.kind == ClassroomBoardKind.PRACTICE_QA) {
+                        board.copy(
+                            questions = board.questions.map { q ->
+                                if (q.id == questionId) {
+                                    q.copy(studentAnswer = "", isSubmitted = false, isCorrect = null, aiFeedback = "")
+                                } else q
+                            }
+                        )
+                    } else board
+                }
+            )
+        }
+        viewModelScope.launch { persistAutonomousSession(subjectId) }
+    }
+
+    fun submitInBoardQuestionAnswer(boardId: String, questionId: String, studentAnswer: String) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val cleaned = studentAnswer.trim()
+        if (cleaned.isEmpty()) return
+        val st = _autonomousTutorState.value
+        val question = st.classroomBoards
+            .flatMap { it.questions }
+            .firstOrNull { it.id == questionId } ?: return
+        val lang = preferences.value.language
+        val isAr = lang == AppLanguage.AR
+
+        val localGrade = LessonPreparationEngine.evaluateObjectiveAnswerLocally(question, cleaned)
+        if (localGrade != null) {
+            val feedback = if (localGrade) {
+                if (isAr) "أحسنت! إجابة صحيحة تماماً. ${question.explanation}"
+                else "Excellent! That is completely correct. ${question.explanation}"
+            } else {
+                if (isAr) "محاولة جيدة، لكن الإجابة الأدق هي: ${question.correctAnswer}. ${question.explanation}"
+                else "Good attempt! The accurate answer is: ${question.correctAnswer}. ${question.explanation}"
+            }
+            applyInBoardQuestionEvaluation(subjectId, questionId, cleaned, localGrade, feedback)
+            return
+        }
+
+        // Open-ended question -> semantic evaluation via Gemini
+        viewModelScope.launch {
+            _autonomousTutorState.update { cur ->
+                cur.copy(
+                    evaluatingQuestionIds = cur.evaluatingQuestionIds + questionId,
+                    tutorExpression = TutorExpression.THINKING
+                )
+            }
+            try {
+                val chunks = localDao.getChunksForSubject(subjectId).take(10)
+                val (isCorrect, feedback) = aiService.autonomousTutorClient.evaluateInBoardQuestionAnswer(
+                    question = question,
+                    studentAnswer = cleaned,
+                    chunks = chunks,
+                    language = lang,
+                    selectedModel = preferences.value.selectedModel
+                )
+                applyInBoardQuestionEvaluation(subjectId, questionId, cleaned, isCorrect, feedback)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val fallbackFeedback = if (isAr) {
+                    "الإجابة المرجعية: ${question.correctAnswer}. ${question.explanation}"
+                } else {
+                    "Reference answer: ${question.correctAnswer}. ${question.explanation}"
+                }
+                applyInBoardQuestionEvaluation(subjectId, questionId, cleaned, false, fallbackFeedback)
+            } finally {
+                _autonomousTutorState.update { cur ->
+                    cur.copy(evaluatingQuestionIds = cur.evaluatingQuestionIds - questionId)
+                }
+            }
+        }
+    }
+
+    private fun applyInBoardQuestionEvaluation(
+        subjectId: String,
+        questionId: String,
+        studentAnswer: String,
+        isCorrect: Boolean,
+        feedback: String
+    ) {
+        _autonomousTutorState.update { st ->
+            st.copy(
+                classroomBoards = st.classroomBoards.map { board ->
+                    board.copy(
+                        questions = board.questions.map { q ->
+                            if (q.id == questionId) {
+                                q.copy(
+                                    studentAnswer = studentAnswer,
+                                    isSubmitted = true,
+                                    isCorrect = isCorrect,
+                                    aiFeedback = feedback
+                                )
+                            } else q
+                        }
+                    )
+                },
+                tutorExpression = if (isCorrect) TutorExpression.ENCOURAGING else TutorExpression.ANSWERING
+            )
+        }
+        viewModelScope.launch { persistAutonomousSession(subjectId) }
+    }
+
+    // --- IN-BOARD MULTI-QUESTION QUIZ ENGINE ---
+
+    fun updateInBoardQuizConfig(count: Int, difficulty: ExamDifficulty, ideaIndices: List<Int>) {
+        _autonomousTutorState.update { st ->
+            st.copy(
+                inBoardQuiz = st.inBoardQuiz.copy(
+                    selectedQuestionCount = count.coerceIn(3, 15),
+                    selectedDifficulty = difficulty.name,
+                    selectedIdeaIndices = ideaIndices.toSet()
+                )
+            )
+        }
+    }
+
+    fun generateInBoardMultiQuiz() {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        val st = _autonomousTutorState.value
+        if (st.inBoardQuiz.isGenerating) return
+
+        viewModelScope.launch {
+            val lang = preferences.value.language
+            _autonomousTutorState.update { cur ->
+                cur.copy(
+                    inBoardQuiz = cur.inBoardQuiz.copy(isGenerating = true, errorMessage = null, isCompleted = false),
+                    tutorExpression = TutorExpression.THINKING
+                )
+            }
+            try {
+                val allChunks = localDao.getChunksForSubject(subjectId)
+                val topicChunks = st.activeTopic?.let { selectChunksForTopic(allChunks, it, null) } ?: allChunks.take(16)
+                val effectivePlan = if (st.preparationPlan.mainIdeas.isNotEmpty()) {
+                    st.preparationPlan
+                } else {
+                    LessonPreparationPlan(
+                        topicId = st.activeTopicId.ifBlank { subjectId },
+                        lessonTitle = st.activeTopic?.topicTitle ?: subject.title
+                    )
+                }
+                val quizCfg = st.inBoardQuiz
+                val resolvedDifficulty = ExamDifficulty.entries.firstOrNull {
+                    it.name.equals(quizCfg.selectedDifficulty, ignoreCase = true)
+                } ?: ExamDifficulty.MEDIUM
+                val questions = aiService.autonomousTutorClient.generateInBoardMultiQuiz(
+                    subjectTitle = subject.title,
+                    plan = effectivePlan,
+                    ideaIndices = quizCfg.selectedIdeaIndices.toList(),
+                    questionCount = quizCfg.selectedQuestionCount,
+                    difficulty = resolvedDifficulty,
+                    chunks = topicChunks,
+                    language = lang,
+                    selectedModel = preferences.value.selectedModel
+                )
+                if (questions.isEmpty()) {
+                    throw IllegalStateException(
+                        if (lang == AppLanguage.AR) "لم يتم توليد أسئلة اختبار صالحة."
+                        else "No valid quiz questions were generated."
+                    )
+                }
+                _autonomousTutorState.update { cur ->
+                    cur.copy(
+                        inBoardQuiz = cur.inBoardQuiz.copy(
+                            questions = questions,
+                            currentIndex = 0,
+                            isCompleted = false,
+                            isGenerating = false,
+                            errorMessage = null
+                        ),
+                        tutorExpression = TutorExpression.QUESTIONING
+                    )
+                }
+                persistAutonomousSession(subjectId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _autonomousTutorState.update { cur ->
+                    cur.copy(
+                        inBoardQuiz = cur.inBoardQuiz.copy(
+                            isGenerating = false,
+                            errorMessage = formatDetailedError(
+                                e,
+                                fallbackAr = "تعذّر إنشاء الاختبار التفاعلي حالياً.",
+                                fallbackEn = "Could not generate the interactive quiz."
+                            )
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectInBoardQuizQuestion(index: Int) {
+        _autonomousTutorState.update { st ->
+            val maxIdx = (st.inBoardQuiz.questions.size - 1).coerceAtLeast(0)
+            st.copy(inBoardQuiz = st.inBoardQuiz.copy(currentIndex = index.coerceIn(0, maxIdx)))
+        }
+    }
+
+    fun revealInBoardQuizHint(questionId: String) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        _autonomousTutorState.update { st ->
+            st.copy(
+                inBoardQuiz = st.inBoardQuiz.copy(
+                    questions = st.inBoardQuiz.questions.map { q ->
+                        if (q.id == questionId) q.copy(hintRevealed = true) else q
+                    }
+                )
+            )
+        }
+        viewModelScope.launch { persistAutonomousSession(subjectId) }
+    }
+
+    fun submitInBoardQuizAnswer(questionId: String, studentAnswer: String) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val cleaned = studentAnswer.trim()
+        if (cleaned.isEmpty()) return
+        val st = _autonomousTutorState.value
+        val question = st.inBoardQuiz.questions.firstOrNull { it.id == questionId } ?: return
+        val lang = preferences.value.language
+        val isAr = lang == AppLanguage.AR
+
+        val localGrade = LessonPreparationEngine.evaluateObjectiveAnswerLocally(question, cleaned)
+        if (localGrade != null) {
+            val feedback = if (localGrade) {
+                if (isAr) "إجابة ممتازة وصحيحة! ${question.explanation}"
+                else "Great job, that is correct! ${question.explanation}"
+            } else {
+                if (isAr) "الإجابة الصحيحة هي: ${question.correctAnswer}. ${question.explanation}"
+                else "Correct answer: ${question.correctAnswer}. ${question.explanation}"
+            }
+            applyQuizQuestionEvaluation(subjectId, questionId, cleaned, localGrade, feedback)
+            return
+        }
+
+        viewModelScope.launch {
+            _autonomousTutorState.update { cur ->
+                cur.copy(evaluatingQuestionIds = cur.evaluatingQuestionIds + questionId)
+            }
+            try {
+                val chunks = localDao.getChunksForSubject(subjectId).take(10)
+                val (isCorrect, feedback) = aiService.autonomousTutorClient.evaluateInBoardQuestionAnswer(
+                    question = question,
+                    studentAnswer = cleaned,
+                    chunks = chunks,
+                    language = lang,
+                    selectedModel = preferences.value.selectedModel
+                )
+                applyQuizQuestionEvaluation(subjectId, questionId, cleaned, isCorrect, feedback)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                applyQuizQuestionEvaluation(subjectId, questionId, cleaned, false, question.explanation)
+            } finally {
+                _autonomousTutorState.update { cur ->
+                    cur.copy(evaluatingQuestionIds = cur.evaluatingQuestionIds - questionId)
+                }
+            }
+        }
+    }
+
+    private fun applyQuizQuestionEvaluation(
+        subjectId: String,
+        questionId: String,
+        studentAnswer: String,
+        isCorrect: Boolean,
+        feedback: String
+    ) {
+        _autonomousTutorState.update { st ->
+            st.copy(
+                inBoardQuiz = st.inBoardQuiz.copy(
+                    questions = st.inBoardQuiz.questions.map { q ->
+                        if (q.id == questionId) {
+                            q.copy(
+                                studentAnswer = studentAnswer,
+                                isSubmitted = true,
+                                isCorrect = isCorrect,
+                                aiFeedback = feedback
+                            )
+                        } else q
+                    }
+                ),
+                tutorExpression = if (isCorrect) TutorExpression.ENCOURAGING else TutorExpression.ANSWERING
+            )
+        }
+        viewModelScope.launch { persistAutonomousSession(subjectId) }
+    }
+
+    fun finishInBoardMultiQuiz() {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        _autonomousTutorState.update { st ->
+            val weakTitles = st.inBoardQuiz.questions
+                .filter { it.isSubmitted && it.isCorrect == false }
+                .mapNotNull { q ->
+                    q.conceptTitle.ifBlank {
+                        st.preparationPlan.mainIdeas.firstOrNull { it.ideaIndex == q.conceptIndex }?.title.orEmpty()
+                    }.takeIf { it.isNotBlank() }
+                }
+                .distinct()
+            st.copy(
+                inBoardQuiz = st.inBoardQuiz.copy(
+                    isCompleted = true,
+                    weakConceptsToReview = weakTitles
+                )
+            )
+        }
+        viewModelScope.launch { persistAutonomousSession(subjectId) }
+    }
+
+    fun resetInBoardMultiQuiz() {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        _autonomousTutorState.update { st ->
+            st.copy(
+                inBoardQuiz = st.inBoardQuiz.copy(
+                    questions = emptyList(),
+                    currentIndex = 0,
+                    isCompleted = false,
+                    errorMessage = null
+                )
+            )
+        }
+        viewModelScope.launch { persistAutonomousSession(subjectId) }
     }
 
     private fun selectChunksForTopic(

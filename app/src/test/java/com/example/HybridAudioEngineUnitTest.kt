@@ -722,4 +722,124 @@ class HybridAudioEngineUnitTest {
         assertEquals(AudioPlaybackState.IDLE, engine.playbackState.value)
         engine.release()
     }
+
+    @Test
+    fun cloudTtsBatchesMultiSegmentTurnCachesReplaysAndFormatsQuotaErrorsCleanly() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val driver = FakeHardwareDriver(localReady = true, localArabic = false, localEnglish = true)
+        val observedIndices = mutableListOf<Int>()
+        var apiCalls = 0
+
+        driver.cloudPlayBehavior = { payload, _, onStarted ->
+            onStarted("MediaPlayer started (${payload.bytes.size}B)")
+            driver.cloudPlayProgressCallback?.invoke(0.10f, 0.7f)
+            driver.cloudPlayProgressCallback?.invoke(0.50f, 0.8f)
+            driver.cloudPlayProgressCallback?.invoke(0.88f, 0.6f)
+            AudioPlaybackOutcome(succeeded = true, initStatus = "MediaPlayer completed")
+        }
+
+        val engine = HybridProfessorAudioEngine(
+            driver = driver,
+            isOnlineProvider = { true },
+            cloudTtsProvider = { _, _ ->
+                apiCalls++
+                CloudTtsResult.Success(
+                    CloudAudioPayload(fakeWavBytes(480), "audio/wav", "gemini-3.8-flash-tts", "Gemini REST API")
+                )
+            },
+            dispatcher = dispatcher
+        )
+
+        val segments = listOf(
+            SpokenBoardSegment("s1", "المقطع الأول يشرح تعريف الخلية الحيوانية ومكوناتها الأساسية.", "1"),
+            SpokenBoardSegment("s2", "المقطع الثاني يوضح دور الميتوكوندريا في إنتاج الطاقة الكيميائية.", "2"),
+            SpokenBoardSegment("s3", "المقطع الثالث يقدم مثالاً تطبيقياً وسؤال تحقق سريع للطالب.", "3")
+        )
+
+        // First playback of 3-segment turn must make ONLY 1 Cloud TTS API call (batched)
+        engine.speakSegments(segments, AppLanguage.AR)
+        advanceUntilIdle()
+        assertEquals("Expected 3 segments to batch into 1 Cloud TTS call", 1, apiCalls)
+        assertEquals(2, engine.activeSegmentIndex.value)
+        assertEquals(AudioPlaybackState.IDLE, engine.playbackState.value)
+
+        // Replaying the exact same turn must hit the audio cache (ZERO extra API calls!)
+        engine.speakSegments(segments, AppLanguage.AR)
+        advanceUntilIdle()
+        assertEquals("Expected replay to hit audio cache with 0 extra API calls", 1, apiCalls)
+        assertTrue(engine.diagnostics.value.lastCloudTransport.contains("Cached", ignoreCase = true))
+
+        // Quota error formatting strips raw URLs and produces clean Arabic guidance with retry countdown
+        val rawQuota = "HTTP 429: You exceeded your current quota. See https://aistudio.google.com/docs/rate-limits " +
+            "Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, " +
+            "limit: 10, model: gemini-3.8-flash-lite-tts. Please retry in 14m22.436s"
+        val formattedAr = HybridProfessorAudioEngine.formatCloudFailureMessage(rawQuota, 429, AppLanguage.AR)
+        assertFalse(formattedAr.contains("https://"))
+        assertTrue(formattedAr.contains("14 دقيقة"))
+        assertTrue(formattedAr.contains("10 طلبات/يوم"))
+
+        observedIndices.clear()
+        engine.release()
+    }
+
+    @Test
+    fun offlineOnlyModeNeverCallsGeminiCloudTtsAndSpeaksArabicAndEnglishLocally() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val localReadyDriver = FakeHardwareDriver(localReady = true, localArabic = true, localEnglish = true)
+        var cloudCalls = 0
+
+        val offlineEngine = HybridProfessorAudioEngine(
+            driver = localReadyDriver,
+            isOnlineProvider = { true }, // Even when online, offlineOnlyMode MUST NOT call Gemini TTS!
+            cloudTtsProvider = { _, _ ->
+                cloudCalls++
+                CloudTtsResult.Success(
+                    CloudAudioPayload(fakeWavBytes(240), "audio/wav", "gemini-3.8-flash-tts", "Gemini REST API")
+                )
+            },
+            dispatcher = dispatcher,
+            offlineOnlyMode = true
+        )
+
+        val longArabicText = "في هذا الدرس سنتعلم أولاً تركيب الخلية الحية ووظيفة كل عضي داخلها. " +
+            "ثانياً سنقارن بين الخلية النباتية والخلية الحيوانية بدقة علمية واضحة ومبسطة. " +
+            "ثالثاً سنطبق ما تعلمناه على أمثلة عملية وأسئلة تفاعلية داخل السبورة الذكية."
+        val segments = listOf(
+            SpokenBoardSegment("ar_1", longArabicText, "مقدمة الخلية"),
+            SpokenBoardSegment("en_1", "Now let us examine mitochondria and ATP synthesis clearly.", "Mitochondria")
+        )
+
+        var completed = false
+        offlineEngine.speakSegments(segments, AppLanguage.AR, onComplete = { completed = true })
+        advanceUntilIdle()
+
+        assertTrue(completed)
+        assertEquals("Offline-only mode must make 0 Gemini Cloud TTS calls", 0, cloudCalls)
+        assertTrue(localReadyDriver.localCalls.any { it.second == AppLanguage.AR })
+        assertTrue(localReadyDriver.localCalls.any { it.second == AppLanguage.EN })
+        assertEquals(AudioEngineBackend.LOCAL_ANDROID_TTS, offlineEngine.diagnostics.value.activeBackend)
+        offlineEngine.release()
+
+        // When local Arabic voice is missing in offlineOnlyMode, MUST fail clearly and STILL NEVER call Gemini Cloud TTS!
+        val missingArDriver = FakeHardwareDriver(localReady = true, localArabic = false, localEnglish = true)
+        val strictNoFallbackEngine = HybridProfessorAudioEngine(
+            driver = missingArDriver,
+            isOnlineProvider = { true },
+            cloudTtsProvider = { _, _ ->
+                cloudCalls++
+                CloudTtsResult.Success(
+                    CloudAudioPayload(fakeWavBytes(240), "audio/wav", "gemini-3.8-flash-tts", "Gemini REST API")
+                )
+            },
+            dispatcher = dispatcher,
+            offlineOnlyMode = true
+        )
+        strictNoFallbackEngine.speakSegments(listOf(SpokenBoardSegment("ar_fail", "مرحباً بكم في الدرس", "مرحباً")), AppLanguage.AR)
+        advanceUntilIdle()
+
+        assertEquals("Offline-only mode must NEVER fall back to Gemini Cloud TTS", 0, cloudCalls)
+        assertEquals(AudioPlaybackState.ERROR, strictNoFallbackEngine.playbackState.value)
+        assertEquals(AudioEngineBackend.UNAVAILABLE, strictNoFallbackEngine.diagnostics.value.activeBackend)
+        strictNoFallbackEngine.release()
+    }
 }

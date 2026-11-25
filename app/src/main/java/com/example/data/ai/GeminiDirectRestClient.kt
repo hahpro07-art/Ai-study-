@@ -331,7 +331,8 @@ object GeminiDirectRestClient {
                 !lower.startsWith("gemini-2.") &&
                 !lower.startsWith("gemini-3.1-")
         }
-        return (primaryCandidates + liveTts).distinct().take(5)
+        val merged = (primaryCandidates + liveTts).distinct().take(5)
+        return AiFallbackPolicy.orderByQuotaAvailability(merged)
     }
 
     private fun isFallbackableHttpStatus(code: Int): Boolean =
@@ -733,6 +734,15 @@ object GeminiDirectRestClient {
                             variantIndex++
                             continue
                         }
+                        // Mark exhausted TTS models in AiFallbackPolicy so subsequent audio requests bypass 429'd models immediately
+                        if (isAudioRequest && (code == 429 || code == 404)) {
+                            AiFallbackPolicy.markModelExhausted(
+                                modelId = modelId,
+                                errorMessage = errMsg,
+                                isDailyOrUnavailable = code == 404 || isHardDailyQuotaZero(errMsg)
+                            )
+                            break
+                        }
                         // If HTTP 503/500 transient overload, wait 900ms and retry once on the same model
                         if (isTransientOverloadStatus(code) && !transientRetried) {
                             transientRetried = true
@@ -746,6 +756,9 @@ object GeminiDirectRestClient {
                     }
 
                     recordEndpointModeFromUrl(cleanKey, endpoints[endpointIdx])
+                    if (isAudioRequest) {
+                        AiFallbackPolicy.markModelHealthy(modelId)
+                    }
                     val root = JSONObject(body)
                     val candidates = root.optJSONArray("candidates")
                     if (candidates == null || candidates.length() == 0) {

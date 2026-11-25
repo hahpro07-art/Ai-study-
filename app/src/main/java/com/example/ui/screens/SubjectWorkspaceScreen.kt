@@ -92,6 +92,7 @@ import com.example.domain.voice.CloudTtsResult
 import com.example.ui.components.AiActionableErrorCard
 import com.example.ui.components.AiTutorPane
 import com.example.ui.components.GeminiModelUsageChip
+import com.example.ui.components.ClassroomActions
 import com.example.ui.components.IngestionProgressCard
 import com.example.ui.components.KnowledgeBasePane
 import com.example.ui.components.PdfViewerPane
@@ -163,7 +164,8 @@ fun SubjectWorkspaceScreen(
     onSelectTutorStyle: (TutorTeachingStyle) -> Unit = {},
     onSendTutorQuestion: (String) -> Unit,
     onSetSelectedSnippet: (String) -> Unit,
-    onDismissBanner: () -> Unit
+    onDismissBanner: () -> Unit,
+    classroomActions: ClassroomActions = ClassroomActions()
 ) {
     BackHandler(onBack = onBack)
 
@@ -450,7 +452,8 @@ fun SubjectWorkspaceScreen(
                                             onJumpToCitation = { file, page ->
                                                 showPdfSplitPane = true
                                                 onJumpToCitation(file, page)
-                                            }
+                                            },
+                                            classroomActions = classroomActions
                                         )
                                         WorkspaceRightTab.TUTOR -> AiTutorPane(
                                             strings = strings,
@@ -583,7 +586,8 @@ fun SubjectWorkspaceScreen(
                                 onJumpToCitation = { file, page ->
                                     onJumpToCitation(file, page)
                                     phoneTab = PhoneTab.PDF
-                                }
+                                },
+                                classroomActions = classroomActions
                             )
                             PhoneTab.TUTOR -> AiTutorPane(
                                 strings = strings,
