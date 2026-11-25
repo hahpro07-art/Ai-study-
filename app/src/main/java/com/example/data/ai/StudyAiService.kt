@@ -1902,6 +1902,7 @@ class StudyAiService(
         earlierConversationSummary: String = ""
     ): Flow<String> {
         val sources = formatOptionalSources(retrievedChunks, pdfSources)
+        val hasSourcePdf = pdfSources.isNotEmpty()
         val citationFmt = if (language == AppLanguage.AR) "[اسم الملف - صفحة X]" else "[fileName - p. X]"
         val externalTag = if (language == AppLanguage.AR) {
             "[توضيح علمي إضافي خارج الملفات]"
@@ -1931,10 +1932,19 @@ class StudyAiService(
         val prompt = """
             University tutor for "$subjectTitle". ${languagePrompt(language)}
             $scopeNote Style: ${teachingStyle.promptDirective}
-            RULES: Cite exact sources as $citationFmt; never fabricate file facts; state honestly if missing from files and tag brief external clarification as $externalTag. Put equations on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines.
-            $memoryBlock${if (historyBlock.isNotBlank()) "RECENT CHAT:\n$historyBlock\n" else ""}$snippetBlock
+            EVIDENCE-FIRST RULES (MANDATORY):
+            1. Treat the retrieved SOURCE excerpts as the primary authority for claims about this course. Do not assume a fact is in the uploaded files merely because it is scientifically familiar.
+            2. Before answering, identify which excerpt(s) directly support each important course-specific claim. If the excerpts do not contain enough evidence, say clearly: "لم أجد هذه المعلومة بوضوح في المقاطع المسترجعة من ملفاتك" (or the equivalent in the selected language).
+            3. Never invent a file name, page number, quotation, definition, number, or citation. Cite only a file/page explicitly shown in a SOURCE header. A citation must support the sentence immediately before it.
+            4. Distinguish three things: (a) what the uploaded material says, (b) a plain-language explanation/inference based on it, and (c) supplementary scientific knowledge not stated in the material. Label (c) as $externalTag and never present it as course content.
+            5. If sources disagree, explain the discrepancy and cite both locations. Do not silently choose one.
+            6. ${if (hasSourcePdf) "The original PDF file(s) are also attached for direct inspection. If the indexed excerpts do not answer the question, inspect the attached PDF before concluding the answer is missing." else "If no SOURCE excerpts are provided, do not claim to have checked the material. Ask the student to re-import/select the relevant pages or offer a clearly labelled general explanation."}
+            7. Teach step by step at university level, explain technical terms, and preserve the scientific meaning. Put equations on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines.
+            Citation format when evidence exists: $citationFmt.
+            $memoryBlock${if (historyBlock.isNotBlank()) "RECENT CHAT (conversation continuity only; NOT source evidence):\n$historyBlock\n" else ""}$snippetBlock
             QUESTION: $question
 
+            VERIFIED RETRIEVED EXCERPTS:
             $sources
         """.trimIndent()
 

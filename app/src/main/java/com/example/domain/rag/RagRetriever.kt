@@ -2,94 +2,70 @@ package com.example.domain.rag
 
 import com.example.data.local.PdfChunkEntity
 import kotlin.math.ln
+import kotlin.math.sqrt
 
-data class PdfCitation(
-    val fileName: String,
-    val pageNumber: Int
-) {
+/** A citation is a location in the user's imported material. */
+data class PdfCitation(val fileName: String, val pageNumber: Int) {
     fun toStorageString(): String = "$fileName|$pageNumber"
 
     companion object {
         fun fromStorageString(raw: String): PdfCitation? {
-            val parts = raw.split("|")
-            if (parts.size < 2) return null
-            val page = parts.last().trim().toIntOrNull() ?: return null
-            val name = parts.dropLast(1).joinToString("|").trim()
-            if (name.isBlank()) return null
-            return PdfCitation(name, page)
+            val page = raw.substringAfterLast('|', "").trim().toIntOrNull() ?: return null
+            val name = raw.substringBeforeLast('|', "").trim()
+            return name.takeIf { it.isNotBlank() }?.let { PdfCitation(it, page) }
         }
     }
 }
 
-object RagRetriever {
-    private val arabicDiacritics = Regex("[\u064B-\u065F\u0670\u0640]")
-    private val nonWordRegex = Regex("[^\\p{L}\\p{N}\\s]+")
+data class RankedPdfChunk(val chunk: PdfChunkEntity, val score: Double, val matchedTerms: Int)
 
-    fun normalizeForSearch(text: String): String {
-        return text
-            .replace(arabicDiacritics, "")
-            .replace('أ', 'ا')
-            .replace('إ', 'ا')
-            .replace('آ', 'ا')
-            .replace('ى', 'ي')
-            .replace('ة', 'ه')
-            .replace('ؤ', 'و')
-            .replace('ئ', 'ي')
-            .lowercase()
-            .replace(nonWordRegex, " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-    }
+/**
+ * Offline hybrid lexical retrieval. This deliberately does NOT pretend to be a vector
+ * embedding search: it combines BM25, exact phrase, Arabic normalization/stemming,
+ * title/file hints, and a strict no-match threshold. No-match returns an empty list.
+ */
+object RagRetriever {
+    private val diacritics = Regex("[\\u064B-\\u065F\\u0670\\u0640]")
+    private val nonWord = Regex("[^\\p{L}\\p{N}\\s]+")
+    private val whitespace = Regex("\\s+")
+    private val sentenceBoundary = Regex("(?<=[.!?؟؛])\\s+|\\n+")
+    private val stopWords = setOf(
+        "ما", "ماذا", "كيف", "لماذا", "متى", "اين", "هل", "هو", "هي", "من", "في", "على", "عن", "الى", "مع", "هذا", "هذه", "ذلك", "تلك", "الذي", "التي", "ثم", "او", "و", "the", "a", "an", "is", "are", "was", "were", "what", "how", "why", "when", "where", "which", "who", "does", "do", "of", "in", "on", "for", "to", "and", "or"
+    )
+
+    fun normalizeForSearch(text: String): String = text
+        .replace(diacritics, "")
+        .replace('أ', 'ا').replace('إ', 'ا').replace('آ', 'ا')
+        .replace('ى', 'ي').replace('ة', 'ه').replace('ؤ', 'و').replace('ئ', 'ي')
+        .lowercase()
+        .replace(nonWord, " ")
+        .replace(whitespace, " ")
+        .trim()
 
     fun stemArabicToken(token: String): String {
         val t = token.trim()
         if (t.length < 4 || t.none { it in '\u0600'..'\u06FF' }) return t
-        val doublePrefixes = listOf("وال", "بال", "كال", "فال", "لل")
-        for (p in doublePrefixes) {
-            if (t.startsWith(p) && t.length - p.length >= 3) {
-                return t.removePrefix(p)
-            }
-        }
-        if (t.startsWith("ال") && t.length - 2 >= 3) {
-            return t.removePrefix("ال")
-        }
-        if (t.length >= 5 && (t.startsWith("و") || t.startsWith("ب") || t.startsWith("ل") || t.startsWith("ك") || t.startsWith("ف"))) {
-            val rest = t.substring(1)
-            if (rest.length >= 4) return rest
-        }
-        return t
+        val prefixes = listOf("وال", "بال", "كال", "فال", "لل", "ال", "و", "ف", "ب", "ك", "ل")
+        val prefix = prefixes.firstOrNull { t.startsWith(it) && t.length - it.length >= 3 }
+        val withoutPrefix = prefix?.let(t::removePrefix) ?: t
+        val suffixes = listOf("يات", "ات", "ون", "ين", "ان", "ها", "هم", "ية", "ه", "ة")
+        val suffix = suffixes.firstOrNull { withoutPrefix.endsWith(it) && withoutPrefix.length - it.length >= 3 }
+        return suffix?.let(withoutPrefix::removeSuffix) ?: withoutPrefix
     }
 
-    private fun buildSearchTokenForms(normalizedText: String): Set<String> {
-        val tokens = normalizedText.split(" ")
-        val result = HashSet<String>(tokens.size * 2)
-        for (tok in tokens) {
-            if (tok.length >= 2) {
-                result.add(tok)
-                val stem = stemArabicToken(tok)
-                if (stem.length >= 2) result.add(stem)
-            }
-        }
-        return result
+    private fun tokens(text: String): List<String> = normalizeForSearch(text)
+        .split(' ').filter { it.length >= 2 && it !in stopWords }
+
+    private fun tokenForms(token: String): Set<String> = setOf(token, stemArabicToken(token)).filter { it.length >= 2 }.toSet()
+
+    private fun hasHeading(chunk: PdfChunkEntity): Boolean {
+        val first = chunk.text.lineSequence().map(String::trim).firstOrNull(String::isNotBlank).orEmpty()
+        return first.startsWith("#") || first.endsWith(":") ||
+            listOf("الفصل", "الوحدة", "الدرس", "Chapter", "Section", "Unit", "Topic").any { first.startsWith(it, true) } ||
+            (first.length in 6..72 && !first.endsWith('.') && !first.endsWith('،'))
     }
 
-    private fun hasStructuralHeading(chunk: PdfChunkEntity): Boolean {
-        val firstLine = chunk.text.lineSequence()
-            .map { it.trim() }
-            .firstOrNull { it.isNotEmpty() }
-            .orEmpty()
-        if (firstLine.isEmpty()) return false
-        return firstLine.startsWith("#") ||
-            firstLine.endsWith(":") ||
-            firstLine.startsWith("الفصل") ||
-            firstLine.startsWith("الوحدة") ||
-            firstLine.startsWith("الدرس") ||
-            firstLine.startsWith("Chapter", ignoreCase = true) ||
-            firstLine.startsWith("Section", ignoreCase = true) ||
-            firstLine.startsWith("Unit", ignoreCase = true) ||
-            (firstLine.length in 6..72 && !firstLine.endsWith(".") && !firstLine.endsWith("،"))
-    }
-
+    /** Split at paragraph/sentence boundaries first, then words; overlap preserves context. */
     fun chunkPageText(
         subjectId: String,
         pdfFileId: String,
@@ -97,231 +73,167 @@ object RagRetriever {
         pageNumber: Int,
         pageText: String,
         maxChars: Int = 950,
-        overlap: Int = 75
+        overlap: Int = 100
     ): List<PdfChunkEntity> {
-        val clean = pageText.trim()
-        if (clean.isEmpty()) return emptyList()
-        if (clean.length <= maxChars) {
-            return listOf(
-                PdfChunkEntity(
-                    subjectId = subjectId,
-                    pdfFileId = pdfFileId,
-                    fileName = fileName,
-                    pageNumber = pageNumber,
-                    chunkIndex = 0,
-                    text = clean,
-                    normalizedText = normalizeForSearch(clean)
-                )
+        val clean = pageText.replace('\r', '\n').trim()
+        if (clean.isBlank()) return emptyList()
+        val limit = maxChars.coerceAtLeast(250)
+        val overlapChars = overlap.coerceIn(0, limit / 3)
+        val units = sentenceBoundary.split(clean).map(String::trim).filter(String::isNotBlank)
+        val output = mutableListOf<String>()
+        var current = StringBuilder()
+        fun flush() {
+            val value = current.toString().trim()
+            if (value.isNotBlank()) output += value
+            current = StringBuilder()
+        }
+        for (unit in units) {
+            if (unit.length > limit) {
+                flush()
+                var pos = 0
+                while (pos < unit.length) {
+                    var end = (pos + limit).coerceAtMost(unit.length)
+                    if (end < unit.length) {
+                        val space = unit.lastIndexOf(' ', end)
+                        if (space > pos + limit / 2) end = space
+                    }
+                    output += unit.substring(pos, end).trim()
+                    if (end >= unit.length) break
+                    pos = (end - overlapChars).coerceAtLeast(pos + 1)
+                }
+            } else if (current.isEmpty()) {
+                current.append(unit)
+            } else if (current.length + 1 + unit.length <= limit) {
+                current.append(' ').append(unit)
+            } else {
+                val previous = current.toString()
+                flush()
+                val carry = previous.takeLast(overlapChars).substringAfter(' ', previous.takeLast(overlapChars))
+                if (carry.isNotBlank()) current.append(carry).append(' ')
+                if (current.length + unit.length <= limit) current.append(unit) else {
+                    flush(); current.append(unit)
+                }
+            }
+        }
+        flush()
+        return output.mapIndexed { index, text ->
+            PdfChunkEntity(
+                subjectId = subjectId, pdfFileId = pdfFileId, fileName = fileName,
+                pageNumber = pageNumber, chunkIndex = index, text = text,
+                normalizedText = normalizeForSearch(text)
             )
         }
-
-        val chunks = mutableListOf<PdfChunkEntity>()
-        var start = 0
-        var index = 0
-        while (start < clean.length) {
-            var end = (start + maxChars).coerceAtMost(clean.length)
-            if (end < clean.length) {
-                val breakPos = clean.lastIndexOf('\n', end).takeIf { it > start + maxChars / 2 }
-                    ?: clean.lastIndexOf(' ', end).takeIf { it > start + maxChars / 2 }
-                if (breakPos != null) end = breakPos
-            }
-            val slice = clean.substring(start, end).trim()
-            if (slice.isNotEmpty()) {
-                chunks.add(
-                    PdfChunkEntity(
-                        subjectId = subjectId,
-                        pdfFileId = pdfFileId,
-                        fileName = fileName,
-                        pageNumber = pageNumber,
-                        chunkIndex = index++,
-                        text = slice,
-                        normalizedText = normalizeForSearch(slice)
-                    )
-                )
-            }
-            if (end >= clean.length) break
-            start = (end - overlap).coerceAtLeast(start + 1)
-        }
-        return chunks
     }
 
-    /**
-     * Retrieves the top-K relevant chunks across the subject (or scoped to a single PDF)
-     * using bilingual BM25/TF-IDF token matching with Arabic proclitic prefix normalization.
-     */
-    fun retrieveRelevantChunks(
-        allChunks: List<PdfChunkEntity>,
-        query: String,
-        scopeFileId: String? = null,
-        topK: Int = 5
-    ): List<PdfChunkEntity> {
-        val pool = if (scopeFileId.isNullOrBlank()) allChunks else allChunks.filter { it.pdfFileId == scopeFileId }
+    /** Returns scored results for diagnostics/tests. A low-confidence match is rejected. */
+    fun retrieveRankedChunks(
+        allChunks: List<PdfChunkEntity>, query: String, scopeFileId: String? = null,
+        topK: Int = 5, minScore: Double = 0.55
+    ): List<RankedPdfChunk> {
+        val pool = allChunks.filter { scopeFileId.isNullOrBlank() || it.pdfFileId == scopeFileId }
+            .filter { it.text.isNotBlank() }
         if (pool.isEmpty()) return emptyList()
-
-        val rawQueryTokens = normalizeForSearch(query)
-            .split(" ")
-            .filter { it.length >= 2 }
-            .distinct()
-
-        if (rawQueryTokens.isEmpty()) {
-            return selectRepresentativeChunks(pool, scopeFileId = null, maxTotalChars = 11_000)
-        }
-
-        val chunkTokenSets = pool.map { buildSearchTokenForms(it.normalizedText) }
-        val queryTokenPairs = rawQueryTokens.map { tok -> tok to stemArabicToken(tok) }
-
+        val queryTokens = tokens(query).distinct()
+        if (queryTokens.isEmpty()) return emptyList()
+        val qForms = queryTokens.flatMap(::tokenForms).toSet()
+        val queryNorm = normalizeForSearch(query)
+        val docs = pool.map { tokens(it.normalizedText) }
         val docCount = pool.size.toDouble()
-        val dfMap = queryTokenPairs.associate { (tok, stem) ->
-            val df = pool.indices.count { i ->
-                val tokenSet = chunkTokenSets[i]
-                tok in tokenSet || stem in tokenSet || pool[i].normalizedText.contains(tok)
-            }.coerceAtLeast(1)
-            tok to df
-        }
-
-        val pageMention = Regex("(?:صفحة|ص|page|p\\.?)\\s*(\\d+)", RegexOption.IGNORE_CASE)
+        val avgLength = docs.sumOf { it.size }.toDouble() / docCount
+        val df = qForms.associateWith { term -> docs.count { doc -> doc.any { term in tokenForms(it) } } }
+        val pageNumber = Regex("(?:صفحة|ص\\.?|page|p\\.?)\\s*(\\d+)", RegexOption.IGNORE_CASE)
             .find(query)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val queryCoverageMinimum = when {
+            queryTokens.size <= 2 -> 1
+            queryTokens.size <= 5 -> 2
+            else -> (queryTokens.size * 0.25).toInt().coerceAtLeast(2)
+        }
 
-        val scored = pool.mapIndexed { idx, chunk ->
+        val ranked = pool.mapIndexedNotNull { index, chunk ->
+            val doc = docs[index]
+            if (doc.isEmpty()) return@mapIndexedNotNull null
+            val docForms = doc.flatMap(::tokenForms).toSet()
+            val matched = queryTokens.count { token -> tokenForms(token).any { it in docForms } }
+            if (matched == 0) return@mapIndexedNotNull null
+            val frequencies = doc.groupingBy { it }.eachCount()
+            val k1 = 1.35
+            val b = 0.72
             var score = 0.0
-            val text = chunk.normalizedText
-            val tokenSet = chunkTokenSets[idx]
-            val fileNameNorm = normalizeForSearch(chunk.fileName)
-            for ((token, stem) in queryTokenPairs) {
-                val idf = ln((docCount + 1.0) / (dfMap[token] ?: 1)) + 1.0
-                val exactOccurrences = countOccurrences(text, token)
-                val stemMatched = stem != token && (stem in tokenSet || countOccurrences(text, stem) > 0)
-                when {
-                    exactOccurrences > 0 -> score += (1.0 + ln(exactOccurrences.toDouble())) * idf
-                    stemMatched -> score += 0.9 * idf
-                }
-                if (fileNameNorm.contains(token) || (stem != token && fileNameNorm.contains(stem))) {
-                    score += 1.5 * idf
-                }
+            for (term in qForms) {
+                val tf = frequencies.entries.sumOf { (word, count) -> if (term in tokenForms(word)) count else 0 }
+                if (tf == 0) continue
+                val documentFrequency = (df[term] ?: 0).toDouble()
+                val idf = ln(1.0 + (docCount - documentFrequency + 0.5) / (documentFrequency + 0.5))
+                val normTf = tf * (k1 + 1.0) / (tf + k1 * (1.0 - b + b * doc.size / avgLength.coerceAtLeast(1.0)))
+                score += idf * normTf
             }
-            if (score > 0.0 && hasStructuralHeading(chunk)) {
-                score += 0.75
-            }
-            if (pageMention != null && chunk.pageNumber == pageMention) {
-                score += 8.0
-            }
-            chunk to score
+            val docNorm = normalizeForSearch(chunk.text)
+            if (queryNorm.length >= 5 && docNorm.contains(queryNorm)) score += 2.5
+            if (hasHeading(chunk)) score += 0.12
+            if (pageNumber != null && chunk.pageNumber == pageNumber) score += 1.25
+            val coverage = matched.toDouble() / queryTokens.size
+            score *= (0.65 + 0.35 * coverage)
+            if (matched < queryCoverageMinimum || score < minScore) null
+            else RankedPdfChunk(chunk, score, matched)
         }
-
-        val positive = scored.filter { it.second > 0.0 }
-            .sortedByDescending { it.second }
-            .take(topK)
-            .map { it.first }
-
-        return if (positive.isNotEmpty()) {
-            positive
-        } else {
-            selectRepresentativeChunks(pool, scopeFileId = null, maxTotalChars = 9_500)
-        }
+        return ranked.sortedWith(compareByDescending<RankedPdfChunk> { it.score }
+            .thenByDescending { it.matchedTerms }
+            .thenBy { it.chunk.pageNumber }
+            .thenBy { it.chunk.chunkIndex }).take(topK.coerceIn(1, 30))
     }
 
-    /**
-     * Evenly samples representative chunks across ALL files and pages for large subjects
-     * so whole-subject summaries, knowledge bases, and quizzes cover every uploaded file
-     * without overflowing model context limits.
-     */
+    /** No unrelated representative-chunk fallback: no evidence means no retrieval result. */
+    fun retrieveRelevantChunks(
+        allChunks: List<PdfChunkEntity>, query: String, scopeFileId: String? = null, topK: Int = 5
+    ): List<PdfChunkEntity> = retrieveRankedChunks(allChunks, query, scopeFileId, topK)
+        .map { it.chunk }
+
+    /** Used only for whole-course tasks (overview/knowledge base), never as QA fallback. */
     fun selectRepresentativeChunks(
-        allChunks: List<PdfChunkEntity>,
-        scopeFileId: String? = null,
-        maxTotalChars: Int = 11_000
+        allChunks: List<PdfChunkEntity>, scopeFileId: String? = null, maxTotalChars: Int = 11_000
     ): List<PdfChunkEntity> {
-        val rawPool = if (scopeFileId.isNullOrBlank()) allChunks else allChunks.filter { it.pdfFileId == scopeFileId }
-        if (rawPool.isEmpty()) return emptyList()
-
-        // Deduplicate near-identical repeated slides/headers across chunks
-        val seenNormalized = HashSet<String>(rawPool.size)
-        val pool = rawPool.filter { chunk ->
-            val trimmed = chunk.text.trim()
-            if (trimmed.length < 16) return@filter false
-            val key = "${chunk.pdfFileId}:${chunk.normalizedText.take(240)}"
-            seenNormalized.add(key)
-        }.ifEmpty { rawPool }
-
-        val totalChars = pool.sumOf { it.text.length }
-        if (totalChars <= maxTotalChars) return pool
-
-        // Group by file so every file gets fair coverage
-        val byFile = pool.groupBy { it.pdfFileId }
-        val perFileBudget = (maxTotalChars / byFile.size.coerceAtLeast(1)).coerceAtLeast(1400)
-        val selected = mutableListOf<PdfChunkEntity>()
-
-        for ((_, fileChunks) in byFile) {
+        val pool = allChunks.filter { scopeFileId.isNullOrBlank() || it.pdfFileId == scopeFileId }
+            .filter { it.text.trim().length >= 16 }
+            .distinctBy { "${it.pdfFileId}:${normalizeForSearch(it.text).take(240)}" }
+        if (pool.sumOf { it.text.length } <= maxTotalChars) return pool
+        val groups = pool.groupBy { it.pdfFileId }
+        val budget = (maxTotalChars / groups.size.coerceAtLeast(1)).coerceAtLeast(500)
+        return groups.values.flatMap { fileChunks ->
             val sorted = fileChunks.sortedWith(compareBy({ it.pageNumber }, { it.chunkIndex }))
-            val avgChunk = (sorted.sumOf { it.text.length } / sorted.size.coerceAtLeast(1)).coerceAtLeast(300)
-            val targetCount = (perFileBudget / avgChunk).coerceIn(2, sorted.size)
-            val step = sorted.size.toDouble() / targetCount.toDouble()
-            var used = 0
-            for (i in 0 until targetCount) {
-                val baseIdx = (i * step).toInt().coerceIn(0, sorted.lastIndex)
-                val windowEnd = (((i + 1) * step).toInt() - 1).coerceIn(baseIdx, sorted.lastIndex)
-                val c = (baseIdx..windowEnd)
-                    .map { sorted[it] }
-                    .firstOrNull { hasStructuralHeading(it) }
-                    ?: sorted[baseIdx]
-                if (used + c.text.length <= perFileBudget + 450) {
-                    selected.add(c)
-                    used += c.text.length
-                }
-            }
-        }
-        return selected.distinctBy { it.id }
+            val count = (budget / (sorted.sumOf { it.text.length } / sorted.size.coerceAtLeast(1)).coerceAtLeast(1)).coerceAtLeast(1)
+            val step = sorted.size.toDouble() / count
+            (0 until count).mapNotNull { i -> sorted[(i * step).toInt().coerceIn(sorted.indices)] }
+        }.distinctBy { it.id }
     }
 
     fun formatChunksForPrompt(chunks: List<PdfChunkEntity>): String {
-        if (chunks.isEmpty()) return "(No extracted PDF text available yet.)"
+        if (chunks.isEmpty()) return "(No verified text excerpts were retrieved from the imported material.)"
         return chunks.joinToString("\n\n---\n\n") { chunk ->
-            val compactedText = chunk.text
-                .replace(Regex("[ \\t]+"), " ")
-                .replace(Regex("\\n{3,}"), "\n\n")
-                .trim()
-            "[SOURCE: ${chunk.fileName} | PAGE: ${chunk.pageNumber}]\n$compactedText"
+            val text = chunk.text.replace(Regex("[ \\t]+"), " ")
+                .replace(Regex("\\n{3,}"), "\n\n").trim()
+            "[SOURCE: ${chunk.fileName} | PAGE: ${chunk.pageNumber}]\n$text"
         }
     }
 
-    /**
-     * Parses citations embedded in AI responses such as:
-     * [lecture1.pdf - صفحة 4], [lecture1.pdf - p. 4], [lecture1.pdf | 4]
-     */
-    fun extractCitationsFromText(
-        text: String,
-        knownFileNames: List<String>
-    ): List<PdfCitation> {
+    fun extractCitationsFromText(text: String, knownFileNames: List<String>): List<PdfCitation> {
         val results = linkedSetOf<PdfCitation>()
         val bracketRegex = Regex("\\[([^\\]]+?)\\]")
         val pageRegex = Regex("(?:صفحة|ص\\.?|page|p\\.?|PAGE:)\\s*(\\d+)", RegexOption.IGNORE_CASE)
-
         for (match in bracketRegex.findAll(text)) {
             val inside = match.groupValues[1]
-            val pageNum = pageRegex.find(inside)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            val page = pageRegex.find(inside)?.groupValues?.getOrNull(1)?.toIntOrNull()
                 ?: Regex("\\|\\s*(\\d+)").find(inside)?.groupValues?.getOrNull(1)?.toIntOrNull()
                 ?: continue
-
-            val matchedFile = knownFileNames.firstOrNull { file ->
-                inside.contains(file, ignoreCase = true) ||
-                    inside.contains(file.removeSuffix(".pdf"), ignoreCase = true)
-            } ?: inside.substringBefore("-").substringBefore("|").substringBefore("صفحة")
-                .substringBefore("page").trim()
-
-            if (matchedFile.isNotBlank()) {
-                results.add(PdfCitation(matchedFile, pageNum))
-            }
+            val file = knownFileNames.firstOrNull { inside.contains(it, true) || inside.contains(it.removeSuffix(".pdf"), true) }
+                ?: continue
+            results += PdfCitation(file, page)
         }
-        return results.toList().take(20)
+        return results.take(20)
     }
 
-    private fun countOccurrences(haystack: String, needle: String): Int {
-        if (needle.isEmpty()) return 0
-        var count = 0
-        var idx = haystack.indexOf(needle)
-        while (idx >= 0) {
-            count++
-            idx = haystack.indexOf(needle, idx + needle.length)
-        }
-        return count
+    /** Only allow citations whose file/page pair was actually present in supplied evidence. */
+    fun validateCitations(citations: List<PdfCitation>, evidence: List<PdfChunkEntity>): List<PdfCitation> {
+        val allowed = evidence.map { it.fileName.lowercase() to it.pageNumber }.toSet()
+        return citations.distinct().filter { (it.fileName.lowercase() to it.pageNumber) in allowed }
     }
 }

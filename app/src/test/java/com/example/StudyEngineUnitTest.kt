@@ -68,6 +68,29 @@ class StudyEngineUnitTest {
     }
 
     @Test
+    fun ragDoesNotReturnUnrelatedRepresentativeChunksWhenNothingMatches() {
+        val chunk = PdfChunkEntity(
+            id = 77, subjectId = "s1", pdfFileId = "f1", fileName = "biology.pdf",
+            pageNumber = 3, chunkIndex = 0,
+            text = "Mitochondria produce ATP during cellular respiration",
+            normalizedText = RagRetriever.normalizeForSearch("Mitochondria produce ATP during cellular respiration")
+        )
+        assertTrue(RagRetriever.retrieveRelevantChunks(listOf(chunk), "تاريخ الدولة العباسية").isEmpty())
+    }
+
+    @Test
+    fun citationsAreKeptOnlyWhenFileAndPageExistInRetrievedEvidence() {
+        val evidence = listOf(
+            PdfChunkEntity(
+                id = 88, subjectId = "s1", pdfFileId = "f1", fileName = "biology.pdf",
+                pageNumber = 3, chunkIndex = 0, text = "Cellular respiration", normalizedText = "cellular respiration"
+            )
+        )
+        val requested = listOf(PdfCitation("biology.pdf", 3), PdfCitation("biology.pdf", 9))
+        assertEquals(listOf(PdfCitation("biology.pdf", 3)), RagRetriever.validateCitations(requested, evidence))
+    }
+
+    @Test
     fun citationParserExtractsArabicAndEnglishBracketCitations() {
         val text = "بناءً على المحاضرة [lecture_1.pdf - صفحة 12] وأيضاً [notes.pdf - p. 4] يتضح الفرق."
         val citations = RagRetriever.extractCitationsFromText(
@@ -1526,8 +1549,3 @@ class StudyEngineUnitTest {
         assertEquals(28L * 1024L * 1024L, NativePdfTextExtractor.MAX_IN_MEMORY_PDF_BYTES)
     }
 }
-
-
-
-
-

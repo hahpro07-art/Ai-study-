@@ -2334,16 +2334,17 @@ class StudyAppViewModel(
                 }
 
                 val knownFiles = subjectPdfFiles.value.map { it.displayName }
+                // Never attach arbitrary top-ranked excerpts as citations. A citation is
+                // persisted only when Gemini explicitly names a file/page that exists in
+                // the evidence passed to this exact answer.
                 val parsedCitations = RagRetriever.extractCitationsFromText(fullReply, knownFiles)
-                val fallbackCitations = if (parsedCitations.isEmpty()) {
-                    relevantChunks.take(3).map { PdfCitation(it.fileName, it.pageNumber) }.distinct()
-                } else parsedCitations
+                val verifiedCitations = RagRetriever.validateCitations(parsedCitations, relevantChunks)
 
                 cloudRepo.addChatMessage(
                     subjectId = subjectId,
                     senderRole = "TUTOR",
                     content = fullReply,
-                    citations = fallbackCitations.map { it.toStorageString() },
+                    citations = verifiedCitations.map { it.toStorageString() },
                     scopeFileName = scopeName
                 )
                 recordStudyProgress(subject, "TUTOR", cleanQuestion.take(80))
