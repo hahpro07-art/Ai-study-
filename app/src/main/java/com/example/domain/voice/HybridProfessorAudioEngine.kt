@@ -491,11 +491,17 @@ private class AndroidProfessorAudioDriver(
     private val discoveredVoices = mutableListOf<LocalTtsVoiceInfo>()
     private val discoveredEngines = mutableListOf<LocalTtsEngineSummary>()
 
-    private val sherpaManager: SherpaOnnxTtsManager by lazy {
-        SherpaOnnxTtsManager(appContext) {
-            notifySherpaState()
+    @Volatile private var sherpaManagerRef: SherpaOnnxTtsManager? = null
+    private val sherpaManagerLock = Any()
+
+    private val sherpaManager: SherpaOnnxTtsManager
+        get() = sherpaManagerRef ?: synchronized(sherpaManagerLock) {
+            sherpaManagerRef ?: SherpaOnnxTtsManager(appContext) {
+                sherpaManagerRef?.let { notifySherpaState(it) }
+            }.also { created ->
+                sherpaManagerRef = created
+            }
         }
-    }
 
     override val sherpaModelsState: StateFlow<Map<String, SherpaModelDownloadState>>
         get() = sherpaManager.modelsState
@@ -506,14 +512,14 @@ private class AndroidProfessorAudioDriver(
     override fun setOnSherpaModelsChanged(callback: (arReady: Boolean, enReady: Boolean, activeModelName: String) -> Unit) {
         onSherpaChanged = callback
         // Trigger initial disk check & emit current Sherpa-ONNX installed status
-        sherpaManager.refreshInstalledModelsOnDisk()
+        sherpaManager.refreshInstalledModelsOnDisk(notifyCallback = true)
     }
 
-    private fun notifySherpaState() {
-        val arReady = sherpaManager.isLanguageInstalled(AppLanguage.AR)
-        val enReady = sherpaManager.isLanguageInstalled(AppLanguage.EN)
-        val activeSpec = sherpaManager.activeSpecForLanguage(AppLanguage.AR)
-            ?: sherpaManager.activeSpecForLanguage(AppLanguage.EN)
+    private fun notifySherpaState(manager: SherpaOnnxTtsManager) {
+        val arReady = manager.isLanguageInstalled(AppLanguage.AR)
+        val enReady = manager.isLanguageInstalled(AppLanguage.EN)
+        val activeSpec = manager.activeSpecForLanguage(AppLanguage.AR)
+            ?: manager.activeSpecForLanguage(AppLanguage.EN)
         val label = activeSpec?.displayNameAr.orEmpty()
         mainHandler.post {
             onSherpaChanged?.invoke(arReady, enReady, label)

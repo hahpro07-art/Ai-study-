@@ -256,10 +256,10 @@ class SherpaOnnxTtsManager(
     val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
 
     init {
-        refreshInstalledModelsOnDisk()
+        refreshInstalledModelsOnDisk(notifyCallback = false)
     }
 
-    fun refreshInstalledModelsOnDisk() {
+    fun refreshInstalledModelsOnDisk(notifyCallback: Boolean = true) {
         val currentMap = _modelsState.value.toMutableMap()
         for (spec in SherpaVoiceCatalog.MODELS) {
             val existing = currentMap[spec.id]
@@ -274,7 +274,9 @@ class SherpaOnnxTtsManager(
             )
         }
         _modelsState.value = currentMap
-        onInstalledModelsChanged()
+        if (notifyCallback) {
+            onInstalledModelsChanged()
+        }
     }
 
     fun installedModelIds(): Set<String> =
