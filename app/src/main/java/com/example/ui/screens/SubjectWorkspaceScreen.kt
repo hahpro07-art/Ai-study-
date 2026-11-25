@@ -163,6 +163,7 @@ fun SubjectWorkspaceScreen(
     onToggleFlashcardMastery: (StudyFlashcard, Boolean) -> Unit,
     onSelectTutorStyle: (TutorTeachingStyle) -> Unit = {},
     onSendTutorQuestion: (String) -> Unit,
+    onRetryTutorQuestion: (() -> Unit)? = null,
     onSetSelectedSnippet: (String) -> Unit,
     onDismissBanner: () -> Unit,
     classroomActions: ClassroomActions = ClassroomActions()
@@ -474,7 +475,8 @@ fun SubjectWorkspaceScreen(
                                                 showPdfSplitPane = true
                                                 onJumpToCitation(file, page)
                                             },
-                                            onOpenAiEngineClick = onOpenAiEngineClick
+                                            onOpenAiEngineClick = onOpenAiEngineClick,
+                                            onRetryLastQuestion = onRetryTutorQuestion
                                         )
                                         WorkspaceRightTab.KNOWLEDGE -> KnowledgeBasePane(
                                             strings = strings,
@@ -608,7 +610,8 @@ fun SubjectWorkspaceScreen(
                                     onJumpToCitation(file, page)
                                     phoneTab = PhoneTab.PDF
                                 },
-                                onOpenAiEngineClick = onOpenAiEngineClick
+                                onOpenAiEngineClick = onOpenAiEngineClick,
+                                onRetryLastQuestion = onRetryTutorQuestion
                             )
                             PhoneTab.KNOWLEDGE -> KnowledgeBasePane(
                                 strings = strings,

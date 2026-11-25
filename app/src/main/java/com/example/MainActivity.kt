@@ -426,6 +426,7 @@ private fun StudyAppShell(
             onResetQuiz = { viewModel.resetQuiz() },
             onToggleFlashcardMastery = { card, m -> viewModel.toggleFlashcardMastery(card, m) },
             onSendTutorQuestion = { viewModel.sendTutorQuestion(it) },
+            onRetryTutorQuestion = { viewModel.retryLastTutorQuestion() },
             onSelectTutorStyle = { viewModel.setTutorTeachingStyle(it) },
             onSetSelectedSnippet = { viewModel.setSelectedSnippet(it) },
             onDismissBanner = { viewModel.dismissBanner() },

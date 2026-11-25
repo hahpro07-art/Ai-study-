@@ -56,6 +56,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -71,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import android.graphics.Bitmap
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
+import com.example.data.ai.AiCompletenessValidator
 import com.example.data.ai.AutonomousTeachingStyle
 import com.example.data.ai.ComparisonTableData
 import com.example.data.ai.Explanation3DScene
@@ -360,7 +362,7 @@ fun StudyModesPane(
                         message = errorMessage,
                         language = language,
                         onOpenAiEngineClick = onOpenAiEngineClick,
-                        onRetry = if (hasFiles && !isGenerating) ({ onGenerateMode(focusTopic, quizCount, false) }) else null
+                        onRetry = if (hasFiles && !isGenerating) ({ onGenerateMode(focusTopic, quizCount, true) }) else null
                     )
                 }
             }
@@ -439,13 +441,26 @@ fun StudyModesPane(
                 StudyMode.DETAILED, StudyMode.EXAM_REVIEW -> {
                     val textToDisplay = streamingText ?: savedArtifact?.content
                     if (!textToDisplay.isNullOrBlank()) {
+                        val isIncompleteSavedArtifact = !isGenerating &&
+                            streamingText == null &&
+                            AiCompletenessValidator.detectTruncationReason(
+                                text = textToDisplay,
+                                finishReason = "STOP",
+                                isStream = false,
+                                requireSubstantiveProse = true,
+                                sourceChars = 600
+                            ) != null
                         item {
                             ProseStudyCard(
                                 strings = strings,
                                 language = language,
                                 content = textToDisplay,
-                                isSavedOffline = streamingText == null,
+                                isSavedOffline = streamingText == null && !isIncompleteSavedArtifact,
+                                isIncompleteSavedArtifact = isIncompleteSavedArtifact,
                                 knownFiles = pdfFiles.map { it.displayName },
+                                onRegenerate = if (hasFiles && !isGenerating) {
+                                    { onGenerateMode(focusTopic, quizCount, true) }
+                                } else null,
                                 onJumpToCitation = onJumpToCitation
                             )
                         }
@@ -616,7 +631,9 @@ private fun ProseStudyCard(
     language: AppLanguage,
     content: String,
     isSavedOffline: Boolean,
+    isIncompleteSavedArtifact: Boolean = false,
     knownFiles: List<String>,
+    onRegenerate: (() -> Unit)? = null,
     onJumpToCitation: (String, Int) -> Unit
 ) {
     val citations = remember(content, knownFiles) {
@@ -632,7 +649,39 @@ private fun ProseStudyCard(
             modifier = Modifier.padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (isSavedOffline) {
+            if (isIncompleteSavedArtifact) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (language == AppLanguage.AR)
+                                "هذا الشرح المحفوظ مسبقاً مبتور أو غير مكتمل."
+                            else "This previously saved explanation appears incomplete.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onRegenerate != null) {
+                            TextButton(
+                                onClick = onRegenerate,
+                                modifier = Modifier.testTag("regenerate_incomplete_artifact_button")
+                            ) {
+                                Text(
+                                    text = if (language == AppLanguage.AR) "إعادة التوليد الكامل" else "Regenerate Full",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (isSavedOffline) {
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
                     shape = RoundedCornerShape(8.dp)

@@ -61,6 +61,155 @@ class IncompleteStreamException(
 ) : IllegalStateException("AI response interrupted before completion ($reason)", cause)
 
 /**
+ * Deterministic validator detecting truncated, mid-word, mid-markdown, mid-equation, or
+ * early-EOF Gemini outputs regardless of transport (Firebase AI Logic SDK or Direct REST).
+ */
+object AiCompletenessValidator {
+    private val blockedReasons = setOf(
+        "SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII",
+        "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION"
+    )
+
+    private val danglingWordEndings = setOf(
+        "في", "من", "إلى", "الى", "على", "عن", "مع", "بين", "حول", "خلال", "عند",
+        "التي", "الذي", "الذين", "اللذين", "اللواتي",
+        "هذا", "هذه", "ذلك", "تلك", "هؤلاء",
+        "هو", "هي", "هم", "هما", "هن",
+        "أن", "إن", "لأن", "حيث", "كما", "لكن", "أو", "ثم", "بل", "إذ",
+        "تقديم", "شرح", "توضيح", "دراسة", "فهم", "عائلة", "نوع", "قسم",
+        "للك", "للح", "للم", "للت", "للـ", "وال", "بال", "كال", "فال", "ال",
+        "and", "or", "but", "the", "a", "an", "of", "to", "in", "on", "at", "by",
+        "for", "with", "from", "into", "about", "as", "is", "are", "was", "were"
+    )
+
+    private val fencedCodeRegex = Regex("""```[\s\S]*?```""")
+    private val unescapedBoldRegex = Regex("""(?<!\\)\*\*""")
+    private val blockMathRegex = Regex("""\$\$""")
+    private val cleanCitationEndingRegex = Regex(
+        """\[[^\[\]]+-\s*(?:صفحة|p\.?|page)\s*\d+\]\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun detectTruncationReason(
+        text: String,
+        finishReason: String = "",
+        isStream: Boolean = true,
+        requireSubstantiveProse: Boolean = false,
+        sourceChars: Int = 0
+    ): String? {
+        val cleanFinish = finishReason.trim().uppercase()
+        if (cleanFinish in blockedReasons) return cleanFinish
+        if (cleanFinish.contains("MAX_TOKENS")) return "MAX_TOKENS"
+        if (cleanFinish.isNotEmpty() && cleanFinish != "STOP") {
+            return cleanFinish
+        }
+
+        val trimmed = text.trimEnd()
+        if (trimmed.isEmpty()) return "EmptyResponse"
+
+        val withoutFences = fencedCodeRegex.replace(trimmed, " ")
+        if (unescapedBoldRegex.findAll(withoutFences).count() % 2 == 1) {
+            return "UnclosedMarkdown"
+        }
+        if (blockMathRegex.findAll(withoutFences).count() % 2 == 1) {
+            return "UnclosedMath"
+        }
+        if (Regex("""```""").findAll(trimmed).count() % 2 == 1) {
+            return "UnclosedCodeFence"
+        }
+
+        val lastLine = trimmed.lines().lastOrNull { it.isNotBlank() }?.trim().orEmpty()
+        if (lastLine.count { it == '[' } > lastLine.count { it == ']' }) {
+            return "UnclosedCitation"
+        }
+        val lineWithoutLeadingNumParen = lastLine.replace(Regex("""^\d+\)\s+"""), "")
+        if (lineWithoutLeadingNumParen.count { it == '(' } > lineWithoutLeadingNumParen.count { it == ')' }) {
+            return "UnclosedParenthesis"
+        }
+
+        if (trimmed.endsWith("**") || trimmed.endsWith("*") || trimmed.endsWith("_") ||
+            trimmed.endsWith("#") || trimmed.endsWith(":") || trimmed.endsWith("،") ||
+            trimmed.endsWith(",") || trimmed.endsWith("؛") || trimmed.endsWith(";") ||
+            trimmed.endsWith("-") || trimmed.endsWith("—") || trimmed.endsWith("(") ||
+            trimmed.endsWith("[") || trimmed.endsWith("{") || trimmed.endsWith("«")
+        ) {
+            return "DanglingPunctuation"
+        }
+
+        val lastChar = trimmed.last()
+        val hasCleanSentenceEnding = lastChar in charArrayOf('.', '!', '?', '؟', '۔', '…') ||
+            trimmed.endsWith("$$") ||
+            (lastLine.startsWith("|") && lastLine.endsWith("|")) ||
+            (lastChar in charArrayOf(')', ']', '»', '"', '”', '’') &&
+                isCompleteStructuredLastLine(lastLine))
+
+        val lastToken = trimmed.takeLastWhile { !it.isWhitespace() }
+            .trimEnd('.', '!', '?', '؟', '۔', '…', ')', ']', '"', '”', '’', '»', '*', '`')
+            .lowercase()
+
+        val hasDanglingTrailingWord = !hasCleanSentenceEnding && (
+            lastToken in danglingWordEndings ||
+                Regex("""^[\u0621-\u064A]{1,2}$""").matches(lastToken) ||
+                Regex("""^(?:لل|وال|بال|كال|فال)[\u0621-\u064A]{1,2}$""").matches(lastToken)
+            )
+        if (hasDanglingTrailingWord) {
+            return "TruncatedWord"
+        }
+
+        if (isStream && cleanFinish != "STOP") {
+            if (trimmed.length < 80) return "EarlyEOF"
+            if (trimmed.length < 240 && !hasCleanSentenceEnding) return "EarlyEOF"
+            if (!hasCleanSentenceEnding && !isCompleteStructuredLastLine(lastLine)) {
+                return "EarlyEOF"
+            }
+        }
+
+        if (!hasCleanSentenceEnding && trimmed.length < 140 && !isCompleteStructuredLastLine(lastLine)) {
+            return "ShortUnfinishedIntro"
+        }
+
+        if (requireSubstantiveProse) {
+            val minExpected = if (sourceChars >= 450) 320 else 90
+            if (trimmed.length < minExpected) {
+                return "InsufficientAcademicDepth"
+            }
+            if (!hasCleanSentenceEnding && !isCompleteStructuredLastLine(lastLine)) {
+                return "MissingClosingPunctuation"
+            }
+        }
+
+        return null
+    }
+
+    fun isStreamOutputIncomplete(text: String, finishReason: String): Boolean =
+        detectTruncationReason(
+            text = text,
+            finishReason = finishReason,
+            isStream = true,
+            requireSubstantiveProse = false
+        ) != null
+
+    private fun isCompleteStructuredLastLine(lastLine: String): Boolean {
+        if (lastLine.isBlank()) return false
+        val lastChar = lastLine.last()
+        if (lastChar in charArrayOf('.', '!', '?', '؟', '۔', '…')) return true
+        if (lastLine.endsWith("$$")) return true
+        if (lastLine.startsWith("|") && lastLine.endsWith("|")) return true
+        if (cleanCitationEndingRegex.containsMatchIn(lastLine)) return true
+        val isBulletOrNumbered = lastLine.startsWith("- ") ||
+            lastLine.startsWith("* ") ||
+            Regex("""^\d+[.)]\s+""").containsMatchIn(lastLine)
+        if (isBulletOrNumbered && lastLine.length >= 20 &&
+            (lastChar == ']' || lastChar == ')' || lastLine.count { it == ' ' } >= 3)
+        ) {
+            return true
+        }
+        return lastChar in charArrayOf(')', ']', '»', '"', '”', '’') &&
+            lastLine.count { it == ' ' } >= 3
+    }
+}
+
+/**
  * Reference to a local PDF file on disk that Gemini can read natively via multimodal inlineData.
  */
 data class PdfInlineSource(
@@ -157,7 +306,11 @@ class StudyAiService(
         val available = meta != null
         val prompt = meta?.promptTokenCount ?: 0
         val output = meta?.candidatesTokenCount ?: 0
+        val thoughts = meta?.thoughtsTokenCount ?: 0
         val total = meta?.totalTokenCount ?: (prompt + output)
+        if (thoughts > 0) {
+            Log.d(AI_TAG, "$taskLabel ($modelId): prompt=$prompt, output=$output, thoughts=$thoughts, total=$total (${durationMs}ms)")
+        }
         runCatching {
             onUsageRecorded(
                 AiUsageEvent(
@@ -802,6 +955,37 @@ class StudyAiService(
                 retryReason = "Timeout"
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: com.google.firebase.ai.type.ResponseStoppedException) {
+                val stoppedReason = e.response.candidates.firstOrNull()?.finishReason?.name.orEmpty().trim()
+                val partialText = runCatching { e.response.text?.trim().orEmpty() }.getOrDefault("")
+                Log.w(AI_TAG, "$taskLabel stopped early on $modelId ($stoppedReason, ${partialText.length} chars)", e)
+                lastError = e
+                if (isBlockedFinishReason(stoppedReason)) {
+                    break
+                }
+                retried = true
+                retryReason = stoppedReason.ifBlank { "ResponseStopped" }
+                if (isTokenLimitFinishReason(stoppedReason)) {
+                    val rescueResult = runCatching {
+                        val generalModel = getGeneralModel(modelId)
+                        withTimeout(FALLBACK_TIMEOUT_MS) {
+                            generalModel.generateContent(schemaFreeCompactInput)
+                        }
+                    }.getOrNull()
+                    val rescueText = rescueResult?.text?.trim()
+                    if (!rescueText.isNullOrBlank()) {
+                        AiFallbackPolicy.markModelHealthy(modelId)
+                        emitUsage(
+                            modelId = modelId,
+                            taskLabel = taskLabel,
+                            meta = rescueResult.usageMetadata,
+                            durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                            retried = true,
+                            retryReason = "CompactTokenRescue"
+                        )
+                        return@withContext extractJsonObject(rescueText)
+                    }
+                }
             } catch (e: Exception) {
                 Log.w(AI_TAG, "$taskLabel failed on $modelId (${e.message}); checking quota/cascade", e)
                 lastError = e
@@ -847,10 +1031,11 @@ class StudyAiService(
             }
         }
 
-        val finalError = if (customKeyError != null && lastError != null && StudyErrorFormatter.isAppCheckError(lastError!!)) {
+        val capturedLastError = lastError
+        val finalError = if (customKeyError != null && capturedLastError != null && StudyErrorFormatter.isAppCheckError(capturedLastError)) {
             customKeyError
         } else {
-            lastError
+            capturedLastError
         }
         throw finalError ?: IllegalStateException("Gemini AI request failed ($taskLabel).")
     }
@@ -952,9 +1137,7 @@ class StudyAiService(
                 retryReason = "StreamError"
             }
 
-            val hitTokenLimit = isTokenLimitFinishReason(restFinishReason)
-            val hitBlockedReason = isBlockedFinishReason(restFinishReason)
-            if (hitBlockedReason) {
+            if (isBlockedFinishReason(restFinishReason)) {
                 throw IncompleteStreamException(accumulatedRest.toString(), restFinishReason, restError)
             }
 
@@ -1013,19 +1196,28 @@ class StudyAiService(
                 }
             }
 
-            // If stream hit MAX_TOKENS or dropped mid-way after >= 120 chars, seamlessly auto-continue once!
-            val needsContinuation = !isBlockedFinishReason(restFinishReason) &&
-                accumulatedRest.length >= 120 &&
-                (isTokenLimitFinishReason(restFinishReason) || restFailed)
-            if (needsContinuation && isOnlineProvider()) {
+            // Auto-continue seamlessly (up to 2 passes) whenever REST stream hit MAX_TOKENS, interrupted,
+            // closed before STOP, or left mid-word/mid-markdown output.
+            var restContPass = 0
+            while (
+                restContPass < 2 &&
+                isOnlineProvider() &&
+                accumulatedRest.length >= 24 &&
+                !isBlockedFinishReason(restFinishReason) &&
+                (restFailed || AiCompletenessValidator.isStreamOutputIncomplete(accumulatedRest.toString(), restFinishReason))
+            ) {
+                restContPass++
                 val basePrefix = accumulatedRest.toString()
                 val continuationPrompt = buildSeamlessContinuationPrompt(basePrefix)
                 var contFinishReason = ""
-                var contSucceeded = false
+                var contMadeProgress = false
                 try {
-                    val contCandidates = if (restModelUsed.isNotBlank()) {
-                        listOf(restModelUsed) + candidates.filterNot { it == restModelUsed }
-                    } else candidates
+                    val orderedModels = candidates
+                    val contCandidates = if (restContPass == 1 && restModelUsed.isNotBlank()) {
+                        listOf(restModelUsed) + orderedModels.filterNot { it == restModelUsed }
+                    } else {
+                        orderedModels.filterNot { it == restModelUsed }.ifEmpty { orderedModels }
+                    }
                     collectWithStallTimeout(
                         source = GeminiDirectRestClient.streamGenerateContent(
                             apiKey = customApiKey,
@@ -1034,10 +1226,11 @@ class StudyAiService(
                             textPrompt = continuationPrompt,
                             maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
                             onCompleted = { usedModel, usage ->
+                                restModelUsed = usedModel
                                 contFinishReason = usage.finishReason
                                 emitUsageValues(
                                     modelId = usedModel,
-                                    taskLabel = "$taskLabel:Continue",
+                                    taskLabel = "$taskLabel:Continue#$restContPass",
                                     prompt = usage.promptTokens,
                                     output = usage.outputTokens,
                                     total = usage.totalTokens,
@@ -1052,33 +1245,43 @@ class StudyAiService(
                         idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
                         maxTotalDurationMs = 90_000L
                     ) { contPartial ->
-                        val merged = mergeContinuationText(basePrefix, contPartial)
-                        accumulatedRest.clear()
-                        accumulatedRest.append(merged)
-                        emit(merged)
+                        if (contPartial.isNotBlank()) {
+                            contMadeProgress = true
+                            val merged = mergeContinuationText(basePrefix, contPartial)
+                            accumulatedRest.clear()
+                            accumulatedRest.append(merged)
+                            emit(merged)
+                        }
                     }
-                    contSucceeded = !isBlockedFinishReason(contFinishReason)
+                    restFinishReason = contFinishReason
+                    if (isBlockedFinishReason(contFinishReason)) break
+                    if (contMadeProgress && !AiCompletenessValidator.isStreamOutputIncomplete(accumulatedRest.toString(), contFinishReason)) {
+                        restFailed = false
+                        break
+                    }
+                    if (!contMadeProgress) break
                 } catch (contErr: CancellationException) {
                     if (contErr !is TimeoutCancellationException) throw contErr
+                    break
                 } catch (_: Exception) {
+                    break
                 }
-                if (restFailed && !contSucceeded) {
-                    throw IncompleteStreamException(
-                        partialText = accumulatedRest.toString(),
-                        reason = retryReason.ifBlank { "StreamInterrupted" },
-                        cause = restError
-                    )
-                }
-            } else if (restFailed) {
-                throw IncompleteStreamException(
-                    partialText = accumulatedRest.toString(),
-                    reason = retryReason.ifBlank { "StreamInterrupted" },
-                    cause = restError
-                )
             }
 
             if (accumulatedRest.isBlank()) {
                 throw restError ?: IllegalStateException("Gemini API returned an empty response.")
+            }
+            val finalRestTrunc = AiCompletenessValidator.detectTruncationReason(
+                text = accumulatedRest.toString(),
+                finishReason = restFinishReason,
+                isStream = true
+            )
+            if (isBlockedFinishReason(restFinishReason) || restFailed || finalRestTrunc != null) {
+                throw IncompleteStreamException(
+                    partialText = accumulatedRest.toString(),
+                    reason = finalRestTrunc ?: retryReason.ifBlank { restFinishReason.ifBlank { "StreamInterrupted" } },
+                    cause = restError
+                )
             }
             return@flow
         }
@@ -1092,6 +1295,11 @@ class StudyAiService(
         var actualModelId = candidateIds.first()
         var latestFinishReason = ""
         var midStreamInterrupted = false
+        var completedCleanly = false
+        var bestPartialText = ""
+        var bestPartialReason = ""
+        var bestPartialMeta: UsageMetadata? = null
+        var bestPartialModelId = candidateIds.first()
 
         for ((idx, modelId) in candidateIds.withIndex()) {
             if (!isOnlineProvider()) {
@@ -1104,11 +1312,19 @@ class StudyAiService(
             } else {
                 buildCompactFallbackContent(resolveCompactSnapshots(), textPrompt)
             }
-            actualModelId = modelId
-            latestMeta = null
-            latestFinishReason = ""
-            midStreamInterrupted = false
             val attemptBuffer = StringBuilder()
+            var attemptMeta: UsageMetadata? = null
+            var attemptFinishReason = ""
+            var attemptCompletedStream = false
+
+            fun captureBestPartial(reasonHint: String) {
+                if (attemptBuffer.length > bestPartialText.length) {
+                    bestPartialText = attemptBuffer.toString()
+                    bestPartialReason = reasonHint
+                    bestPartialMeta = attemptMeta
+                    bestPartialModelId = modelId
+                }
+            }
 
             try {
                 collectWithStallTimeout(
@@ -1117,28 +1333,91 @@ class StudyAiService(
                     idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
                     maxTotalDurationMs = STREAM_MAX_TOTAL_DURATION_MS
                 ) { chunk ->
-                    chunk.usageMetadata?.let { latestMeta = it }
-                    val reason = chunk.candidates.firstOrNull()?.finishReason?.toString().orEmpty().trim()
+                    chunk.usageMetadata?.let { attemptMeta = it }
+                    val reason = chunk.candidates.firstOrNull()?.finishReason?.name.orEmpty().trim()
                     if (reason.isNotEmpty()) {
-                        latestFinishReason = reason
+                        attemptFinishReason = reason
                     }
                     val piece = chunk.text.orEmpty()
                     if (piece.isNotEmpty()) {
                         attemptBuffer.append(piece)
-                        accumulated.clear()
-                        accumulated.append(attemptBuffer)
                         emit(attemptBuffer.toString())
                     }
                 }
+                attemptCompletedStream = true
                 if (attemptBuffer.isNotBlank()) {
-                    AiFallbackPolicy.markModelHealthy(modelId)
+                    actualModelId = modelId
+                    latestMeta = attemptMeta
+                    latestFinishReason = attemptFinishReason
+                    accumulated.clear()
+                    accumulated.append(attemptBuffer)
+                    val truncReason = AiCompletenessValidator.detectTruncationReason(
+                        text = attemptBuffer.toString(),
+                        finishReason = attemptFinishReason,
+                        isStream = true
+                    )
+                    if (truncReason == null) {
+                        AiFallbackPolicy.markModelHealthy(modelId)
+                        completedCleanly = true
+                        break
+                    }
+                    if (isBlockedFinishReason(attemptFinishReason)) {
+                        break
+                    }
+                    if (attemptBuffer.length >= 24 || idx == candidateIds.lastIndex) {
+                        midStreamInterrupted = true
+                        retried = true
+                        retryReason = truncReason
+                        break
+                    }
+                    captureBestPartial(truncReason)
+                    accumulated.clear()
+                    Log.w(AI_TAG, "Streaming $taskLabel ended incomplete early ($truncReason, ${attemptBuffer.length} chars) on $modelId; cascading")
+                }
+            } catch (e: com.google.firebase.ai.type.ResponseStoppedException) {
+                lastError = e
+                e.response.usageMetadata?.let { attemptMeta = it }
+                val stoppedReason = e.response.candidates.firstOrNull()?.finishReason?.name.orEmpty().trim()
+                if (stoppedReason.isNotEmpty()) {
+                    attemptFinishReason = stoppedReason
+                }
+                val trailingPiece = runCatching { e.response.text.orEmpty() }.getOrDefault("")
+                if (trailingPiece.isNotEmpty() && !attemptBuffer.endsWith(trailingPiece)) {
+                    attemptBuffer.append(trailingPiece)
+                    emit(attemptBuffer.toString())
+                }
+                if (isBlockedFinishReason(attemptFinishReason)) {
+                    actualModelId = modelId
+                    latestMeta = attemptMeta
+                    latestFinishReason = attemptFinishReason
+                    accumulated.clear()
+                    accumulated.append(attemptBuffer)
                     break
                 }
+                captureBestPartial(attemptFinishReason.ifBlank { "ResponseStopped" })
+                retried = true
+                retryReason = attemptFinishReason.ifBlank { "ResponseStopped" }
+                if (attemptBuffer.length >= 80 || (attemptBuffer.isNotBlank() && idx == candidateIds.lastIndex)) {
+                    actualModelId = modelId
+                    latestMeta = attemptMeta
+                    latestFinishReason = attemptFinishReason
+                    accumulated.clear()
+                    accumulated.append(attemptBuffer)
+                    midStreamInterrupted = true
+                    break
+                }
+                Log.w(AI_TAG, "Streaming $taskLabel stopped ($attemptFinishReason, ${attemptBuffer.length} chars) on $modelId; cascading", e)
             } catch (e: TimeoutCancellationException) {
                 lastError = e
                 retried = true
                 retryReason = "Timeout"
+                captureBestPartial("Timeout")
                 if (attemptBuffer.length >= 120) {
+                    actualModelId = modelId
+                    latestMeta = attemptMeta
+                    latestFinishReason = attemptFinishReason
+                    accumulated.clear()
+                    accumulated.append(attemptBuffer)
                     midStreamInterrupted = true
                     break
                 }
@@ -1147,7 +1426,13 @@ class StudyAiService(
                 throw e
             } catch (e: Exception) {
                 lastError = e
+                captureBestPartial("StreamInterrupted")
                 if (attemptBuffer.length >= 120) {
+                    actualModelId = modelId
+                    latestMeta = attemptMeta
+                    latestFinishReason = attemptFinishReason
+                    accumulated.clear()
+                    accumulated.append(attemptBuffer)
                     midStreamInterrupted = true
                     retryReason = "StreamInterrupted"
                     break
@@ -1181,32 +1466,65 @@ class StudyAiService(
                 }.getOrNull()
                 val rescueText = unaryRescue?.text?.trim().orEmpty()
                 if (rescueText.isNotEmpty()) {
-                    AiFallbackPolicy.markModelHealthy(modelId)
+                    actualModelId = modelId
                     latestMeta = unaryRescue?.usageMetadata
-                    latestFinishReason = unaryRescue?.candidates?.firstOrNull()?.finishReason?.toString().orEmpty().trim()
+                    latestFinishReason = unaryRescue?.candidates?.firstOrNull()?.finishReason?.name.orEmpty().trim()
                     retried = true
-                    retryReason = "UnaryRescue"
                     accumulated.clear()
                     accumulated.append(rescueText)
                     emit(rescueText)
+                    val rescueTrunc = AiCompletenessValidator.detectTruncationReason(
+                        text = rescueText,
+                        finishReason = latestFinishReason,
+                        isStream = false
+                    )
+                    if (rescueTrunc == null) {
+                        AiFallbackPolicy.markModelHealthy(modelId)
+                        retryReason = "UnaryRescue"
+                        completedCleanly = true
+                    } else {
+                        retryReason = "UnaryRescue:$rescueTrunc"
+                        midStreamInterrupted = true
+                    }
                     break
                 }
             }
+        }
+
+        if (accumulated.isBlank() && bestPartialText.isNotBlank()) {
+            accumulated.append(bestPartialText)
+            actualModelId = bestPartialModelId
+            latestMeta = bestPartialMeta
+            if (latestFinishReason.isBlank()) {
+                latestFinishReason = bestPartialReason
+            }
+            midStreamInterrupted = true
         }
 
         if (isBlockedFinishReason(latestFinishReason)) {
             throw IncompleteStreamException(accumulated.toString(), latestFinishReason, lastError)
         }
 
-        val shouldContinueFirebase = accumulated.length >= 120 &&
-            (isTokenLimitFinishReason(latestFinishReason) || midStreamInterrupted)
-        if (shouldContinueFirebase && isOnlineProvider()) {
+        var continuationPass = 0
+        while (
+            continuationPass < 2 &&
+            isOnlineProvider() &&
+            accumulated.length >= 24 &&
+            !isBlockedFinishReason(latestFinishReason) &&
+            (midStreamInterrupted || !completedCleanly || isTokenLimitFinishReason(latestFinishReason))
+        ) {
+            continuationPass++
             val basePrefix = accumulated.toString()
             val continuationPrompt = buildSeamlessContinuationPrompt(basePrefix)
-            var contSucceeded = false
+            val passModelId = if (continuationPass == 1) {
+                actualModelId
+            } else {
+                candidateIds.firstOrNull { it != actualModelId && !AiFallbackPolicy.isModelExhausted(it) } ?: actualModelId
+            }
+            var contFinish = ""
+            var contMadeProgress = false
             try {
-                val contModel = getGeneralModel(actualModelId)
-                var contFinish = ""
+                val contModel = getGeneralModel(passModelId)
                 var firstContChunk = true
                 collectWithStallTimeout(
                     source = contModel.generateContentStream(continuationPrompt),
@@ -1215,10 +1533,11 @@ class StudyAiService(
                     maxTotalDurationMs = 90_000L
                 ) { chunk ->
                     chunk.usageMetadata?.let { latestMeta = it }
-                    val reason = chunk.candidates.firstOrNull()?.finishReason?.toString().orEmpty().trim()
+                    val reason = chunk.candidates.firstOrNull()?.finishReason?.name.orEmpty().trim()
                     if (reason.isNotEmpty()) contFinish = reason
                     val piece = chunk.text.orEmpty()
                     if (piece.isNotEmpty()) {
+                        contMadeProgress = true
                         val nextTotal = if (firstContChunk) {
                             firstContChunk = false
                             mergeContinuationText(accumulated.toString(), piece)
@@ -1230,29 +1549,56 @@ class StudyAiService(
                         emit(nextTotal)
                     }
                 }
-                contSucceeded = accumulated.length > basePrefix.length && !isBlockedFinishReason(contFinish)
+                if (contFinish.isNotEmpty()) {
+                    latestFinishReason = contFinish
+                }
+                if (isBlockedFinishReason(contFinish)) break
+                if (contMadeProgress && !AiCompletenessValidator.isStreamOutputIncomplete(accumulated.toString(), contFinish)) {
+                    AiFallbackPolicy.markModelHealthy(passModelId)
+                    actualModelId = passModelId
+                    midStreamInterrupted = false
+                    completedCleanly = true
+                    break
+                }
+                if (!contMadeProgress) break
+            } catch (contStopped: com.google.firebase.ai.type.ResponseStoppedException) {
+                contStopped.response.usageMetadata?.let { latestMeta = it }
+                val stoppedReason = contStopped.response.candidates.firstOrNull()?.finishReason?.name.orEmpty().trim()
+                if (stoppedReason.isNotEmpty()) contFinish = stoppedReason
+                val trailingPiece = runCatching { contStopped.response.text.orEmpty() }.getOrDefault("")
+                if (trailingPiece.isNotEmpty()) {
+                    val merged = mergeContinuationText(accumulated.toString(), trailingPiece)
+                    accumulated.clear()
+                    accumulated.append(merged)
+                    emit(merged)
+                }
+                if (stoppedReason.isNotEmpty()) latestFinishReason = stoppedReason
+                if (isBlockedFinishReason(stoppedReason)) break
             } catch (contErr: CancellationException) {
                 if (contErr !is TimeoutCancellationException) throw contErr
+                break
             } catch (_: Exception) {
+                break
             }
-            if (midStreamInterrupted && !contSucceeded) {
-                throw IncompleteStreamException(
-                    partialText = accumulated.toString(),
-                    reason = retryReason.ifBlank { "StreamInterrupted" },
-                    cause = lastError
-                )
-            }
-        } else if (midStreamInterrupted) {
+        }
+
+        val finalText = accumulated.toString()
+        if (finalText.isBlank()) {
+            throw lastError ?: IllegalStateException("Gemini AI returned an empty response.")
+        }
+        val finalTruncReason = AiCompletenessValidator.detectTruncationReason(
+            text = finalText,
+            finishReason = latestFinishReason,
+            isStream = true
+        )
+        if (isBlockedFinishReason(latestFinishReason) || midStreamInterrupted || !completedCleanly || finalTruncReason != null) {
             throw IncompleteStreamException(
-                partialText = accumulated.toString(),
-                reason = retryReason.ifBlank { "StreamInterrupted" },
+                partialText = finalText,
+                reason = finalTruncReason ?: retryReason.ifBlank { latestFinishReason.ifBlank { "StreamInterrupted" } },
                 cause = lastError
             )
         }
 
-        if (accumulated.isBlank()) {
-            throw lastError ?: IllegalStateException("Gemini AI returned an empty response.")
-        }
         emitUsage(
             modelId = actualModelId,
             taskLabel = taskLabel,

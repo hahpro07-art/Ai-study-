@@ -13,6 +13,7 @@ import com.example.core.NetworkMonitor
 import com.example.core.PreferencesRepository
 import com.example.core.StudyErrorFormatter
 import com.example.core.ThemePreference
+import com.example.data.ai.AiCompletenessValidator
 import com.example.data.ai.AiUsageEvent
 import com.example.data.ai.AiUsageStats
 import com.example.data.ai.AutonomousTeachingSessionEnvelope
@@ -291,7 +292,10 @@ data class WorkspaceUiState(
     val isProfessorEvaluating: Boolean = false,
     val whiteboardFeedbackError: String? = null,
     val latestProfessorReplyEventId: String? = null,
-    val statusBannerMessage: String? = null
+    val statusBannerMessage: String? = null,
+    val generatingStudyKeys: Set<String> = emptySet(),
+    val streamingStudyTextByKey: Map<String, String> = emptyMap(),
+    val studyErrorByKey: Map<String, String> = emptyMap()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -414,6 +418,7 @@ class StudyAppViewModel(
     private var autopilotAdvanceJob: Job? = null
     private var lastCompletedPresentationEventId: String? = null
     private var pdfIngestionJob: Job? = null
+    private val lastTutorPromptBySubject = LinkedHashMap<String, Pair<String, String?>>()
 
     // --- PREFERENCES ---
     fun toggleLanguage() {
@@ -462,8 +467,19 @@ class StudyAppViewModel(
 
     // --- SUBJECT NAVIGATION & CRUD ---
     fun openSubject(subjectId: String) {
-        _workspace.update {
-            WorkspaceUiState(activeSubjectId = subjectId)
+        _workspace.update { prev ->
+            val defaultMode = StudyMode.EXPLAIN
+            val key = modeStateKey(subjectId, defaultMode)
+            WorkspaceUiState(
+                activeSubjectId = subjectId,
+                activeStudyMode = defaultMode,
+                isGeneratingStudy = key in prev.generatingStudyKeys,
+                streamingStudyText = prev.streamingStudyTextByKey[key],
+                studyError = prev.studyErrorByKey[key],
+                generatingStudyKeys = prev.generatingStudyKeys,
+                streamingStudyTextByKey = prev.streamingStudyTextByKey,
+                studyErrorByKey = prev.studyErrorByKey
+            )
         }
         _autonomousTutorState.value = AutonomousTutorUiState()
         attachAutonomousObservers(subjectId)
@@ -481,7 +497,13 @@ class StudyAppViewModel(
         autonomousObserversJob?.cancel()
         autonomousObserversJob = null
         _autonomousTutorState.value = AutonomousTutorUiState()
-        _workspace.update { WorkspaceUiState() }
+        _workspace.update { prev ->
+            WorkspaceUiState(
+                generatingStudyKeys = prev.generatingStudyKeys,
+                streamingStudyTextByKey = prev.streamingStudyTextByKey,
+                studyErrorByKey = prev.studyErrorByKey
+            )
+        }
     }
 
     fun createSubject(
@@ -1040,6 +1062,53 @@ class StudyAppViewModel(
         }
     }
 
+    private fun modeStateKey(subjectId: String, mode: StudyMode): String = "$subjectId:${mode.key}"
+
+    private fun updateModeGenerationState(
+        subjectId: String,
+        mode: StudyMode,
+        isGenerating: Boolean? = null,
+        streamingText: String? = null,
+        clearStreamingText: Boolean = false,
+        error: String? = null,
+        clearError: Boolean = false
+    ) {
+        val key = modeStateKey(subjectId, mode)
+        _workspace.update { state ->
+            val nextGenerating = when (isGenerating) {
+                true -> state.generatingStudyKeys + key
+                false -> state.generatingStudyKeys - key
+                null -> state.generatingStudyKeys
+            }
+            val nextStreaming = when {
+                clearStreamingText -> state.streamingStudyTextByKey - key
+                streamingText != null -> state.streamingStudyTextByKey + (key to streamingText)
+                else -> state.streamingStudyTextByKey
+            }
+            val nextErrors = when {
+                clearError -> state.studyErrorByKey - key
+                error != null -> state.studyErrorByKey + (key to error)
+                else -> state.studyErrorByKey
+            }
+            if (state.activeSubjectId == subjectId && state.activeStudyMode == mode) {
+                state.copy(
+                    generatingStudyKeys = nextGenerating,
+                    streamingStudyTextByKey = nextStreaming,
+                    studyErrorByKey = nextErrors,
+                    isGeneratingStudy = key in nextGenerating,
+                    streamingStudyText = nextStreaming[key],
+                    studyError = nextErrors[key]
+                )
+            } else {
+                state.copy(
+                    generatingStudyKeys = nextGenerating,
+                    streamingStudyTextByKey = nextStreaming,
+                    studyErrorByKey = nextErrors
+                )
+            }
+        }
+    }
+
     // --- 9 STUDY MODES ---
     fun selectStudyMode(mode: StudyMode) {
         _workspace.update { state ->
@@ -1052,10 +1121,12 @@ class StudyAppViewModel(
                     nextQuiz = ActiveQuizUiState(quiz = parsed)
                 }
             }
+            val key = state.activeSubjectId?.let { modeStateKey(it, mode) }
             state.copy(
                 activeStudyMode = mode,
-                studyError = null,
-                streamingStudyText = null,
+                studyError = key?.let { state.studyErrorByKey[it] },
+                streamingStudyText = key?.let { state.streamingStudyTextByKey[it] },
+                isGeneratingStudy = key != null && key in state.generatingStudyKeys,
                 activeQuiz = nextQuiz
             )
         }
@@ -1077,13 +1148,13 @@ class StudyAppViewModel(
             ?: if (preferences.value.language == AppLanguage.AR) "جميع الملفات" else "All Files"
 
         viewModelScope.launch {
-            _workspace.update {
-                it.copy(
-                    isGeneratingStudy = true,
-                    studyError = null,
-                    streamingStudyText = null
-                )
-            }
+            updateModeGenerationState(
+                subjectId = subjectId,
+                mode = mode,
+                isGenerating = true,
+                clearStreamingText = true,
+                clearError = true
+            )
             try {
                 val lang = preferences.value.language
                 val activeModel = preferences.value.selectedModel
@@ -1092,14 +1163,14 @@ class StudyAppViewModel(
                 val allChunks = localDao.getChunksForSubject(subjectId)
 
                 if (allFiles.isEmpty() && allChunks.isEmpty()) {
-                    _workspace.update {
-                        it.copy(
-                            isGeneratingStudy = false,
-                            studyError = if (lang == AppLanguage.AR)
-                                "يرجى رفع ملف PDF للمادة أولاً ليتمكن جيميناي من الشرح."
-                            else "Please upload a PDF file first so Gemini can explain it."
-                        )
-                    }
+                    updateModeGenerationState(
+                        subjectId = subjectId,
+                        mode = mode,
+                        isGenerating = false,
+                        error = if (lang == AppLanguage.AR)
+                            "يرجى رفع ملف PDF للمادة أولاً ليتمكن جيميناي من الشرح."
+                        else "Please upload a PDF file first so Gemini can explain it."
+                    )
                     return@launch
                 }
 
@@ -1119,7 +1190,9 @@ class StudyAppViewModel(
                 )
 
                 // Check content-hash cache BEFORE hitting network or Gemini!
-                val totalScopedSourceChars = allChunks.sumOf { it.text.length }
+                val totalScopedSourceChars = allChunks
+                    .filter { scopeId == null || it.pdfFileId == scopeId }
+                    .sumOf { it.text.length }
                 if (!forceRefresh && materialHash.isNotBlank()) {
                     val cached = cloudRepo.getCompleteAnalysisCache(cacheKey)
                     if (cached != null && cached.resultJson.isNotBlank()) {
@@ -1181,7 +1254,13 @@ class StudyAppViewModel(
                                 operationName = "StudyMode:${mode.key}",
                                 modelId = cached.modelUsed.ifBlank { activeModel.modelId }
                             )
-                            _workspace.update { it.copy(isGeneratingStudy = false, streamingStudyText = null) }
+                            updateModeGenerationState(
+                                subjectId = subjectId,
+                                mode = mode,
+                                isGenerating = false,
+                                clearStreamingText = true,
+                                clearError = true
+                            )
                             return@launch
                         }
                     }
@@ -1189,14 +1268,14 @@ class StudyAppViewModel(
 
                 // Offline fast-fail before attempting API calls
                 if (!networkMonitor.isCurrentlyOnline()) {
-                    _workspace.update {
-                        it.copy(
-                            isGeneratingStudy = false,
-                            studyError = if (lang == AppLanguage.AR)
-                                "لا يوجد اتصال بالإنترنت لتوليد محتوى جديد."
-                            else "No internet connection to generate new content."
-                        )
-                    }
+                    updateModeGenerationState(
+                        subjectId = subjectId,
+                        mode = mode,
+                        isGenerating = false,
+                        error = if (lang == AppLanguage.AR)
+                            "لا يوجد اتصال بالإنترنت لتوليد محتوى جديد."
+                        else "No internet connection to generate new content."
+                    )
                     return@launch
                 }
 
@@ -1229,14 +1308,14 @@ class StudyAppViewModel(
                     maxSnapshots = 4
                 )
                 if (allChunks.isEmpty() && pdfSources.isEmpty()) {
-                    _workspace.update {
-                        it.copy(
-                            isGeneratingStudy = false,
-                            studyError = if (lang == AppLanguage.AR)
-                                "يرجى رفع ملف PDF للمادة أولاً ليتمكن جيميناي من الشرح."
-                            else "Please upload a PDF file first so Gemini can explain it."
-                        )
-                    }
+                    updateModeGenerationState(
+                        subjectId = subjectId,
+                        mode = mode,
+                        isGenerating = false,
+                        error = if (lang == AppLanguage.AR)
+                            "يرجى رفع ملف PDF للمادة أولاً ليتمكن جيميناي من الشرح."
+                        else "Please upload a PDF file first so Gemini can explain it."
+                    )
                     return@launch
                 }
 
@@ -1266,43 +1345,57 @@ class StudyAppViewModel(
                             val now = System.currentTimeMillis()
                             if (lastStreamUiUpdateMs == 0L || now - lastStreamUiUpdateMs >= 55L) {
                                 lastStreamUiUpdateMs = now
-                                _workspace.update { it.copy(streamingStudyText = partial) }
+                                updateModeGenerationState(
+                                    subjectId = subjectId,
+                                    mode = mode,
+                                    streamingText = partial
+                                )
                             }
                         }
                         if (finalContent.isNotBlank()) {
-                            _workspace.update { it.copy(streamingStudyText = finalContent) }
+                            updateModeGenerationState(
+                                subjectId = subjectId,
+                                mode = mode,
+                                streamingText = finalContent
+                            )
                         }
 
                         val title = "${mode.key} - $scopeLabel"
-                        val complete = isStudyResultComplete(
-                            mode = mode,
-                            content = finalContent,
-                            sourceChars = selectedChunks.sumOf { it.text.length }
+                        val scopedChars = selectedChunks.sumOf { it.text.length }
+                        val truncReason = AiCompletenessValidator.detectTruncationReason(
+                            text = finalContent,
+                            finishReason = "STOP",
+                            isStream = false,
+                            requireSubstantiveProse = true,
+                            sourceChars = scopedChars
                         )
-                        if (finalContent.isNotBlank()) {
-                            cacheLocalArtifact(
-                                subjectId = subjectId,
-                                mode = mode.key,
-                                title = title,
-                                content = finalContent,
-                                scopeLabel = scopeLabel
+                        if (truncReason != null) {
+                            throw IncompleteStreamException(
+                                partialText = finalContent,
+                                reason = truncReason
                             )
                         }
-                        if (complete) {
-                            val existingId = subjectArtifacts.value.firstOrNull { it.mode == mode.key }?.id
-                            cloudRepo.saveArtifact(
-                                subjectId = subjectId,
-                                mode = mode.key,
-                                title = title,
-                                content = finalContent,
-                                scopeLabel = scopeLabel,
-                                existingArtifactId = existingId
-                            )
-                            recordStudyProgress(subject, "STUDY_MODE", mode.key)
-                        }
+
+                        cacheLocalArtifact(
+                            subjectId = subjectId,
+                            mode = mode.key,
+                            title = title,
+                            content = finalContent,
+                            scopeLabel = scopeLabel
+                        )
+                        val existingId = subjectArtifacts.value.firstOrNull { it.mode == mode.key }?.id
+                        cloudRepo.saveArtifact(
+                            subjectId = subjectId,
+                            mode = mode.key,
+                            title = title,
+                            content = finalContent,
+                            scopeLabel = scopeLabel,
+                            existingArtifactId = existingId
+                        )
+                        recordStudyProgress(subject, "STUDY_MODE", mode.key)
                         generatedContentForCache = finalContent
                         generatedTitleForCache = title
-                        cacheShouldBeSaved = complete
+                        cacheShouldBeSaved = true
                     }
 
                     StudyMode.WHITEBOARD -> {
@@ -1533,46 +1626,51 @@ class StudyAppViewModel(
                     cloudRepo.saveSubjectMemory(mergedMem.toEntity())
                 }
 
-                _workspace.update {
-                    it.copy(isGeneratingStudy = false, streamingStudyText = null)
-                }
+                updateModeGenerationState(
+                    subjectId = subjectId,
+                    mode = mode,
+                    isGenerating = false,
+                    clearStreamingText = true,
+                    clearError = true
+                )
             } catch (e: IncompleteStreamException) {
                 Log.w(VM_TAG, "Study stream interrupted before completion (${e.reason})", e)
-                _workspace.update {
-                    it.copy(
-                        isGeneratingStudy = false,
-                        streamingStudyText = e.partialText.ifBlank { null },
-                        studyError = if (preferences.value.language == AppLanguage.AR)
-                            "انقطع البث قبل اكتمال الشرح أو التلخيص (${e.reason}). تم حفظ الجزء الظاهر مؤقتاً دون تخزينه في الكاش — اضغط «إعادة المحاولة» لإكماله."
-                        else
-                            "Response was interrupted before completing (${e.reason}). Partial output was kept on screen without caching — tap Retry to generate a complete response."
-                    )
-                }
+                updateModeGenerationState(
+                    subjectId = subjectId,
+                    mode = mode,
+                    isGenerating = false,
+                    streamingText = e.partialText.ifBlank { null },
+                    clearStreamingText = e.partialText.isBlank(),
+                    error = if (preferences.value.language == AppLanguage.AR)
+                        "انقطع البث قبل اكتمال الشرح أو التلخيص (${e.reason}). تم إبقاء الجزء الظاهر على الشاشة دون حفظه كملف مكتمل — اضغط «إعادة المحاولة» لإنتاج شرح كامل."
+                    else
+                        "Response was interrupted before completing (${e.reason}). Partial output was kept on screen without saving — tap Retry to generate a complete response."
+                )
             } catch (e: TimeoutCancellationException) {
                 Log.e(VM_TAG, "Study generation timed out", e)
-                _workspace.update {
-                    it.copy(
-                        isGeneratingStudy = false,
-                        studyError = if (preferences.value.language == AppLanguage.AR)
-                            "انتهت مهلة طلب الذكاء الاصطناعي. يرجى المحاولة مرة أخرى."
-                        else "AI request timed out. Please retry."
-                    )
-                }
+                updateModeGenerationState(
+                    subjectId = subjectId,
+                    mode = mode,
+                    isGenerating = false,
+                    error = if (preferences.value.language == AppLanguage.AR)
+                        "انتهت مهلة طلب الذكاء الاصطناعي. يرجى المحاولة مرة أخرى."
+                    else "AI request timed out. Please retry."
+                )
             } catch (e: CancellationException) {
-                _workspace.update { it.copy(isGeneratingStudy = false) }
+                updateModeGenerationState(subjectId = subjectId, mode = mode, isGenerating = false)
                 throw e
             } catch (e: Exception) {
                 Log.e(VM_TAG, "Study generation failed", e)
-                _workspace.update {
-                    it.copy(
-                        isGeneratingStudy = false,
-                        studyError = formatDetailedError(
-                            e,
-                            fallbackAr = "فشل التوليد عبر جيميناي.",
-                            fallbackEn = "Failed to generate study content with Gemini."
-                        )
+                updateModeGenerationState(
+                    subjectId = subjectId,
+                    mode = mode,
+                    isGenerating = false,
+                    error = formatDetailedError(
+                        e,
+                        fallbackAr = "فشل التوليد عبر جيميناي.",
+                        fallbackEn = "Failed to generate study content with Gemini."
                     )
-                }
+                )
             } finally {
                 requestCoordinator.release(reqKey)
             }
@@ -2278,6 +2376,31 @@ class StudyAppViewModel(
 
     // --- AI TUTOR ---
     fun sendTutorQuestion(questionText: String) {
+        sendTutorQuestionInternal(questionText = questionText)
+    }
+
+    fun retryLastTutorQuestion() {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val remembered = lastTutorPromptBySubject[subjectId]
+        val messages = subjectChatMessages.value
+        val lastUserIndex = messages.indexOfLast { it.senderRole == "USER" }
+        val lastTutorIndex = messages.indexOfLast { it.senderRole == "TUTOR" }
+        val lastUserMsg = messages.getOrNull(lastUserIndex)
+        val questionToRetry = remembered?.first ?: lastUserMsg?.content.orEmpty()
+        if (questionToRetry.isBlank()) return
+        val hasPendingUserBubble = lastUserIndex >= 0 && lastUserIndex > lastTutorIndex
+        sendTutorQuestionInternal(
+            questionText = questionToRetry,
+            snippetOverride = remembered?.second,
+            skipPersistingUserMessage = hasPendingUserBubble
+        )
+    }
+
+    private fun sendTutorQuestionInternal(
+        questionText: String,
+        snippetOverride: String? = null,
+        skipPersistingUserMessage: Boolean = false
+    ) {
         val cleanQuestion = questionText.trim()
         val subjectId = _workspace.value.activeSubjectId ?: return
         val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
@@ -2287,7 +2410,9 @@ class StudyAppViewModel(
 
         val scopeId = _workspace.value.scopeFileId
         val scopeName = subjectPdfFiles.value.firstOrNull { it.id == scopeId }?.displayName.orEmpty()
-        val snippet = _workspace.value.selectedSnippet.takeIf { it.isNotBlank() }
+        val snippet = snippetOverride?.takeIf { it.isNotBlank() }
+            ?: _workspace.value.selectedSnippet.takeIf { it.isNotBlank() }
+        lastTutorPromptBySubject[subjectId] = cleanQuestion to snippet
 
         viewModelScope.launch {
             if (!networkMonitor.isCurrentlyOnline()) {
@@ -2312,17 +2437,19 @@ class StudyAppViewModel(
                 )
             }
 
-            val userMsgBody = if (snippet != null) {
-                "$cleanQuestion\n\n> \"${snippet.take(400)}\""
-            } else cleanQuestion
+            if (!skipPersistingUserMessage) {
+                val userMsgBody = if (snippet != null) {
+                    "$cleanQuestion\n\n> \"${snippet.take(400)}\""
+                } else cleanQuestion
 
-            cloudRepo.addChatMessage(
-                subjectId = subjectId,
-                senderRole = "USER",
-                content = userMsgBody,
-                citations = emptyList(),
-                scopeFileName = scopeName
-            )
+                cloudRepo.addChatMessage(
+                    subjectId = subjectId,
+                    senderRole = "USER",
+                    content = userMsgBody,
+                    citations = emptyList(),
+                    scopeFileName = scopeName
+                )
+            }
 
             try {
                 val allFiles = localDao.getPdfFiles(subjectId)
@@ -2378,6 +2505,19 @@ class StudyAppViewModel(
                     _workspace.update { it.copy(streamingTutorReply = fullReply) }
                 }
 
+                val tutorTruncReason = AiCompletenessValidator.detectTruncationReason(
+                    text = fullReply,
+                    finishReason = "STOP",
+                    isStream = false,
+                    requireSubstantiveProse = false
+                )
+                if (fullReply.isBlank() || tutorTruncReason != null) {
+                    throw IncompleteStreamException(
+                        partialText = fullReply,
+                        reason = tutorTruncReason ?: "IncompleteReply"
+                    )
+                }
+
                 val knownFiles = subjectPdfFiles.value.map { it.displayName }
                 // Never attach arbitrary top-ranked excerpts as citations. A citation is
                 // persisted only when Gemini explicitly names a file/page that exists in
@@ -2404,8 +2544,8 @@ class StudyAppViewModel(
                         isTutorResponding = false,
                         streamingTutorReply = e.partialText.ifBlank { null },
                         tutorError = if (preferences.value.language == AppLanguage.AR)
-                            "انقطع الرد قبل الاكتمال (${e.reason}). يمكنك إعادة إرسال السؤال."
-                        else "Tutor reply was interrupted before completion (${e.reason}). Please resend."
+                            "انقطع الرد قبل الاكتمال (${e.reason}) ولم يُحفظ كرد نهائي. اضغط «إعادة المحاولة» لإنتاج رد كامل."
+                        else "Tutor reply was interrupted before completion (${e.reason}) and was not saved. Tap Retry for a complete answer."
                     )
                 }
             } catch (e: TimeoutCancellationException) {
@@ -2485,7 +2625,7 @@ class StudyAppViewModel(
         )
     }
 
-    private fun isStudyResultComplete(
+    internal fun isStudyResultComplete(
         mode: StudyMode,
         content: String,
         sourceChars: Int
@@ -2495,8 +2635,13 @@ class StudyAppViewModel(
         return when (mode) {
             StudyMode.EXPLAIN, StudyMode.SUMMARY, StudyMode.SIMPLIFIED,
             StudyMode.DETAILED, StudyMode.EXAM_REVIEW -> {
-                val minRequired = if (sourceChars >= 450) 160 else 40
-                trimmed.length >= minRequired
+                AiCompletenessValidator.detectTruncationReason(
+                    text = trimmed,
+                    finishReason = "STOP",
+                    isStream = false,
+                    requireSubstantiveProse = true,
+                    sourceChars = sourceChars
+                ) == null
             }
             else -> trimmed.length >= 30
         }

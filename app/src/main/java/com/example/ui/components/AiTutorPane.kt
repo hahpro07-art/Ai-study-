@@ -71,6 +71,7 @@ fun AiTutorPane(
     onSendQuestion: (String) -> Unit,
     onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit,
     onOpenAiEngineClick: (() -> Unit)? = null,
+    onRetryLastQuestion: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf("") }
@@ -211,11 +212,13 @@ fun AiTutorPane(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                if (isResponding) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                }
                                 Text(
                                     text = strings.aiTutor,
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = if (isResponding) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
                                 )
                             }
                             BilingualEducationalText(
@@ -233,7 +236,8 @@ fun AiTutorPane(
                     AiActionableErrorCard(
                         message = errorMessage,
                         language = language,
-                        onOpenAiEngineClick = onOpenAiEngineClick
+                        onOpenAiEngineClick = onOpenAiEngineClick,
+                        onRetry = if (!isResponding && messages.any { it.senderRole == "USER" }) onRetryLastQuestion else null
                     )
                 }
             }

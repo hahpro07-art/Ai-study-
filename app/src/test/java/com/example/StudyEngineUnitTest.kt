@@ -1636,4 +1636,96 @@ class StudyEngineUnitTest {
             )
         )
     }
+
+    @Test
+    fun aiCompletenessValidatorFlagsScreenshotTruncationsAndAcceptsCompleteOutputs() {
+        // 1. Screenshot 1: Mid-sentence dangling word ("تقديم")
+        val shot1 = "أهلاً بك يا بطل! يسعدني دائماً تقديم"
+        assertEquals(
+            "TruncatedWord",
+            com.example.data.ai.AiCompletenessValidator.detectTruncationReason(shot1, finishReason = "STOP")
+        )
+        assertTrue(com.example.data.ai.AiCompletenessValidator.isStreamOutputIncomplete(shot1, finishReason = "STOP"))
+
+        // 2. Screenshot 2: Unclosed bold markdown ("**")
+        val shot2 = "أهلاً بك يا بطل! يسعدني جداً حرصك على الفهم المستمر. بعد أن تعرفنا في الصفحة الأولى على الكربوهيدرات (السكريات)، سننتقل اليوم بمعية الله إلى عائلة حيوية جديدة ومهمة جداً في جسم الإنسان والكائنات الحية، وهي عائلة **"
+        assertEquals(
+            "UnclosedMarkdown",
+            com.example.data.ai.AiCompletenessValidator.detectTruncationReason(shot2, finishReason = "STOP")
+        )
+
+        // 3. Screenshot 4 & 5: Truncated Arabic stem ("للك" / "للح") in prose mode
+        val shot4 = "## الجزيئات الحيوية\nتعمل الكربوهيدرات والدهون والبروتينات بتكامل دقيق داخل الخلية الحية، وتنظم المستويات التركيبية للك"
+        assertEquals(
+            "TruncatedWord",
+            com.example.data.ai.AiCompletenessValidator.detectTruncationReason(
+                text = shot4,
+                finishReason = "STOP",
+                isStream = true,
+                requireSubstantiveProse = true,
+                sourceChars = 1200
+            )
+        )
+        val shot5 = "## تنظيم التفاعلات الأيضية\nأولاً: التسلسل الهرمي للح"
+        assertEquals(
+            "TruncatedWord",
+            com.example.data.ai.AiCompletenessValidator.detectTruncationReason(
+                text = shot5,
+                finishReason = "STOP",
+                isStream = true,
+                requireSubstantiveProse = true,
+                sourceChars = 1200
+            )
+        )
+
+        // 4. Early EOF without explicit STOP
+        val earlyEof = "الإجابة باختصار!"
+        assertEquals(
+            "EarlyEOF",
+            com.example.data.ai.AiCompletenessValidator.detectTruncationReason(
+                text = earlyEof,
+                finishReason = "",
+                isStream = true
+            )
+        )
+
+        // 5. MAX_TOKENS or SAFETY must always fail even with long clean prose
+        val cleanProse = """
+            ## الفكرة الجوهرية للسكريات (Carbohydrates)
+            تُعدّ الكربوهيدرات المصدر الأساسي والأسرع للطاقة في الخلية الحية، وتتكون كيميائياً من الكربون والهيدروجين والأكسجين بنسبة نموذجية تقريبية (1:2:1). وتنقسم إلى سكريات أحادية مثل الجلوكوز، وسكريات ثنائية مثل السكروز والمالتوز، وسكريات متعددة مثل النشا والجليكوجين والسليلوز.
+
+            ## الدور البنائي والحيوي والربط العلمي
+            إلى جانب دورها في إنتاج جزيئات الطاقة داخل الميتوكوندريا عبر التنفس الخلوي، تدخل السكريات المتعددة مثل السليلوز والكيتين في بناء الجدران الخلوية الصلبة للنباتات والفطريات. ومن هنا نلاحظ التكامل بين التركيب الكيميائي والوظيفة الفسيولوجية لكل جزيء داخل الكائن الحي.
+        """.trimIndent()
+        assertEquals(
+            "MAX_TOKENS",
+            com.example.data.ai.AiCompletenessValidator.detectTruncationReason(
+                text = cleanProse,
+                finishReason = "MAX_TOKENS",
+                isStream = true,
+                requireSubstantiveProse = true,
+                sourceChars = 1200
+            )
+        )
+
+        // 6. Valid completed short tutor reply ending cleanly with STOP passes
+        assertNull(
+            com.example.data.ai.AiCompletenessValidator.detectTruncationReason(
+                text = "تُعدّ الميتوكوندريا مركز إنتاج الطاقة (ATP) في الخلية عبر التنفس الخلوي الهوائي.",
+                finishReason = "STOP",
+                isStream = true
+            )
+        )
+
+        // 7. Valid substantive multi-section prose passes
+        assertNull(
+            com.example.data.ai.AiCompletenessValidator.detectTruncationReason(
+                text = cleanProse,
+                finishReason = "STOP",
+                isStream = true,
+                requireSubstantiveProse = true,
+                sourceChars = 1200
+            )
+        )
+    }
 }

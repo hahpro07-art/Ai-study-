@@ -33,7 +33,8 @@ data class RestUsage(
     val outputTokens: Int = 0,
     val totalTokens: Int = 0,
     val usageMetadataAvailable: Boolean = false,
-    val finishReason: String = ""
+    val finishReason: String = "",
+    val thoughtsTokens: Int = 0
 )
 
 data class RestGenerateResult(
@@ -967,7 +968,14 @@ object GeminiDirectRestClient {
                     }
 
                     if (accumulated.isNotBlank()) {
-                        AiFallbackPolicy.markModelHealthy(modelId)
+                        val upperFinish = latestFinishReason.uppercase()
+                        val isBlocked = upperFinish.contains("SAFETY") ||
+                            upperFinish.contains("RECITATION") ||
+                            upperFinish.contains("PROHIBITED") ||
+                            upperFinish.contains("BLOCKLIST")
+                        if (!isBlocked && !AiCompletenessValidator.isStreamOutputIncomplete(accumulated.toString(), latestFinishReason)) {
+                            AiFallbackPolicy.markModelHealthy(modelId)
+                        }
                         onCompleted(modelId, latestUsage.copy(finishReason = latestFinishReason))
                         succeeded = true
                         break
@@ -1082,12 +1090,14 @@ object GeminiDirectRestClient {
         if (meta == null) return RestUsage(usageMetadataAvailable = false)
         val prompt = meta.optInt("promptTokenCount", 0)
         val output = meta.optInt("candidatesTokenCount", 0)
-        val total = meta.optInt("totalTokenCount", prompt + output)
+        val thoughts = meta.optInt("thoughtsTokenCount", 0)
+        val total = meta.optInt("totalTokenCount", prompt + output + thoughts)
         return RestUsage(
             promptTokens = prompt,
             outputTokens = output,
             totalTokens = total,
-            usageMetadataAvailable = true
+            usageMetadataAvailable = true,
+            thoughtsTokens = thoughts
         )
     }
 
