@@ -51,15 +51,30 @@ class GeminiApiHttpException(
  */
 object GeminiDirectRestClient {
 
+    enum class ApiEndpointMode {
+        GOOGLE_AI_STUDIO,
+        VERTEX_EXPRESS
+    }
+
     private val cachedLiveModelsByKeyHash = java.util.concurrent.ConcurrentHashMap<Int, List<String>>()
+    private val cachedEndpointModeByKeyHash = java.util.concurrent.ConcurrentHashMap<Int, ApiEndpointMode>()
 
     /**
-     * Detects Google Cloud Vertex AI Express Mode API keys (`AQ....`), which authenticate against
-     * `https://aiplatform.googleapis.com/v1/publishers/google/models/...` instead of
-     * `generativelanguage.googleapis.com`.
+     * Checks whether a key uses the newer `AQ.` prefix (which Google uses for BOTH Google AI Studio
+     * keys and Vertex AI Express Mode keys). Never assume `AQ.` is Vertex-only — always default to
+     * Google AI Studio (`generativelanguage.googleapis.com`) unless resolved as Vertex Express.
      */
-    fun isVertexExpressKey(apiKey: String): Boolean =
+    fun hasAqKeyPrefix(apiKey: String): Boolean =
         apiKey.trim().startsWith("AQ.")
+
+    fun getResolvedEndpointMode(apiKey: String): ApiEndpointMode =
+        cachedEndpointModeByKeyHash[apiKey.trim().hashCode()] ?: ApiEndpointMode.GOOGLE_AI_STUDIO
+
+    internal fun setResolvedEndpointModeForTesting(apiKey: String, mode: ApiEndpointMode?) {
+        val hash = apiKey.trim().hashCode()
+        if (mode == null) cachedEndpointModeByKeyHash.remove(hash)
+        else cachedEndpointModeByKeyHash[hash] = mode
+    }
 
     internal fun buildModelEndpointUrls(
         cleanKey: String,
@@ -68,28 +83,49 @@ object GeminiDirectRestClient {
         querySuffix: String = "",
         preferBetaForVertex: Boolean = false
     ): List<String> {
-        return if (isVertexExpressKey(cleanKey)) {
+        val mode = getResolvedEndpointMode(cleanKey)
+        return if (mode == ApiEndpointMode.VERTEX_EXPRESS) {
             val v1 = "$VERTEX_EXPRESS_V1_BASE/models/$modelId:$action$querySuffix"
             val v1beta1 = "$VERTEX_EXPRESS_V1BETA1_BASE/models/$modelId:$action$querySuffix"
             if (preferBetaForVertex) listOf(v1beta1, v1) else listOf(v1, v1beta1)
         } else {
-            listOf("$GEMINI_BASE_URL/models/$modelId:$action$querySuffix")
+            val studioUrl = "$GEMINI_BASE_URL/models/$modelId:$action$querySuffix"
+            // For untested AQ. keys, Google AI Studio is ALWAYS primary; Vertex Express is only a secondary fallback on 401/403
+            if (hasAqKeyPrefix(cleanKey) && cachedEndpointModeByKeyHash[cleanKey.hashCode()] == null) {
+                val v1 = "$VERTEX_EXPRESS_V1_BASE/models/$modelId:$action$querySuffix"
+                val v1beta1 = "$VERTEX_EXPRESS_V1BETA1_BASE/models/$modelId:$action$querySuffix"
+                if (preferBetaForVertex) listOf(studioUrl, v1beta1, v1) else listOf(studioUrl, v1, v1beta1)
+            } else {
+                listOf(studioUrl)
+            }
+        }
+    }
+
+    private fun isVertexUrl(url: String): Boolean = url.startsWith("https://aiplatform.googleapis.com/")
+
+    private fun recordEndpointModeFromUrl(cleanKey: String, endpointUrl: String) {
+        cachedEndpointModeByKeyHash[cleanKey.hashCode()] = if (isVertexUrl(endpointUrl)) {
+            ApiEndpointMode.VERTEX_EXPRESS
+        } else {
+            ApiEndpointMode.GOOGLE_AI_STUDIO
         }
     }
 
     /**
-     * Tests the user's Gemini API key (supports BOTH Google AI Studio `AIza...` keys and
-     * Vertex AI Express Mode `AQ....` keys). Caches and returns available Gemini model IDs on success.
+     * Tests the user's Gemini API key.
+     * Always tests Google AI Studio (`generativelanguage.googleapis.com`) FIRST for both `AIza...`
+     * and `AQ....` keys. Only if Google AI Studio rejects an `AQ.` key with HTTP 400/401/403 does
+     * it probe Vertex AI Express Mode (`aiplatform.googleapis.com`).
      */
     suspend fun testApiKey(apiKey: String): Result<List<String>> = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) {
             return@withContext Result.failure(IllegalArgumentException("API key is empty"))
         }
-        if (isVertexExpressKey(cleanKey)) {
-            return@withContext testVertexExpressApiKey(cleanKey)
-        }
+        val keyHash = cleanKey.hashCode()
         var conn: HttpURLConnection? = null
+        var studioFailure: Throwable? = null
+        var studioStatusCode: Int? = null
         try {
             val url = URL("$GEMINI_BASE_URL/models?pageSize=100")
             conn = (url.openConnection() as HttpURLConnection).apply {
@@ -101,22 +137,34 @@ object GeminiDirectRestClient {
             }
             val code = conn.responseCode
             val body = readStreamText(if (code in 200..299) conn.inputStream else conn.errorStream)
-            if (code !in 200..299) {
-                val errMsg = parseErrorMessage(body, code)
-                return@withContext Result.failure(GeminiApiHttpException(code, errMsg))
+            if (code in 200..299) {
+                cachedEndpointModeByKeyHash[keyHash] = ApiEndpointMode.GOOGLE_AI_STUDIO
+                val models = parseGenerateContentModelList(body)
+                if (models.isNotEmpty()) {
+                    cachedLiveModelsByKeyHash[keyHash] = models
+                }
+                return@withContext Result.success(models)
             }
-            val models = parseGenerateContentModelList(body)
-            if (models.isNotEmpty()) {
-                cachedLiveModelsByKeyHash[cleanKey.hashCode()] = models
-            }
-            Result.success(models)
+            studioStatusCode = code
+            studioFailure = GeminiApiHttpException(code, parseErrorMessage(body, code))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e)
+            studioFailure = e
         } finally {
             conn?.disconnect()
         }
+
+        // Only probe Vertex AI Express Mode if the key has the AQ. prefix and Google AI Studio rejected auth/project
+        if (hasAqKeyPrefix(cleanKey) && (studioStatusCode == 400 || studioStatusCode == 401 || studioStatusCode == 403)) {
+            val vertexResult = testVertexExpressApiKey(cleanKey)
+            if (vertexResult.isSuccess) {
+                cachedEndpointModeByKeyHash[keyHash] = ApiEndpointMode.VERTEX_EXPRESS
+                return@withContext vertexResult
+            }
+        }
+
+        Result.failure(studioFailure ?: IllegalStateException("API key verification failed"))
     }
 
     private fun testVertexExpressApiKey(cleanKey: String): Result<List<String>> {
@@ -133,9 +181,11 @@ object GeminiDirectRestClient {
             .toString()
 
         var lastError: Throwable? = null
-        val verifiedModels = mutableListOf<String>()
         for (modelId in AiFallbackPolicy.FULL_CASCADE_ORDER) {
-            val urls = buildModelEndpointUrls(cleanKey, modelId, "generateContent")
+            val urls = listOf(
+                "$VERTEX_EXPRESS_V1_BASE/models/$modelId:generateContent",
+                "$VERTEX_EXPRESS_V1BETA1_BASE/models/$modelId:generateContent"
+            )
             for (endpoint in urls) {
                 var conn: HttpURLConnection? = null
                 try {
@@ -154,10 +204,9 @@ object GeminiDirectRestClient {
                     val code = conn.responseCode
                     val body = readStreamText(if (code in 200..299) conn.inputStream else conn.errorStream)
                     if (code in 200..299) {
-                        verifiedModels.add(modelId)
-                        // First verified model proves the Vertex Express key is valid & active
+                        cachedEndpointModeByKeyHash[cleanKey.hashCode()] = ApiEndpointMode.VERTEX_EXPRESS
                         cachedLiveModelsByKeyHash[cleanKey.hashCode()] = AiFallbackPolicy.FULL_CASCADE_ORDER
-                        return Result.success(verifiedModels + AiFallbackPolicy.FULL_CASCADE_ORDER.filterNot { it == modelId })
+                        return Result.success(listOf(modelId) + AiFallbackPolicy.FULL_CASCADE_ORDER.filterNot { it == modelId })
                     }
                     val errMsg = parseErrorMessage(body, code)
                     lastError = GeminiApiHttpException(code, errMsg)
@@ -202,10 +251,10 @@ object GeminiDirectRestClient {
 
     /**
      * Lazily discovers and caches the live `generateContent` models enabled on the user's API key.
-     * Skips `generativelanguage` model listing for Vertex AI Express Mode (`AQ.`) keys.
+     * Works for both `AIza...` and Google AI Studio `AQ....` keys; skips only keys confirmed as Vertex Express.
      */
     private fun discoverLiveModelsSync(cleanKey: String): List<String> {
-        if (cleanKey.isEmpty() || isVertexExpressKey(cleanKey)) return emptyList()
+        if (cleanKey.isEmpty() || getResolvedEndpointMode(cleanKey) == ApiEndpointMode.VERTEX_EXPRESS) return emptyList()
         cachedLiveModelsByKeyHash[cleanKey.hashCode()]?.takeIf { it.isNotEmpty() }?.let { return it }
 
         var conn: HttpURLConnection? = null
@@ -220,6 +269,7 @@ object GeminiDirectRestClient {
             }
             val code = conn.responseCode
             if (code in 200..299) {
+                cachedEndpointModeByKeyHash[cleanKey.hashCode()] = ApiEndpointMode.GOOGLE_AI_STUDIO
                 val body = readStreamText(conn.inputStream)
                 val models = parseGenerateContentModelList(body)
                 if (models.isNotEmpty()) {
@@ -281,7 +331,7 @@ object GeminiDirectRestClient {
                 !lower.startsWith("gemini-2.") &&
                 !lower.startsWith("gemini-3.1-")
         }
-        return (primaryCandidates + liveTts).distinct().take(3)
+        return (primaryCandidates + liveTts).distinct().take(5)
     }
 
     private fun isFallbackableHttpStatus(code: Int): Boolean =
@@ -442,8 +492,15 @@ object GeminiDirectRestClient {
                         val errMsg = parseErrorMessage(body, code)
                         val httpEx = GeminiApiHttpException(code, errMsg)
                         lastError = httpEx
-                        // If Vertex v1 returns 404 for a preview model, immediately try v1beta1 before marking unavailable
-                        if (code == 404 && endpointIdx + 1 < endpoints.size) {
+                        val currentUrl = endpoints[endpointIdx]
+                        // Only switch from Google AI Studio -> Vertex Express on 401/403 (auth/API-not-enabled),
+                        // or from Vertex v1 -> v1beta1 on 404. Never mask a real Google AI Studio 404 with a Vertex 403!
+                        val nextUrl = endpoints.getOrNull(endpointIdx + 1)
+                        val shouldTryNextEndpoint = nextUrl != null && (
+                            (code == 404 && isVertexUrl(currentUrl) && isVertexUrl(nextUrl)) ||
+                                ((code == 401 || code == 403) && !isVertexUrl(currentUrl) && isVertexUrl(nextUrl))
+                            )
+                        if (shouldTryNextEndpoint) {
                             endpointIdx++
                             attempt = 0
                             continue
@@ -477,6 +534,7 @@ object GeminiDirectRestClient {
                         throw httpEx
                     }
 
+                    recordEndpointModeFromUrl(cleanKey, endpoints[endpointIdx])
                     val root = JSONObject(body)
                     val rawText = extractTextFromResponse(root)
                     val text = if (!responseSchemaKey.isNullOrBlank()) {
@@ -659,7 +717,13 @@ object GeminiDirectRestClient {
                             httpStatusCode = code,
                             modelAttempted = modelId
                         )
-                        if (code == 404 && endpointIdx + 1 < endpoints.size) {
+                        val currentUrl = endpoints[endpointIdx]
+                        val nextUrl = endpoints.getOrNull(endpointIdx + 1)
+                        val shouldTryNextEndpoint = nextUrl != null && (
+                            (code == 404 && isVertexUrl(currentUrl) && isVertexUrl(nextUrl)) ||
+                                ((code == 401 || code == 403) && !isVertexUrl(currentUrl) && isVertexUrl(nextUrl))
+                            )
+                        if (shouldTryNextEndpoint) {
                             endpointIdx++
                             variantIndex = 0
                             continue
@@ -681,6 +745,7 @@ object GeminiDirectRestClient {
                         return@withContext lastFailure
                     }
 
+                    recordEndpointModeFromUrl(cleanKey, endpoints[endpointIdx])
                     val root = JSONObject(body)
                     val candidates = root.optJSONArray("candidates")
                     if (candidates == null || candidates.length() == 0) {
@@ -808,7 +873,12 @@ object GeminiDirectRestClient {
                         val errMsg = parseErrorMessage(errBody, code)
                         val httpEx = GeminiApiHttpException(code, errMsg)
                         lastError = httpEx
-                        if (code == 404 && epIdx + 1 < streamEndpoints.size) {
+                        val nextUrl = streamEndpoints.getOrNull(epIdx + 1)
+                        val shouldTryNextEndpoint = nextUrl != null && (
+                            (code == 404 && isVertexUrl(endpointUrl) && isVertexUrl(nextUrl)) ||
+                                ((code == 401 || code == 403) && !isVertexUrl(endpointUrl) && isVertexUrl(nextUrl))
+                            )
+                        if (shouldTryNextEndpoint) {
                             continue
                         }
                         if (code == 429 || code == 404) {
@@ -830,6 +900,7 @@ object GeminiDirectRestClient {
                         throw httpEx
                     }
 
+                    recordEndpointModeFromUrl(cleanKey, endpointUrl)
                     BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
                         var line: String?
                         while (reader.readLine().also { line = it } != null) {

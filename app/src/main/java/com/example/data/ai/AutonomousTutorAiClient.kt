@@ -715,7 +715,10 @@ class AutonomousTutorAiClient(
 
         val customKey = customApiKeyProvider().trim()
         if (customKey.isNotEmpty()) {
-            val transportLabel = if (GeminiDirectRestClient.isVertexExpressKey(customKey)) {
+            val transportLabel = if (
+                GeminiDirectRestClient.getResolvedEndpointMode(customKey) ==
+                GeminiDirectRestClient.ApiEndpointMode.VERTEX_EXPRESS
+            ) {
                 "Vertex AI Express REST"
             } else {
                 "Gemini REST API"

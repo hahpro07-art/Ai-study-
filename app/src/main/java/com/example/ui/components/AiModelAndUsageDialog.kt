@@ -433,9 +433,10 @@ private fun GeminiApiKeyConfigCard(
 
     val hasSavedKey = savedApiKey.isNotBlank()
     val trimmedInput = keyInput.trim()
-    val isVertexKey = com.example.data.ai.GeminiDirectRestClient.isVertexExpressKey(
+    val activeEndpointMode = com.example.data.ai.GeminiDirectRestClient.getResolvedEndpointMode(
         trimmedInput.ifBlank { savedApiKey }
     )
+    val isVertexMode = activeEndpointMode == com.example.data.ai.GeminiDirectRestClient.ApiEndpointMode.VERTEX_EXPRESS
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -462,7 +463,7 @@ private fun GeminiApiKeyConfigCard(
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
-                    text = if (isArabic) "مفتاح Gemini / Vertex Express API" else "Gemini / Vertex Express API Key",
+                    text = if (isArabic) "مفتاح Google AI Studio / Gemini API" else "Google AI Studio / Gemini API Key",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
@@ -473,7 +474,7 @@ private fun GeminiApiKeyConfigCard(
                 ) {
                     Text(
                         text = when {
-                            hasSavedKey && isVertexKey -> "Vertex Express (AQ.)"
+                            hasSavedKey && isVertexMode -> "Vertex Express"
                             hasSavedKey -> if (isArabic) "AI Studio مفعّل" else "AI Studio Active"
                             else -> if (isArabic) "Firebase الافتراضي" else "Firebase Default"
                         },
@@ -487,9 +488,9 @@ private fun GeminiApiKeyConfigCard(
 
             Text(
                 text = if (isArabic) {
-                    "يدعم التطبيق تلقائياً مفاتيح Google AI Studio (تبدأ بـ AIza...) ومفاتيح Vertex AI Express Mode (تبدأ بـ AQ....) لجميع نسخ Gemini والصوت السحابي، أو اتركه فارغاً لاستخدام Firebase AI."
+                    "أدخل مفتاح Google AI Studio API الخاص بك (سواء يبدأ بـ AIza... أو AQ....) لتشغيل جميع نسخ Gemini والصوت السحابي مباشرة بدون App Check، أو اتركه فارغاً لاستخدام Firebase AI."
                 } else {
-                    "Automatically supports both Google AI Studio keys (AIza...) and Vertex AI Express Mode keys (AQ....) across all Gemini versions and Cloud TTS, or leave blank for Firebase AI."
+                    "Enter your Google AI Studio API key (AIza... or AQ....) to run all Gemini versions and Cloud TTS directly without App Check, or leave blank for Firebase AI."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -501,7 +502,7 @@ private fun GeminiApiKeyConfigCard(
                     keyInput = it
                     statusMessage = null
                 },
-                label = { Text(if (isArabic) "مفتاح Gemini أو Vertex Express" else "Gemini or Vertex Express Key") },
+                label = { Text(if (isArabic) "مفتاح Google AI Studio API" else "Google AI Studio API Key") },
                 placeholder = { Text("AIzaSy... / AQ.Ab8...", fontFamily = MonoFontFamily) },
                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
                 singleLine = true,
