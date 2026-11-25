@@ -137,5 +137,74 @@ class ExampleRobolectricTest {
             pptxFile.delete()
         }
     }
+
+    @Test
+    fun `parse prepared classroom board preserves vector primitives timeline cues and fallback`() {
+        val plan = com.example.data.ai.LessonPreparationPlan(
+            topicId = "topic_heart",
+            lessonTitle = "الدورة الدموية والقلب",
+            mainIdeas = listOf(
+                com.example.data.ai.PreparedIdeaNode(
+                    ideaIndex = 0,
+                    title = "حجرات القلب الأربعة",
+                    subPoints = listOf("الأذين الأيمن", "البطين الأيسر", "الصمامات القلبية")
+                )
+            )
+        )
+
+        val richJson = """
+            {
+              "title": "حجرات القلب الأربعة",
+              "summary": "يضخ القلب الدم المؤكسج وغير المؤكسج عبر أربع حجرات متكاملة.",
+              "keyPoints": ["الأذين الأيمن يستقبل الدم", "البطين الأيسر يضخ الدم للجسم"],
+              "boardElements": [
+                {
+                  "id": "el_heart_diag",
+                  "type": "VECTOR_PRIMITIVE",
+                  "title": "مخطط حجرات القلب",
+                  "content": "رسم تخطيطي لحجرات القلب الأربعة",
+                  "primitives": [
+                    {"type": "RECT", "x1": 0.15, "y1": 0.15, "x2": 0.45, "y2": 0.45, "label": "الأذين الأيمن", "color": "CHALK_CYAN"},
+                    {"type": "RECT", "x1": 0.15, "y1": 0.52, "x2": 0.45, "y2": 0.85, "label": "البطين الأيمن", "color": "CHALK_YELLOW"},
+                    {"type": "ARROW", "x1": 0.30, "y1": 0.45, "x2": 0.30, "y2": 0.52, "label": "صمام", "color": "CHALK_GREEN"}
+                  ]
+                }
+              ],
+              "segments": [
+                {"segmentId": "s0", "spokenText": "نبدأ برسم الأذين الأيمن.", "displayCaption": "الأذين الأيمن", "linkedElementIds": ["el_heart_diag"]},
+                {"segmentId": "s1", "spokenText": "ثم ينتقل الدم عبر الصمام.", "displayCaption": "الصمام والبطين", "linkedElementIds": ["el_heart_diag"]}
+              ],
+              "timelineCues": [
+                {"id": "c1", "segmentIndex": 0, "startFraction": 0.0, "endFraction": 1.0, "action": "DRAW_STEP", "targetElementId": "el_heart_diag", "primitiveIndices": [0]},
+                {"id": "c2", "segmentIndex": 1, "startFraction": 0.0, "endFraction": 0.6, "action": "DRAW_STEP", "targetElementId": "el_heart_diag", "primitiveIndices": [1, 2]},
+                {"id": "c3", "segmentIndex": 1, "startFraction": 0.6, "endFraction": 1.0, "action": "HIGHLIGHT", "targetElementId": "el_heart_diag", "primitiveIndices": [2]}
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = com.example.data.ai.ClassroomAiPrompts.parsePreparedIdeaBoard(richJson, plan, 0)
+        val vectorEl = parsed.boardElements.firstOrNull { it.type == com.example.data.ai.BoardElementType.VECTOR_PRIMITIVE }
+        assertNotNull(vectorEl)
+        assertEquals(3, vectorEl!!.primitives.size)
+        assertEquals(3, parsed.timelineCues.size)
+
+        val textOnlyJson = """
+            {
+              "title": "حجرات القلب الأربعة",
+              "summary": "ملخص نصي بدون رسم",
+              "keyPoints": ["الأذين الأيمن", "البطين الأيمن", "الصمامات"],
+              "boardElements": [
+                {"id": "note_1", "type": "TEXT_NOTE", "title": "ملاحظة", "content": "نص فقط"}
+              ],
+              "segments": [
+                {"segmentId": "s0", "spokenText": "الشرح الأول للأذين الأيمن.", "displayCaption": "الأذين"}
+              ]
+            }
+        """.trimIndent()
+        val fallback = com.example.data.ai.ClassroomAiPrompts.parsePreparedIdeaBoard(textOnlyJson, plan, 0)
+        val synthesized = fallback.boardElements.firstOrNull { it.type == com.example.data.ai.BoardElementType.VECTOR_PRIMITIVE }
+        assertNotNull(synthesized)
+        assertTrue(synthesized!!.primitives.size >= 4)
+    }
 }
 

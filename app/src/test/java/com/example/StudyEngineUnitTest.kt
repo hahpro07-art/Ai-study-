@@ -1210,6 +1210,98 @@ class StudyEngineUnitTest {
         val progress = com.example.domain.tutor.LessonPreparationEngine.computeLessonProgressPercent(mergedBoards, plan)
         assertTrue("Expected progress between 1 and 99, got $progress", progress in 1..99)
     }
+
+    @Test
+    fun classroomAiPromptsSynthesizesStructuredVectorDiagramFromLessonIdea() {
+        val diagram = com.example.data.ai.ClassroomAiPrompts.synthesizeConceptVectorDiagram(
+            elementId = "el_heart_0",
+            title = "حجرات القلب الأربعة",
+            keyPoints = listOf("الأذين الأيمن يستقبل الدم", "البطين الأيمن يضخ للرئتين", "الصمامات تنظم الاتجاه"),
+            definitions = listOf(com.example.data.ai.ConceptDefinition("الصمام التاجي", "يفصل الأذين الأيسر عن البطين الأيسر"))
+        )
+        assertEquals(com.example.data.ai.BoardElementType.VECTOR_PRIMITIVE, diagram.type)
+        assertTrue("Expected >= 5 primitives (header + arrows + nodes)", diagram.primitives.size >= 5)
+        assertTrue(diagram.primitives.any { it.type == com.example.data.ai.DrawingPrimitiveType.ARROW })
+        assertTrue(diagram.primitives.any { it.label.contains("الأذين الأيمن") })
+    }
+
+    @Test
+    fun classroomTimelineEngineSynchronizesProgressiveDrawingHighlightMoveEraseAndCompletenessGuard() {
+        val board = com.example.data.ai.ClassroomBoard(
+            id = "concept_0",
+            kind = com.example.data.ai.ClassroomBoardKind.CONCEPT,
+            conceptIndex = 0,
+            title = "الانقسام المتساوي",
+            keyPoints = listOf("تضاعف الكروموسومات", "اصطفاف الكروموسومات", "انفصال الخليتين"),
+            boardElements = listOf(
+                com.example.data.ai.SmartboardElement(
+                    id = "el_mitosis",
+                    type = com.example.data.ai.BoardElementType.VECTOR_PRIMITIVE,
+                    title = "مراحل الانقسام",
+                    primitives = listOf(
+                        com.example.data.ai.WhiteboardDrawingPrimitive(com.example.data.ai.DrawingPrimitiveType.CIRCLE, x1 = 0.25f, y1 = 0.5f, radius = 0.14f, label = "خلية أم"),
+                        com.example.data.ai.WhiteboardDrawingPrimitive(com.example.data.ai.DrawingPrimitiveType.ARROW, x1 = 0.40f, y1 = 0.5f, x2 = 0.58f, y2 = 0.5f, label = "انقسام"),
+                        com.example.data.ai.WhiteboardDrawingPrimitive(com.example.data.ai.DrawingPrimitiveType.CIRCLE, x1 = 0.74f, y1 = 0.5f, radius = 0.14f, label = "خليتان")
+                    )
+                )
+            ),
+            segments = listOf(
+                com.example.data.ai.SpokenBoardSegment("s0", "أولاً تبدأ الخلية الأم بتضاعف الكروموسومات.", "تضاعف الكروموسومات", linkedElementIds = listOf("el_mitosis")),
+                com.example.data.ai.SpokenBoardSegment("s1", "ثانياً تصطف الكروموسومات وتنتقل عبر السهم.", "اصطفاف الكروموسومات", linkedElementIds = listOf("el_mitosis")),
+                com.example.data.ai.SpokenBoardSegment("s2", "أخيراً تنفصل الخليتان وتكتمل الفكرة.", "انفصال الخليتين", linkedElementIds = listOf("el_mitosis"))
+            ),
+            timelineCues = listOf(
+                com.example.data.ai.ClassroomTimelineCue("c0", segmentIndex = 0, startFraction = 0.0f, endFraction = 1.0f, action = com.example.data.ai.VisualCueAction.DRAW_STEP, targetElementId = "el_mitosis", primitiveIndices = listOf(0)),
+                com.example.data.ai.ClassroomTimelineCue("c1", segmentIndex = 1, startFraction = 0.0f, endFraction = 0.8f, action = com.example.data.ai.VisualCueAction.DRAW_STEP, targetElementId = "el_mitosis", primitiveIndices = listOf(1)),
+                com.example.data.ai.ClassroomTimelineCue("c2", segmentIndex = 1, startFraction = 0.5f, endFraction = 1.0f, action = com.example.data.ai.VisualCueAction.MOVE, targetElementId = "el_mitosis", primitiveIndices = listOf(0), moveDx = 0.05f, moveDy = -0.02f),
+                com.example.data.ai.ClassroomTimelineCue("c3", segmentIndex = 2, startFraction = 0.0f, endFraction = 0.7f, action = com.example.data.ai.VisualCueAction.DRAW_STEP, targetElementId = "el_mitosis", primitiveIndices = listOf(2)),
+                com.example.data.ai.ClassroomTimelineCue("c4", segmentIndex = 2, startFraction = 0.7f, endFraction = 1.0f, action = com.example.data.ai.VisualCueAction.HIGHLIGHT, targetElementId = "el_mitosis", primitiveIndices = listOf(2))
+            ),
+            isPrepared = true,
+            teachingStatus = com.example.data.ai.IdeaTeachingStatus.READY
+        )
+
+        // At segment 0 halfway: ONLY primitive 0 is partially drawn; primitives 1 & 2 MUST remain hidden (0f)!
+        val t0 = com.example.domain.tutor.ClassroomTimelineEngine.computeTimelineState(board, activeSegmentIndex = 0, segmentProgress = 0.5f)
+        val elState0 = t0.elementStates["el_mitosis"]!!
+        assertEquals(0.5f, elState0.primitiveProgress[0] ?: -1f, 0.02f)
+        assertEquals(0f, elState0.primitiveProgress[1] ?: -1f, 0.001f)
+        assertEquals(0f, elState0.primitiveProgress[2] ?: -1f, 0.001f)
+        assertEquals(1, t0.drawnPrimitiveCount)
+
+        // At segment 1 end: primitive 0 moved, primitive 1 drawn, primitive 2 still hidden!
+        val t1 = com.example.domain.tutor.ClassroomTimelineEngine.computeTimelineState(board, activeSegmentIndex = 1, segmentProgress = 1.0f)
+        val elState1 = t1.elementStates["el_mitosis"]!!
+        assertEquals(1f, elState1.primitiveProgress[0] ?: 0f, 0.001f)
+        assertEquals(1f, elState1.primitiveProgress[1] ?: 0f, 0.001f)
+        assertEquals(0f, elState1.primitiveProgress[2] ?: -1f, 0.001f)
+        assertEquals(0.05f, elState1.primitiveOffsets[0]?.first ?: 0f, 0.005f)
+
+        // At segment 2 at 0.85: all 3 primitives drawn and primitive 2 highlighted!
+        val t2 = com.example.domain.tutor.ClassroomTimelineEngine.computeTimelineState(board, activeSegmentIndex = 2, segmentProgress = 0.85f)
+        val elState2 = t2.elementStates["el_mitosis"]!!
+        assertEquals(3, t2.drawnPrimitiveCount)
+        assertTrue(2 in elState2.highlightedPrimitives)
+
+        // Strict 5-state Completeness Guard:
+        // Before speaking -> READY, cannot auto-advance
+        val auditBefore = com.example.domain.tutor.ClassroomTimelineEngine.evaluateIdeaCompleteness(board)
+        assertEquals(com.example.data.ai.IdeaTeachingStatus.READY, auditBefore.status)
+        assertFalse(auditBefore.canAutoAdvance)
+
+        // After only segment 0 completes -> TEACHING, STILL cannot auto-advance!
+        val afterSeg0 = com.example.domain.tutor.ClassroomTimelineEngine.applySegmentCompleted(board, 0)
+        assertEquals(com.example.data.ai.IdeaTeachingStatus.TEACHING, afterSeg0.teachingStatus)
+        assertFalse(afterSeg0.isExplained)
+        assertFalse(com.example.domain.tutor.ClassroomTimelineEngine.evaluateIdeaCompleteness(afterSeg0).canAutoAdvance)
+
+        // After segments 1 and 2 also complete -> COMPLETED, canAutoAdvance == true!
+        val afterSeg1 = com.example.domain.tutor.ClassroomTimelineEngine.applySegmentCompleted(afterSeg0, 1)
+        val afterSeg2 = com.example.domain.tutor.ClassroomTimelineEngine.applySegmentCompleted(afterSeg1, 2)
+        assertEquals(com.example.data.ai.IdeaTeachingStatus.COMPLETED, afterSeg2.teachingStatus)
+        assertTrue(afterSeg2.isExplained)
+        assertTrue(com.example.domain.tutor.ClassroomTimelineEngine.evaluateIdeaCompleteness(afterSeg2).canAutoAdvance)
+    }
 }
 
 

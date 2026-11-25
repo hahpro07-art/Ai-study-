@@ -77,12 +77,15 @@ import com.example.domain.study.RecallQuality
 import com.example.data.ai.BusyActivityItem
 import com.example.data.ai.ClassroomBoard
 import com.example.data.ai.ClassroomBoardKind
+import com.example.data.ai.IdeaTeachingStatus
 import com.example.data.ai.InBoardQuestion
 import com.example.data.ai.LessonPreparationPlan
 import com.example.data.ai.MultiQuestionQuizState
 import com.example.data.ai.PreparationStage
 import com.example.data.ai.ProfessorControlAction
+import com.example.data.ai.ProfessorDockSide
 import com.example.domain.tutor.AutonomousTeachingStateMachine
+import com.example.domain.tutor.ClassroomTimelineEngine
 import com.example.domain.tutor.LessonPreparationEngine
 import com.example.domain.tutor.PostPresentationDecision
 import com.example.domain.tutor.SmartboardValidator
@@ -194,8 +197,13 @@ data class AutonomousTutorUiState(
     val activeBoardId: String = "",
     val activeSegmentIndexSaved: Int = 0,
     val showProfessorInBoard: Boolean = true,
+    val professorDockSide: ProfessorDockSide = ProfessorDockSide.RIGHT,
     val isBoardFullscreen: Boolean = false,
     val showLessonOutlineSheet: Boolean = false,
+    val showVoicePickerSheet: Boolean = false,
+    val pendingIncompleteGuardTargetBoardId: String? = null,
+    val pendingIncompleteGuardMissingPoints: List<String> = emptyList(),
+    val redrawTriggerCounter: Int = 0,
     val previousBoardIdBeforeQuiz: String = "",
     val inBoardQuiz: MultiQuestionQuizState = MultiQuestionQuizState(),
     val busyActivities: List<BusyActivityItem> = emptyList(),
@@ -2012,6 +2020,7 @@ class StudyAppViewModel(
                             activeBoardId = restoredActiveBoard?.id.orEmpty(),
                             activeSegmentIndexSaved = envelope.activeSegmentIndexSaved.coerceAtLeast(0),
                             showProfessorInBoard = envelope.showProfessorInBoard,
+                            professorDockSide = envelope.professorDockSide,
                             previousBoardIdBeforeQuiz = envelope.previousBoardIdBeforeQuiz,
                             inBoardQuiz = envelope.inBoardQuiz,
                             busyActivities = restoredBusy
@@ -3158,6 +3167,7 @@ class StudyAppViewModel(
             activeBoardId = st.activeBoardId,
             activeSegmentIndexSaved = st.activeSegmentIndexSaved,
             showProfessorInBoard = st.showProfessorInBoard,
+            professorDockSide = st.professorDockSide,
             previousBoardIdBeforeQuiz = st.previousBoardIdBeforeQuiz,
             inBoardQuiz = st.inBoardQuiz
         )
@@ -3288,7 +3298,10 @@ class StudyAppViewModel(
                     preferredStyle = _autonomousTutorState.value.preferredStyle,
                     language = lang,
                     selectedModel = preferences.value.selectedModel
-                ).copy(isExplained = true)
+                ).copy(
+                    teachingStatus = IdeaTeachingStatus.TEACHING,
+                    isExplained = false
+                )
 
                 val mergedBoards = LessonPreparationEngine.mergePreparedIdeaBoard(
                     existingBoards = _autonomousTutorState.value.classroomBoards,
@@ -3298,7 +3311,8 @@ class StudyAppViewModel(
                     if (node.ideaIndex == firstIdeaIndex) {
                         node.copy(
                             isPrepared = true,
-                            isExplained = true,
+                            isExplained = false,
+                            status = IdeaTeachingStatus.TEACHING,
                             questionCount = preparedFirstBoard.questions.size
                         )
                     } else node
@@ -3420,7 +3434,16 @@ class StudyAppViewModel(
                         val merged = LessonPreparationEngine.mergePreparedIdeaBoard(st.classroomBoards, prepared)
                         val updatedMainIdeas = st.preparationPlan.mainIdeas.map { node ->
                             if (node.ideaIndex == idea.ideaIndex) {
-                                node.copy(isPrepared = true, questionCount = prepared.questions.size)
+                                val nextStatus = if (node.status == IdeaTeachingStatus.COMPLETED) {
+                                    IdeaTeachingStatus.COMPLETED
+                                } else {
+                                    IdeaTeachingStatus.READY
+                                }
+                                node.copy(
+                                    isPrepared = true,
+                                    status = nextStatus,
+                                    questionCount = prepared.questions.size
+                                )
                             } else node
                         }
                         val preparedCount = updatedMainIdeas.count { it.isPrepared }
@@ -3469,15 +3492,31 @@ class StudyAppViewModel(
             return
         }
 
+        // Never prematurely mark an idea COMPLETED on tab switch; only transition READY -> TEACHING when opened/spoken.
         val updatedBoards = st.classroomBoards.map { b ->
             if (b.id == boardId && (b.kind == ClassroomBoardKind.CONCEPT || b.kind == ClassroomBoardKind.INTRO)) {
-                b.copy(isExplained = true)
+                val nextStatus = when {
+                    b.teachingStatus == IdeaTeachingStatus.COMPLETED || b.isExplained -> IdeaTeachingStatus.COMPLETED
+                    autoSpeak || b.spokenSegmentIndices.isNotEmpty() -> IdeaTeachingStatus.TEACHING
+                    b.isPrepared -> IdeaTeachingStatus.READY
+                    else -> b.teachingStatus
+                }
+                b.copy(
+                    teachingStatus = nextStatus,
+                    isExplained = nextStatus == IdeaTeachingStatus.COMPLETED
+                )
             } else b
         }
+        val updatedTarget = updatedBoards.firstOrNull { it.id == boardId } ?: target
         val updatedPlan = if (target.conceptIndex >= 0) {
             st.preparationPlan.copy(
                 mainIdeas = st.preparationPlan.mainIdeas.map { node ->
-                    if (node.ideaIndex == target.conceptIndex) node.copy(isExplained = true) else node
+                    if (node.ideaIndex == target.conceptIndex) {
+                        node.copy(
+                            status = updatedTarget.teachingStatus,
+                            isExplained = updatedTarget.teachingStatus == IdeaTeachingStatus.COMPLETED
+                        )
+                    } else node
                 }
             )
         } else st.preparationPlan
@@ -3500,6 +3539,8 @@ class StudyAppViewModel(
                 currentHeadline = target.title,
                 currentSubConcept = target.summary,
                 latestTurnEventId = nextEventId,
+                pendingIncompleteGuardTargetBoardId = null,
+                pendingIncompleteGuardMissingPoints = emptyList(),
                 teachingState = if (target.kind == ClassroomBoardKind.PRACTICE_QA || target.kind == ClassroomBoardKind.QUIZ) {
                     AutonomousTeachingState.LISTENING
                 } else {
@@ -3548,13 +3589,21 @@ class StudyAppViewModel(
                     preferredStyle = st.preferredStyle,
                     language = lang,
                     selectedModel = preferences.value.selectedModel
-                ).copy(isExplained = true)
+                ).copy(
+                    teachingStatus = IdeaTeachingStatus.TEACHING,
+                    isExplained = false
+                )
 
                 _autonomousTutorState.update { cur ->
                     val merged = LessonPreparationEngine.mergePreparedIdeaBoard(cur.classroomBoards, prepared)
                     val updatedMainIdeas = cur.preparationPlan.mainIdeas.map { node ->
                         if (node.ideaIndex == ideaIndex) {
-                            node.copy(isPrepared = true, isExplained = true, questionCount = prepared.questions.size)
+                            node.copy(
+                                isPrepared = true,
+                                isExplained = false,
+                                status = IdeaTeachingStatus.TEACHING,
+                                questionCount = prepared.questions.size
+                            )
                         } else node
                     }
                     val nextPlan = cur.preparationPlan.copy(
@@ -3602,7 +3651,7 @@ class StudyAppViewModel(
         switchClassroomBoard(LessonPreparationEngine.conceptBoardId(ideaIndex), autoSpeak = true)
     }
 
-    fun goToNextIdeaBoard() {
+    fun goToNextIdeaBoard(forceAdvance: Boolean = false) {
         val st = _autonomousTutorState.value
         val boards = st.classroomBoards
         if (boards.isEmpty()) {
@@ -3610,8 +3659,89 @@ class StudyAppViewModel(
             return
         }
         val currentIdx = boards.indexOfFirst { it.id == st.activeBoardId }.coerceAtLeast(0)
+        val currentBoard = boards.getOrNull(currentIdx)
         val nextBoard = boards.getOrNull(currentIdx + 1) ?: return
+
+        // Strict Idea Completeness Guard: never advance past an unfinished CONCEPT idea without explicit confirmation
+        if (!forceAdvance && currentBoard != null && currentBoard.kind == ClassroomBoardKind.CONCEPT && currentBoard.isPrepared) {
+            val ideaNode = st.preparationPlan.mainIdeas.firstOrNull { it.ideaIndex == currentBoard.conceptIndex }
+            val audit = ClassroomTimelineEngine.evaluateIdeaCompleteness(
+                board = currentBoard,
+                ideaNode = ideaNode,
+                activeSegmentIndex = st.activeSegmentIndexSaved
+            )
+            if (!audit.canAutoAdvance) {
+                val isAr = preferences.value.language == AppLanguage.AR
+                val missing = buildList {
+                    addAll(audit.missingPoints)
+                    val remainingSegs = (audit.totalSegmentsCount - audit.spokenSegmentsCount).coerceAtLeast(0)
+                    if (remainingSegs > 0) {
+                        add(
+                            if (isAr) "تبقّى $remainingSegs فقرة شرح صوتي لم تُكتمل بعد"
+                            else "$remainingSegs spoken explanation segment(s) remaining"
+                        )
+                    }
+                    if (!audit.visualDrawn) {
+                        add(
+                            if (isAr) "لم يكتمل رسم المخطط التوضيحي على اللوح بعد"
+                            else "Whiteboard diagram drawing has not completed yet"
+                        )
+                    }
+                }.distinct()
+                _autonomousTutorState.update { cur ->
+                    cur.copy(
+                        pendingIncompleteGuardTargetBoardId = nextBoard.id,
+                        pendingIncompleteGuardMissingPoints = missing
+                    )
+                }
+                return
+            }
+        }
+
         switchClassroomBoard(nextBoard.id, autoSpeak = true)
+    }
+
+    fun confirmForceAdvanceToNextIdea() {
+        val targetId = _autonomousTutorState.value.pendingIncompleteGuardTargetBoardId
+        _autonomousTutorState.update {
+            it.copy(
+                pendingIncompleteGuardTargetBoardId = null,
+                pendingIncompleteGuardMissingPoints = emptyList()
+            )
+        }
+        if (!targetId.isNullOrBlank()) {
+            switchClassroomBoard(targetId, autoSpeak = true)
+        } else {
+            goToNextIdeaBoard(forceAdvance = true)
+        }
+    }
+
+    fun dismissIncompleteGuard() {
+        _autonomousTutorState.update {
+            it.copy(
+                pendingIncompleteGuardTargetBoardId = null,
+                pendingIncompleteGuardMissingPoints = emptyList()
+            )
+        }
+    }
+
+    fun completeRemainingPointsForActiveIdea() {
+        val st = _autonomousTutorState.value
+        val activeBoard = st.activeClassroomBoard ?: return
+        val firstUnspoken = (0 until activeBoard.segments.size)
+            .firstOrNull { it !in activeBoard.spokenSegmentIndices }
+            ?: 0
+        _autonomousTutorState.update { cur ->
+            cur.copy(
+                pendingIncompleteGuardTargetBoardId = null,
+                pendingIncompleteGuardMissingPoints = emptyList(),
+                activeSegmentIndexSaved = firstUnspoken,
+                segments = activeBoard.segments,
+                latestTurnEventId = UUID.randomUUID().toString(),
+                teachingState = AutonomousTeachingState.PRESENTING,
+                tutorExpression = TutorExpression.EXPLAINING
+            )
+        }
     }
 
     fun goToPreviousIdeaBoard() {
@@ -3653,12 +3783,54 @@ class StudyAppViewModel(
         }
     }
 
+    fun flipProfessorDockSide() {
+        val subjectId = _workspace.value.activeSubjectId
+        _autonomousTutorState.update { st ->
+            val nextSide = if (st.professorDockSide == ProfessorDockSide.RIGHT) {
+                ProfessorDockSide.LEFT
+            } else {
+                ProfessorDockSide.RIGHT
+            }
+            st.copy(professorDockSide = nextSide)
+        }
+        if (subjectId != null) {
+            viewModelScope.launch { persistAutonomousSession(subjectId) }
+        }
+    }
+
     fun setBoardFullscreen(fullscreen: Boolean) {
         _autonomousTutorState.update { it.copy(isBoardFullscreen = fullscreen) }
     }
 
     fun setLessonOutlineSheetVisible(visible: Boolean) {
         _autonomousTutorState.update { it.copy(showLessonOutlineSheet = visible) }
+    }
+
+    fun setVoicePickerSheetVisible(visible: Boolean) {
+        _autonomousTutorState.update { it.copy(showVoicePickerSheet = visible) }
+    }
+
+    fun redrawActiveBoardDiagrams() {
+        val st = _autonomousTutorState.value
+        val activeBoard = st.activeClassroomBoard ?: return
+        val hasVectorDiagram = activeBoard.boardElements.any {
+            it.type == BoardElementType.VECTOR_PRIMITIVE || it.type == BoardElementType.SVG_PATH
+        }
+        if (hasVectorDiagram) {
+            // Replay progressive drawing & synchronized narration from segment 0
+            _autonomousTutorState.update { cur ->
+                cur.copy(
+                    redrawTriggerCounter = cur.redrawTriggerCounter + 1,
+                    activeSegmentIndexSaved = 0,
+                    segments = activeBoard.segments,
+                    latestTurnEventId = UUID.randomUUID().toString(),
+                    teachingState = AutonomousTeachingState.PRESENTING,
+                    tutorExpression = TutorExpression.EXPLAINING
+                )
+            }
+        } else {
+            runProfessorControlAction(ProfessorControlAction.REDRAW_DIAGRAM, activeBoard.summary)
+        }
     }
 
     fun recordActiveBoardSegmentPosition(boardId: String, segmentIndex: Int) {
@@ -3668,8 +3840,44 @@ class StudyAppViewModel(
             st.copy(
                 activeSegmentIndexSaved = clamped,
                 classroomBoards = st.classroomBoards.map { b ->
-                    if (b.id == boardId) b.copy(lastSpokenSegmentIndex = clamped) else b
+                    if (b.id == boardId) {
+                        val nextStatus = if (b.teachingStatus == IdeaTeachingStatus.READY || b.teachingStatus == IdeaTeachingStatus.NOT_STARTED) {
+                            IdeaTeachingStatus.TEACHING
+                        } else b.teachingStatus
+                        b.copy(lastSpokenSegmentIndex = clamped, teachingStatus = nextStatus)
+                    } else b
                 }
+            )
+        }
+        viewModelScope.launch { persistAutonomousSession(subjectId) }
+    }
+
+    fun markClassroomSegmentCompleted(boardId: String, segmentIndex: Int) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        _autonomousTutorState.update { st ->
+            val target = st.classroomBoards.firstOrNull { it.id == boardId } ?: return@update st
+            val ideaNode = st.preparationPlan.mainIdeas.firstOrNull { it.ideaIndex == target.conceptIndex }
+            val updatedBoard = ClassroomTimelineEngine.applySegmentCompleted(
+                board = target,
+                completedSegmentIndex = segmentIndex,
+                ideaNode = ideaNode
+            )
+            val updatedBoards = st.classroomBoards.map { if (it.id == boardId) updatedBoard else it }
+            val updatedMainIdeas = if (target.conceptIndex >= 0) {
+                st.preparationPlan.mainIdeas.map { node ->
+                    if (node.ideaIndex == target.conceptIndex) {
+                        node.copy(
+                            status = updatedBoard.teachingStatus,
+                            isExplained = updatedBoard.teachingStatus == IdeaTeachingStatus.COMPLETED,
+                            checklist = updatedBoard.checklist
+                        )
+                    } else node
+                }
+            } else st.preparationPlan.mainIdeas
+            st.copy(
+                classroomBoards = updatedBoards,
+                preparationPlan = st.preparationPlan.copy(mainIdeas = updatedMainIdeas),
+                activeSegmentIndexSaved = updatedBoard.lastSpokenSegmentIndex
             )
         }
         viewModelScope.launch { persistAutonomousSession(subjectId) }
@@ -3678,7 +3886,7 @@ class StudyAppViewModel(
     fun runProfessorControlAction(action: ProfessorControlAction, currentSegmentText: String) {
         when (action) {
             ProfessorControlAction.NEXT_IDEA -> {
-                goToNextIdeaBoard()
+                goToNextIdeaBoard(forceAdvance = false)
                 return
             }
             ProfessorControlAction.PREVIOUS_IDEA -> {

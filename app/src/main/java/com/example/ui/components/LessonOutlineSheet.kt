@@ -57,6 +57,7 @@ import com.example.core.AppLanguage
 import com.example.data.ai.ClassroomBoard
 import com.example.data.ai.ClassroomBoardKind
 import com.example.data.ai.ExamDifficulty
+import com.example.data.ai.IdeaTeachingStatus
 import com.example.data.ai.LessonPreparationPlan
 import com.example.data.ai.ProfessorControlAction
 import com.example.domain.tutor.LessonPreparationEngine
@@ -71,9 +72,16 @@ data class ClassroomActions(
     val onSwitchBoard: (boardId: String, autoSpeak: Boolean) -> Unit = { _, _ -> },
     val onJumpToOutlineIdea: (ideaIndex: Int) -> Unit = {},
     val onToggleProfessorInBoard: () -> Unit = {},
+    val onFlipProfessorSide: () -> Unit = {},
+    val onOpenVoicePicker: () -> Unit = {},
+    val onRedrawActiveDiagram: () -> Unit = {},
     val onSetBoardFullscreen: (Boolean) -> Unit = {},
     val onSetOutlineVisible: (Boolean) -> Unit = {},
     val onRecordSegmentPosition: (boardId: String, segmentIndex: Int) -> Unit = { _, _ -> },
+    val onMarkSegmentCompleted: (boardId: String, segmentIndex: Int) -> Unit = { _, _ -> },
+    val onConfirmForceNextIdea: () -> Unit = {},
+    val onDismissIncompleteGuard: () -> Unit = {},
+    val onCompleteRemainingPoints: () -> Unit = {},
     val onProfessorControlAction: (action: ProfessorControlAction, currentSegmentText: String) -> Unit = { _, _ -> },
     val onSubmitBoardQuestionAnswer: (boardId: String, questionId: String, answer: String) -> Unit = { _, _, _ -> },
     val onRevealBoardQuestionHint: (boardId: String, questionId: String) -> Unit = { _, _ -> },
@@ -402,22 +410,25 @@ fun LessonOutlineSheet(
                                     }
                                 }
 
-                                // Status badges row
+                                // 5-state lifecycle & completeness status badges row
+                                val resolvedStatus = matchingBoard?.teachingStatus ?: idea.status
+                                val totalReq = matchingBoard?.checklist?.requiredPoints?.size?.takeIf { it > 0 } ?: idea.subPoints.size
+                                val coveredReq = matchingBoard?.checklist?.coveredPoints?.size ?: 0
                                 FlowRow(
                                     modifier = Modifier.padding(start = 40.dp),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     OutlineTinyPill(
-                                        label = if (isExplained) (if (isAr) "تم شرحها" else "Explained")
-                                        else (if (isAr) "لم تُشرح بعد" else "Pending"),
-                                        highlight = isExplained
+                                        label = if (isAr) resolvedStatus.arLabel else resolvedStatus.enLabel,
+                                        highlight = resolvedStatus == IdeaTeachingStatus.COMPLETED
                                     )
-                                    OutlineTinyPill(
-                                        label = if (isPrepared) (if (isAr) "جاهزة فورياً" else "Prepared")
-                                        else (if (isAr) "تُحضَّر تلقائياً" else "Auto-preparing"),
-                                        highlight = isPrepared
-                                    )
+                                    if (totalReq > 0) {
+                                        OutlineTinyPill(
+                                            label = if (isAr) "تغطية النقاط: $coveredReq/$totalReq" else "Points: $coveredReq/$totalReq",
+                                            highlight = coveredReq >= totalReq && totalReq > 0
+                                        )
+                                    }
                                     if (questionsCount > 0) {
                                         OutlineTinyPill(
                                             label = if (isAr) "$questionsCount أسئلة" else "$questionsCount Qs",

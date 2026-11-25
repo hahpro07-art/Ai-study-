@@ -114,7 +114,9 @@ import com.example.data.ai.SmartboardElement
 import com.example.data.ai.SpokenBoardSegment
 import com.example.data.ai.StudentAnswerEvaluation
 import com.example.data.ai.SvgPathStroke
+import com.example.domain.tutor.ClassroomTimelineState
 import com.example.domain.tutor.SmartboardValidator
+import com.example.domain.tutor.TimelineElementRenderState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -153,12 +155,17 @@ fun DynamicSmartboardCanvas(
     modifier: Modifier = Modifier,
     segments: List<SpokenBoardSegment> = emptyList(),
     activeSegmentIndex: Int = -1,
-    segmentProgress: Float = 1f
+    segmentProgress: Float = 1f,
+    timelineState: ClassroomTimelineState? = null,
+    fullBleed: Boolean = false,
+    onRedrawDiagrams: (() -> Unit)? = null,
+    onTapElementPrimitive: ((elementId: String, primitiveIndex: Int) -> Unit)? = null
 ) {
     val isAr = language == AppLanguage.AR
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var showAllElements by remember { mutableStateOf(false) }
+    var manuallyHighlightedPrim by remember { mutableStateOf<Pair<String, Int>?>(null) }
 
     // Map each board element to the FIRST segment index that introduces/explains it
     val firstSegmentIndexById = remember(segments) {
@@ -174,32 +181,40 @@ fun DynamicSmartboardCanvas(
     // Reset "Show All" override whenever a fresh set of segments arrives so choreography plays cleanly
     LaunchedEffect(segments) {
         showAllElements = false
+        manuallyHighlightedPrim = null
     }
 
-    val queuedFutureCount = remember(elements, firstSegmentIndexById, activeSegmentIndex, showAllElements) {
+    val queuedFutureCount = remember(elements, firstSegmentIndexById, activeSegmentIndex, showAllElements, timelineState) {
         if (showAllElements || activeSegmentIndex < 0) 0
-        else elements.count { el ->
-            val firstIdx = firstSegmentIndexById[el.id]
-            firstIdx != null && firstIdx > activeSegmentIndex
+        else if (timelineState != null) {
+            elements.count { el ->
+                val st = timelineState.elementStates[el.id]
+                st != null && !st.isVisible && !st.isErased
+            }
+        } else {
+            elements.count { el ->
+                val firstIdx = firstSegmentIndexById[el.id]
+                firstIdx != null && firstIdx > activeSegmentIndex
+            }
         }
     }
 
     Surface(
         color = ChalkboardOuter,
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.5.dp, Color(0xFF2B4D45)),
-        shadowElevation = 4.dp,
+        shape = if (fullBleed) RoundedCornerShape(0.dp) else RoundedCornerShape(18.dp),
+        border = if (fullBleed) null else BorderStroke(1.5.dp, Color(0xFF2B4D45)),
+        shadowElevation = if (fullBleed) 0.dp else 4.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag("dynamic_smartboard_canvas")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Smartboard Toolbar (Header + Zoom/Reset/Clear Controls)
+            // Smartboard Toolbar (Header + Live Drawing Progress + Redraw/Zoom/Reset/Clear Controls)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color(0xFF132D27))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -214,8 +229,12 @@ fun DynamicSmartboardCanvas(
                             .clip(CircleShape)
                             .background(if (isProfessorSpeaking) Color(0xFF69F0AE) else Color(0xFF80CBC4))
                     )
+                    val drawCounter = if (timelineState != null && timelineState.totalPrimitiveCount > 0) {
+                        if (isAr) " • رسم ${timelineState.drawnPrimitiveCount}/${timelineState.totalPrimitiveCount}"
+                        else " • Drawn ${timelineState.drawnPrimitiveCount}/${timelineState.totalPrimitiveCount}"
+                    } else ""
                     Text(
-                        text = if (isAr) "السبورة الذكية التفاعلية (${elements.size})" else "Dynamic Smartboard (${elements.size})",
+                        text = (if (isAr) "لوح الشرح والرسم (${elements.size})" else "Smartboard (${elements.size})") + drawCounter,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFE0F2F1),
@@ -225,6 +244,24 @@ fun DynamicSmartboardCanvas(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onRedrawDiagrams != null && elements.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                showAllElements = false
+                                onRedrawDiagrams()
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("smartboard_redraw_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = if (isAr) "إعادة رسم المخطط خطوة بخطوة" else "Redraw diagram step by step",
+                                tint = Color(0xFF80DEEA),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
                     if (queuedFutureCount > 0 || showAllElements) {
                         IconButton(
                             onClick = { showAllElements = !showAllElements },
@@ -348,19 +385,25 @@ fun DynamicSmartboardCanvas(
                             )
                     ) {
                         elements.forEach { element ->
+                            val elTimeline = timelineState?.elementStates?.get(element.id)
                             val firstSegIdx = firstSegmentIndexById[element.id]
-                            val isQueuedForFuture = !showAllElements &&
-                                activeSegmentIndex >= 0 &&
-                                firstSegIdx != null &&
-                                firstSegIdx > activeSegmentIndex
-                            val isActive = element.id in activeLinkedElementIds || element.highlighted
+                            val isQueuedForFuture = when {
+                                showAllElements -> false
+                                elTimeline != null -> !elTimeline.isVisible
+                                activeSegmentIndex >= 0 && firstSegIdx != null -> firstSegIdx > activeSegmentIndex
+                                else -> false
+                            }
+                            val isActive = element.id in activeLinkedElementIds ||
+                                element.highlighted ||
+                                (elTimeline?.isHighlighted == true)
                             val isBeingIntroducedNow = isProfessorSpeaking &&
                                 !showAllElements &&
-                                activeSegmentIndex >= 0 &&
-                                firstSegIdx == activeSegmentIndex
+                                (elTimeline != null && elTimeline.elementRevealProgress < 0.99f ||
+                                    (activeSegmentIndex >= 0 && firstSegIdx == activeSegmentIndex))
 
-                            // Map narration progress (0.04..0.92) -> smooth live drawing/writing (0.08..1.0)
                             val targetReveal = when {
+                                showAllElements -> 1f
+                                elTimeline != null -> elTimeline.elementRevealProgress.coerceIn(0.08f, 1f)
                                 isBeingIntroducedNow -> ((segmentProgress - 0.02f) / 0.88f).coerceIn(0.08f, 1f)
                                 else -> 1f
                             }
@@ -369,6 +412,9 @@ fun DynamicSmartboardCanvas(
                                 animationSpec = tween(durationMillis = 120, easing = LinearEasing),
                                 label = "reveal_${element.id}"
                             )
+
+                            val manualPrimIdx = manuallyHighlightedPrim?.takeIf { it.first == element.id }?.second
+                            val effectiveElTimeline = if (showAllElements) null else elTimeline
 
                             AnimatedVisibility(
                                 visible = !isQueuedForFuture,
@@ -384,6 +430,12 @@ fun DynamicSmartboardCanvas(
                                     isGeneratingImage = element.id in generatingImageElementIds,
                                     imageError = imageErrorsByElementId[element.id],
                                     isAr = isAr,
+                                    timelineRenderState = effectiveElTimeline,
+                                    manuallyHighlightedPrimitive = manualPrimIdx,
+                                    onTapPrimitive = { pIdx ->
+                                        manuallyHighlightedPrim = if (manualPrimIdx == pIdx) null else (element.id to pIdx)
+                                        onTapElementPrimitive?.invoke(element.id, pIdx)
+                                    },
                                     onLoadSourcePageBitmap = onLoadSourcePageBitmap,
                                     onJumpToCitation = onJumpToCitation,
                                     onRetryScientificImage = onRetryScientificImage
@@ -467,6 +519,9 @@ private fun SmartboardElementCard(
     isGeneratingImage: Boolean,
     imageError: String?,
     isAr: Boolean,
+    timelineRenderState: TimelineElementRenderState?,
+    manuallyHighlightedPrimitive: Int?,
+    onTapPrimitive: (Int) -> Unit,
     onLoadSourcePageBitmap: suspend (String, Int) -> Bitmap?,
     onJumpToCitation: (String, Int) -> Unit,
     onRetryScientificImage: (String) -> Unit
@@ -605,12 +660,46 @@ private fun SmartboardElementCard(
                 }
 
                 BoardElementType.VECTOR_PRIMITIVE -> {
+                    val combinedHighlights = buildSet {
+                        timelineRenderState?.highlightedPrimitives?.let { addAll(it) }
+                        if (manuallyHighlightedPrimitive != null) add(manuallyHighlightedPrimitive)
+                    }
                     WhiteboardVectorCanvas(
                         primitives = element.primitives,
                         caption = "",
                         drawProgress = revealProgress,
-                        isActivelyDrawing = isActive && isProfessorSpeaking
+                        isActivelyDrawing = isActive && isProfessorSpeaking,
+                        primitiveProgressMap = timelineRenderState?.primitiveProgress?.takeIf { it.isNotEmpty() },
+                        highlightedPrimitiveIndices = combinedHighlights,
+                        erasedPrimitiveIndices = timelineRenderState?.erasedPrimitives.orEmpty(),
+                        primitiveOffsets = timelineRenderState?.primitiveOffsets.orEmpty(),
+                        onTapPrimitive = onTapPrimitive
                     )
+                    if (manuallyHighlightedPrimitive != null) {
+                        val tapped = element.primitives.getOrNull(manuallyHighlightedPrimitive)
+                        if (tapped != null && (tapped.label.isNotBlank() || tapped.subLabel.isNotBlank())) {
+                            Surface(
+                                color = ChalkboardActiveBorder.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(0.8.dp, ChalkboardActiveBorder.copy(alpha = 0.55f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = buildString {
+                                        append(if (isAr) "الجزء المحدد: " else "Selected part: ")
+                                        append(tapped.label)
+                                        if (tapped.subLabel.isNotBlank()) {
+                                            append(" — ")
+                                            append(tapped.subLabel)
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = ChalkboardActiveBorder,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
                     if (element.content.isNotBlank()) {
                         ProgressiveChalkText(
                             fullText = element.content,

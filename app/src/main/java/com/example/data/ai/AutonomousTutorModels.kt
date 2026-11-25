@@ -774,6 +774,7 @@ data class AutonomousTeachingSessionEnvelope(
     val activeBoardId: String = "",
     val activeSegmentIndexSaved: Int = 0,
     val showProfessorInBoard: Boolean = true,
+    val professorDockSide: ProfessorDockSide = ProfessorDockSide.RIGHT,
     val previousBoardIdBeforeQuiz: String = "",
     val inBoardQuiz: MultiQuestionQuizState = MultiQuestionQuizState()
 ) {
@@ -823,6 +824,7 @@ data class AutonomousTeachingSessionEnvelope(
             .put("activeBoardId", activeBoardId)
             .put("activeSegmentIndexSaved", activeSegmentIndexSaved)
             .put("showProfessorInBoard", showProfessorInBoard)
+            .put("professorDockSide", professorDockSide.key)
             .put("previousBoardIdBeforeQuiz", previousBoardIdBeforeQuiz)
             .put("inBoardQuiz", inBoardQuiz.toJsonObject())
             .toString()
@@ -888,6 +890,7 @@ data class AutonomousTeachingSessionEnvelope(
                 activeBoardId = root.optString("activeBoardId"),
                 activeSegmentIndexSaved = root.optInt("activeSegmentIndexSaved", 0),
                 showProfessorInBoard = root.optBoolean("showProfessorInBoard", true),
+                professorDockSide = ProfessorDockSide.fromKey(root.optString("professorDockSide")),
                 previousBoardIdBeforeQuiz = root.optString("previousBoardIdBeforeQuiz"),
                 inBoardQuiz = MultiQuestionQuizState.fromJsonObject(root.optJSONObject("inBoardQuiz"))
             )

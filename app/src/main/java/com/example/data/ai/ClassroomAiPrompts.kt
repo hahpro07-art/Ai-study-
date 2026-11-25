@@ -61,6 +61,8 @@ object ClassroomAiPrompts {
                   ],
                   "relationsNote": "How this idea builds on the previous idea (empty for ideaIndex 0)",
                   "starterExample": "Brief concrete example from the source",
+                  "requiredDrawings": ["Specific diagram, chart, equation, or anatomical/scientific figure to draw step-by-step on the board"],
+                  "sourceRef": "FileName p.X",
                   "questionCount": 2
                 }
               ],
@@ -83,6 +85,7 @@ object ClassroomAiPrompts {
             REQUIREMENTS:
             - Create 4 to 6 well-ordered main ideas (ideaIndex 0, 1, 2, ...).
             - For every idea with ideaIndex >= 1, provide a meaningful `relationsNote` explaining how it builds on the previous idea.
+            - For every idea, specify `requiredDrawings` describing the exact diagram/flowchart/graph/equation/anatomy/structure the professor should draw on the board.
             - Include key `definitions` inside the relevant ideas.
             - Provide 3 to 4 `starterQuestions` covering diverse types (MCQ, TRUE_FALSE, FILL_BLANK, COMPREHENSION).
         """.trimIndent()
@@ -154,6 +157,7 @@ object ClassroomAiPrompts {
             LESSON: ${plan.lessonTitle}
             IDEA #${ideaIndex + 1} OF ${plan.mainIdeas.size}: ${idea.title}
             SUB-POINTS TO COVER: ${idea.subPoints.joinToString(" | ")}
+            REQUIRED DRAWINGS FOR THIS IDEA: ${idea.requiredDrawings.joinToString(" | ").ifBlank { "Step-by-step concept diagram with labeled shapes, arrows, and relationships" }}
             DIFFICULT CONCEPTS TO CLARIFY: ${idea.difficultTerms.joinToString(" | ")}
             PREVIOUS IDEA: ${prevIdea?.title ?: "None (this is the first idea)"}
             NEXT IDEA: ${nextIdea?.title ?: "End of lesson concepts"}
@@ -175,23 +179,63 @@ object ClassroomAiPrompts {
               ],
               "boardElements": [
                 {
-                  "id": "el_${ideaIndex}_1",
-                  "type": "DEFINITION | FLOWCHART | EQUATION | CALLOUT | TABLE",
-                  "title": "Board card title",
-                  "content": "Concise structured text or formula",
+                  "id": "el_${ideaIndex}_diagram",
+                  "type": "VECTOR_PRIMITIVE",
+                  "title": "Descriptive title of the diagram being drawn live on the board",
+                  "content": "Brief caption of what this diagram illustrates",
+                  "isFromSource": true,
+                  "sourceCitation": "File p.X",
+                  "colorRole": "CHALK_CYAN",
+                  "primitives": [
+                    { "type": "ELLIPSE | CIRCLE | RECT | TRIANGLE | LINE | ARROW | AXES | CURVE | LABEL", "x1": 0.12, "y1": 0.18, "x2": 0.42, "y2": 0.44, "radius": 0.12, "label": "Clear part label", "subLabel": "Role/value", "colorRole": "CHALK_CYAN | CHALK_YELLOW | CHALK_GREEN | CHALK_PINK | CHALK_ORANGE | CHALK_WHITE", "filled": true, "dashed": false },
+                    { "type": "ARROW", "x1": 0.42, "y1": 0.31, "x2": 0.62, "y2": 0.31, "label": "Relationship / pathway", "colorRole": "CHALK_YELLOW" },
+                    { "type": "RECT", "x1": 0.62, "y1": 0.18, "x2": 0.90, "y2": 0.44, "label": "Second component", "subLabel": "Function", "colorRole": "CHALK_GREEN", "filled": true }
+                  ]
+                },
+                {
+                  "id": "el_${ideaIndex}_eq",
+                  "type": "EQUATION | TABLE | FLOWCHART | DEFINITION",
+                  "title": "Supporting equation, comparison table, or structured breakdown",
+                  "content": "Formula or concise definition",
+                  "tableHeaders": ["Column 1", "Column 2"],
+                  "tableRows": [["Value 1", "Value 2"]],
                   "flowSteps": ["Step 1", "Step 2"],
-                  "sourceCitation": "File p.X"
+                  "isFromSource": true,
+                  "sourceCitation": "File p.X",
+                  "colorRole": "CHALK_YELLOW"
+                }
+              ],
+              "timelineCues": [
+                {
+                  "id": "cue_${ideaIndex}_1",
+                  "segmentIndex": 0,
+                  "startFraction": 0.05,
+                  "endFraction": 0.90,
+                  "targetElementId": "el_${ideaIndex}_diagram",
+                  "primitiveIndices": [0, 1],
+                  "action": "DRAW_STEP",
+                  "highlightColorRole": "CHALK_YELLOW"
+                },
+                {
+                  "id": "cue_${ideaIndex}_2",
+                  "segmentIndex": 1,
+                  "startFraction": 0.05,
+                  "endFraction": 0.90,
+                  "targetElementId": "el_${ideaIndex}_diagram",
+                  "primitiveIndices": [2],
+                  "action": "DRAW_STEP",
+                  "highlightColorRole": "CHALK_GREEN"
                 }
               ],
               "segments": [
                 {
                   "segmentId": "seg_${ideaIndex}_1",
-                  "spokenText": "Natural professor speech paragraph (70-110 words) ready for offline TTS reading, with clear punctuation for natural breath pauses. Do NOT include markdown asterisks or hashes.",
+                  "spokenText": "Natural professor speech paragraph (70-110 words) ready for offline TTS reading, explicitly referring to what is being drawn right now on the board ('لاحظ هنا بينما نرسم...'). Do NOT include markdown asterisks or hashes.",
                   "displayCaption": "Clean readable subtitle matching what the professor says",
-                  "linkedElementIds": ["el_${ideaIndex}_1"],
+                  "linkedElementIds": ["el_${ideaIndex}_diagram"],
                   "isFromSource": true,
                   "sourceCitation": "File p.X",
-                  "tutorExpression": "EXPLAINING | ENCOURAGING | QUESTIONING | POINTING_BOARD"
+                  "tutorExpression": "POINTING_BOARD | EXPLAINING | ENCOURAGING | QUESTIONING"
                 }
               ],
               "questions": [
@@ -210,12 +254,13 @@ object ClassroomAiPrompts {
               ]
             }
 
-            QUALITY REQUIREMENTS:
-            - Generate 4 to 6 rich `segments` (total ~380-550 spoken words for this idea) so the professor explains deeply, walks through examples, clarifies difficult concepts, and engages the student naturally.
-            - NEVER put markdown symbols (*, **, #, `) inside `spokenText` so Android Native TextToSpeech reads it smoothly.
-            - Generate 3 to 5 crisp visual `boardElements` for the Smartboard.
-            - Generate 2 to 3 grounded `questions` (include at least 1 MCQ or TRUE_FALSE and 1 COMPREHENSION/APPLICATION/CONCEPT_LINK question).
-            - Provide at least 2 concrete `examples`.
+            MANDATORY VISUAL DRAWING & TIMELINE RULES:
+            - You MUST include AT LEAST ONE rich `VECTOR_PRIMITIVE` element (with 5 to 12 well-spaced normalized 0.05..0.95 primitives: ELLIPSE/CIRCLE/RECT/TRIANGLE/AXES/CURVE/ARROW/LINE/LABEL) illustrating the actual concept visually (e.g., cell organelles, circuit, process flow, anatomical structure, graph with AXES+CURVE, geometry, chemical pathway, or mechanism). Never leave the board as plain text cards!
+            - Provide `timelineCues` linking each `segmentIndex` (0..N-1) to the exact `primitiveIndices` or `targetElementId` drawn/highlighted while that segment is spoken, so each visual part draws live ONLY when the professor explains it.
+            - Generate 4 to 6 rich `segments` (total ~380-550 spoken words) covering: (1) definition & core drawing, (2) step-by-step relationships/components, (3) concrete worked example, (4) clarifying difficult misconceptions & recap.
+            - Clearly distinguish source-backed content (`"isFromSource": true`) from helpful supplemental analogies (`"isFromSource": false`).
+            - NEVER put markdown symbols (*, **, #, `) inside `spokenText` so Android offline TTS reads smoothly.
+            - Generate 2 to 3 grounded `questions` and at least 2 concrete `examples`.
         """.trimIndent()
     }
 
@@ -242,14 +287,35 @@ object ClassroomAiPrompts {
             (0 until defsArr.length()).mapNotNull { ConceptDefinition.fromJsonObject(defsArr.optJSONObject(it)) }
         } else idea?.definitions.orEmpty()
 
-        val elements = parseBoardElements(root.optJSONArray("boardElements") ?: root.optJSONArray("elements"), boardId)
+        val parsedElements = parseBoardElements(root.optJSONArray("boardElements") ?: root.optJSONArray("elements"), boardId)
+        val hasRealDrawing = parsedElements.any {
+            (it.type == BoardElementType.VECTOR_PRIMITIVE && it.primitives.size >= 2) ||
+                (it.type == BoardElementType.SVG_PATH && it.svgStrokes.isNotEmpty())
+        }
+        val elements = if (hasRealDrawing) {
+            parsedElements
+        } else {
+            val synthesized = synthesizeConceptVectorDiagram(
+                elementId = "${boardId}_auto_diagram",
+                title = title,
+                keyPoints = keyPoints,
+                definitions = definitions
+            )
+            listOf(synthesized) + parsedElements
+        }
+
         val segments = parseSpokenSegments(root.optJSONArray("segments"), boardId, title, keyPoints)
+        val parsedCues = ClassroomTimelineCue.listFromJsonArray(root.optJSONArray("timelineCues"))
 
         val questions = InBoardQuestion.listFromJsonArray(root.optJSONArray("questions")).map {
             it.copy(conceptIndex = ideaIndex, conceptTitle = it.conceptTitle.ifBlank { title })
         }
 
-        return ClassroomBoard(
+        val checklist = IdeaCompletenessChecklist(
+            requiredPoints = idea?.subPoints?.takeIf { it.isNotEmpty() } ?: keyPoints
+        )
+
+        val preliminaryBoard = ClassroomBoard(
             id = boardId,
             kind = ClassroomBoardKind.CONCEPT,
             title = title,
@@ -265,8 +331,20 @@ object ClassroomAiPrompts {
             questions = questions,
             isExplained = false,
             isPrepared = true,
-            lastSpokenSegmentIndex = 0
+            sourceCitation = idea?.sourceRef.orEmpty(),
+            lastSpokenSegmentIndex = 0,
+            timelineCues = parsedCues,
+            teachingStatus = IdeaTeachingStatus.READY,
+            spokenSegmentIndices = emptySet(),
+            checklist = checklist
         )
+
+        val resolvedCues = if (parsedCues.isNotEmpty()) {
+            parsedCues
+        } else {
+            com.example.domain.tutor.ClassroomTimelineEngine.resolveEffectiveCues(preliminaryBoard)
+        }
+        return preliminaryBoard.copy(timelineCues = resolvedCues)
     }
 
     fun buildTargetedActionPrompt(
@@ -292,6 +370,8 @@ object ClassroomAiPrompts {
                 "Go deeper into this idea with rigorous academic detail, underlying mechanisms, edge cases, and exam nuances from the source."
             ProfessorControlAction.SUMMARIZE_IDEA ->
                 "Produce a crisp, high-retention 3-bullet recap of this idea and a 30-second spoken summary."
+            ProfessorControlAction.REDRAW_DIAGRAM ->
+                "Draw a BRAND NEW, super-clear step-by-step VECTOR_PRIMITIVE diagram (6-10 primitives with labels & arrows) explaining this exact concept visually while narrating each part drawn."
             else -> "Clarify the current idea concisely."
         }
         val sourceText = buildChunksContext(chunks, maxChars = 6_500)
@@ -314,10 +394,14 @@ object ClassroomAiPrompts {
               "boardElements": [
                 {
                   "id": "el_act_1",
-                  "type": "DEFINITION | FLOWCHART | EQUATION | CALLOUT",
-                  "title": "Card title",
+                  "type": "VECTOR_PRIMITIVE | DEFINITION | FLOWCHART | EQUATION | TABLE",
+                  "title": "Card or diagram title",
                   "content": "Concise board note",
+                  "primitives": [
+                    { "type": "RECT | CIRCLE | ELLIPSE | ARROW | LINE | LABEL", "x1": 0.15, "y1": 0.25, "x2": 0.42, "y2": 0.55, "label": "Component", "colorRole": "CHALK_CYAN", "filled": true }
+                  ],
                   "flowSteps": ["point 1", "point 2"],
+                  "isFromSource": true,
                   "sourceCitation": ""
                 }
               ],
@@ -329,7 +413,7 @@ object ClassroomAiPrompts {
                   "linkedElementIds": ["el_act_1"],
                   "isFromSource": true,
                   "sourceCitation": "",
-                  "tutorExpression": "EXPLAINING | ENCOURAGING | POINTING_BOARD"
+                  "tutorExpression": "POINTING_BOARD | EXPLAINING | ENCOURAGING"
                 }
               ]
             }
@@ -460,21 +544,117 @@ object ClassroomAiPrompts {
         if (arr == null) return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
             val obj = arr.optJSONObject(i) ?: return@mapNotNull null
-            val title = obj.optString("title").trim()
-            val content = obj.optString("content").trim()
-            val flowSteps = parseStringArray(obj.optJSONArray("flowSteps") ?: obj.optJSONArray("bullets"))
-            if (title.isEmpty() && content.isEmpty() && flowSteps.isEmpty()) return@mapNotNull null
-            SmartboardElement(
-                id = obj.optString("id").trim().ifBlank { "${prefix}_el_${i + 1}" },
-                type = BoardElementType.fromKey(obj.optString("type")),
-                title = title,
-                content = content,
-                flowSteps = flowSteps,
-                colorRole = ChalkColorRole.CHALK_CYAN,
-                sourceCitation = obj.optString("sourceCitation").trim()
+            val parsed = SmartboardElement.fromJsonObject(obj) ?: return@mapNotNull null
+            val hasVisualOrText = parsed.title.isNotEmpty() ||
+                parsed.content.isNotEmpty() ||
+                parsed.flowSteps.isNotEmpty() ||
+                parsed.primitives.isNotEmpty() ||
+                parsed.svgStrokes.isNotEmpty() ||
+                parsed.tableRows.isNotEmpty()
+            if (!hasVisualOrText) return@mapNotNull null
+
+            val resolvedId = obj.optString("id").trim().ifBlank { "${prefix}_el_${i + 1}" }
+            val fallbackBullets = if (parsed.flowSteps.isEmpty()) {
+                parseStringArray(obj.optJSONArray("bullets"))
+            } else parsed.flowSteps
+
+            // Auto-upgrade element type if primitives or svgStrokes are provided under a generic type
+            val resolvedType = when {
+                parsed.primitives.isNotEmpty() && parsed.type == BoardElementType.TEXT_NOTE -> BoardElementType.VECTOR_PRIMITIVE
+                parsed.svgStrokes.isNotEmpty() && parsed.type == BoardElementType.TEXT_NOTE -> BoardElementType.SVG_PATH
+                parsed.tableRows.isNotEmpty() && parsed.type == BoardElementType.TEXT_NOTE -> BoardElementType.TABLE
+                else -> parsed.type
+            }
+            parsed.copy(
+                id = resolvedId,
+                type = resolvedType,
+                flowSteps = fallbackBullets
             )
         }
     }
+
+    /**
+     * Synthesizes a clean, progressive multi-node vector concept diagram from the board's
+     * real extracted key points and definitions when the AI omitted explicit vector primitives,
+     * ensuring every lesson board has a real drawn chalkboard structure.
+     */
+    fun synthesizeConceptVectorDiagram(
+        elementId: String,
+        title: String,
+        keyPoints: List<String>,
+        definitions: List<ConceptDefinition>
+    ): SmartboardElement {
+        val primitives = mutableListOf<WhiteboardDrawingPrimitive>()
+        // Central concept hub
+        primitives.add(
+            WhiteboardDrawingPrimitive(
+                type = DrawingPrimitiveType.ELLIPSE,
+                x1 = 0.34f,
+                y1 = 0.08f,
+                x2 = 0.66f,
+                y2 = 0.28f,
+                label = title.take(36),
+                colorRole = ChalkColorRole.CHALK_YELLOW,
+                filled = true
+            )
+        )
+        val branchItems = buildList {
+            keyPoints.take(4).forEach { add(it to "") }
+            if (size < 3) {
+                definitions.take(4 - size).forEach { add(it.term to it.definition.take(28)) }
+            }
+        }.ifEmpty { listOf(title to "") }.take(4)
+
+        val slots = listOf(
+            QuadSlot(0.05f, 0.44f, 0.30f, 0.68f, 0.38f, 0.27f, 0.18f, 0.43f, ChalkColorRole.CHALK_CYAN),
+            QuadSlot(0.36f, 0.46f, 0.64f, 0.70f, 0.50f, 0.28f, 0.50f, 0.45f, ChalkColorRole.CHALK_GREEN),
+            QuadSlot(0.70f, 0.44f, 0.95f, 0.68f, 0.62f, 0.27f, 0.82f, 0.43f, ChalkColorRole.CHALK_CORAL),
+            QuadSlot(0.28f, 0.75f, 0.72f, 0.93f, 0.50f, 0.70f, 0.50f, 0.75f, ChalkColorRole.CHALK_YELLOW)
+        )
+
+        branchItems.forEachIndexed { idx, (label, sub) ->
+            val slot = slots[idx % slots.size]
+            primitives.add(
+                WhiteboardDrawingPrimitive(
+                    type = DrawingPrimitiveType.ARROW,
+                    x1 = slot.ax1,
+                    y1 = slot.ay1,
+                    x2 = slot.ax2,
+                    y2 = slot.ay2,
+                    colorRole = ChalkColorRole.CHALK_WHITE
+                )
+            )
+            primitives.add(
+                WhiteboardDrawingPrimitive(
+                    type = DrawingPrimitiveType.RECT,
+                    x1 = slot.x1,
+                    y1 = slot.y1,
+                    x2 = slot.x2,
+                    y2 = slot.y2,
+                    label = label.take(34),
+                    subLabel = sub.take(28),
+                    colorRole = slot.color,
+                    filled = true
+                )
+            )
+        }
+
+        return SmartboardElement(
+            id = elementId,
+            type = BoardElementType.VECTOR_PRIMITIVE,
+            title = title,
+            content = keyPoints.firstOrNull().orEmpty(),
+            primitives = primitives,
+            isFromSource = true,
+            colorRole = ChalkColorRole.CHALK_CYAN
+        )
+    }
+
+    private data class QuadSlot(
+        val x1: Float, val y1: Float, val x2: Float, val y2: Float,
+        val ax1: Float, val ay1: Float, val ax2: Float, val ay2: Float,
+        val color: ChalkColorRole
+    )
 
     private fun parseSpokenSegments(
         arr: JSONArray?,

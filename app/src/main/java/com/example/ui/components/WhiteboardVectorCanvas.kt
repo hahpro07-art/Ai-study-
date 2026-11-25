@@ -12,6 +12,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Draw
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -73,7 +75,13 @@ fun WhiteboardVectorCanvas(
     caption: String = "",
     drawProgress: Float,
     isActivelyDrawing: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    primitiveProgressMap: Map<Int, Float>? = null,
+    highlightedPrimitiveIndices: Set<Int> = emptySet(),
+    erasedPrimitiveIndices: Set<Int> = emptySet(),
+    primitiveOffsets: Map<Int, Pair<Float, Float>> = emptyMap(),
+    aspectRatio: Float = 16f / 10f,
+    onTapPrimitive: ((Int) -> Unit)? = null
 ) {
     if (primitives.isEmpty() && additionPrimitives.isEmpty()) return
 
@@ -140,8 +148,40 @@ fun WhiteboardVectorCanvas(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 10f)
+                    .aspectRatio(aspectRatio.coerceIn(1.25f, 2.2f))
                     .clip(RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp))
+                    .then(
+                        if (onTapPrimitive != null) {
+                            Modifier.pointerInput(primitives, primitiveOffsets, erasedPrimitiveIndices) {
+                                detectTapGestures { tapOffset ->
+                                    val w = size.width.toFloat().coerceAtLeast(1f)
+                                    val h = size.height.toFloat().coerceAtLeast(1f)
+                                    val nx = (tapOffset.x / w).coerceIn(0f, 1f)
+                                    val ny = (tapOffset.y / h).coerceIn(0f, 1f)
+                                    var bestIdx = -1
+                                    var bestDist = 0.16f
+                                    primitives.forEachIndexed { idx, prim ->
+                                        if (idx in erasedPrimitiveIndices) return@forEachIndexed
+                                        val off = primitiveOffsets[idx] ?: (0f to 0f)
+                                        val cx = when (prim.type) {
+                                            DrawingPrimitiveType.CIRCLE, DrawingPrimitiveType.LABEL -> prim.x1 + off.first
+                                            else -> (prim.x1 + prim.x2) / 2f + off.first
+                                        }
+                                        val cy = when (prim.type) {
+                                            DrawingPrimitiveType.CIRCLE, DrawingPrimitiveType.LABEL -> prim.y1 + off.second
+                                            else -> (prim.y1 + prim.y2) / 2f + off.second
+                                        }
+                                        val d = kotlin.math.hypot((nx - cx).toDouble(), (ny - cy).toDouble()).toFloat()
+                                        if (d < bestDist) {
+                                            bestDist = d
+                                            bestIdx = idx
+                                        }
+                                    }
+                                    if (bestIdx >= 0) onTapPrimitive(bestIdx)
+                                }
+                            }
+                        } else Modifier
+                    )
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width
@@ -171,22 +211,39 @@ fun WhiteboardVectorCanvas(
                     val scaled = clampedProgress * totalMain
                     var activeTip: Offset? = null
 
-                    labelPaint.textSize = 12.5.dp.toPx()
+                    labelPaint.textSize = 13.dp.toPx()
                     subLabelPaint.textSize = 10.5.dp.toPx()
 
-                    primitives.forEachIndexed { idx, prim ->
-                        val localProgress = (scaled - idx).coerceIn(0f, 1f)
-                        if (localProgress > 0f) {
+                    primitives.forEachIndexed { idx, rawPrim ->
+                        if (idx in erasedPrimitiveIndices) return@forEachIndexed
+                        val localProgress = if (primitiveProgressMap != null) {
+                            (primitiveProgressMap[idx] ?: 0f).coerceIn(0f, 1f)
+                        } else {
+                            (scaled - idx).coerceIn(0f, 1f)
+                        }
+                        if (localProgress > 0.005f) {
+                            val shift = primitiveOffsets[idx]
+                            val prim = if (shift != null && (shift.first != 0f || shift.second != 0f)) {
+                                rawPrim.copy(
+                                    x1 = (rawPrim.x1 + shift.first).coerceIn(0.02f, 0.98f),
+                                    y1 = (rawPrim.y1 + shift.second).coerceIn(0.02f, 0.98f),
+                                    x2 = (rawPrim.x2 + shift.first).coerceIn(0.02f, 0.98f),
+                                    y2 = (rawPrim.y2 + shift.second).coerceIn(0.02f, 0.98f)
+                                )
+                            } else rawPrim
+                            val isHl = idx in highlightedPrimitiveIndices
                             val tip = drawVectorPrimitive(
                                 prim = prim,
                                 progress = localProgress,
+                                isHighlighted = isHl,
+                                highlightPulse = tipRadiusPulse,
                                 mapX = ::mapX,
                                 mapY = ::mapY,
                                 innerMinDim = minOf(innerW, innerH),
                                 labelPaint = labelPaint,
                                 subLabelPaint = subLabelPaint
                             )
-                            if (localProgress < 0.999f && tip != null) {
+                            if (localProgress < 0.995f && tip != null) {
                                 activeTip = tip
                             }
                         }
@@ -197,6 +254,8 @@ fun WhiteboardVectorCanvas(
                         drawVectorPrimitive(
                             prim = prim,
                             progress = 1f,
+                            isHighlighted = false,
+                            highlightPulse = 1f,
                             mapX = ::mapX,
                             mapY = ::mapY,
                             innerMinDim = minOf(innerW, innerH),
@@ -209,13 +268,13 @@ fun WhiteboardVectorCanvas(
                     if (isActivelyDrawing && activeTip != null) {
                         val tipPos = activeTip!!
                         drawCircle(
-                            color = StylusGlow.copy(alpha = 0.28f),
-                            radius = 12.dp.toPx() * tipRadiusPulse,
+                            color = StylusGlow.copy(alpha = 0.30f),
+                            radius = 13.dp.toPx() * tipRadiusPulse,
                             center = tipPos
                         )
                         drawCircle(
                             color = Color.White,
-                            radius = 4.2.dp.toPx(),
+                            radius = 4.4.dp.toPx(),
                             center = tipPos
                         )
                     }
@@ -228,14 +287,16 @@ fun WhiteboardVectorCanvas(
 private fun DrawScope.drawVectorPrimitive(
     prim: WhiteboardDrawingPrimitive,
     progress: Float,
+    isHighlighted: Boolean,
+    highlightPulse: Float,
     mapX: (Float) -> Float,
     mapY: (Float) -> Float,
     innerMinDim: Float,
     labelPaint: Paint,
     subLabelPaint: Paint
 ): Offset? {
-    val color = chalkColorFor(prim.colorRole)
-    val strokeW = 2.6.dp.toPx()
+    val color = if (isHighlighted) StylusGlow else chalkColorFor(prim.colorRole)
+    val strokeW = (if (isHighlighted) 3.4f else 2.6f).dp.toPx()
     val dashEffect = if (prim.dashed) PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f) else null
 
     fun drawPartialPath(androidPath: android.graphics.Path, drawColor: Color = color, widthPx: Float = strokeW): Offset? {
@@ -245,8 +306,20 @@ private fun DrawScope.drawVectorPrimitive(
         val targetLen = (totalLen * progress.coerceIn(0f, 1f))
         val segment = android.graphics.Path()
         pm.getSegment(0f, targetLen, segment, true)
+        val composePath = segment.asComposePath()
+        if (isHighlighted) {
+            drawPath(
+                path = composePath,
+                color = StylusGlow.copy(alpha = 0.24f),
+                style = Stroke(
+                    width = widthPx * 2.4f * highlightPulse.coerceIn(0.9f, 1.25f),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
+            )
+        }
         drawPath(
-            path = segment.asComposePath(),
+            path = composePath,
             color = drawColor,
             style = Stroke(
                 width = widthPx,
@@ -398,7 +471,12 @@ private fun DrawScope.drawVectorPrimitive(
             val tip = drawPartialPath(path)
             if (progress > 0.7f && prim.label.isNotBlank()) {
                 val alpha = ((progress - 0.7f) / 0.3f).coerceIn(0f, 1f)
-                drawChalkText(prim.label, (left + right) / 2f, (top + bottom) / 2f + 4.dp.toPx(), labelPaint, color, alpha)
+                val cx = (left + right) / 2f
+                val cy = (top + bottom) / 2f
+                drawChalkText(prim.label, cx, cy + if (prim.subLabel.isBlank()) 4.dp.toPx() else -2.dp.toPx(), labelPaint, color, alpha)
+                if (prim.subLabel.isNotBlank()) {
+                    drawChalkText(prim.subLabel, cx, cy + 12.dp.toPx(), subLabelPaint, color.copy(alpha = 0.88f), alpha)
+                }
             }
             tip
         }
@@ -412,7 +490,7 @@ private fun DrawScope.drawVectorPrimitive(
             }
             if (prim.filled && progress > 0.5f) {
                 drawCircle(
-                    color = color.copy(alpha = 0.15f * ((progress - 0.5f) * 2f).coerceIn(0f, 1f)),
+                    color = color.copy(alpha = (if (isHighlighted) 0.24f else 0.15f) * ((progress - 0.5f) * 2f).coerceIn(0f, 1f)),
                     radius = r,
                     center = Offset(cx, cy)
                 )
@@ -420,7 +498,10 @@ private fun DrawScope.drawVectorPrimitive(
             val tip = drawPartialPath(path)
             if (progress > 0.7f && prim.label.isNotBlank()) {
                 val alpha = ((progress - 0.7f) / 0.3f).coerceIn(0f, 1f)
-                drawChalkText(prim.label, cx, cy + 4.dp.toPx(), labelPaint, color, alpha)
+                drawChalkText(prim.label, cx, cy + if (prim.subLabel.isBlank()) 4.dp.toPx() else -2.dp.toPx(), labelPaint, color, alpha)
+                if (prim.subLabel.isNotBlank()) {
+                    drawChalkText(prim.subLabel, cx, cy + 12.dp.toPx(), subLabelPaint, color.copy(alpha = 0.88f), alpha)
+                }
             }
             tip
         }
@@ -436,12 +517,18 @@ private fun DrawScope.drawVectorPrimitive(
             if (prim.filled && progress > 0.5f) {
                 drawPath(
                     path = path.asComposePath(),
-                    color = color.copy(alpha = 0.14f * ((progress - 0.5f) * 2f).coerceIn(0f, 1f))
+                    color = color.copy(alpha = (if (isHighlighted) 0.24f else 0.14f) * ((progress - 0.5f) * 2f).coerceIn(0f, 1f))
                 )
             }
             val tip = drawPartialPath(path)
             if (progress > 0.7f && prim.label.isNotBlank()) {
-                drawChalkText(prim.label, (left + right) / 2f, (top + bottom) / 2f + 4.dp.toPx(), labelPaint, color, ((progress - 0.7f) / 0.3f).coerceIn(0f, 1f))
+                val alpha = ((progress - 0.7f) / 0.3f).coerceIn(0f, 1f)
+                val cx = (left + right) / 2f
+                val cy = (top + bottom) / 2f
+                drawChalkText(prim.label, cx, cy + if (prim.subLabel.isBlank()) 4.dp.toPx() else -2.dp.toPx(), labelPaint, color, alpha)
+                if (prim.subLabel.isNotBlank()) {
+                    drawChalkText(prim.subLabel, cx, cy + 12.dp.toPx(), subLabelPaint, color.copy(alpha = 0.88f), alpha)
+                }
             }
             tip
         }

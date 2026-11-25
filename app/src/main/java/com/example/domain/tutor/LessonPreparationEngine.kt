@@ -7,6 +7,8 @@ import com.example.data.ai.BusyActivityKind
 import com.example.data.ai.ChalkColorRole
 import com.example.data.ai.ClassroomBoard
 import com.example.data.ai.ClassroomBoardKind
+import com.example.data.ai.IdeaCompletenessChecklist
+import com.example.data.ai.IdeaTeachingStatus
 import com.example.data.ai.InBoardQuestion
 import com.example.data.ai.InBoardQuestionType
 import com.example.data.ai.LessonPreparationPlan
@@ -150,8 +152,11 @@ object LessonPreparationEngine {
                     boardElements = starterElements,
                     segments = emptyList(),
                     questions = ideaQuestions,
-                    isExplained = idea.isExplained,
-                    isPrepared = idea.isPrepared
+                    isExplained = idea.status == IdeaTeachingStatus.COMPLETED || idea.isExplained,
+                    isPrepared = idea.isPrepared,
+                    sourceCitation = idea.sourceRef,
+                    teachingStatus = idea.status,
+                    checklist = IdeaCompletenessChecklist(requiredPoints = idea.subPoints)
                 )
             )
         }
@@ -252,10 +257,19 @@ object LessonPreparationEngine {
                 val mergedQuestions = preparedBoard.questions.map { q ->
                     existingById[q.id]?.takeIf { it.isSubmitted } ?: q
                 }
+                val mergedStatus = when {
+                    board.teachingStatus == IdeaTeachingStatus.COMPLETED -> IdeaTeachingStatus.COMPLETED
+                    board.teachingStatus == IdeaTeachingStatus.TEACHING -> IdeaTeachingStatus.TEACHING
+                    else -> IdeaTeachingStatus.READY
+                }
                 preparedBoard.copy(
                     questions = mergedQuestions,
-                    isExplained = board.isExplained || preparedBoard.isExplained,
-                    isPrepared = true
+                    isExplained = board.isExplained && board.teachingStatus == IdeaTeachingStatus.COMPLETED,
+                    isPrepared = true,
+                    teachingStatus = mergedStatus,
+                    spokenSegmentIndices = board.spokenSegmentIndices,
+                    lastSpokenSegmentIndex = board.lastSpokenSegmentIndex.coerceIn(0, (preparedBoard.segments.lastIndex).coerceAtLeast(0)),
+                    checklist = if (board.spokenSegmentIndices.isNotEmpty()) board.checklist else preparedBoard.checklist
                 )
             } else {
                 board
@@ -436,14 +450,23 @@ object LessonPreparationEngine {
         val conceptBoards = boards.filter { it.kind == ClassroomBoardKind.CONCEPT }
         if (conceptBoards.isEmpty() && plan.mainIdeas.isEmpty()) return 0
         val totalConcepts = maxOf(conceptBoards.size, plan.mainIdeas.size).coerceAtLeast(1)
-        val explainedConcepts = conceptBoards.count { it.isExplained }
+        val conceptCredit = conceptBoards.sumOf { board ->
+            when (board.teachingStatus) {
+                IdeaTeachingStatus.COMPLETED -> 1.0
+                IdeaTeachingStatus.TEACHING -> {
+                    val segTotal = board.segments.size.coerceAtLeast(1)
+                    (board.spokenSegmentIndices.size.toDouble() / segTotal.toDouble()).coerceIn(0.1, 0.85)
+                }
+                else -> if (board.isExplained) 1.0 else 0.0
+            }
+        }
         val allQuestions = boards.flatMap { it.questions }.distinctBy { it.id }
         val solvedQuestions = allQuestions.count { it.isSubmitted }
-        val conceptShare = (explainedConcepts.toFloat() / totalConcepts.toFloat()) * 80f
+        val conceptShare = (conceptCredit / totalConcepts.toDouble()) * 80.0
         val questionShare = if (allQuestions.isEmpty()) {
-            if (explainedConcepts >= totalConcepts) 20f else 0f
+            if (conceptCredit >= totalConcepts.toDouble() - 0.01) 20.0 else 0.0
         } else {
-            (solvedQuestions.toFloat() / allQuestions.size.toFloat()) * 20f
+            (solvedQuestions.toDouble() / allQuestions.size.toDouble()) * 20.0
         }
         return (conceptShare + questionShare).toInt().coerceIn(0, 100)
     }

@@ -842,4 +842,115 @@ class HybridAudioEngineUnitTest {
         assertEquals(AudioEngineBackend.UNAVAILABLE, strictNoFallbackEngine.diagnostics.value.activeBackend)
         strictNoFallbackEngine.release()
     }
+
+    @Test
+    fun scientificSpeechNormalizerExpandsArabicMedicalTermsAndSplitsBilingualRuns() {
+        val rawBoardText = "**ملاحظة:** يحمل جزيء DNA المعلومات الوراثية وينتج ATP بمعدل 120/80 mmHg مع H2O و Na+."
+        val spokenAr = com.example.domain.voice.ScientificSpeechNormalizer.normalizeForSpeech(rawBoardText, AppLanguage.AR)
+
+        // Must strip markdown symbols and expand medical/chemical abbreviations into natural Arabic phonetics
+        assertFalse("Must strip markdown asterisks", spokenAr.contains("**"))
+        assertTrue("Expected DNA Arabic phonetic expansion, got: $spokenAr", spokenAr.contains("دي إن إيه"))
+        assertTrue("Expected ATP Arabic phonetic expansion, got: $spokenAr", spokenAr.contains("إيه تي بي"))
+        assertTrue("Expected mmHg Arabic expansion, got: $spokenAr", spokenAr.contains("ملليمتر زئبق"))
+        assertTrue("Expected H2O Arabic expansion, got: $spokenAr", spokenAr.contains("الماء"))
+        assertTrue("Expected Na+ Arabic expansion, got: $spokenAr", spokenAr.contains("أيون الصوديوم"))
+
+        // Bilingual run splitter keeps Arabic and English runs separate for clean switching
+        val runs = com.example.domain.voice.ScientificSpeechNormalizer.splitBilingualSpeechRuns(
+            "تنتج الخلية الطاقة داخل Mitochondria عبر التنفس الخلوي.",
+            AppLanguage.AR
+        )
+        assertTrue("Expected at least 2 language runs, got ${runs.size}", runs.size >= 2)
+        assertTrue(runs.any { it.language == AppLanguage.AR })
+        assertTrue(runs.any { it.language == AppLanguage.EN && it.text.contains("Mitochondria") })
+    }
+
+    @Test
+    fun localVoiceQualityRankerPrioritizesOfflineNeuralArabicVoicesOverBasicHuaweiAndPico() {
+        fun buildVoice(
+            pkg: String,
+            label: String,
+            rawName: String,
+            localeTag: String,
+            androidQ: Int
+        ): com.example.domain.voice.LocalTtsVoiceInfo {
+            val (score, isNeural) = com.example.domain.voice.LocalVoiceQualityRanker.scoreVoice(
+                enginePackage = pkg,
+                rawVoiceName = rawName,
+                localeTag = localeTag,
+                androidVoiceQuality = androidQ,
+                isOfflineInstalled = true
+            )
+            return com.example.domain.voice.LocalTtsVoiceInfo(
+                id = "$pkg|$rawName",
+                rawVoiceName = rawName,
+                displayName = label,
+                enginePackage = pkg,
+                engineLabel = label,
+                localeTag = localeTag,
+                language = AppLanguage.AR,
+                qualityScore = score,
+                isNeuralCandidate = isNeural,
+                genderHint = "أكاديمي",
+                isOfflineInstalled = true
+            )
+        }
+
+        val huaweiBasic = buildVoice("com.huawei.hiai", "Huawei HiAI TTS", "ar-xa-huawei-default", "ar-SA", 300)
+        val googleNeuralHq = buildVoice("com.google.android.tts", "Google Speech Services", "ar-xa-x-arz-local", "ar-EG", 500)
+        val sherpaVits = buildVoice("com.k2fsa.sherpa.onnx.tts.engine", "Sherpa-ONNX Neural TTS", "ar_JO-kareem-medium-vits", "ar-JO", 500)
+        val picoLegacy = buildVoice("com.svox.pico", "Pico TTS", "ar-basic", "ar", 200)
+
+        val ranked = com.example.domain.voice.LocalVoiceQualityRanker.rankVoices(
+            voices = listOf(picoLegacy, huaweiBasic, googleNeuralHq, sherpaVits),
+            preferredLanguage = AppLanguage.AR
+        )
+        assertEquals("Sherpa-ONNX Neural VITS must rank #1", sherpaVits.id, ranked[0].id)
+        assertTrue(ranked[0].isNeuralCandidate)
+        assertTrue("Google HQ local must outrank basic Huawei HiAI", googleNeuralHq.qualityScore > huaweiBasic.qualityScore)
+        assertTrue("Huawei HiAI must outrank legacy Pico", huaweiBasic.qualityScore > picoLegacy.qualityScore)
+        assertEquals(picoLegacy.id, ranked.last().id)
+    }
+
+    @Test
+    fun offlineOnlyModeInvokesOnSegmentCompletedForEveryFinishedSegment() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val driver = FakeHardwareDriver(localReady = true, localArabic = true, localEnglish = true)
+        var cloudCalls = 0
+
+        val engine = HybridProfessorAudioEngine(
+            driver = driver,
+            isOnlineProvider = { true },
+            cloudTtsProvider = { _, _ ->
+                cloudCalls++
+                CloudTtsResult.Failure("Should never be called in offlineOnlyMode")
+            },
+            dispatcher = dispatcher,
+            offlineOnlyMode = true
+        )
+
+        val completedIndices = mutableListOf<Int>()
+        var allDone = false
+        val segments = listOf(
+            SpokenBoardSegment("seg_0", "الفقرة الأولى تشرح جزيء DNA.", "1"),
+            SpokenBoardSegment("seg_1", "الفقرة الثانية تشرح طاقة ATP.", "2"),
+            SpokenBoardSegment("seg_2", "الفقرة الثالثة تلخص الفكرة بالكامل.", "3")
+        )
+
+        engine.speakSegments(
+            segments = segments,
+            language = AppLanguage.AR,
+            startIndex = 0,
+            onSegmentCompleted = { idx -> completedIndices.add(idx) },
+            onComplete = { allDone = true }
+        )
+        advanceUntilIdle()
+
+        assertTrue(allDone)
+        assertEquals(0, cloudCalls)
+        assertEquals(listOf(0, 1, 2), completedIndices)
+        engine.release()
+    }
 }
+

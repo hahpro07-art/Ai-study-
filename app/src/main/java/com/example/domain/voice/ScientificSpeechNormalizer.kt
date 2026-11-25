@@ -3,18 +3,107 @@ package com.example.domain.voice
 import com.example.core.AppLanguage
 
 /**
- * Pure-Kotlin speech normalizer that transforms scientific equations, chemical formulas,
- * mathematical operators, markdown formatting, and mixed Arabic/English academic prose into
- * natural, crystal-clear spoken text for Android TTS and Gemini Cloud TTS.
+ * A single language-tagged speech run inside a mixed Arabic/English sentence.
+ */
+data class SpeechRun(
+    val text: String,
+    val language: AppLanguage
+)
+
+/**
+ * Pure-Kotlin speech preprocessor strictly separate from displayed Smartboard text.
+ * Transforms medical/scientific acronyms, chemical formulas, ions, units, mathematical
+ * operators, and robotic punctuation into natural, smooth, human-sounding spoken Arabic
+ * or English for offline local TTS engines.
  */
 object ScientificSpeechNormalizer {
 
     private val CITATION_BRACKET_REGEX = Regex("\\[[^\\]]{2,80}\\]")
     private val MARKDOWN_CHARS_REGEX = Regex("[*_`#~|]")
     private val BLOCKQUOTE_PREFIX_REGEX = Regex("(?m)^\\s*>+\\s*")
+    private val BULLET_PREFIX_REGEX = Regex("(?m)^\\s*[•▪▸▹◦●○■□◆◇★☆\\-–—]+\\s*")
     private val SUBSCRIPT_DIGITS = mapOf(
         '₀' to "0", '₁' to "1", '₂' to "2", '₃' to "3", '₄' to "4",
         '₅' to "5", '₆' to "6", '₇' to "7", '₈' to "8", '₉' to "9"
+    )
+
+    private val MEDICAL_ACRONYMS_AR: List<Pair<Regex, String>> = listOf(
+        Regex("\\bmRNA\\b") to "إم آر إن إيه",
+        Regex("\\btRNA\\b") to "تي آر إن إيه",
+        Regex("\\brRNA\\b") to "آر آر إن إيه",
+        Regex("\\bDNA\\b") to "دي إن إيه",
+        Regex("\\bRNA\\b") to "آر إن إيه",
+        Regex("\\bATP\\b") to "إيه تي بي",
+        Regex("\\bADP\\b") to "إيه دي بي",
+        Regex("\\bAMP\\b") to "إيه إم بي",
+        Regex("\\bNADH\\b") to "إن إيه دي إتش",
+        Regex("\\bNADPH\\b") to "إن إيه دي بي إتش",
+        Regex("\\bFADH2\\b") to "إف إيه دي إتش تو",
+        Regex("\\bECG\\b") to "إي سي جي تخطيط القلب",
+        Regex("\\bEKG\\b") to "إي كي جي تخطيط القلب",
+        Regex("\\bEEG\\b") to "إي إي جي تخطيط الدماغ",
+        Regex("\\bMRI\\b") to "إم آر آي الرنين المغناطيسي",
+        Regex("\\bCT\\b") to "سي تي التصوير المقطعي",
+        Regex("\\bCNS\\b") to "الجهاز العصبي المركزي سي إن إس",
+        Regex("\\bPNS\\b") to "الجهاز العصبي الطرفي بي إن إس",
+        Regex("\\bANS\\b") to "الجهاز العصبي الذاتي",
+        Regex("\\bRBCs?\\b") to "كريات الدم الحمراء",
+        Regex("\\bWBCs?\\b") to "كريات الدم البيضاء",
+        Regex("\\bHb\\b") to "الهيموغلوبين",
+        Regex("\\bBP\\b") to "ضغط الدم",
+        Regex("\\bHR\\b") to "معدل ضربات القلب",
+        Regex("\\bGFR\\b") to "معدل الترشيح الكبيبي",
+        Regex("\\bpH\\b") to "الأس الهيدروجيني بي إتش",
+        Regex("\\bmmHg\\b") to "ملليمتر زئبق",
+        Regex("\\bmg/dL\\b", RegexOption.IGNORE_CASE) to "ملليغرام لكل ديسيلتر",
+        Regex("\\bmmol/L\\b", RegexOption.IGNORE_CASE) to "مللي مول لكل لتر",
+        Regex("\\bmL\\b") to "ملليلتر",
+        Regex("\\bμm\\b|\\bum\\b") to "ميكرومتر",
+        Regex("\\bnm\\b") to "نانومتر",
+        Regex("\\bHz\\b") to "هرتز",
+        Regex("\\bkHz\\b") to "كيلوهرتز",
+        Regex("\\bMHz\\b") to "ميغاهرتز",
+        Regex("\\bNa\\+") to "أيون الصوديوم الموجب",
+        Regex("\\bK\\+") to "أيون البوتاسيوم الموجب",
+        Regex("\\bCa2\\+|\\bCa\\+\\+") to "أيون الكالسيوم الموجب",
+        Regex("\\bCl-") to "أيون الكلوريد السالب",
+        Regex("\\bH\\+") to "أيون الهيدروجين الموجب",
+        Regex("\\bOH-") to "أيون الهيدروكسيد السالب",
+        Regex("\\bH2O\\b") to "إتش تو أو الماء",
+        Regex("\\bCO2\\b") to "سي أو تو ثاني أكسيد الكربون",
+        Regex("\\bO2\\b") to "أو تو الأكسجين",
+        Regex("\\bN2\\b") to "إن تو النيتروجين",
+        Regex("\\bH2\\b") to "إتش تو الهيدروجين",
+        Regex("\\bNH3\\b") to "إن إتش ثري الأمونيا",
+        Regex("\\bNaCl\\b") to "كلوريد الصوديوم",
+        Regex("\\bHCl\\b") to "حمض الهيدروكلوريك"
+    )
+
+    private val MEDICAL_ACRONYMS_EN: List<Pair<Regex, String>> = listOf(
+        Regex("\\bmRNA\\b") to "messenger R N A",
+        Regex("\\btRNA\\b") to "transfer R N A",
+        Regex("\\brRNA\\b") to "ribosomal R N A",
+        Regex("\\bDNA\\b") to "D N A",
+        Regex("\\bRNA\\b") to "R N A",
+        Regex("\\bATP\\b") to "A T P",
+        Regex("\\bADP\\b") to "A D P",
+        Regex("\\bECG\\b") to "E C G",
+        Regex("\\bEEG\\b") to "E E G",
+        Regex("\\bMRI\\b") to "M R I",
+        Regex("\\bCNS\\b") to "central nervous system",
+        Regex("\\bPNS\\b") to "peripheral nervous system",
+        Regex("\\bpH\\b") to "p H",
+        Regex("\\bmmHg\\b") to "millimeters of mercury",
+        Regex("\\bmg/dL\\b", RegexOption.IGNORE_CASE) to "milligrams per deciliter",
+        Regex("\\bmmol/L\\b", RegexOption.IGNORE_CASE) to "millimoles per liter",
+        Regex("\\bNa\\+") to "sodium ion",
+        Regex("\\bK\\+") to "potassium ion",
+        Regex("\\bCa2\\+|\\bCa\\+\\+") to "calcium ion",
+        Regex("\\bCl-") to "chloride ion",
+        Regex("\\bH\\+") to "hydrogen ion",
+        Regex("\\bH2O\\b") to "H 2 O",
+        Regex("\\bCO2\\b") to "C O 2",
+        Regex("\\bO2\\b") to "O 2"
     )
 
     fun normalizeForSpeech(raw: String, language: AppLanguage): String {
@@ -24,15 +113,24 @@ object ScientificSpeechNormalizer {
         var text = raw
             .replace(CITATION_BRACKET_REGEX, " ")
             .replace(BLOCKQUOTE_PREFIX_REGEX, " ")
+            .replace(BULLET_PREFIX_REGEX, " ")
             .replace(MARKDOWN_CHARS_REGEX, " ")
 
-        // Replace chemical formulas with clean spaced reading (e.g., H₂O -> H 2 O, CO₂ -> C O 2)
+        // Convert Unicode subscript digits before acronym/formula expansion
         text = Regex("([A-Z][a-z]?)([₀-₉]+)").replace(text) { m ->
             val elem = m.groupValues[1]
             val digits = m.groupValues[2].map { SUBSCRIPT_DIGITS[it] ?: it.toString() }.joinToString("")
-            "$elem $digits "
+            "$elem$digits"
         }
-        text = Regex("\\b(H2O|CO2|O2|N2|H2|NH3|CH4|HCl|NaCl|H2SO4|NaOH|CaCO3)\\b").replace(text) { m ->
+
+        // Medical & scientific acronyms, ions, and units
+        val acronymRules = if (isAr) MEDICAL_ACRONYMS_AR else MEDICAL_ACRONYMS_EN
+        for ((regex, replacement) in acronymRules) {
+            text = text.replace(regex, " $replacement ")
+        }
+
+        // Remaining general chemical formulas (e.g. CH4 -> C H 4, H2SO4 -> H 2 S O 4)
+        text = Regex("\\b(CH4|H2SO4|NaOH|CaCO3|C6H12O6)\\b").replace(text) { m ->
             m.value.replace(Regex("([A-Za-z])([0-9])"), "$1 $2 ")
         }
 
@@ -44,7 +142,7 @@ object ScientificSpeechNormalizer {
             .replace(Regex("\\^3\\b"), if (isAr) " تكعيب " else " cubed ")
             .replace(Regex("\\^([0-9n-]+)"), if (isAr) " أس $1 " else " to the power of $1 ")
 
-        // Mathematical & scientific symbols (multi-character ASCII operators before single characters)
+        // Mathematical & scientific operators
         text = text
             .replace("<=>", if (isAr) " في توازن عكسي مع " else " in reversible equilibrium with ")
             .replace("<->", if (isAr) " في توازن عكسي مع " else " in reversible equilibrium with ")
@@ -69,26 +167,91 @@ object ScientificSpeechNormalizer {
             .replace("π", if (isAr) " باي " else " pi ")
             .replace("∞", if (isAr) " ما لا نهاية " else " infinity ")
             .replace("∫", if (isAr) " تكامل " else " integral of ")
+            .replace("Ω", if (isAr) " أوم " else " ohm ")
             .replace("°C", if (isAr) " درجة مئوية " else " degrees Celsius ")
             .replace("°", if (isAr) " درجة " else " degrees ")
             .replace("%", if (isAr) " بالمئة " else " percent ")
 
-        return text
+        // Remove robotic punctuation & symbols that cause OEM TTS engines to stutter or read symbol names aloud
+        text = text
+            .replace("<", " ")
+            .replace(">", " ")
+            .replace("«", " ")
+            .replace("»", " ")
+            .replace("\"", " ")
+            .replace("“", " ")
+            .replace("”", " ")
+            .replace("(", if (isAr) "، " else ", ")
+            .replace(")", if (isAr) "، " else ", ")
+            .replace("[", " ")
+            .replace("]", " ")
+            .replace("•", if (isAr) "، " else ", ")
+            .replace("—", if (isAr) "، " else ", ")
+            .replace("–", if (isAr) "، " else ", ")
+            .replace(Regex("(?<=\\S)/(?=\\S)"), if (isAr) " أو " else " or ")
+            .replace(Regex("\\s*:\\s*"), if (isAr) "، " else ", ")
+            .replace(Regex("[،,]{2,}"), if (isAr) "،" else ",")
+            .replace(Regex("\\s+([.!؟?،,])"), "$1")
             .replace(Regex("\\s+"), " ")
             .trim()
+
+        return text
+    }
+
+    /**
+     * Splits a mixed Arabic/English sentence into smooth language-tagged runs when
+     * an embedded English technical phrase (>= 2 Latin words or >= 8 Latin chars)
+     * appears inside Arabic prose, allowing bilingual offline TTS switching.
+     */
+    fun splitBilingualSpeechRuns(text: String, primaryLanguage: AppLanguage): List<SpeechRun> {
+        val clean = text.trim()
+        if (clean.isEmpty()) return emptyList()
+        if (primaryLanguage == AppLanguage.EN) {
+            return listOf(SpeechRun(clean, AppLanguage.EN))
+        }
+
+        // Match substantial embedded English scientific phrases (e.g. "action potential" or "mitochondrial matrix")
+        val enPhraseRegex = Regex("[A-Za-z][A-Za-z0-9\\-']*(?:\\s+[A-Za-z][A-Za-z0-9\\-']*)+|[A-Za-z]{8,}")
+        val matches = enPhraseRegex.findAll(clean).toList()
+        if (matches.isEmpty()) {
+            return listOf(SpeechRun(clean, detectPrimaryLocaleLanguage(clean, primaryLanguage)))
+        }
+
+        val runs = mutableListOf<SpeechRun>()
+        var cursor = 0
+        for (m in matches) {
+            if (m.range.first > cursor) {
+                val before = clean.substring(cursor, m.range.first).trim().trim('،', ',')
+                if (before.isNotEmpty()) {
+                    runs.add(SpeechRun(before, detectPrimaryLocaleLanguage(before, primaryLanguage)))
+                }
+            }
+            val enPart = m.value.trim()
+            if (enPart.isNotEmpty()) {
+                runs.add(SpeechRun(enPart, AppLanguage.EN))
+            }
+            cursor = m.range.last + 1
+        }
+        if (cursor < clean.length) {
+            val tail = clean.substring(cursor).trim().trim('،', ',')
+            if (tail.isNotEmpty()) {
+                runs.add(SpeechRun(tail, detectPrimaryLocaleLanguage(tail, primaryLanguage)))
+            }
+        }
+        return runs.ifEmpty { listOf(SpeechRun(clean, primaryLanguage)) }
     }
 
     /**
      * Splits long narration safely into sentence-aligned chunks well below Android's
      * TextToSpeech.getMaxSpeechInputLength() limit (default 280 chars) so playback never
-     * truncates or fails on OEM Android TTS engines.
+     * truncates or cuts mid-phrase on OEM Android TTS engines.
      */
     fun splitIntoSafeSpeechChunks(text: String, maxChunkChars: Int = 280): List<String> {
         val clean = text.replace(Regex("\\s+"), " ").trim()
         if (clean.isEmpty()) return emptyList()
         if (clean.length <= maxChunkChars) return listOf(clean)
 
-        val sentences = clean.split(Regex("(?<=[.!؟?؛;:])\\s+"))
+        val sentences = clean.split(Regex("(?<=[.!؟?؛;])\\s+"))
             .map { it.trim() }
             .filter { it.isNotEmpty() }
 
@@ -104,15 +267,34 @@ object ScientificSpeechNormalizer {
         for (sentence in sentences) {
             if (sentence.length > maxChunkChars) {
                 flushBuffer()
-                val words = sentence.split(" ")
+                // Split long sentences on Arabic/English commas first before breaking by words
+                val clauses = sentence.split(Regex("(?<=[،,])\\s+"))
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
                 val sub = StringBuilder()
-                for (w in words) {
-                    if (sub.length + w.length + 1 > maxChunkChars && sub.isNotEmpty()) {
-                        chunks.add(sub.toString().trim())
-                        sub.clear()
+                for (clause in clauses) {
+                    if (clause.length > maxChunkChars) {
+                        if (sub.isNotEmpty()) {
+                            chunks.add(sub.toString().trim())
+                            sub.clear()
+                        }
+                        val words = clause.split(" ")
+                        for (w in words) {
+                            if (sub.length + w.length + 1 > maxChunkChars && sub.isNotEmpty()) {
+                                chunks.add(sub.toString().trim())
+                                sub.clear()
+                            }
+                            if (sub.isNotEmpty()) sub.append(' ')
+                            sub.append(w)
+                        }
+                    } else {
+                        if (sub.length + clause.length + 1 > maxChunkChars && sub.isNotEmpty()) {
+                            chunks.add(sub.toString().trim())
+                            sub.clear()
+                        }
+                        if (sub.isNotEmpty()) sub.append(' ')
+                        sub.append(clause)
                     }
-                    if (sub.isNotEmpty()) sub.append(' ')
-                    sub.append(w)
                 }
                 if (sub.isNotEmpty()) chunks.add(sub.toString().trim())
             } else {

@@ -75,9 +75,14 @@ enum class AudioPlaybackState {
 data class AudioDiagnostics(
     val activeBackend: AudioEngineBackend = AudioEngineBackend.INITIALIZING,
     val localEnginePackage: String = "",
+    val localEngineLabel: String = "",
+    val activeVoiceName: String = "",
+    val activeVoiceIsNeural: Boolean = false,
     val localReady: Boolean = false,
     val localArabicSupported: Boolean = false,
     val localEnglishSupported: Boolean = false,
+    val discoveredArabicVoiceCount: Int = 0,
+    val discoveredEngineCount: Int = 0,
     val lastCloudModelUsed: String = "",
     val lastCloudTransport: String = "",
     val lastHttpStatusCode: Int? = null,
@@ -371,6 +376,13 @@ data class AudioPlaybackOutcome(
  */
 internal interface ProfessorAudioHardwareDriver {
     fun initialize(onInitialized: (localReady: Boolean, pkg: String, arSupported: Boolean, enSupported: Boolean, error: String?) -> Unit)
+    fun setOnCatalogUpdated(callback: (List<LocalTtsVoiceInfo>, List<LocalTtsEngineSummary>, String) -> Unit) {}
+    fun selectLocalVoice(
+        voice: LocalTtsVoiceInfo,
+        onSwitched: (success: Boolean, pkg: String, arSupported: Boolean, enSupported: Boolean, error: String?) -> Unit
+    ) {
+        onSwitched(true, voice.enginePackage, voice.language == AppLanguage.AR, voice.language == AppLanguage.EN, null)
+    }
     fun requestAudioFocus(onFocusLost: () -> Unit)
     fun abandonAudioFocus()
     fun speakLocal(
@@ -394,6 +406,7 @@ internal interface ProfessorAudioHardwareDriver {
     fun pauseActivePlayback()
     fun stopActivePlayback()
     fun setLocalSpeechRate(rate: Float)
+    fun setLocalSpeechPitch(pitch: Float) {}
     fun release()
 }
 
@@ -421,16 +434,26 @@ private class AndroidProfessorAudioDriver(
 
     @Volatile private var activeUtteranceId: String? = null
     @Volatile private var activeChunkLen: Int = 1
+    @Volatile private var currentSpeechPitch: Float = 0.98f
+    @Volatile private var activeEnginePackage: String = ""
+    @Volatile private var selectedVoiceInfo: LocalTtsVoiceInfo? = null
+    @Volatile private var onCatalogUpdated: ((List<LocalTtsVoiceInfo>, List<LocalTtsEngineSummary>, String) -> Unit)? = null
     @Volatile private var onUtteranceStarted: (() -> Unit)? = null
     @Volatile private var onUtteranceProgress: ((Float) -> Unit)? = null
     @Volatile private var onUtteranceDone: (() -> Unit)? = null
     @Volatile private var onUtteranceError: ((String) -> Unit)? = null
 
-    private val preferredMultiLangEngines = listOf(
-        "com.google.android.tts",
-        "com.samsung.SMT",
-        "com.microsoft.tts"
-    )
+    private val discoveredVoices = mutableListOf<LocalTtsVoiceInfo>()
+    private val discoveredEngines = mutableListOf<LocalTtsEngineSummary>()
+
+    override fun setOnCatalogUpdated(callback: (List<LocalTtsVoiceInfo>, List<LocalTtsEngineSummary>, String) -> Unit) {
+        onCatalogUpdated = callback
+    }
+
+    override fun setLocalSpeechPitch(pitch: Float) {
+        currentSpeechPitch = pitch.coerceIn(0.8f, 1.2f)
+        runCatching { tts?.setPitch(currentSpeechPitch) }
+    }
 
     override fun initialize(
         onInitialized: (localReady: Boolean, pkg: String, arSupported: Boolean, enSupported: Boolean, error: String?) -> Unit
@@ -441,51 +464,63 @@ private class AndroidProfessorAudioDriver(
                     val engine = tts ?: return@OnInitListener
                     runCatching { engine.setAudioAttributes(speechAudioAttributes) }
                     val defaultPkg = runCatching { engine.defaultEngine.orEmpty() }.getOrDefault("")
-                    val arLocales = listOf(
-                        Locale.forLanguageTag("ar-SA"),
-                        Locale.forLanguageTag("ar-EG"),
-                        Locale.forLanguageTag("ar-AE"),
-                        Locale.forLanguageTag("ar-JO"),
-                        Locale.forLanguageTag("ar-XA"),
-                        Locale.forLanguageTag("ar")
+                    activeEnginePackage = defaultPkg
+
+                    val allInstalledEngines = runCatching { engine.engines.orEmpty() }.getOrDefault(emptyList())
+                    val labelByPkg = allInstalledEngines.associate { it.name.orEmpty() to it.label.orEmpty() }
+
+                    val defaultVoices = extractRealOfflineVoices(
+                        engine = engine,
+                        enginePkg = defaultPkg,
+                        rawEngineLabel = labelByPkg[defaultPkg].orEmpty()
                     )
-                    val arAvail = probeLocaleAvailable(
+                    val arAvail = defaultVoices.any { it.language == AppLanguage.AR } || probeLocaleAvailable(
                         engine = engine,
                         enginePkg = defaultPkg,
                         langCode = "ar",
-                        locales = arLocales
+                        locales = ARABIC_LOCALES
                     )
-                    val enAvail = probeLocaleAvailable(
+                    val enAvail = defaultVoices.any { it.language == AppLanguage.EN } || probeLocaleAvailable(
                         engine = engine,
                         enginePkg = defaultPkg,
                         langCode = "en",
                         locales = listOf(Locale.US, Locale.UK, Locale.ENGLISH)
                     )
 
-                    // On Huawei MatePad / HarmonyOS / EMUI, the default system engine (e.g. com.huawei.hiai / com.iflytek / com.svox.pico)
-                    // often lacks Arabic or English voices while Google Speech Services or another engine is installed.
-                    if (!arAvail) {
-                        val installedEngines = runCatching { engine.engines?.mapNotNull { it.name }.orEmpty() }.getOrDefault(emptyList())
-                        val alternatePkg = preferredMultiLangEngines.firstOrNull { it in installedEngines && it != defaultPkg }
-                            ?: installedEngines.firstOrNull { it != defaultPkg && !it.contains("pico", ignoreCase = true) }
-
-                        if (!alternatePkg.isNullOrBlank()) {
-                            safeLogI("Default TTS ($defaultPkg) lacks Arabic; probing alternate installed TTS engine: $alternatePkg")
-                            trySwitchToAlternateTtsEngine(
-                                alternatePkg = alternatePkg,
-                                fallbackPkg = defaultPkg,
-                                fallbackAr = arAvail,
-                                fallbackEn = enAvail,
-                                onInitialized = onInitialized
+                    synchronized(discoveredVoices) {
+                        discoveredVoices.clear()
+                        discoveredVoices.addAll(defaultVoices)
+                        discoveredEngines.clear()
+                        discoveredEngines.add(
+                            LocalTtsEngineSummary(
+                                packageName = defaultPkg,
+                                label = LocalVoiceQualityRanker.buildHumanEngineLabel(defaultPkg, labelByPkg[defaultPkg].orEmpty()),
+                                arabicVoiceCount = defaultVoices.count { it.language == AppLanguage.AR },
+                                englishVoiceCount = defaultVoices.count { it.language == AppLanguage.EN },
+                                hasNeuralCandidate = defaultVoices.any { it.isNeuralCandidate }
                             )
-                            return@OnInitListener
-                        }
+                        )
                     }
 
-                    configureUtteranceListener(engine)
-                    safeLogI("Local Android TTS ready (engine=$defaultPkg, arSupported=$arAvail, enSupported=$enAvail)")
-                    mainHandler.post {
-                        onInitialized(true, defaultPkg, arAvail, enAvail, null)
+                    // Probe ALL other installed Android TTS engines (e.g., Sherpa-ONNX, Piper, Google Speech Services,
+                    // Acapela, Samsung SMT, RHVoice) even when Huawei HiAI has basic Arabic, so we discover ALL
+                    // real offline voices and auto-select the highest-quality Neural Arabic engine available!
+                    val otherPkgs = allInstalledEngines
+                        .mapNotNull { it.name?.takeIf { n -> n.isNotBlank() && n != defaultPkg && !n.contains("pico", ignoreCase = true) } }
+                        .distinct()
+                        .take(5)
+
+                    if (otherPkgs.isNotEmpty()) {
+                        probeAdditionalInstalledEngines(
+                            remainingPkgs = otherPkgs,
+                            labelByPkg = labelByPkg,
+                            defaultPkg = defaultPkg,
+                            defaultAr = arAvail,
+                            defaultEn = enAvail,
+                            onAllProbed = onInitialized
+                        )
+                    } else {
+                        finalizeEngineSelectionAndNotify(defaultPkg, arAvail, enAvail, onInitialized)
                     }
                 } else {
                     safeLogW("Local Android TTS init failed (status=$status)")
@@ -503,57 +538,281 @@ private class AndroidProfessorAudioDriver(
         }
     }
 
-    private fun trySwitchToAlternateTtsEngine(
-        alternatePkg: String,
-        fallbackPkg: String,
-        fallbackAr: Boolean,
-        fallbackEn: Boolean,
-        onInitialized: (localReady: Boolean, pkg: String, arSupported: Boolean, enSupported: Boolean, error: String?) -> Unit
+    private fun probeAdditionalInstalledEngines(
+        remainingPkgs: List<String>,
+        labelByPkg: Map<String, String>,
+        defaultPkg: String,
+        defaultAr: Boolean,
+        defaultEn: Boolean,
+        onAllProbed: (localReady: Boolean, pkg: String, arSupported: Boolean, enSupported: Boolean, error: String?) -> Unit
     ) {
-        var altTts: TextToSpeech? = null
-        val altListener = TextToSpeech.OnInitListener { altStatus ->
-            val candidate = altTts
-            if (altStatus == TextToSpeech.SUCCESS && candidate != null) {
-                runCatching { candidate.setAudioAttributes(speechAudioAttributes) }
-                val altAr = probeLocaleAvailable(
-                    engine = candidate,
-                    enginePkg = alternatePkg,
-                    langCode = "ar",
-                    locales = listOf(Locale.forLanguageTag("ar-SA"), Locale.forLanguageTag("ar-EG"), Locale.forLanguageTag("ar"))
-                )
-                val altEn = probeLocaleAvailable(
-                    engine = candidate,
-                    enginePkg = alternatePkg,
-                    langCode = "en",
-                    locales = listOf(Locale.US, Locale.UK, Locale.ENGLISH)
-                )
-                if (altAr || (altEn && !fallbackEn)) {
-                    val old = tts
-                    tts = candidate
-                    runCatching { old?.shutdown() }
-                    configureUtteranceListener(candidate)
-                    safeLogI("Switched to alternate Android TTS ($alternatePkg, arSupported=$altAr, enSupported=$altEn)")
-                    mainHandler.post {
-                        onInitialized(true, alternatePkg, altAr, altEn, null)
+        if (remainingPkgs.isEmpty()) {
+            // Check if a discovered voice from another engine beats the default engine for Arabic!
+            val rankedAll = synchronized(discoveredVoices) {
+                LocalVoiceQualityRanker.rankVoices(discoveredVoices.toList(), AppLanguage.AR)
+            }
+            val bestArabic = rankedAll.firstOrNull { it.language == AppLanguage.AR }
+            val defaultBestArabic = rankedAll.firstOrNull { it.language == AppLanguage.AR && it.enginePackage == defaultPkg }
+            val shouldUpgradeEngine = bestArabic != null &&
+                bestArabic.enginePackage != defaultPkg &&
+                (defaultBestArabic == null || bestArabic.qualityScore > defaultBestArabic.qualityScore + 4)
+
+            if (shouldUpgradeEngine && bestArabic != null) {
+                safeLogI("Auto-upgrading local TTS from $defaultPkg to higher-quality offline engine: ${bestArabic.enginePackage} (${bestArabic.displayName})")
+                selectLocalVoice(bestArabic) { ok, pkg, arOk, enOk, _ ->
+                    if (ok) {
+                        onAllProbed(true, pkg, arOk, enOk, null)
+                    } else {
+                        finalizeEngineSelectionAndNotify(defaultPkg, defaultAr, defaultEn, onAllProbed)
                     }
-                    return@OnInitListener
+                }
+            } else {
+                finalizeEngineSelectionAndNotify(defaultPkg, defaultAr, defaultEn, onAllProbed)
+            }
+            return
+        }
+
+        val nextPkg = remainingPkgs.first()
+        val tail = remainingPkgs.drop(1)
+        var probeTts: TextToSpeech? = null
+        val probeListener = TextToSpeech.OnInitListener { probeStatus ->
+            val candidate = probeTts
+            if (probeStatus == TextToSpeech.SUCCESS && candidate != null) {
+                val voices = extractRealOfflineVoices(
+                    engine = candidate,
+                    enginePkg = nextPkg,
+                    rawEngineLabel = labelByPkg[nextPkg].orEmpty()
+                )
+                synchronized(discoveredVoices) {
+                    discoveredVoices.addAll(voices)
+                    discoveredEngines.add(
+                        LocalTtsEngineSummary(
+                            packageName = nextPkg,
+                            label = LocalVoiceQualityRanker.buildHumanEngineLabel(nextPkg, labelByPkg[nextPkg].orEmpty()),
+                            arabicVoiceCount = voices.count { it.language == AppLanguage.AR },
+                            englishVoiceCount = voices.count { it.language == AppLanguage.EN },
+                            hasNeuralCandidate = voices.any { it.isNeuralCandidate }
+                        )
+                    )
                 }
             }
-            // Keep original engine if alternate didn't improve language support
             runCatching { candidate?.shutdown() }
-            tts?.let { configureUtteranceListener(it) }
-            mainHandler.post {
-                onInitialized(true, fallbackPkg, fallbackAr, fallbackEn, null)
+            probeAdditionalInstalledEngines(tail, labelByPkg, defaultPkg, defaultAr, defaultEn, onAllProbed)
+        }
+        runCatching {
+            probeTts = TextToSpeech(appContext, probeListener, nextPkg)
+        }.onFailure {
+            probeAdditionalInstalledEngines(tail, labelByPkg, defaultPkg, defaultAr, defaultEn, onAllProbed)
+        }
+    }
+
+    private fun finalizeEngineSelectionAndNotify(
+        pkg: String,
+        arAvail: Boolean,
+        enAvail: Boolean,
+        onInitialized: (localReady: Boolean, pkg: String, arSupported: Boolean, enSupported: Boolean, error: String?) -> Unit
+    ) {
+        tts?.let { configureUtteranceListener(it) }
+        val rankedVoices: List<LocalTtsVoiceInfo>
+        val enginesSnapshot: List<LocalTtsEngineSummary>
+        synchronized(discoveredVoices) {
+            rankedVoices = LocalVoiceQualityRanker.rankVoices(discoveredVoices.distinctBy { it.id }, AppLanguage.AR)
+            enginesSnapshot = discoveredEngines.distinctBy { it.packageName }
+        }
+        val activeBest = selectedVoiceInfo?.takeIf { v -> rankedVoices.any { it.id == v.id } }
+            ?: rankedVoices.firstOrNull { it.enginePackage == pkg && it.language == AppLanguage.AR }
+            ?: rankedVoices.firstOrNull { it.enginePackage == pkg }
+            ?: rankedVoices.firstOrNull()
+        selectedVoiceInfo = activeBest
+        safeLogI("Local Android TTS ready (engine=$pkg, arSupported=$arAvail, enSupported=$enAvail, voices=${rankedVoices.size})")
+        mainHandler.post {
+            onCatalogUpdated?.invoke(rankedVoices, enginesSnapshot, activeBest?.id.orEmpty())
+            onInitialized(true, pkg, arAvail, enAvail, null)
+        }
+    }
+
+    override fun selectLocalVoice(
+        voice: LocalTtsVoiceInfo,
+        onSwitched: (success: Boolean, pkg: String, arSupported: Boolean, enSupported: Boolean, error: String?) -> Unit
+    ) {
+        selectedVoiceInfo = voice
+        if (voice.enginePackage.isBlank() || voice.enginePackage == activeEnginePackage) {
+            val engine = tts
+            if (engine != null) {
+                applyVoiceObjectIfFound(engine, voice)
+                val arOk = probeLocaleAvailable(engine, activeEnginePackage, "ar", ARABIC_LOCALES)
+                val enOk = probeLocaleAvailable(engine, activeEnginePackage, "en", listOf(Locale.US, Locale.UK, Locale.ENGLISH))
+                val (voicesSnap, enginesSnap) = synchronized(discoveredVoices) {
+                    LocalVoiceQualityRanker.rankVoices(discoveredVoices.distinctBy { it.id }, AppLanguage.AR) to
+                        discoveredEngines.distinctBy { it.packageName }
+                }
+                mainHandler.post {
+                    onCatalogUpdated?.invoke(voicesSnap, enginesSnap, voice.id)
+                    onSwitched(true, activeEnginePackage, arOk, enOk, null)
+                }
+                return
+            }
+        }
+
+        // Switch underlying Android TextToSpeech engine package live!
+        var newTts: TextToSpeech? = null
+        val switchListener = TextToSpeech.OnInitListener { status ->
+            val candidate = newTts
+            if (status == TextToSpeech.SUCCESS && candidate != null) {
+                runCatching { candidate.setAudioAttributes(speechAudioAttributes) }
+                applyVoiceObjectIfFound(candidate, voice)
+                val arOk = probeLocaleAvailable(candidate, voice.enginePackage, "ar", ARABIC_LOCALES)
+                val enOk = probeLocaleAvailable(candidate, voice.enginePackage, "en", listOf(Locale.US, Locale.UK, Locale.ENGLISH))
+                val old = tts
+                tts = candidate
+                activeEnginePackage = voice.enginePackage
+                runCatching { old?.shutdown() }
+                configureUtteranceListener(candidate)
+                val (voicesSnap, enginesSnap) = synchronized(discoveredVoices) {
+                    LocalVoiceQualityRanker.rankVoices(discoveredVoices.distinctBy { it.id }, AppLanguage.AR) to
+                        discoveredEngines.distinctBy { it.packageName }
+                }
+                mainHandler.post {
+                    onCatalogUpdated?.invoke(voicesSnap, enginesSnap, voice.id)
+                    onSwitched(true, voice.enginePackage, arOk, enOk, null)
+                }
+            } else {
+                runCatching { candidate?.shutdown() }
+                mainHandler.post {
+                    onSwitched(false, activeEnginePackage, false, false, "Failed switching TTS engine to ${voice.enginePackage}")
+                }
             }
         }
         runCatching {
-            altTts = TextToSpeech(appContext, altListener, alternatePkg)
-        }.onFailure {
-            tts?.let { configureUtteranceListener(it) }
+            newTts = TextToSpeech(appContext, switchListener, voice.enginePackage)
+        }.onFailure { err ->
             mainHandler.post {
-                onInitialized(true, fallbackPkg, fallbackAr, fallbackEn, null)
+                onSwitched(false, activeEnginePackage, false, false, err.localizedMessage ?: "Engine switch error")
             }
         }
+    }
+
+    private fun applyVoiceObjectIfFound(engine: TextToSpeech, target: LocalTtsVoiceInfo): Boolean {
+        val voiceObj = runCatching {
+            engine.voices.orEmpty().firstOrNull { it.name == target.rawVoiceName }
+        }.getOrNull()
+        if (voiceObj != null) {
+            return runCatching { engine.setVoice(voiceObj) == TextToSpeech.SUCCESS }.getOrDefault(false)
+        }
+        val loc = Locale.forLanguageTag(target.localeTag)
+        return runCatching { engine.setLanguage(loc) >= TextToSpeech.LANG_AVAILABLE }.getOrDefault(false)
+    }
+
+    private fun extractRealOfflineVoices(
+        engine: TextToSpeech,
+        enginePkg: String,
+        rawEngineLabel: String
+    ): List<LocalTtsVoiceInfo> {
+        val engineLabel = LocalVoiceQualityRanker.buildHumanEngineLabel(enginePkg, rawEngineLabel)
+        val result = mutableListOf<LocalTtsVoiceInfo>()
+        val rawVoices = runCatching { engine.voices.orEmpty() }.getOrDefault(emptyList())
+
+        for (v in rawVoices) {
+            val langCode = v.locale?.language?.lowercase().orEmpty()
+            val appLang = when (langCode) {
+                "ar" -> AppLanguage.AR
+                "en" -> AppLanguage.EN
+                else -> continue
+            }
+            val notInstalled = v.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) == true
+            if (notInstalled || v.isNetworkConnectionRequired) continue
+            val localeTag = v.locale?.toLanguageTag().orEmpty().ifBlank { if (appLang == AppLanguage.AR) "ar-SA" else "en-US" }
+            val (score, isNeural) = LocalVoiceQualityRanker.scoreVoice(
+                enginePackage = enginePkg,
+                rawVoiceName = v.name.orEmpty(),
+                localeTag = localeTag,
+                androidVoiceQuality = v.quality,
+                isOfflineInstalled = true
+            )
+            result.add(
+                LocalTtsVoiceInfo(
+                    id = "$enginePkg::${v.name}",
+                    rawVoiceName = v.name.orEmpty(),
+                    displayName = LocalVoiceQualityRanker.buildHumanVoiceLabel(
+                        engineLabel = engineLabel,
+                        localeTag = localeTag,
+                        rawVoiceName = v.name.orEmpty(),
+                        isNeural = isNeural,
+                        isAr = appLang == AppLanguage.AR
+                    ),
+                    enginePackage = enginePkg,
+                    engineLabel = engineLabel,
+                    localeTag = localeTag,
+                    language = appLang,
+                    qualityScore = score,
+                    isNeuralCandidate = isNeural,
+                    genderHint = LocalVoiceQualityRanker.inferGenderHint(v.name.orEmpty(), isAr = appLang == AppLanguage.AR),
+                    isOfflineInstalled = true
+                )
+            )
+        }
+
+        // Huawei HarmonyOS / EMUI engines often expose Arabic via isLanguageAvailable() without listing Voice objects.
+        if (result.none { it.language == AppLanguage.AR }) {
+            val matchedArLocale = ARABIC_LOCALES.firstOrNull { loc ->
+                runCatching { engine.isLanguageAvailable(loc) >= TextToSpeech.LANG_AVAILABLE }.getOrDefault(false)
+            }
+            if (matchedArLocale != null && !enginePkg.contains("pico", ignoreCase = true)) {
+                val tag = matchedArLocale.toLanguageTag()
+                val (score, isNeural) = LocalVoiceQualityRanker.scoreVoice(enginePkg, tag, tag, 300, true)
+                result.add(
+                    LocalTtsVoiceInfo(
+                        id = "$enginePkg::$tag",
+                        rawVoiceName = tag,
+                        displayName = LocalVoiceQualityRanker.buildHumanVoiceLabel(engineLabel, tag, "", isNeural, isAr = true),
+                        enginePackage = enginePkg,
+                        engineLabel = engineLabel,
+                        localeTag = tag,
+                        language = AppLanguage.AR,
+                        qualityScore = score,
+                        isNeuralCandidate = isNeural,
+                        genderHint = "أكاديمي",
+                        isOfflineInstalled = true
+                    )
+                )
+            }
+        }
+        if (result.none { it.language == AppLanguage.EN }) {
+            val matchedEnLocale = listOf(Locale.US, Locale.UK, Locale.ENGLISH).firstOrNull { loc ->
+                runCatching { engine.isLanguageAvailable(loc) >= TextToSpeech.LANG_AVAILABLE }.getOrDefault(false)
+            }
+            if (matchedEnLocale != null) {
+                val tag = matchedEnLocale.toLanguageTag()
+                val (score, isNeural) = LocalVoiceQualityRanker.scoreVoice(enginePkg, tag, tag, 300, true)
+                result.add(
+                    LocalTtsVoiceInfo(
+                        id = "$enginePkg::$tag",
+                        rawVoiceName = tag,
+                        displayName = LocalVoiceQualityRanker.buildHumanVoiceLabel(engineLabel, tag, "", isNeural, isAr = false),
+                        enginePackage = enginePkg,
+                        engineLabel = engineLabel,
+                        localeTag = tag,
+                        language = AppLanguage.EN,
+                        qualityScore = score,
+                        isNeuralCandidate = isNeural,
+                        genderHint = "Standard",
+                        isOfflineInstalled = true
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    companion object {
+        private val ARABIC_LOCALES = listOf(
+            Locale.forLanguageTag("ar-SA"),
+            Locale.forLanguageTag("ar-EG"),
+            Locale.forLanguageTag("ar-AE"),
+            Locale.forLanguageTag("ar-JO"),
+            Locale.forLanguageTag("ar-XA"),
+            Locale.forLanguageTag("ar")
+        )
     }
 
     private fun configureUtteranceListener(engine: TextToSpeech) {
@@ -614,7 +873,7 @@ private class AndroidProfessorAudioDriver(
             )
 
         engine.setSpeechRate(speechRate)
-        engine.setPitch(0.98f)
+        engine.setPitch(currentSpeechPitch)
 
         val uttId = "seg_${UUID.randomUUID()}"
         activeUtteranceId = uttId
@@ -1102,7 +1361,21 @@ private class AndroidProfessorAudioDriver(
             listOf(Locale.US, Locale.UK, Locale.ENGLISH)
         }
 
-        // Prefer the highest-quality local offline Voice matching the requested language
+        // Prefer the user-selected local voice if it matches the requested language and active engine
+        val preferred = selectedVoiceInfo
+        if (preferred != null && preferred.language == language && preferred.enginePackage == activeEnginePackage) {
+            val matchedObj = runCatching {
+                engine.voices.orEmpty().firstOrNull { it.name == preferred.rawVoiceName }
+            }.getOrNull()
+            if (matchedObj != null) {
+                val res = runCatching { engine.setVoice(matchedObj) }.getOrDefault(TextToSpeech.ERROR)
+                if (res == TextToSpeech.SUCCESS) {
+                    return matchedObj.locale ?: candidates.first()
+                }
+            }
+        }
+
+        // Otherwise prefer the highest-quality local offline Voice matching the requested language
         val bestVoice = runCatching {
             engine.voices.orEmpty()
                 .filter { v ->
@@ -1183,6 +1456,18 @@ class HybridProfessorAudioEngine internal constructor(
     private val _speechRate = MutableStateFlow(1.0f)
     val speechRate: StateFlow<Float> = _speechRate.asStateFlow()
 
+    private val _speechPitch = MutableStateFlow(0.98f)
+    val speechPitch: StateFlow<Float> = _speechPitch.asStateFlow()
+
+    private val _availableVoices = MutableStateFlow<List<LocalTtsVoiceInfo>>(emptyList())
+    val availableVoices: StateFlow<List<LocalTtsVoiceInfo>> = _availableVoices.asStateFlow()
+
+    private val _installedEngines = MutableStateFlow<List<LocalTtsEngineSummary>>(emptyList())
+    val installedEngines: StateFlow<List<LocalTtsEngineSummary>> = _installedEngines.asStateFlow()
+
+    private val _selectedVoiceId = MutableStateFlow("")
+    val selectedVoiceId: StateFlow<String> = _selectedVoiceId.asStateFlow()
+
     private val _activeSegmentIndex = MutableStateFlow(-1)
     val activeSegmentIndex: StateFlow<Int> = _activeSegmentIndex.asStateFlow()
 
@@ -1216,6 +1501,7 @@ class HybridProfessorAudioEngine internal constructor(
     private var activeChunkIndex: Int = 0
     private var activeBatchSpans: List<CloudSegmentSpan> = emptyList()
     private var activeBatchEndSegmentIndex: Int = -1
+    private var onSegmentCompletedCallback: ((Int) -> Unit)? = null
     private var onQueueComplete: (() -> Unit)? = null
     private var onQueueError: ((String) -> Unit)? = null
     private var wasPlayingBeforeLifecyclePause: Boolean = false
@@ -1228,11 +1514,25 @@ class HybridProfessorAudioEngine internal constructor(
         val segments: List<SpokenBoardSegment>,
         val language: AppLanguage,
         val startIndex: Int,
+        val onSegmentCompleted: ((Int) -> Unit)?,
         val onComplete: (() -> Unit)?,
         val onError: ((String) -> Unit)?
     )
 
     init {
+        driver.setOnCatalogUpdated { voices, engines, activeId ->
+            _availableVoices.value = voices
+            _installedEngines.value = engines
+            _selectedVoiceId.value = activeId
+            val activeVoice = voices.firstOrNull { it.id == activeId }
+            _diagnostics.value = _diagnostics.value.copy(
+                localEngineLabel = activeVoice?.engineLabel ?: LocalVoiceQualityRanker.buildHumanEngineLabel(_diagnostics.value.localEnginePackage),
+                activeVoiceName = activeVoice?.displayName.orEmpty(),
+                activeVoiceIsNeural = activeVoice?.isNeuralCandidate == true,
+                discoveredArabicVoiceCount = voices.count { it.language == AppLanguage.AR },
+                discoveredEngineCount = engines.size
+            )
+        }
         initializeLocalTtsDriver()
     }
 
@@ -1246,6 +1546,7 @@ class HybridProfessorAudioEngine internal constructor(
             _diagnostics.value = _diagnostics.value.copy(
                 activeBackend = initialBackend,
                 localEnginePackage = pkg,
+                localEngineLabel = LocalVoiceQualityRanker.buildHumanEngineLabel(pkg),
                 localReady = localReady,
                 localArabicSupported = arAvail,
                 localEnglishSupported = enAvail,
@@ -1257,6 +1558,7 @@ class HybridProfessorAudioEngine internal constructor(
                     segments = req.segments,
                     language = req.language,
                     startIndex = req.startIndex,
+                    onSegmentCompleted = req.onSegmentCompleted,
                     onComplete = req.onComplete,
                     onError = req.onError
                 )
@@ -1265,8 +1567,8 @@ class HybridProfessorAudioEngine internal constructor(
     }
 
     /**
-     * Re-scans installed Android/Huawei Native TextToSpeech engines & voices (e.g., after installing
-     * an Arabic voice pack in system settings) without restarting the app.
+     * Re-scans ALL installed Android/Huawei Native TextToSpeech engines & offline voices
+     * (e.g. after installing Sherpa-ONNX / Piper or Google Speech Services Arabic voice packs).
      */
     fun refreshLocalTtsEngines() {
         stopInternal(resetQueue = false)
@@ -1277,10 +1579,79 @@ class HybridProfessorAudioEngine internal constructor(
         initializeLocalTtsDriver()
     }
 
+    fun selectLocalVoice(voice: LocalTtsVoiceInfo, resumeIfPlaying: Boolean = false) {
+        val wasPlaying = _playbackState.value == AudioPlaybackState.PLAYING
+        if (wasPlaying) pause()
+        _selectedVoiceId.value = voice.id
+        driver.selectLocalVoice(voice) { ok, pkg, arOk, enOk, err ->
+            if (ok) {
+                _diagnostics.value = _diagnostics.value.copy(
+                    activeBackend = if (arOk || enOk) AudioEngineBackend.LOCAL_ANDROID_TTS else AudioEngineBackend.UNAVAILABLE,
+                    localEnginePackage = pkg,
+                    localEngineLabel = voice.engineLabel,
+                    activeVoiceName = voice.displayName,
+                    activeVoiceIsNeural = voice.isNeuralCandidate,
+                    localReady = true,
+                    localArabicSupported = arOk,
+                    localEnglishSupported = enOk,
+                    lastError = null
+                )
+                if (resumeIfPlaying || wasPlaying) {
+                    resume()
+                }
+            } else if (!err.isNullOrBlank()) {
+                _diagnostics.value = _diagnostics.value.copy(lastError = err)
+            }
+        }
+    }
+
+    /**
+     * Auditions a real discovered local offline voice with an Arabic + medical/scientific sample
+     * (DNA, ATP, mitochondria) so the student hears real pronunciation quality immediately.
+     */
+    fun auditionVoice(voice: LocalTtsVoiceInfo, language: AppLanguage = voice.language) {
+        if (_isMuted.value) _isMuted.value = false
+        val auditionText = if (language == AppLanguage.AR) {
+            "أهلاً بكم في المحاضرة. تقوم الميتوكوندريا بإنتاج جزيئات ATP اللازمة لطاقة الخلية، بينما يحمل الـ DNA الشيفرة الوراثية بدقة متناهية."
+        } else {
+            "Welcome to class. Mitochondria generate ATP energy molecules for the cell, while DNA stores the genetic code with remarkable precision."
+        }
+        driver.selectLocalVoice(voice) { ok, pkg, arOk, enOk, err ->
+            if (ok) {
+                _selectedVoiceId.value = voice.id
+                _diagnostics.value = _diagnostics.value.copy(
+                    activeBackend = if (arOk || enOk) AudioEngineBackend.LOCAL_ANDROID_TTS else AudioEngineBackend.UNAVAILABLE,
+                    localEnginePackage = pkg,
+                    localEngineLabel = voice.engineLabel,
+                    activeVoiceName = voice.displayName,
+                    activeVoiceIsNeural = voice.isNeuralCandidate,
+                    localReady = true,
+                    localArabicSupported = arOk,
+                    localEnglishSupported = enOk,
+                    lastError = null
+                )
+                speakSegments(
+                    segments = listOf(
+                        SpokenBoardSegment(
+                            segmentId = "audition_${voice.id}",
+                            spokenText = auditionText,
+                            displayCaption = auditionText
+                        )
+                    ),
+                    language = language,
+                    startIndex = 0
+                )
+            } else if (!err.isNullOrBlank()) {
+                _diagnostics.value = _diagnostics.value.copy(lastError = err)
+            }
+        }
+    }
+
     fun speakSegments(
         segments: List<SpokenBoardSegment>,
         language: AppLanguage,
         startIndex: Int = 0,
+        onSegmentCompleted: ((Int) -> Unit)? = null,
         onComplete: (() -> Unit)? = null,
         onError: ((String) -> Unit)? = null
     ) {
@@ -1291,6 +1662,7 @@ class HybridProfessorAudioEngine internal constructor(
         }
         queuedSegments = segments
         currentLanguage = language
+        onSegmentCompletedCallback = onSegmentCompleted
         onQueueComplete = onComplete
         onQueueError = onError
 
@@ -1302,7 +1674,7 @@ class HybridProfessorAudioEngine internal constructor(
         }
 
         if (_diagnostics.value.activeBackend == AudioEngineBackend.INITIALIZING) {
-            pendingStartRequest = PendingSpeakRequest(segments, language, startIndex, onComplete, onError)
+            pendingStartRequest = PendingSpeakRequest(segments, language, startIndex, onSegmentCompleted, onComplete, onError)
             _playbackState.value = AudioPlaybackState.LOADING
             return
         }
@@ -1849,6 +2221,10 @@ class HybridProfessorAudioEngine internal constructor(
                 speakCurrentChunk()
             }
         } else if (nextSegIdx < queuedSegments.size) {
+            val finishedSeg = maxOf(_activeSegmentIndex.value, activeBatchEndSegmentIndex)
+            if (finishedSeg >= 0) {
+                onSegmentCompletedCallback?.invoke(finishedSeg)
+            }
             if (offlineOnlyMode) {
                 // Natural human teacher pause between ideas/segments
                 naturalPauseJob?.cancel()
@@ -1862,6 +2238,10 @@ class HybridProfessorAudioEngine internal constructor(
                 playSegmentAt(nextSegIdx)
             }
         } else {
+            val finishedSeg = maxOf(_activeSegmentIndex.value, activeBatchEndSegmentIndex)
+            if (finishedSeg >= 0) {
+                onSegmentCompletedCallback?.invoke(finishedSeg)
+            }
             stopSpeechTelemetry()
             _segmentProgress.value = 1f
             _playbackState.value = AudioPlaybackState.IDLE
@@ -1963,6 +2343,7 @@ class HybridProfessorAudioEngine internal constructor(
             _activeSegmentIndex.value = -1
             _activeSegment.value = null
             _segmentProgress.value = 0f
+            onSegmentCompletedCallback = null
             onQueueComplete = null
             onQueueError = null
         }
@@ -1970,9 +2351,18 @@ class HybridProfessorAudioEngine internal constructor(
     }
 
     fun setSpeechRate(rate: Float) {
-        val clamped = rate.coerceIn(0.75f, 1.5f)
+        val clamped = rate.coerceIn(0.7f, 1.5f)
         _speechRate.value = clamped
         driver.setLocalSpeechRate(clamped)
+        if (_playbackState.value == AudioPlaybackState.PLAYING) {
+            speakCurrentChunk()
+        }
+    }
+
+    fun setSpeechPitch(pitch: Float) {
+        val clamped = pitch.coerceIn(0.8f, 1.2f)
+        _speechPitch.value = clamped
+        driver.setLocalSpeechPitch(clamped)
         if (_playbackState.value == AudioPlaybackState.PLAYING) {
             speakCurrentChunk()
         }

@@ -222,6 +222,10 @@ fun AutonomousTutorStudioPane(
     val playbackState by audioEngine.playbackState.collectAsStateWithLifecycle()
     val isMuted by audioEngine.isMuted.collectAsStateWithLifecycle()
     val speechRate by audioEngine.speechRate.collectAsStateWithLifecycle()
+    val speechPitch by audioEngine.speechPitch.collectAsStateWithLifecycle()
+    val availableVoices by audioEngine.availableVoices.collectAsStateWithLifecycle()
+    val installedEngines by audioEngine.installedEngines.collectAsStateWithLifecycle()
+    val selectedVoiceId by audioEngine.selectedVoiceId.collectAsStateWithLifecycle()
     val activeSegmentIndex by audioEngine.activeSegmentIndex.collectAsStateWithLifecycle()
     val activeSegment by audioEngine.activeSegment.collectAsStateWithLifecycle()
     val segmentProgress by audioEngine.segmentProgress.collectAsStateWithLifecycle()
@@ -235,10 +239,23 @@ fun AutonomousTutorStudioPane(
 
     var showCurriculumMap by rememberSaveable { mutableStateOf(false) }
     var showAudioDiagnostics by rememberSaveable { mutableStateOf(false) }
+    var showVoicePicker by rememberSaveable { mutableStateOf(false) }
     var showCheckpointHint by rememberSaveable { mutableStateOf(false) }
     var studentInputText by rememberSaveable { mutableStateOf("") }
     var micPermissionError by remember { mutableStateOf<String?>(null) }
     var userStageOverride by remember { mutableStateOf<TutorStageFocus?>(null) }
+
+    val effectiveClassroomActions = remember(classroomActions) {
+        classroomActions.copy(
+            onOpenVoicePicker = { showVoicePicker = true }
+        )
+    }
+
+    LaunchedEffect(state.showVoicePickerSheet) {
+        if (state.showVoicePickerSheet) {
+            showVoicePicker = true
+        }
+    }
 
     val latestOnRequestNextTurn = rememberUpdatedState(onRequestNextTurn)
     val latestOnTurnPresentationFinished = rememberUpdatedState(onTurnPresentationFinished)
@@ -347,10 +364,17 @@ fun AutonomousTutorStudioPane(
                 kotlinx.coroutines.delay(2_200L)
                 latestOnTurnPresentationFinished.value(eventId)
             } else {
+                val startIdx = state.activeSegmentIndexSaved.coerceIn(0, state.segments.lastIndex)
+                val activeBoardIdForSpeech = state.activeBoardId
                 audioEngine.speakSegments(
                     segments = state.segments,
                     language = language,
-                    startIndex = 0,
+                    startIndex = startIdx,
+                    onSegmentCompleted = { segIdx ->
+                        if (activeBoardIdForSpeech.isNotBlank()) {
+                            classroomActions.onMarkSegmentCompleted(activeBoardIdForSpeech, segIdx)
+                        }
+                    },
                     onComplete = {
                         latestOnTurnPresentationFinished.value(eventId)
                     },
@@ -904,7 +928,7 @@ fun AutonomousTutorStudioPane(
             }
         }
 
-        // 5. Real-Device Hybrid Audio Control & Live Diagnostics Bar
+        // 5. Real-Device Offline Multi-Engine Audio Control, Voice Picker & Live Diagnostics Bar
         HybridAudioControlBar(
             playbackState = playbackState,
             isMuted = isMuted,
@@ -912,6 +936,7 @@ fun AutonomousTutorStudioPane(
             segmentProgress = segmentProgress,
             hasSegments = state.segments.isNotEmpty(),
             diagnostics = diagnostics,
+            voiceCount = availableVoices.size,
             showDiagnostics = showAudioDiagnostics,
             isAr = isAr,
             onTogglePlayPause = {
@@ -921,7 +946,15 @@ fun AutonomousTutorStudioPane(
                     else -> {
                         if (state.segments.isNotEmpty()) {
                             val startIdx = activeSegmentIndex.coerceIn(0, state.segments.lastIndex)
-                            audioEngine.speakSegments(state.segments, language, startIndex = startIdx)
+                            val bId = state.activeBoardId
+                            audioEngine.speakSegments(
+                                segments = state.segments,
+                                language = language,
+                                startIndex = startIdx,
+                                onSegmentCompleted = { segIdx ->
+                                    if (bId.isNotBlank()) classroomActions.onMarkSegmentCompleted(bId, segIdx)
+                                }
+                            )
                         }
                     }
                 }
@@ -930,6 +963,7 @@ fun AutonomousTutorStudioPane(
             onStop = { audioEngine.stop() },
             onToggleMute = { audioEngine.toggleMute() },
             onSelectSpeed = { audioEngine.setSpeechRate(it) },
+            onOpenVoicePicker = { showVoicePicker = true },
             onToggleDiagnostics = { showAudioDiagnostics = !showAudioDiagnostics },
             onRunSelfTest = {
                 showAudioDiagnostics = true
@@ -943,7 +977,7 @@ fun AutonomousTutorStudioPane(
             }
         )
 
-        // 6. Centerpiece Interactive Multi-Board Smartboard Workspace (Embedded Show/Hide Professor, Fullscreen, Outline, Controls & In-Board Quizzes)
+        // 6. Centerpiece Interactive Multi-Board Smartboard Workspace (Fullscreen Edge-to-Edge, Side Professor, Timeline Drawings, Completeness Guard & In-Board Quizzes)
         val activeBoardSegments = state.activeClassroomBoard?.segments?.ifEmpty { state.segments } ?: state.segments
         ClassroomBoardWorkspace(
             state = state,
@@ -951,14 +985,22 @@ fun AutonomousTutorStudioPane(
             playbackState = playbackState,
             studentMicRms = studentMicRms,
             language = language,
-            actions = classroomActions,
+            actions = effectiveClassroomActions,
             onPlayOrResumeVoice = {
                 when (playbackState) {
                     AudioPlaybackState.PAUSED -> audioEngine.resume()
                     else -> {
                         if (activeBoardSegments.isNotEmpty()) {
                             val startIdx = state.activeSegmentIndexSaved.coerceIn(0, activeBoardSegments.lastIndex)
-                            audioEngine.speakSegments(activeBoardSegments, language, startIndex = startIdx)
+                            val bId = state.activeBoardId
+                            audioEngine.speakSegments(
+                                segments = activeBoardSegments,
+                                language = language,
+                                startIndex = startIdx,
+                                onSegmentCompleted = { segIdx ->
+                                    if (bId.isNotBlank()) classroomActions.onMarkSegmentCompleted(bId, segIdx)
+                                }
+                            )
                         }
                     }
                 }
@@ -966,10 +1008,14 @@ fun AutonomousTutorStudioPane(
             onPauseVoice = { audioEngine.pause() },
             onSpeakSegmentAt = { idx ->
                 if (activeBoardSegments.isNotEmpty()) {
+                    val bId = state.activeBoardId
                     audioEngine.speakSegments(
                         segments = activeBoardSegments,
                         language = language,
-                        startIndex = idx.coerceIn(0, activeBoardSegments.lastIndex)
+                        startIndex = idx.coerceIn(0, activeBoardSegments.lastIndex),
+                        onSegmentCompleted = { segIdx ->
+                            if (bId.isNotBlank()) classroomActions.onMarkSegmentCompleted(bId, segIdx)
+                        }
                     )
                 }
             },
@@ -1039,7 +1085,15 @@ fun AutonomousTutorStudioPane(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {
-                                    audioEngine.speakSegments(state.segments, language, startIndex = idx)
+                                    val bId = state.activeBoardId
+                                    audioEngine.speakSegments(
+                                        segments = state.segments,
+                                        language = language,
+                                        startIndex = idx,
+                                        onSegmentCompleted = { segIdx ->
+                                            if (bId.isNotBlank()) classroomActions.onMarkSegmentCompleted(bId, segIdx)
+                                        }
+                                    )
                                 }
                                 .testTag("spoken_segment_$idx")
                         ) {
@@ -1304,6 +1358,32 @@ fun AutonomousTutorStudioPane(
             }
         }
     }
+
+    // Real Offline Multi-Engine Voice & Pronunciation Picker Sheet (zero cloud / Gemini TTS)
+    if (showVoicePicker) {
+        VoicePickerSheet(
+            diagnostics = diagnostics,
+            availableVoices = availableVoices,
+            installedEngines = installedEngines,
+            selectedVoiceId = selectedVoiceId,
+            speechRate = speechRate,
+            speechPitch = speechPitch,
+            language = language,
+            onSelectVoice = { voice ->
+                audioEngine.selectLocalVoice(voice, resumeIfPlaying = true)
+            },
+            onAuditionVoice = { voice ->
+                audioEngine.auditionVoice(voice, language)
+            },
+            onSpeechRateChange = { audioEngine.setSpeechRate(it) },
+            onSpeechPitchChange = { audioEngine.setSpeechPitch(it) },
+            onRefreshEngines = { audioEngine.refreshLocalTtsEngines() },
+            onOpenSystemTtsSettings = {
+                HybridProfessorAudioEngine.openTtsSettingsOrInstall(context)
+            },
+            onDismiss = { showVoicePicker = false }
+        )
+    }
 }
 
 @Composable
@@ -1515,6 +1595,7 @@ private fun HybridAudioControlBar(
     segmentProgress: Float,
     hasSegments: Boolean,
     diagnostics: com.example.domain.voice.AudioDiagnostics,
+    voiceCount: Int,
     showDiagnostics: Boolean,
     isAr: Boolean,
     onTogglePlayPause: () -> Unit,
@@ -1522,6 +1603,7 @@ private fun HybridAudioControlBar(
     onStop: () -> Unit,
     onToggleMute: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
+    onOpenVoicePicker: () -> Unit,
     onToggleDiagnostics: () -> Unit,
     onRunSelfTest: () -> Unit,
     onInstallTtsData: () -> Unit,
@@ -1658,6 +1740,23 @@ private fun HybridAudioControlBar(
                     )
                 }
                 Spacer(Modifier.width(4.dp))
+                FilledTonalButton(
+                    onClick = onOpenVoicePicker,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("open_voice_picker_bar_button")
+                ) {
+                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (isAr) {
+                            if (voiceCount > 0) "أصوات الأستاذ ($voiceCount)" else "أصوات الأستاذ"
+                        } else {
+                            if (voiceCount > 0) "Voices ($voiceCount)" else "Voices"
+                        },
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
                 OutlinedButton(
                     onClick = onRunSelfTest,
                     modifier = Modifier
