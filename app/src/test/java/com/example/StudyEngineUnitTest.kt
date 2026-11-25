@@ -1415,6 +1415,116 @@ class StudyEngineUnitTest {
             tempPdf.delete()
         }
     }
+
+    @Test
+    fun ragRetrieverMatchesArabicProcliticsAndPrioritizesHeadings() {
+        val prefixedChunk = PdfChunkEntity(
+            id = 10,
+            subjectId = "s_ar",
+            pdfFileId = "f_ar",
+            fileName = "cell.pdf",
+            pageNumber = 3,
+            chunkIndex = 0,
+            text = "توجد بالميتوكوندريا إنزيمات التنفس الهوائي",
+            normalizedText = RagRetriever.normalizeForSearch("توجد بالميتوكوندريا إنزيمات التنفس الهوائي")
+        )
+        val unrelatedChunk = PdfChunkEntity(
+            id = 11,
+            subjectId = "s_ar",
+            pdfFileId = "f_ar",
+            fileName = "cell.pdf",
+            pageNumber = 1,
+            chunkIndex = 0,
+            text = "## الغشاء البلازمي\nيحمي الغشاء البلازمي محتويات الخلية",
+            normalizedText = RagRetriever.normalizeForSearch("## الغشاء البلازمي يحمي الغشاء البلازمي محتويات الخلية")
+        )
+        val headingChunk = PdfChunkEntity(
+            id = 12,
+            subjectId = "s_ar",
+            pdfFileId = "f_ar",
+            fileName = "cell.pdf",
+            pageNumber = 4,
+            chunkIndex = 0,
+            text = "## الفصل الثاني: وظيفة الميتوكوندريا\nتنتج الميتوكوندريا الطاقة في الخلية",
+            normalizedText = RagRetriever.normalizeForSearch("## الفصل الثاني: وظيفة الميتوكوندريا تنتج الميتوكوندريا الطاقة في الخلية")
+        )
+
+        val matchedPrefixed = RagRetriever.retrieveRelevantChunks(
+            allChunks = listOf(unrelatedChunk, prefixedChunk),
+            query = "ما دور الميتوكوندريا؟",
+            topK = 1
+        )
+        assertEquals(1, matchedPrefixed.size)
+        assertEquals(10L, matchedPrefixed.first().id)
+
+        val representative = RagRetriever.selectRepresentativeChunks(
+            allChunks = listOf(prefixedChunk, headingChunk),
+            maxTotalChars = 120
+        )
+        assertTrue(representative.any { it.id == 12L })
+    }
+
+    @Test
+    fun aiFallbackPolicyEnforces24HourDailyCooldownAndPersistenceRoundTrip() {
+        com.example.core.AiFallbackPolicy.setExhaustedPersistenceListener(null)
+        com.example.core.AiFallbackPolicy.clearExhaustedModels()
+        var savedSnapshot: Map<String, Pair<Long, String>> = emptyMap()
+        try {
+            assertEquals(24L * 60L * 60_000L, com.example.core.AiFallbackPolicy.DAILY_OR_UNAVAILABLE_COOLDOWN_MS)
+            com.example.core.AiFallbackPolicy.setExhaustedPersistenceListener { snapshot ->
+                savedSnapshot = snapshot
+            }
+            val now = 1_800_000_000_000L
+            com.example.core.AiFallbackPolicy.markModelExhausted(
+                modelId = "gemini-4-carbon",
+                errorMessage = "Quota exceeded per_day limit: 0",
+                nowMs = now
+            )
+            assertTrue(savedSnapshot.containsKey("gemini-4-carbon"))
+            assertTrue(com.example.core.AiFallbackPolicy.isModelExhausted("gemini-4-carbon", now + 12L * 60L * 60_000L))
+            assertFalse(com.example.core.AiFallbackPolicy.isModelExhausted("gemini-4-carbon", now + 24L * 60L * 60_000L + 1_000L))
+
+            com.example.core.AiFallbackPolicy.clearExhaustedModels()
+            assertFalse(com.example.core.AiFallbackPolicy.isModelExhausted("gemini-4-carbon", now + 1_000L))
+
+            com.example.core.AiFallbackPolicy.restoreExhaustedModels(savedSnapshot, nowMs = now + 1_000L)
+            assertTrue(com.example.core.AiFallbackPolicy.isModelExhausted("gemini-4-carbon", now + 60_000L))
+        } finally {
+            com.example.core.AiFallbackPolicy.setExhaustedPersistenceListener(null)
+            com.example.core.AiFallbackPolicy.clearExhaustedModels()
+        }
+    }
+
+    @Test
+    fun studyErrorFormatterDetectsVertexExpress403AgentPlatformError() {
+        val vertexErr = RuntimeException(
+            "HTTP 403: Agent Platform API has not been used in project 511809409834 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/aiplatform.googleapis.com/overview?project=511809409834 then retry."
+        )
+        assertTrue(com.example.core.StudyErrorFormatter.isVertexApiDisabledError(vertexErr))
+        assertEquals(
+            com.example.core.StudyErrorCategory.INVALID_CUSTOM_API_KEY,
+            com.example.core.StudyErrorFormatter.classifyError(vertexErr, hasCustomApiKey = true)
+        )
+        val formattedAr = com.example.core.StudyErrorFormatter.formatDetailedError(
+            error = vertexErr,
+            isArabic = true,
+            hasCustomApiKey = true,
+            fallbackAr = "فشل التحقق من المفتاح.",
+            fallbackEn = "Verification failed."
+        )
+        assertTrue(formattedAr.contains("aiplatform.googleapis.com"))
+        assertTrue(formattedAr.contains("AIza"))
+        assertFalse(formattedAr.contains("https://"))
+    }
+
+    @Test
+    fun nativePdfTextExtractorHandlesNonExistentAndOversizedFilesSafely() = runTest {
+        val extractor = NativePdfTextExtractor()
+        val missing = File("/tmp/non_existent_pdf_for_test_${System.nanoTime()}.pdf")
+        assertTrue(extractor.extractPages(missing, pageCount = 3).isEmpty())
+
+        assertEquals(28L * 1024L * 1024L, NativePdfTextExtractor.MAX_IN_MEMORY_PDF_BYTES)
+    }
 }
 
 

@@ -81,6 +81,7 @@ import com.example.core.AiFallbackPolicy
 import com.example.core.AppCheckDiagnosticReport
 import com.example.core.AppCheckDiagnosticStatus
 import com.example.core.AppLanguage
+import com.example.core.StudyErrorFormatter
 import com.example.core.StudyStrings
 import com.example.core.checkLiveAppCheckToken
 import com.example.core.inspectAppCheckState
@@ -488,9 +489,9 @@ private fun GeminiApiKeyConfigCard(
 
             Text(
                 text = if (isArabic) {
-                    "أدخل مفتاح Google AI Studio API الخاص بك (سواء يبدأ بـ AIza... أو AQ....) لتشغيل جميع نسخ Gemini والصوت السحابي مباشرة بدون App Check، أو اتركه فارغاً لاستخدام Firebase AI."
+                    "الأفضل: الصق مفتاح Google AI Studio المجاني (يبدأ بـ AIza...) ليعمل فوراً بدون أي إعدادات سحابية أو App Check. يدعم التطبيق أيضاً مفاتيح Vertex Express (AQ....) بشرط تفعيل Agent Platform / Vertex AI API في Google Cloud."
                 } else {
-                    "Enter your Google AI Studio API key (AIza... or AQ....) to run all Gemini versions and Cloud TTS directly without App Check, or leave blank for Firebase AI."
+                    "Recommended: Paste a free Google AI Studio key (starts with AIza...) for instant zero-setup access without App Check. Vertex Express keys (AQ....) are also supported if Vertex AI / Agent Platform API is enabled in Google Cloud."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -503,7 +504,7 @@ private fun GeminiApiKeyConfigCard(
                     statusMessage = null
                 },
                 label = { Text(if (isArabic) "مفتاح Google AI Studio API" else "Google AI Studio API Key") },
-                placeholder = { Text("AIzaSy... / AQ.Ab8...", fontFamily = MonoFontFamily) },
+                placeholder = { Text("AIzaSy... (Recommended) / AQ.Ab8...", fontFamily = MonoFontFamily) },
                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
                 singleLine = true,
                 visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
@@ -588,11 +589,13 @@ private fun GeminiApiKeyConfigCard(
                                 }
                             }.onFailure { err ->
                                 statusIsError = true
-                                statusMessage = if (isArabic) {
-                                    "فشل التحقق من المفتاح: ${err.localizedMessage ?: "مفتاح غير صالح"}"
-                                } else {
-                                    "Verification failed: ${err.localizedMessage ?: "Invalid key"}"
-                                }
+                                statusMessage = StudyErrorFormatter.formatDetailedError(
+                                    error = err,
+                                    isArabic = isArabic,
+                                    hasCustomApiKey = true,
+                                    fallbackAr = "فشل التحقق من المفتاح.",
+                                    fallbackEn = "Verification failed."
+                                )
                             }
                         }
                     },

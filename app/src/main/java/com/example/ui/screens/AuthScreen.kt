@@ -77,6 +77,11 @@ fun AuthScreen(
 
     LaunchedEffect(Unit) {
         withFrameNanos { }
+        if (com.example.core.HuaweiDeviceCompat.isHuaweiOrHonorDevice() ||
+            !com.example.core.HuaweiDeviceCompat.isGooglePlayServicesAvailable(context)
+        ) {
+            return@LaunchedEffect
+        }
         delay(400L)
         if (!isLoading) {
             attemptAutoSignIn(

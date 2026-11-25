@@ -586,7 +586,7 @@ class AutonomousTutorAiClient(
             language = language,
             selectedModel = selectedModel,
             sourceContextHint = sourceEvidence.take(900),
-            enableAiReviewPass = true
+            enableAiReviewPass = false
         )
         return repaired.copy(segments = reviewedSegments)
     }
@@ -631,7 +631,7 @@ class AutonomousTutorAiClient(
         language: AppLanguage,
         selectedModel: GeminiModelOption,
         sourceContextHint: String = "",
-        enableAiReviewPass: Boolean = true
+        enableAiReviewPass: Boolean = false
     ): List<SpokenBoardSegment> {
         if (segments.isEmpty()) return segments
         return segments.mapIndexed { idx, seg ->
@@ -791,7 +791,7 @@ class AutonomousTutorAiClient(
             language = language,
             selectedModel = selectedModel,
             sourceContextHint = chunks.firstOrNull()?.text?.take(700).orEmpty(),
-            enableAiReviewPass = true
+            enableAiReviewPass = false
         )
         val reviewedSummary = LanguageQualityControlEngine.reviewLocally(
             rawText = board.summary,
@@ -839,7 +839,7 @@ class AutonomousTutorAiClient(
             language = language,
             selectedModel = selectedModel,
             sourceContextHint = chunks.firstOrNull()?.text?.take(700).orEmpty(),
-            enableAiReviewPass = true
+            enableAiReviewPass = false
         )
         return Triple(reviewedSegs, elements, note)
     }

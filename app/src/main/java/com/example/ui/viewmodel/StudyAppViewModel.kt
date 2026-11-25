@@ -810,7 +810,7 @@ class StudyAppViewModel(
                     }
                     return@launch
                 }
-                val selectedChunks = RagRetriever.selectRepresentativeChunks(allChunks, maxTotalChars = 16_000)
+                val selectedChunks = RagRetriever.selectRepresentativeChunks(allChunks, maxTotalChars = 11_000)
                 val pageSnapshots = renderCompactPageSnapshots(subjectId, scopeFileId = null, maxPages = 4)
                 val kb = aiService.buildKnowledgeBase(
                     subjectTitle = subject.title,
@@ -927,9 +927,9 @@ class StudyAppViewModel(
                 }
 
                 val selectedChunks = if (comparisonFocus.isNotBlank() && (mode == StudyMode.COMPARISON || mode == StudyMode.EXPLAIN_3D || mode == StudyMode.WHITEBOARD)) {
-                    RagRetriever.retrieveRelevantChunks(allChunks, comparisonFocus, scopeId, topK = 10)
+                    RagRetriever.retrieveRelevantChunks(allChunks, comparisonFocus, scopeId, topK = 5)
                 } else {
-                    RagRetriever.selectRepresentativeChunks(allChunks, scopeId, maxTotalChars = 14_000)
+                    RagRetriever.selectRepresentativeChunks(allChunks, scopeId, maxTotalChars = 11_000)
                 }
                 val pageSnapshots = renderCompactPageSnapshots(subjectId, scopeFileId = scopeId, maxPages = 4)
                 val lang = preferences.value.language
@@ -1193,7 +1193,7 @@ class StudyAppViewModel(
                 val allChunks = localDao.getChunksForSubject(subjectId)
                 val pdfSources = resolvePdfSources(subjectId, scopeFileId = scopeId)
                 val queryForRag = "${slide.title} $trimmed"
-                val relevantChunks = RagRetriever.retrieveRelevantChunks(allChunks, queryForRag, scopeId, topK = 8)
+                val relevantChunks = RagRetriever.retrieveRelevantChunks(allChunks, queryForRag, scopeId, topK = 4)
                 val pageSnapshots = renderCompactPageSnapshots(subjectId, scopeFileId = scopeId, maxPages = 3)
                 val recentTurns = _workspace.value.whiteboardTurns[slideIndex].orEmpty()
 
@@ -1355,9 +1355,9 @@ class StudyAppViewModel(
                 } else emptyList()
 
                 val selectedChunks = if (weakTopics.isNotEmpty()) {
-                    RagRetriever.retrieveRelevantChunks(allChunks, weakTopics.joinToString(" "), null, topK = 12)
+                    RagRetriever.retrieveRelevantChunks(allChunks, weakTopics.joinToString(" "), null, topK = 6)
                 } else {
-                    RagRetriever.selectRepresentativeChunks(allChunks, null, maxTotalChars = 14_000)
+                    RagRetriever.selectRepresentativeChunks(allChunks, null, maxTotalChars = 11_000)
                 }
                 val snapshots = renderCompactPageSnapshots(subjectId, scopeFileId = null, maxPages = 3)
                 val quiz = aiService.generateQuiz(
@@ -1480,7 +1480,7 @@ class StudyAppViewModel(
                     allChunks,
                     weakList.joinToString(" ") { it.topicLabel },
                     null,
-                    topK = 8
+                    topK = 5
                 )
                 aiService.streamWeakTopicsRevisionPlan(
                     subjectTitle = subject.title,
@@ -1759,7 +1759,7 @@ class StudyAppViewModel(
                     allChunks = allChunks,
                     query = queryForRag,
                     scopeFileId = scopeId,
-                    topK = 10
+                    topK = 5
                 )
 
                 var fullReply = ""
@@ -4451,8 +4451,8 @@ class StudyAppViewModel(
             fileMatch && c.pageNumber in topic.startPage..topic.endPage
         }
         val query = listOfNotNull(topic.topicTitle, studentInput).joinToString(" ")
-        val semantic = RagRetriever.retrieveRelevantChunks(allChunks, query, scopeFileId = null, topK = 10)
-        return (pageFiltered + semantic).distinctBy { "${it.pdfFileId}_${it.pageNumber}_${it.chunkIndex}" }.take(14)
+        val semantic = RagRetriever.retrieveRelevantChunks(allChunks, query, scopeFileId = null, topK = 5)
+        return (pageFiltered + semantic).distinctBy { "${it.pdfFileId}_${it.pageNumber}_${it.chunkIndex}" }.take(8)
     }
 
     private fun computeAutonomousCoveragePercent(topics: List<CourseTopicEntity>): Int {

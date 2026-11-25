@@ -28,6 +28,12 @@ private const val VOICE_TAG = "ProfessorVoice"
  */
 class ProfessorTtsEngine(context: Context) {
 
+    private data class QueuedSpeechBatch(
+        val text: String,
+        val locale: Locale,
+        val startOffset: Int
+    )
+
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
@@ -41,13 +47,29 @@ class ProfessorTtsEngine(context: Context) {
     private val _isMuted = MutableStateFlow(false)
     val isMuted: StateFlow<Boolean> = _isMuted.asStateFlow()
 
-    private val _speechRate = MutableStateFlow(1.0f)
+    private val _speechRate = MutableStateFlow(0.94f)
     val speechRate: StateFlow<Float> = _speechRate.asStateFlow()
 
     private val _spokenProgress = MutableStateFlow(0f)
     val spokenProgress: StateFlow<Float> = _spokenProgress.asStateFlow()
 
-    private var activeUtteranceId: String? = null
+    private val _isArabicSupported = MutableStateFlow(true)
+    val isArabicSupported: StateFlow<Boolean> = _isArabicSupported.asStateFlow()
+
+    private val _isEnglishSupported = MutableStateFlow(true)
+    val isEnglishSupported: StateFlow<Boolean> = _isEnglishSupported.asStateFlow()
+
+    private val _errorMessage = MutableStateFlow<String?>(null)
+    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
+
+    private var hasArabicAvailable: Boolean = false
+    private var hasEnglishAvailable: Boolean = false
+    private var activeEnginePackage: String = ""
+    private var userCustomRateSelected: Boolean = false
+
+    private var activeSequenceToken: String? = null
+    private var queuedBatches: List<QueuedSpeechBatch> = emptyList()
+    private var batchIndexByUtteranceId = mutableMapOf<String, Int>()
     private var activeTotalChars: Int = 1
     private var onCurrentDoneCallback: (() -> Unit)? = null
     private var pendingSpeech: Triple<String, AppLanguage, (() -> Unit)?>? = null
@@ -63,10 +85,7 @@ class ProfessorTtsEngine(context: Context) {
                 val engine = tts ?: return@TextToSpeech
                 runCatching { engine.setAudioAttributes(speechAudioAttributes) }
                 val defaultPkg = runCatching { engine.defaultEngine.orEmpty() }.getOrDefault("")
-                val arAvail = runCatching {
-                    engine.isLanguageAvailable(Locale.forLanguageTag("ar-SA")) >= TextToSpeech.LANG_AVAILABLE ||
-                        engine.isLanguageAvailable(Locale.forLanguageTag("ar")) >= TextToSpeech.LANG_AVAILABLE
-                }.getOrDefault(false) && !defaultPkg.contains("pico", ignoreCase = true)
+                val arAvail = checkArabicAvailable(engine, defaultPkg)
 
                 if (!arAvail) {
                     val installed = runCatching { engine.engines?.mapNotNull { it.name }.orEmpty() }.getOrDefault(emptyList())
@@ -94,30 +113,75 @@ class ProfessorTtsEngine(context: Context) {
             } else {
                 Log.w(VOICE_TAG, "TextToSpeech init failed with status $status")
                 _isReady.value = false
+                _errorMessage.value = "محرك النطق المحلي (Android TTS) غير متاح على هذا الجهاز."
             }
         }
     }
 
+    private fun checkArabicAvailable(engine: TextToSpeech, enginePkg: String): Boolean {
+        if (enginePkg.contains("pico", ignoreCase = true)) return false
+        return listOf(Locale.forLanguageTag("ar-SA"), Locale.forLanguageTag("ar-EG"), Locale.forLanguageTag("ar"))
+            .any { loc ->
+                runCatching { engine.isLanguageAvailable(loc) >= TextToSpeech.LANG_AVAILABLE }.getOrDefault(false)
+            }
+    }
+
+    private fun checkEnglishAvailable(engine: TextToSpeech): Boolean {
+        return listOf(Locale.US, Locale.UK, Locale.ENGLISH)
+            .any { loc ->
+                runCatching { engine.isLanguageAvailable(loc) >= TextToSpeech.LANG_AVAILABLE }.getOrDefault(false)
+            }
+    }
+
     private fun attachProgressListener(engine: TextToSpeech) {
+        activeEnginePackage = runCatching { engine.defaultEngine.orEmpty() }.getOrDefault("")
+        hasArabicAvailable = checkArabicAvailable(engine, activeEnginePackage)
+        hasEnglishAvailable = checkEnglishAvailable(engine)
+        _isArabicSupported.value = hasArabicAvailable
+        _isEnglishSupported.value = hasEnglishAvailable
+
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
-                if (utteranceId == activeUtteranceId) {
-                    _isSpeaking.value = true
+                val idx = batchIndexByUtteranceId[utteranceId] ?: return
+                _isSpeaking.value = true
+                if (idx == 0 && _spokenProgress.value < 0.02f) {
                     _spokenProgress.value = 0.02f
                 }
             }
 
             override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
-                if (utteranceId == activeUtteranceId && activeTotalChars > 0) {
-                    val ratio = (end.toFloat() / activeTotalChars.toFloat()).coerceIn(0.02f, 1f)
+                val idx = batchIndexByUtteranceId[utteranceId] ?: return
+                val batch = queuedBatches.getOrNull(idx) ?: return
+                if (activeTotalChars > 0) {
+                    val ratio = ((batch.startOffset + end).toFloat() / activeTotalChars.toFloat()).coerceIn(0.02f, 1f)
                     _spokenProgress.value = ratio
                 }
             }
 
             override fun onDone(utteranceId: String?) {
-                if (utteranceId == activeUtteranceId) {
+                val idx = batchIndexByUtteranceId[utteranceId] ?: return
+                val seqToken = activeSequenceToken ?: return
+                val batch = queuedBatches.getOrNull(idx)
+                val nextIndex = idx + 1
+                if (nextIndex < queuedBatches.size) {
+                    if (batch != null && activeTotalChars > 0) {
+                        val endRatio = ((batch.startOffset + batch.text.length).toFloat() / activeTotalChars.toFloat())
+                            .coerceIn(0.02f, 0.99f)
+                        _spokenProgress.value = endRatio
+                    }
+                    // When transitioning between batches of different locales, speak next batch cleanly with QUEUE_ADD
+                    val nextBatch = queuedBatches[nextIndex]
+                    if (batch == null || batch.locale.language != nextBatch.locale.language) {
+                        mainHandler.post {
+                            if (activeSequenceToken == seqToken) {
+                                enqueueBatchRunFrom(engine, seqToken, nextIndex, flushFirst = false)
+                            }
+                        }
+                    }
+                } else {
                     _isSpeaking.value = false
                     _spokenProgress.value = 1f
+                    activeSequenceToken = null
                     val cb = onCurrentDoneCallback
                     onCurrentDoneCallback = null
                     if (cb != null) mainHandler.post { cb() }
@@ -126,17 +190,21 @@ class ProfessorTtsEngine(context: Context) {
 
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
-                if (utteranceId == activeUtteranceId) {
+                if (batchIndexByUtteranceId.containsKey(utteranceId)) {
                     _isSpeaking.value = false
+                    activeSequenceToken = null
                     onCurrentDoneCallback = null
+                    _errorMessage.value = "تعذّر إكمال القراءة الصوتية عبر محرك الجهاز."
                 }
             }
 
             override fun onError(utteranceId: String?, errorCode: Int) {
-                if (utteranceId == activeUtteranceId) {
+                if (batchIndexByUtteranceId.containsKey(utteranceId)) {
                     Log.w(VOICE_TAG, "TTS error code: $errorCode")
                     _isSpeaking.value = false
+                    activeSequenceToken = null
                     onCurrentDoneCallback = null
+                    _errorMessage.value = "تعذّر تشغيل الصوت المحلي (رمز الخطأ: $errorCode)."
                 }
             }
         })
@@ -148,67 +216,252 @@ class ProfessorTtsEngine(context: Context) {
     }
 
     fun speak(text: String, preferredLanguage: AppLanguage, onDone: (() -> Unit)? = null) {
+        _errorMessage.value = null
+        val engine = tts
+        if (!_isReady.value || engine == null) {
+            pendingSpeech = Triple(text, preferredLanguage, onDone)
+            return
+        }
+
         val qc = com.example.domain.language.LanguageQualityControlEngine.reviewLocally(
             rawText = text,
             preferredLanguage = preferredLanguage,
-            hasEnglishTtsAvailable = false
+            hasEnglishTtsAvailable = hasEnglishAvailable
         )
-        val cleanText = if (qc.isSafeForTts) {
-            qc.preparedSpeechText
+        val rawSegments = if (qc.isSafeForTts && qc.speechSegments.isNotEmpty()) {
+            qc.speechSegments
         } else {
-            ScientificSpeechNormalizer.normalizeForSpeech(text, preferredLanguage)
+            val normalized = ScientificSpeechNormalizer.normalizeForSpeech(text, preferredLanguage)
+            if (normalized.isBlank()) {
+                onDone?.invoke()
+                return
+            }
+            val detectedLang = if (detectBestLocale(normalized, preferredLanguage).language == "ar") {
+                AppLanguage.AR
+            } else {
+                AppLanguage.EN
+            }
+            listOf(
+                com.example.domain.language.PreparedSpeechSegment(
+                    index = 0,
+                    text = normalized,
+                    language = detectedLang,
+                    modelTarget = if (detectedLang == AppLanguage.AR) "tts_ar" else "tts_en"
+                )
+            )
         }
-        if (cleanText.isBlank()) {
+
+        val batches = buildPlayableBatches(rawSegments, preferredLanguage, engine)
+        if (batches.isEmpty()) {
+            val needsArabic = rawSegments.any { it.language == AppLanguage.AR } ||
+                preferredLanguage == AppLanguage.AR
+            _isSpeaking.value = false
+            _spokenProgress.value = 1f
+            _errorMessage.value = if (needsArabic && !hasArabicAvailable) {
+                val engLabel = activeEnginePackage.ifBlank { "محرك النظام" }
+                if (preferredLanguage == AppLanguage.AR) {
+                    "حزمة الصوت العربية غير مثبتة في محرك الجهاز ($engLabel). ثبّت الصوت العربي من إعدادات Android TTS أو اختر محرك Google/Sherpa-ONNX."
+                } else {
+                    "Local Arabic TTS voice pack is not installed on ($engLabel). Install Arabic in Android TTS settings or switch engine."
+                }
+            } else {
+                if (preferredLanguage == AppLanguage.AR) {
+                    "تعذّر العثور على حزمة صوت محلية متوافقة لهذا النص."
+                } else {
+                    "No compatible local TTS voice pack available for this text."
+                }
+            }
             onDone?.invoke()
             return
         }
+
         if (_isMuted.value) {
             stop()
             return
         }
-        val engine = tts
-        if (!_isReady.value || engine == null) {
-            pendingSpeech = Triple(cleanText, preferredLanguage, onDone)
-            return
-        }
 
-        val targetLocale = detectBestLocale(cleanText, preferredLanguage)
-        if (!applyBestAvailableLocale(engine, targetLocale)) {
-            _isSpeaking.value = false
-            onDone?.invoke()
-            return
-        }
-        val sp = runCatching {
-            appContext.getSharedPreferences("scholar_offline_tts_prefs", Context.MODE_PRIVATE)
-        }.getOrNull()
-        val effectiveRate = sp?.getFloat("speech_rate", _speechRate.value)?.coerceIn(0.7f, 1.5f) ?: _speechRate.value
-        val effectivePitch = sp?.getFloat("speech_pitch", 0.98f)?.coerceIn(0.8f, 1.2f) ?: 0.98f
-        engine.setSpeechRate(effectiveRate)
-        engine.setPitch(effectivePitch)
-
-        val uttId = "prof_${UUID.randomUUID()}"
-        activeUtteranceId = uttId
-        activeTotalChars = cleanText.length.coerceAtLeast(1)
+        val seqToken = "prof_${UUID.randomUUID()}"
+        activeSequenceToken = seqToken
+        queuedBatches = batches
+        batchIndexByUtteranceId.clear()
+        activeTotalChars = batches.sumOf { it.text.length }.coerceAtLeast(1)
         onCurrentDoneCallback = onDone
         _spokenProgress.value = 0f
 
-        val params = Bundle().apply {
-            putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, uttId)
-            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
-            putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, android.media.AudioManager.STREAM_MUSIC)
+        enqueueBatchRunFrom(engine, seqToken, startIndex = 0, flushFirst = true)
+    }
+
+    private fun enqueueBatchRunFrom(
+        engine: TextToSpeech,
+        seqToken: String,
+        startIndex: Int,
+        flushFirst: Boolean
+    ) {
+        if (activeSequenceToken != seqToken || startIndex >= queuedBatches.size) return
+        val firstBatch = queuedBatches[startIndex]
+        if (!applyBestAvailableLocale(engine, firstBatch.locale)) {
+            _isSpeaking.value = false
+            activeSequenceToken = null
+            _errorMessage.value = "تعذّر ضبط لغة الصوت (${firstBatch.locale.language}) على المحرك المحلي."
+            val cb = onCurrentDoneCallback
+            onCurrentDoneCallback = null
+            cb?.let { mainHandler.post { it() } }
+            return
         }
-        val result = engine.speak(cleanText, TextToSpeech.QUEUE_FLUSH, params, uttId)
-        if (result == TextToSpeech.SUCCESS) {
+
+        applyNaturalProsody(engine, firstBatch.locale)
+
+        var idx = startIndex
+        var useFlush = flushFirst
+        var startedAny = false
+        while (idx < queuedBatches.size && queuedBatches[idx].locale.language == firstBatch.locale.language) {
+            val batch = queuedBatches[idx]
+            val uttId = "${seqToken}_$idx"
+            batchIndexByUtteranceId[uttId] = idx
+            val queueMode = if (useFlush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+            useFlush = false
+
+            val params = Bundle().apply {
+                putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, uttId)
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, android.media.AudioManager.STREAM_MUSIC)
+            }
+            val result = engine.speak(batch.text, queueMode, params, uttId)
+            if (result == TextToSpeech.SUCCESS) {
+                startedAny = true
+            } else {
+                Log.w(VOICE_TAG, "engine.speak failed at batch $idx (result=$result)")
+            }
+            idx++
+        }
+
+        if (startedAny) {
             _isSpeaking.value = true
         } else {
             _isSpeaking.value = false
+            activeSequenceToken = null
             onCurrentDoneCallback = null
+            _errorMessage.value = "فشل بدء النطق عبر محرك TTS المحلي."
+        }
+    }
+
+    private fun applyNaturalProsody(engine: TextToSpeech, locale: Locale) {
+        val sp = runCatching {
+            appContext.getSharedPreferences("scholar_offline_tts_prefs", Context.MODE_PRIVATE)
+        }.getOrNull()
+        val hasSavedRate = sp?.contains("speech_rate") == true
+        val defaultNaturalRate = if (locale.language == "ar") 0.94f else 0.98f
+        val effectiveRate = when {
+            userCustomRateSelected -> _speechRate.value
+            hasSavedRate -> sp?.getFloat("speech_rate", defaultNaturalRate) ?: defaultNaturalRate
+            else -> defaultNaturalRate
+        }.coerceIn(0.7f, 1.5f)
+        val effectivePitch = sp?.getFloat("speech_pitch", 0.96f)?.coerceIn(0.8f, 1.2f) ?: 0.96f
+        engine.setSpeechRate(effectiveRate)
+        engine.setPitch(effectivePitch)
+    }
+
+    private fun buildPlayableBatches(
+        segments: List<com.example.domain.language.PreparedSpeechSegment>,
+        preferredLanguage: AppLanguage,
+        engine: TextToSpeech
+    ): List<QueuedSpeechBatch> {
+        val localeAr = Locale.forLanguageTag("ar")
+        val localeEn = Locale.US
+
+        // Step 1: Map each segment to its playable target locale and strip unsupported characters
+        val mapped = mutableListOf<Pair<Locale, String>>()
+        for (seg in segments) {
+            val wantsEn = seg.language == AppLanguage.EN
+            val targetLocale: Locale
+            val cleanedText: String
+            if (wantsEn) {
+                if (hasEnglishAvailable) {
+                    targetLocale = localeEn
+                    cleanedText = sanitizeTextForTargetLocale(seg.text, isArabicTarget = false)
+                } else if (hasArabicAvailable) {
+                    // Fallback gracefully into Arabic stream without raw unpronounceable Latin when EN TTS missing
+                    val converted = ScientificSpeechNormalizer.normalizeForSpeech(seg.text, AppLanguage.AR)
+                    targetLocale = localeAr
+                    cleanedText = sanitizeTextForTargetLocale(converted, isArabicTarget = true)
+                } else {
+                    continue
+                }
+            } else {
+                if (hasArabicAvailable) {
+                    targetLocale = localeAr
+                    cleanedText = sanitizeTextForTargetLocale(seg.text, isArabicTarget = true)
+                } else {
+                    // Never push Arabic prose into an English-only voice!
+                    continue
+                }
+            }
+            if (cleanedText.isNotBlank()) {
+                mapped.add(targetLocale to cleanedText)
+            }
+        }
+
+        if (mapped.isEmpty()) return emptyList()
+
+        // Step 2: Coalesce adjacent same-language segments into smooth natural utterances
+        val coalesced = mutableListOf<Pair<Locale, StringBuilder>>()
+        for ((loc, txt) in mapped) {
+            val prev = coalesced.lastOrNull()
+            if (prev != null && prev.first.language == loc.language) {
+                if (prev.second.isNotEmpty()) prev.second.append(", ")
+                prev.second.append(txt)
+            } else {
+                coalesced.add(loc to StringBuilder(txt))
+            }
+        }
+
+        // Step 3: Split oversized blocks safely below TextToSpeech.getMaxSpeechInputLength()
+        val maxLen = runCatching { TextToSpeech.getMaxSpeechInputLength().coerceIn(800, 3500) }.getOrDefault(1800)
+        val batches = mutableListOf<QueuedSpeechBatch>()
+        var offset = 0
+        for ((loc, sb) in coalesced) {
+            val full = sb.toString().trim()
+            if (full.isEmpty()) continue
+            val chunks = if (full.length <= maxLen) {
+                listOf(full)
+            } else {
+                ScientificSpeechNormalizer.splitIntoSafeSpeechChunks(full, maxChunkChars = maxLen)
+            }
+            for (chunk in chunks) {
+                val c = chunk.trim()
+                if (c.isNotEmpty() && applyBestAvailableLocale(engine, loc)) {
+                    batches.add(QueuedSpeechBatch(text = c, locale = loc, startOffset = offset))
+                    offset += c.length
+                }
+            }
+        }
+        return batches
+    }
+
+    private fun sanitizeTextForTargetLocale(raw: String, isArabicTarget: Boolean): String {
+        var cleaned = sanitizeForSpeech(raw)
+        if (isArabicTarget && !hasEnglishAvailable) {
+            cleaned = cleaned.replace(Regex("[A-Za-z]{2,}"), " ")
+        } else if (!isArabicTarget) {
+            cleaned = cleaned.replace(Regex("[\u0600-\u06FF\u0750-\u077F]+"), " ")
+        }
+        return cleaned.replace(Regex("\\s+"), " ").trim()
+    }
+
+    fun openSystemTtsSettings() {
+        runCatching {
+            val intent = Intent("com.android.settings.TTS_SETTINGS").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appContext.startActivity(intent)
         }
     }
 
     fun stop() {
         pendingSpeech = null
-        activeUtteranceId = null
+        activeSequenceToken = null
+        queuedBatches = emptyList()
+        batchIndexByUtteranceId.clear()
         onCurrentDoneCallback = null
         runCatching { tts?.stop() }
         _isSpeaking.value = false
@@ -216,6 +469,7 @@ class ProfessorTtsEngine(context: Context) {
 
     fun setSpeechRate(rate: Float) {
         val clamped = rate.coerceIn(0.75f, 1.5f)
+        userCustomRateSelected = true
         _speechRate.value = clamped
         runCatching { tts?.setSpeechRate(clamped) }
     }

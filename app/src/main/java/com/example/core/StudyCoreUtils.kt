@@ -29,7 +29,7 @@ object AiFallbackPolicy {
     )
 
     private const val DEFAULT_RPM_COOLDOWN_MS = 65_000L
-    private const val DAILY_OR_UNAVAILABLE_COOLDOWN_MS = 15 * 60_000L
+    internal const val DAILY_OR_UNAVAILABLE_COOLDOWN_MS = 24L * 60L * 60_000L
 
     /**
      * Canonical full priority cascade across all active Gemini generations.
@@ -50,8 +50,54 @@ object AiFallbackPolicy {
     val quotaVersion: StateFlow<Long> = _quotaVersion.asStateFlow()
 
     @Volatile
+    private var exhaustedPersistenceListener: ((Map<String, Pair<Long, String>>) -> Unit)? = null
+
+    @Volatile
     var lastWorkingModelId: String = ""
         private set
+
+    fun setExhaustedPersistenceListener(listener: ((Map<String, Pair<Long, String>>) -> Unit)?) {
+        exhaustedPersistenceListener = listener
+    }
+
+    fun exportExhaustedModels(nowMs: Long = System.currentTimeMillis()): Map<String, Pair<Long, String>> {
+        val result = linkedMapOf<String, Pair<Long, String>>()
+        val iterator = exhaustedModels.entries.iterator()
+        while (iterator.hasNext()) {
+            val (key, entry) = iterator.next()
+            if (nowMs < entry.exhaustedUntilMs) {
+                result[key] = entry.exhaustedUntilMs to entry.reason
+            } else {
+                iterator.remove()
+            }
+        }
+        return result
+    }
+
+    fun restoreExhaustedModels(
+        entries: Map<String, Pair<Long, String>>,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        var changed = false
+        for ((rawKey, pair) in entries) {
+            val key = rawKey.trim().lowercase()
+            val (untilMs, reason) = pair
+            if (key.isNotEmpty() && nowMs < untilMs) {
+                val existing = exhaustedModels[key]
+                if (existing == null || untilMs > existing.exhaustedUntilMs) {
+                    exhaustedModels[key] = ExhaustedEntry(untilMs, reason.take(140))
+                    changed = true
+                }
+            }
+        }
+        if (changed) {
+            _quotaVersion.value = _quotaVersion.value + 1L
+        }
+    }
+
+    private fun notifyPersistenceChanged(nowMs: Long = System.currentTimeMillis()) {
+        exhaustedPersistenceListener?.invoke(exportExhaustedModels(nowMs))
+    }
 
     fun isSupportedActiveTextModel(modelId: String): Boolean {
         val lower = modelId.trim().lowercase()
@@ -128,6 +174,7 @@ object AiFallbackPolicy {
             reason = errorMessage.take(140)
         )
         _quotaVersion.value = _quotaVersion.value + 1L
+        notifyPersistenceChanged(nowMs)
     }
 
     fun markModelHealthy(modelId: String) {
@@ -136,6 +183,7 @@ object AiFallbackPolicy {
         lastWorkingModelId = modelId.trim()
         if (exhaustedModels.remove(key) != null) {
             _quotaVersion.value = _quotaVersion.value + 1L
+            notifyPersistenceChanged()
         }
     }
 
@@ -143,6 +191,7 @@ object AiFallbackPolicy {
         if (exhaustedModels.isNotEmpty()) {
             exhaustedModels.clear()
             _quotaVersion.value = _quotaVersion.value + 1L
+            notifyPersistenceChanged()
         }
     }
 
@@ -348,6 +397,13 @@ object HuaweiDeviceCompat {
             combined.contains("honor") ||
             combined.contains("hisilicon")
     }
+
+    fun isGooglePlayServicesAvailable(context: android.content.Context): Boolean {
+        return runCatching {
+            val info = context.packageManager.getPackageInfo("com.google.android.gms", 0)
+            info != null
+        }.getOrDefault(false)
+    }
 }
 
 /**
@@ -407,6 +463,11 @@ object StudyErrorFormatter {
             combined.contains("blaze")
     }
 
+    fun isVertexApiDisabledError(error: Throwable): Boolean {
+        val combined = collectCauseChainMessages(error).joinToString(" ").lowercase()
+        return containsVertexApiDisabledSignature(combined)
+    }
+
     fun classifyError(error: Throwable, hasCustomApiKey: Boolean): StudyErrorCategory {
         val chain = generateSequence(error) { it.cause }.take(6).toList()
         val combined = collectCauseChainMessages(error).joinToString(" ").lowercase()
@@ -422,6 +483,18 @@ object StudyErrorFormatter {
 
         if (containsQuotaSignature(combined)) {
             return StudyErrorCategory.QUOTA_LIMIT
+        }
+
+        if (hasCustomApiKey && (
+                containsVertexApiDisabledSignature(combined) ||
+                    containsInvalidKeySignature(combined) ||
+                    combined.contains("http 401") ||
+                    combined.contains("http 403") ||
+                    combined.contains("status 401") ||
+                    combined.contains("status 403")
+                )
+        ) {
+            return StudyErrorCategory.INVALID_CUSTOM_API_KEY
         }
 
         // 401 / 403 without a custom key indicates Firebase App Check attestation is blocked/unregistered on device
@@ -441,17 +514,6 @@ object StudyErrorFormatter {
                 )
         ) {
             return StudyErrorCategory.APP_CHECK_OR_FIREBASE_TOKEN
-        }
-
-        if (hasCustomApiKey && (
-                containsInvalidKeySignature(combined) ||
-                    combined.contains("http 401") ||
-                    combined.contains("http 403") ||
-                    combined.contains("status 401") ||
-                    combined.contains("status 403")
-                )
-        ) {
-            return StudyErrorCategory.INVALID_CUSTOM_API_KEY
         }
 
         if (chain.any { it is TimeoutCancellationException || it is SocketTimeoutException } ||
@@ -483,18 +545,26 @@ object StudyErrorFormatter {
         return when (classifyError(error, hasCustomApiKey)) {
             StudyErrorCategory.APP_CHECK_OR_FIREBASE_TOKEN -> {
                 val hint = if (isArabic) {
-                    "تعذّر التحقق من رمز أمان Firebase App Check على هذا الجهاز (غالباً لأن التطبيق مثبّت كـ APK مباشر أو على جهاز Huawei). للعمل فوراً: افتح «محرك Gemini / مفتاح API» والصق مفتاح Google AI Studio المجاني الخاص بك."
+                    "تعذّر التحقق من رمز أمان Firebase App Check على هذا الجهاز (غالباً لأن التطبيق مثبّت كـ APK مباشر أو على جهاز Huawei). للعمل فوراً: افتح «محرك Gemini / مفتاح API» والصق مفتاح Google AI Studio المجاني (يبدأ بـ AIza...)."
                 } else {
-                    "Firebase App Check token verification is inactive on this device (common on direct APK installs or Huawei devices). To connect immediately, open \"AI Engine / API Key\" and paste your free Google AI Studio key."
+                    "Firebase App Check token verification is inactive on this device (common on direct APK installs or Huawei devices). To connect immediately, open \"AI Engine / API Key\" and paste your free Google AI Studio key (starting with AIza...)."
                 }
                 "$base\n$hint"
             }
 
             StudyErrorCategory.INVALID_CUSTOM_API_KEY -> {
-                val hint = if (isArabic) {
-                    "مفتاح Gemini API المدخل غير صالح أو لا يملك الصلاحية. تحقّق من المفتاح في «محرك Gemini / مفتاح API»."
+                val hint = if (isVertexApiDisabledError(error)) {
+                    if (isArabic) {
+                        "مفتاح Vertex Express (AQ.) يتطلب تفعيل واجهة Vertex AI / Agent Platform API (aiplatform.googleapis.com) في مشروع Google Cloud Console، أو يمكنك استبداله بمفتاح Google AI Studio مجاني يبدأ بـ AIza... ليعمل فوراً بدون إعدادات سحابية."
+                    } else {
+                        "Your Vertex Express key (AQ.) requires enabling Vertex AI / Agent Platform API (aiplatform.googleapis.com) in Google Cloud Console, or switch to a free Google AI Studio key (AIza...) to work immediately with zero setup."
+                    }
                 } else {
-                    "Your custom Gemini API key appears invalid or lacks permission. Please verify it in \"AI Engine / API Key\"."
+                    if (isArabic) {
+                        "مفتاح Gemini API المدخل غير صالح أو لا يملك الصلاحية. تحقّق من المفتاح في «محرك Gemini / مفتاح API» (يُفضّل مفتاح AIza... من Google AI Studio)."
+                    } else {
+                        "Your custom Gemini API key appears invalid or lacks permission. Please verify it in \"AI Engine / API Key\" (AIza... Google AI Studio keys are recommended)."
+                    }
                 }
                 "$base\n$hint"
             }
@@ -578,6 +648,11 @@ object StudyErrorFormatter {
             combinedLower.contains("firebaseappcheck") ||
             combinedLower.contains("debug_secret") ||
             combinedLower.contains("attestation")
+
+    private fun containsVertexApiDisabledSignature(combinedLower: String): Boolean =
+        combinedLower.contains("aiplatform.googleapis.com") ||
+            combinedLower.contains("agent platform api") ||
+            combinedLower.contains("has not been used in project")
 
     private fun containsInvalidKeySignature(combinedLower: String): Boolean =
         combinedLower.contains("api key not valid") ||

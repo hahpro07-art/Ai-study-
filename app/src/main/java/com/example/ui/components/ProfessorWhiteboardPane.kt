@@ -127,6 +127,7 @@ fun ProfessorWhiteboardPane(
     val isMuted by ttsEngine.isMuted.collectAsStateWithLifecycle()
     val speechRate by ttsEngine.speechRate.collectAsStateWithLifecycle()
     val spokenProgress by ttsEngine.spokenProgress.collectAsStateWithLifecycle()
+    val ttsError by ttsEngine.errorMessage.collectAsStateWithLifecycle()
 
     val isListening by speechController.isListening.collectAsStateWithLifecycle()
     val partialTranscript by speechController.partialTranscript.collectAsStateWithLifecycle()
@@ -566,6 +567,44 @@ fun ProfessorWhiteboardPane(
                         },
                         modifier = Modifier.testTag("whiteboard_mute_button")
                     )
+                }
+                if (!ttsError.isNullOrBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = ttsError.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = { ttsEngine.openSystemTtsSettings() },
+                                modifier = Modifier.testTag("whiteboard_open_tts_settings_button")
+                            ) {
+                                Text(
+                                    text = if (language == AppLanguage.AR) "إعدادات الصوت" else "TTS Settings",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

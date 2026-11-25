@@ -32,11 +32,36 @@ class NativePdfTextExtractor {
         val drawsImage: Boolean
     )
 
+    private fun buildOcrFallbackDrafts(pageCount: Int): List<ExtractedPageDraft> =
+        (1..pageCount).map { pageNum ->
+            ExtractedPageDraft(
+                pageNumber = pageNum,
+                text = "",
+                headings = "",
+                hasDiagramOrImage = true,
+                needsVisionOcr = true
+            )
+        }
+
     suspend fun extractPages(file: File, pageCount: Int): List<ExtractedPageDraft> =
         withContext(Dispatchers.IO) {
             if (!file.exists() || pageCount <= 0) return@withContext emptyList()
-            val bytes = runCatching { file.readBytes() }.getOrElse { return@withContext emptyList() }
-            val latin = String(bytes, StandardCharsets.ISO_8859_1)
+            val fileLength = runCatching { file.length() }.getOrDefault(0L)
+            if (fileLength <= 0L || fileLength > MAX_IN_MEMORY_PDF_BYTES) {
+                return@withContext buildOcrFallbackDrafts(pageCount)
+            }
+            val bytes = try {
+                file.readBytes()
+            } catch (_: OutOfMemoryError) {
+                return@withContext buildOcrFallbackDrafts(pageCount)
+            } catch (_: Exception) {
+                return@withContext emptyList()
+            }
+            val latin = try {
+                String(bytes, StandardCharsets.ISO_8859_1)
+            } catch (_: OutOfMemoryError) {
+                return@withContext buildOcrFallbackDrafts(pageCount)
+            }
 
             val imageObjectsCount = Regex("/Subtype\\s*/Image\\b").findAll(latin).count()
             val customFontEncodingCount = Regex("/ToUnicode\\b|/CIDFontType|/Identity-H\\b").findAll(latin).count()
@@ -413,6 +438,8 @@ class NativePdfTextExtractor {
     }
 
     companion object {
+        internal const val MAX_IN_MEMORY_PDF_BYTES: Long = 28L * 1024L * 1024L
+
         /**
          * Returns true when text is empty, placeholder-only, too sparse, or looks like garbled
          * CID/Identity-H glyph noise (many disconnected 1-char fragments / symbols, no real words).

@@ -199,6 +199,10 @@ data class AcademicQualityResult(
     }
 
     fun toJsonString(): String {
+        val nativeJson = runCatching { toJsonObject().toString() }.getOrNull()
+        if (!nativeJson.isNullOrBlank() && nativeJson.startsWith("{")) {
+            return nativeJson
+        }
         val segsJson = speechSegments.joinToString(",") { seg ->
             """{"index":${seg.index},"text":"${escapeJson(seg.text)}","language":"${seg.language.name}","modelTarget":"${escapeJson(seg.modelTarget)}","containsSpecialTerm":${seg.containsSpecialTerm},"originalSpan":"${escapeJson(seg.originalSpan)}"}"""
         }

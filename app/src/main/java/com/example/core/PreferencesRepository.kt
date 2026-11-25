@@ -54,6 +54,7 @@ class PreferencesRepository(private val context: Context) {
 
         fun modelTokensKey(modelId: String) = longPreferencesKey("ai_tokens_${modelId.replace('.', '_').replace('-', '_')}")
         fun modelRequestsKey(modelId: String) = longPreferencesKey("ai_reqs_${modelId.replace('.', '_').replace('-', '_')}")
+        val EXHAUSTED_MODELS_JSON = stringPreferencesKey("ai_exhausted_models_json")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.studyPrefsDataStore.data.map { prefs ->
@@ -122,6 +123,48 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun getCustomGeminiApiKeyNow(): String {
         return context.studyPrefsDataStore.data.first()[Keys.CUSTOM_GEMINI_API_KEY].orEmpty().trim()
+    }
+
+    suspend fun getExhaustedModelsNow(nowMs: Long = System.currentTimeMillis()): Map<String, Pair<Long, String>> {
+        val raw = context.studyPrefsDataStore.data.first()[Keys.EXHAUSTED_MODELS_JSON].orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        return runCatching {
+            val root = org.json.JSONObject(raw)
+            val result = linkedMapOf<String, Pair<Long, String>>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val modelId = keys.next()
+                val item = root.optJSONObject(modelId) ?: continue
+                val untilMs = item.optLong("untilMs", 0L)
+                val reason = item.optString("reason")
+                if (untilMs > nowMs) {
+                    result[modelId] = untilMs to reason
+                }
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    suspend fun saveExhaustedModels(entries: Map<String, Pair<Long, String>>) {
+        val encoded = runCatching {
+            val root = org.json.JSONObject()
+            for ((modelId, pair) in entries) {
+                root.put(
+                    modelId,
+                    org.json.JSONObject()
+                        .put("untilMs", pair.first)
+                        .put("reason", pair.second.take(140))
+                )
+            }
+            root.toString()
+        }.getOrNull() ?: return
+        context.studyPrefsDataStore.edit { prefs ->
+            if (entries.isEmpty()) {
+                prefs.remove(Keys.EXHAUSTED_MODELS_JSON)
+            } else {
+                prefs[Keys.EXHAUSTED_MODELS_JSON] = encoded
+            }
+        }
     }
 
     suspend fun recordAiUsage(event: AiUsageEvent) {

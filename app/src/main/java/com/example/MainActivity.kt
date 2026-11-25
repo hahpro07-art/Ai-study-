@@ -217,6 +217,17 @@ private fun StudyAppShell(
                 val textExtractor = NativePdfTextExtractor()
                 val prefsRepo = PreferencesRepository(app)
                 val telemetryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                com.example.core.AiFallbackPolicy.setExhaustedPersistenceListener { map ->
+                    telemetryScope.launch {
+                        prefsRepo.saveExhaustedModels(map)
+                    }
+                }
+                telemetryScope.launch {
+                    val savedExhausted = prefsRepo.getExhaustedModelsNow()
+                    if (savedExhausted.isNotEmpty()) {
+                        com.example.core.AiFallbackPolicy.restoreExhaustedModels(savedExhausted)
+                    }
+                }
                 val aiService = StudyAiService(
                     customApiKeyProvider = { prefsRepo.getCustomGeminiApiKeyNow() },
                     onUsageRecorded = { event ->
