@@ -1,0 +1,629 @@
+package com.example.domain.pdf
+
+import com.example.domain.rag.NormalizedPdfRect
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+import kotlin.math.hypot
+
+/**
+ * Primary PDF interaction modes controlling gesture routing:
+ * - [READ]: 1-finger scroll/pan, 2-finger zoom & pan. No drawing or editing.
+ * - [PEN]: 1-finger / Stylus draws or uses active tool; 2 fingers continue to zoom & pan seamlessly.
+ * - [MARKUP]: 1-finger selects text / applies text highlight or underline; 2 fingers zoom & pan.
+ */
+enum class PdfInteractionMode(val arLabel: String, val enLabel: String) {
+    READ("قراءة", "Read"),
+    PEN("قلم ورسم", "Pen"),
+    MARKUP("تحديد وتظليل", "Markup");
+
+    val titleAr: String get() = arLabel
+    val titleEn: String get() = enLabel
+}
+
+/**
+ * All 9 required professional annotation tools inspired by Samsung Notes, Flexcil, and Xodo,
+ * plus Markup Underline/Highlight variants.
+ */
+enum class PdfAnnotationTool(
+    val arLabel: String,
+    val enLabel: String,
+    val defaultColorArgb: Long,
+    val defaultWidthNorm: Float,
+    val defaultWidthDp: Float,
+    val minWidthDp: Float,
+    val maxWidthDp: Float,
+    val defaultOpacity: Float,
+    val isDrawingTool: Boolean,
+    val supportsPressure: Boolean
+) {
+    FOUNTAIN_PEN(
+        arLabel = "قلم حبر سائل",
+        enLabel = "Fountain Pen",
+        defaultColorArgb = 0xFF1E3A8AL,
+        defaultWidthNorm = 0.0048f,
+        defaultWidthDp = 2.4f,
+        minWidthDp = 1.0f,
+        maxWidthDp = 12.0f,
+        defaultOpacity = 0.96f,
+        isDrawingTool = true,
+        supportsPressure = true
+    ),
+    STANDARD_PEN(
+        arLabel = "قلم قياسي",
+        enLabel = "Standard Pen",
+        defaultColorArgb = 0xFF0F172AL,
+        defaultWidthNorm = 0.0038f,
+        defaultWidthDp = 2.0f,
+        minWidthDp = 0.8f,
+        maxWidthDp = 10.0f,
+        defaultOpacity = 1.0f,
+        isDrawingTool = true,
+        supportsPressure = true
+    ),
+    BALLPOINT_PEN(
+        arLabel = "قلم جاف",
+        enLabel = "Ballpoint Pen",
+        defaultColorArgb = 0xFF1D4ED8L,
+        defaultWidthNorm = 0.0030f,
+        defaultWidthDp = 1.6f,
+        minWidthDp = 0.8f,
+        maxWidthDp = 8.0f,
+        defaultOpacity = 0.94f,
+        isDrawingTool = true,
+        supportsPressure = false
+    ),
+    TECHNICAL_PEN(
+        arLabel = "قلم هندسي",
+        enLabel = "Technical Pen",
+        defaultColorArgb = 0xFF111827L,
+        defaultWidthNorm = 0.0022f,
+        defaultWidthDp = 1.2f,
+        minWidthDp = 0.5f,
+        maxWidthDp = 6.0f,
+        defaultOpacity = 1.0f,
+        isDrawingTool = true,
+        supportsPressure = false
+    ),
+    PENCIL(
+        arLabel = "قلم رصاص",
+        enLabel = "Pencil",
+        defaultColorArgb = 0xFF475569L,
+        defaultWidthNorm = 0.0042f,
+        defaultWidthDp = 2.2f,
+        minWidthDp = 1.0f,
+        maxWidthDp = 10.0f,
+        defaultOpacity = 0.68f,
+        isDrawingTool = true,
+        supportsPressure = true
+    ),
+    HIGHLIGHTER(
+        arLabel = "قلم تظليل",
+        enLabel = "Highlighter",
+        defaultColorArgb = 0xFFFACC15L,
+        defaultWidthNorm = 0.022f,
+        defaultWidthDp = 12.0f,
+        minWidthDp = 6.0f,
+        maxWidthDp = 28.0f,
+        defaultOpacity = 0.36f,
+        isDrawingTool = true,
+        supportsPressure = false
+    ),
+    ERASER(
+        arLabel = "ممحاة",
+        enLabel = "Eraser",
+        defaultColorArgb = 0xFFEF4444L,
+        defaultWidthNorm = 0.028f,
+        defaultWidthDp = 14.0f,
+        minWidthDp = 6.0f,
+        maxWidthDp = 32.0f,
+        defaultOpacity = 1.0f,
+        isDrawingTool = false,
+        supportsPressure = false
+    ),
+    LASSO(
+        arLabel = "تحديد حر Lasso",
+        enLabel = "Lasso Select",
+        defaultColorArgb = 0xFF2563EBL,
+        defaultWidthNorm = 0.003f,
+        defaultWidthDp = 1.5f,
+        minWidthDp = 1.0f,
+        maxWidthDp = 4.0f,
+        defaultOpacity = 1.0f,
+        isDrawingTool = false,
+        supportsPressure = false
+    ),
+    LASER_POINTER(
+        arLabel = "مؤشر ليزر",
+        enLabel = "Laser Pointer",
+        defaultColorArgb = 0xFFEF4444L,
+        defaultWidthNorm = 0.006f,
+        defaultWidthDp = 3.0f,
+        minWidthDp = 2.0f,
+        maxWidthDp = 8.0f,
+        defaultOpacity = 0.95f,
+        isDrawingTool = false,
+        supportsPressure = false
+    );
+
+    val titleAr: String get() = arLabel
+    val titleEn: String get() = enLabel
+
+    companion object {
+        val ALL_NINE_TOOLS: List<PdfAnnotationTool> = entries.toList()
+
+        fun fromRaw(raw: String): PdfAnnotationTool =
+            entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) }
+                ?: STANDARD_PEN
+    }
+}
+
+enum class EraserBehaviorMode(val arLabel: String, val enLabel: String) {
+    PARTIAL_SPLIT("مسح جزئي للخط", "Partial Stroke"),
+    WHOLE_STROKE("مسح الخط كاملاً", "Whole Stroke");
+
+    val titleAr: String get() = arLabel
+    val titleEn: String get() = enLabel
+}
+
+enum class MarkupSubTool(val arLabel: String, val enLabel: String) {
+    TEXT_HIGHLIGHT("تظليل نص", "Highlight Text"),
+    TEXT_UNDERLINE("تسطير نص", "Underline Text");
+
+    val titleAr: String get() = arLabel
+    val titleEn: String get() = enLabel
+}
+
+/**
+ * Per-tool configurable pen settings persisted across sessions.
+ */
+data class PenToolSettings(
+    val tool: PdfAnnotationTool,
+    val colorArgb: Long = tool.defaultColorArgb,
+    val strokeWidthDp: Float = tool.defaultWidthDp,
+    val opacity: Float = tool.defaultOpacity,
+    val pressureSensitive: Boolean = tool.supportsPressure
+) {
+    val strokeWidthNorm: Float
+        get() = (strokeWidthDp / 420f).coerceIn(0.0012f, 0.068f)
+
+    val pressureSensitivityEnabled: Boolean
+        get() = pressureSensitive
+
+    fun toJsonObject(): JSONObject = JSONObject().apply {
+        put("tool", tool.name)
+        put("color", colorArgb)
+        put("widthDp", strokeWidthDp.toDouble())
+        put("opacity", opacity.toDouble())
+        put("pressure", pressureSensitive)
+    }
+
+    companion object {
+        fun defaultFor(tool: PdfAnnotationTool): PenToolSettings = PenToolSettings(tool = tool)
+
+        fun fromJsonObject(obj: JSONObject): PenToolSettings {
+            val tool = PdfAnnotationTool.fromRaw(obj.optString("tool", ""))
+            return PenToolSettings(
+                tool = tool,
+                colorArgb = obj.optLong("color", obj.optLong("colorArgb", tool.defaultColorArgb)),
+                strokeWidthDp = obj.optDouble(
+                    "widthDp",
+                    obj.optDouble("strokeWidthDp", tool.defaultWidthDp.toDouble())
+                ).toFloat().coerceIn(tool.minWidthDp, tool.maxWidthDp),
+                opacity = obj.optDouble("opacity", tool.defaultOpacity.toDouble())
+                    .toFloat().coerceIn(0.12f, 1.0f),
+                pressureSensitive = obj.optBoolean(
+                    "pressure",
+                    obj.optBoolean("pressureSensitive", tool.supportsPressure)
+                )
+            )
+        }
+    }
+}
+
+/**
+ * Normalized point `[0.0 .. 1.0]` relative to page width and height, with optional stylus pressure `[0.1 .. 1.5]`.
+ */
+data class NormalizedStrokePoint(
+    val x: Float,
+    val y: Float,
+    val pressure: Float = 1.0f
+) {
+    fun clamped(): NormalizedStrokePoint = NormalizedStrokePoint(
+        x = x.coerceIn(0f, 1f),
+        y = y.coerceIn(0f, 1f),
+        pressure = pressure.coerceIn(0.15f, 1.6f)
+    )
+}
+
+/**
+ * Persistent document-relative annotation on a specific PDF page.
+ */
+data class PdfPageAnnotation(
+    val id: String = "ann_${UUID.randomUUID().toString().replace("-", "").take(12)}",
+    val subjectId: String,
+    val pdfFileId: String,
+    val pageNumber: Int, // 1-based
+    val tool: PdfAnnotationTool = PdfAnnotationTool.STANDARD_PEN,
+    val colorArgb: Long = tool.defaultColorArgb,
+    val strokeWidthNormalized: Float = tool.defaultWidthNorm,
+    val opacity: Float = tool.defaultOpacity,
+    val pressureSensitive: Boolean = tool.supportsPressure,
+    val points: List<NormalizedStrokePoint> = emptyList(),
+    val isUnderlineMarkup: Boolean = false,
+    val textOverlay: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+) {
+    constructor(
+        id: String = "ann_${UUID.randomUUID().toString().replace("-", "").take(12)}",
+        subjectId: String,
+        pdfFileId: String,
+        pageNumber: Int,
+        toolType: PdfAnnotationTool,
+        colorArgb: Long,
+        strokeWidthNorm: Float,
+        opacity: Float,
+        points: List<NormalizedStrokePoint>,
+        isUnderlineMarkup: Boolean = false,
+        textSnippet: String = "",
+        createdAtMillis: Long = System.currentTimeMillis(),
+        updatedAtMillis: Long = System.currentTimeMillis()
+    ) : this(
+        id = id,
+        subjectId = subjectId,
+        pdfFileId = pdfFileId,
+        pageNumber = pageNumber,
+        tool = toolType,
+        colorArgb = colorArgb,
+        strokeWidthNormalized = strokeWidthNorm,
+        opacity = opacity,
+        pressureSensitive = toolType.supportsPressure,
+        points = points,
+        isUnderlineMarkup = isUnderlineMarkup,
+        textOverlay = textSnippet,
+        createdAtMillis = createdAtMillis,
+        updatedAtMillis = updatedAtMillis
+    )
+
+    val strokeWidthNorm: Float
+        get() = strokeWidthNormalized
+
+    val textSnippet: String
+        get() = textOverlay
+
+    val boundingBox: NormalizedPdfRect
+        get() = computeBoundingBox()
+
+    fun computeBoundingBox(): NormalizedPdfRect {
+        if (points.isEmpty()) return NormalizedPdfRect(0f, 0f, 0.02f, 0.02f)
+        var minX = 1f
+        var minY = 1f
+        var maxX = 0f
+        var maxY = 0f
+        for (p in points) {
+            if (p.x < minX) minX = p.x
+            if (p.y < minY) minY = p.y
+            if (p.x > maxX) maxX = p.x
+            if (p.y > maxY) maxY = p.y
+        }
+        val pad = (strokeWidthNormalized * 0.6f).coerceAtLeast(0.004f)
+        val x = (minX - pad).coerceIn(0f, 0.98f)
+        val y = (minY - pad).coerceIn(0f, 0.98f)
+        val w = ((maxX + pad) - x).coerceIn(0.015f, 1f - x)
+        val h = ((maxY + pad) - y).coerceIn(0.01f, 1f - y)
+        return NormalizedPdfRect(x, y, w, h)
+    }
+
+    fun translated(dx: Float, dy: Float): PdfPageAnnotation = translatedBy(dx, dy)
+
+    fun translatedBy(dxNorm: Float, dyNorm: Float): PdfPageAnnotation = copy(
+        points = points.map { p ->
+            NormalizedStrokePoint(
+                x = (p.x + dxNorm).coerceIn(0f, 1f),
+                y = (p.y + dyNorm).coerceIn(0f, 1f),
+                pressure = p.pressure
+            )
+        },
+        updatedAtMillis = System.currentTimeMillis()
+    )
+
+    fun scaled(
+        pivot: NormalizedPdfRect,
+        scaleX: Float,
+        scaleY: Float
+    ): PdfPageAnnotation {
+        val factor = ((scaleX + scaleY) * 0.5f).coerceIn(0.5f, 2.2f)
+        return copy(
+            strokeWidthNormalized = (strokeWidthNormalized * factor).coerceIn(0.001f, 0.055f),
+            points = points.map { p ->
+                NormalizedStrokePoint(
+                    x = (pivot.x + (p.x - pivot.x) * scaleX).coerceIn(0f, 1f),
+                    y = (pivot.y + (p.y - pivot.y) * scaleY).coerceIn(0f, 1f),
+                    pressure = p.pressure
+                )
+            },
+            updatedAtMillis = System.currentTimeMillis()
+        )
+    }
+
+    fun scaledWithinSelection(
+        oldBounds: NormalizedPdfRect,
+        newBounds: NormalizedPdfRect
+    ): PdfPageAnnotation {
+        val safeOldW = oldBounds.width.coerceAtLeast(0.005f)
+        val safeOldH = oldBounds.height.coerceAtLeast(0.005f)
+        val scaleFactor = ((newBounds.width / safeOldW) + (newBounds.height / safeOldH)) * 0.5f
+        return copy(
+            strokeWidthNormalized = (strokeWidthNormalized * scaleFactor.coerceIn(0.5f, 2.2f)).coerceIn(0.001f, 0.055f),
+            points = points.map { p ->
+                val relX = ((p.x - oldBounds.x) / safeOldW).coerceIn(0f, 1f)
+                val relY = ((p.y - oldBounds.y) / safeOldH).coerceIn(0f, 1f)
+                NormalizedStrokePoint(
+                    x = (newBounds.x + relX * newBounds.width).coerceIn(0f, 1f),
+                    y = (newBounds.y + relY * newBounds.height).coerceIn(0f, 1f),
+                    pressure = p.pressure
+                )
+            },
+            updatedAtMillis = System.currentTimeMillis()
+        )
+    }
+
+    fun encodePointsJson(): String {
+        val arr = JSONArray()
+        for (pt in points) {
+            arr.put(
+                JSONArray()
+                    .put((pt.x * 10000f).toInt() / 10000.0)
+                    .put((pt.y * 10000f).toInt() / 10000.0)
+                    .put((pt.pressure * 100f).toInt() / 100.0)
+            )
+        }
+        return arr.toString()
+    }
+
+    companion object {
+        fun decodePointsJson(json: String): List<NormalizedStrokePoint> {
+            if (json.isBlank()) return emptyList()
+            return runCatching {
+                val arr = JSONArray(json)
+                val list = ArrayList<NormalizedStrokePoint>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONArray(i)
+                    if (item != null && item.length() >= 2) {
+                        list.add(
+                            NormalizedStrokePoint(
+                                x = item.optDouble(0, 0.0).toFloat(),
+                                y = item.optDouble(1, 0.0).toFloat(),
+                                pressure = item.optDouble(2, 1.0).toFloat()
+                            ).clamped()
+                        )
+                    } else {
+                        val obj = arr.optJSONObject(i)
+                        if (obj != null) {
+                            list.add(
+                                NormalizedStrokePoint(
+                                    x = obj.optDouble("x", 0.0).toFloat(),
+                                    y = obj.optDouble("y", 0.0).toFloat(),
+                                    pressure = obj.optDouble("p", 1.0).toFloat()
+                                ).clamped()
+                            )
+                        }
+                    }
+                }
+                list
+            }.getOrDefault(emptyList())
+        }
+    }
+}
+
+/**
+ * Ephemeral Laser Pointer trail that automatically fades out and is NEVER persisted to disk or PDF.
+ */
+data class TemporaryLaserStroke(
+    val id: String = UUID.randomUUID().toString(),
+    val pageNumber: Int,
+    val points: List<NormalizedStrokePoint>,
+    val finishedAtMillis: Long = System.currentTimeMillis()
+) {
+    val lastUpdatedMillis: Long
+        get() = finishedAtMillis
+
+    fun computeAlpha(nowMillis: Long): Float {
+        val elapsed = (nowMillis - finishedAtMillis).coerceAtLeast(0L)
+        if (elapsed >= 1450L) return 0f
+        return (1f - (elapsed.toFloat() / 1450f)).coerceIn(0f, 1f)
+    }
+
+    fun isExpired(nowMillis: Long): Boolean = computeAlpha(nowMillis) <= 0.01f
+}
+
+/**
+ * Active Lasso selection state on a page, supporting move, resize, and delete of selected annotations.
+ */
+data class LassoSelectionState(
+    val pageNumber: Int,
+    val lassoPolygon: List<NormalizedStrokePoint>,
+    val selectedAnnotationIds: Set<String>,
+    val selectionBounds: NormalizedPdfRect? = null
+)
+
+/**
+ * Pure-Kotlin geometry engine for stroke hit-testing, partial stroke erasing/splitting,
+ * and freeform Lasso polygon selection.
+ */
+object PdfAnnotationGeometry {
+
+    fun hitTestStroke(
+        annotation: PdfPageAnnotation,
+        testX: Float,
+        testY: Float,
+        radiusNorm: Float = 0.026f
+    ): Boolean = hitsStroke(
+        annotation = annotation,
+        eraserPoint = NormalizedStrokePoint(testX, testY),
+        eraserRadiusNorm = radiusNorm
+    )
+
+    /**
+     * Checks if any segment or vertex of [annotation] is within [eraserRadiusNorm] of [eraserPoint].
+     */
+    fun hitsStroke(
+        annotation: PdfPageAnnotation,
+        eraserPoint: NormalizedStrokePoint,
+        eraserRadiusNorm: Float = 0.026f
+    ): Boolean {
+        val threshold = eraserRadiusNorm + annotation.strokeWidthNormalized * 0.5f
+        val pts = annotation.points
+        if (pts.isEmpty()) return false
+        if (pts.size == 1) {
+            return hypot(pts[0].x - eraserPoint.x, pts[0].y - eraserPoint.y) <= threshold
+        }
+        for (i in 0 until pts.lastIndex) {
+            if (distancePointToSegment(eraserPoint, pts[i], pts[i + 1]) <= threshold) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /**
+     * Partial stroke erasing overload for a single eraser point `(eraserX, eraserY)`.
+     */
+    fun erasePartially(
+        annotation: PdfPageAnnotation,
+        eraserX: Float,
+        eraserY: Float,
+        eraserRadiusNorm: Float = 0.022f
+    ): List<PdfPageAnnotation> = erasePartially(
+        annotation = annotation,
+        eraserPoints = listOf(NormalizedStrokePoint(eraserX, eraserY)),
+        eraserRadiusNorm = eraserRadiusNorm
+    )
+
+    /**
+     * Partial stroke erasing: removes points of [annotation] that fall within [eraserRadiusNorm]
+     * of [eraserPoints] and splits the remaining points into 0, 1, or multiple contiguous sub-strokes.
+     */
+    fun erasePartially(
+        annotation: PdfPageAnnotation,
+        eraserPoints: List<NormalizedStrokePoint>,
+        eraserRadiusNorm: Float = 0.022f
+    ): List<PdfPageAnnotation> {
+        if (eraserPoints.isEmpty() || annotation.points.isEmpty()) return listOf(annotation)
+        val threshold = (eraserRadiusNorm + annotation.strokeWidthNormalized * 0.45f).coerceAtLeast(0.012f)
+
+        // Subdivide long segments first so erasing through the middle of a straight line splits cleanly
+        val densePoints = densifyPoints(annotation.points, maxStepNorm = 0.010f)
+        val keptRuns = mutableListOf<MutableList<NormalizedStrokePoint>>()
+        var currentRun = mutableListOf<NormalizedStrokePoint>()
+        var anyErased = false
+
+        for (pt in densePoints) {
+            val hit = eraserPoints.any { ep ->
+                hypot(pt.x - ep.x, pt.y - ep.y) <= threshold
+            }
+            if (hit) {
+                anyErased = true
+                if (currentRun.size >= 2) {
+                    keptRuns.add(currentRun)
+                }
+                currentRun = mutableListOf()
+            } else {
+                currentRun.add(pt)
+            }
+        }
+        if (currentRun.size >= 2) {
+            keptRuns.add(currentRun)
+        }
+
+        if (!anyErased) return listOf(annotation)
+        val now = System.currentTimeMillis()
+        return keptRuns.mapIndexed { idx, run ->
+            annotation.copy(
+                id = if (idx == 0) annotation.id else "ann_${UUID.randomUUID().toString().replace("-", "").take(12)}",
+                points = run,
+                updatedAtMillis = now
+            )
+        }
+    }
+
+    private fun densifyPoints(
+        points: List<NormalizedStrokePoint>,
+        maxStepNorm: Float
+    ): List<NormalizedStrokePoint> {
+        if (points.size < 2) return points
+        val out = ArrayList<NormalizedStrokePoint>(points.size * 2)
+        out.add(points.first())
+        for (i in 0 until points.lastIndex) {
+            val a = points[i]
+            val b = points[i + 1]
+            val dist = hypot(b.x - a.x, b.y - a.y)
+            if (dist > maxStepNorm) {
+                val steps = (dist / maxStepNorm).toInt().coerceIn(2, 24)
+                for (s in 1 until steps) {
+                    val t = s.toFloat() / steps.toFloat()
+                    out.add(
+                        NormalizedStrokePoint(
+                            x = a.x + (b.x - a.x) * t,
+                            y = a.y + (b.y - a.y) * t,
+                            pressure = a.pressure + (b.pressure - a.pressure) * t
+                        )
+                    )
+                }
+            }
+            out.add(b)
+        }
+        return out
+    }
+
+    /**
+     * Returns true when [annotation] has at least 40% of its points (or its center) inside the
+     * freeform closed [lassoPolygon].
+     */
+    fun isAnnotationSelectedByLasso(
+        annotation: PdfPageAnnotation,
+        lassoPolygon: List<NormalizedStrokePoint>
+    ): Boolean {
+        if (lassoPolygon.size < 3 || annotation.points.isEmpty()) return false
+        val insideCount = annotation.points.count { pt -> isPointInPolygon(pt, lassoPolygon) }
+        if (insideCount * 2 >= annotation.points.size.coerceAtLeast(1)) return true
+        val box = annotation.computeBoundingBox()
+        return isPointInPolygon(NormalizedStrokePoint(box.centerX, box.centerY), lassoPolygon)
+    }
+
+    fun isPointInPolygon(
+        point: NormalizedStrokePoint,
+        polygon: List<NormalizedStrokePoint>
+    ): Boolean {
+        var inside = false
+        var j = polygon.lastIndex
+        for (i in polygon.indices) {
+            val pi = polygon[i]
+            val pj = polygon[j]
+            val intersects = ((pi.y > point.y) != (pj.y > point.y)) &&
+                (point.x < (pj.x - pi.x) * (point.y - pi.y) / ((pj.y - pi.y).let { if (kotlin.math.abs(it) < 1e-6f) 1e-6f else it }) + pi.x)
+            if (intersects) inside = !inside
+            j = i
+        }
+        return inside
+    }
+
+    private fun distancePointToSegment(
+        p: NormalizedStrokePoint,
+        a: NormalizedStrokePoint,
+        b: NormalizedStrokePoint
+    ): Float {
+        val dx = b.x - a.x
+        val dy = b.y - a.y
+        val lenSq = dx * dx + dy * dy
+        if (lenSq <= 1e-7f) return hypot(p.x - a.x, p.y - a.y)
+        val t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq).coerceIn(0f, 1f)
+        val projX = a.x + t * dx
+        val projY = a.y + t * dy
+        return hypot(p.x - projX, p.y - projY)
+    }
+
+    fun unionAnnotationBounds(annotations: List<PdfPageAnnotation>): NormalizedPdfRect? =
+        NormalizedPdfRect.unionAll(annotations.map { it.computeBoundingBox() })
+}

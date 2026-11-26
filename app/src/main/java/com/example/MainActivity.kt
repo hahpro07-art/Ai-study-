@@ -81,6 +81,7 @@ import com.example.core.stringsFor
 import com.example.data.HybridStudyRepository
 import com.example.data.ai.StudyAiService
 import com.example.data.local.AiUsageLogEntity
+import com.example.data.local.PdfAnnotationRepository
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfStorageManager
 import com.example.data.local.StudyLocalDatabase
@@ -265,6 +266,11 @@ private fun StudyAppShell(
                     textExtractor = textExtractor,
                     aiService = aiService
                 )
+                val annotationRepo = PdfAnnotationRepository(
+                    context = app,
+                    localDao = localDao,
+                    pdfPageRenderer = pageRenderer
+                )
                 StudyAppViewModel(
                     cloudRepo = hybridRepo,
                     localDao = localDao,
@@ -274,7 +280,8 @@ private fun StudyAppShell(
                     aiService = aiService,
                     prefsRepo = prefsRepo,
                     networkMonitor = networkMonitor,
-                    currentUserId = currentUser?.uid
+                    currentUserId = currentUser?.uid,
+                    annotationRepository = annotationRepo
                 )
             }
         }
@@ -289,6 +296,11 @@ private fun StudyAppShell(
     val activitiesState by viewModel.activitiesState.collectAsStateWithLifecycle()
     val workspace by viewModel.workspace.collectAsStateWithLifecycle()
     val subjectPdfFiles by viewModel.subjectPdfFiles.collectAsStateWithLifecycle()
+    val subjectPdfPages by viewModel.subjectPdfPages.collectAsStateWithLifecycle()
+    val subjectPdfChunks by viewModel.subjectPdfChunks.collectAsStateWithLifecycle()
+    val activeFileAnnotations by viewModel.activeFileAnnotations.collectAsStateWithLifecycle()
+    val penToolSettingsMap by viewModel.penToolSettingsMap.collectAsStateWithLifecycle()
+    val annotationHistoryByFile by viewModel.annotationHistoryByFile.collectAsStateWithLifecycle()
     val subjectArtifacts by viewModel.subjectArtifacts.collectAsStateWithLifecycle()
     val subjectFlashcards by viewModel.subjectFlashcards.collectAsStateWithLifecycle()
     val subjectQuizResults by viewModel.subjectQuizResults.collectAsStateWithLifecycle()
@@ -364,6 +376,7 @@ private fun StudyAppShell(
     }
 
     if (activeSubject != null) {
+        val currentHistoryState = workspace.selectedPdfFileId?.let { annotationHistoryByFile[it] }
         SubjectWorkspaceScreen(
             subject = activeSubject,
             strings = strings,
@@ -371,6 +384,13 @@ private fun StudyAppShell(
             workspace = workspace,
             autonomousTutorState = autonomousTutorState,
             pdfFiles = subjectPdfFiles,
+            pdfPages = subjectPdfPages,
+            pdfChunks = subjectPdfChunks,
+            pdfPageRenderer = viewModel.pageRenderer,
+            fileAnnotations = activeFileAnnotations,
+            penToolSettingsMap = penToolSettingsMap,
+            canUndoAnnotation = currentHistoryState?.canUndo == true,
+            canRedoAnnotation = currentHistoryState?.canRedo == true,
             artifacts = mergedArtifacts,
             flashcards = subjectFlashcards,
             quizResults = subjectQuizResults,
@@ -394,6 +414,28 @@ private fun StudyAppShell(
             onSelectPdf = { id, page -> viewModel.selectPdfFile(id, page) },
             onPageChange = { page -> viewModel.goToPage(page) },
             onJumpToCitation = { fileName, page -> viewModel.jumpToCitation(fileName, page) },
+            onNavigateToSourceAnchor = { anchor -> viewModel.navigateToSourceAnchor(anchor) },
+            onDismissSourceHighlight = { viewModel.dismissSourceHighlight() },
+            onReturnToPreviousPdfPosition = { viewModel.returnToPreviousPdfPosition() },
+            onAddAnnotation = { viewModel.addPdfAnnotation(it) },
+            onDeleteAnnotations = { viewModel.deletePdfAnnotations(it) },
+            onReplaceAnnotations = { oldList, newList -> viewModel.replacePdfAnnotations(oldList, newList) },
+            onClearPageAnnotations = { pageNum -> viewModel.clearPageAnnotations(pageNum) },
+            onUpdatePenToolSettings = { viewModel.updatePenToolSettings(it) },
+            onUndoAnnotation = { viewModel.undoPdfAnnotation() },
+            onRedoAnnotation = { viewModel.redoPdfAnnotation() },
+            onExportAnnotatedPdf = {
+                viewModel.exportCurrentAnnotatedPdf { exportedFile ->
+                    runCatching {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "application/pdf"
+                            putExtra(Intent.EXTRA_SUBJECT, exportedFile.name)
+                            putExtra(Intent.EXTRA_TEXT, exportedFile.absolutePath)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, exportedFile.name))
+                    }
+                }
+            },
             onSelectScopeFile = { viewModel.setScopeFileId(it) },
             onRunPageOcr = { viewModel.runOcrOnCurrentPage() },
             onBuildKnowledgeBase = { forceRefresh -> viewModel.buildSubjectKnowledgeBase(forceRefresh) },

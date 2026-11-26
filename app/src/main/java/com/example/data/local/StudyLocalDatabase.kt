@@ -25,9 +25,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AutonomousTutorSessionEntity::class,
         AiAnalysisCacheEntity::class,
         SubjectMemoryEntity::class,
-        AiUsageLogEntity::class
+        AiUsageLogEntity::class,
+        PdfAnnotationEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class StudyLocalDatabase : RoomDatabase() {
@@ -310,13 +311,41 @@ abstract class StudyLocalDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pdf_annotations` (
+                        `id` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        `pdfFileId` TEXT NOT NULL,
+                        `pageNumber` INTEGER NOT NULL,
+                        `toolType` TEXT NOT NULL,
+                        `colorArgb` INTEGER NOT NULL,
+                        `strokeWidthNorm` REAL NOT NULL,
+                        `opacity` REAL NOT NULL,
+                        `pointsJson` TEXT NOT NULL,
+                        `isUnderlineMarkup` INTEGER NOT NULL DEFAULT 0,
+                        `textSnippet` TEXT NOT NULL DEFAULT '',
+                        `createdAtMillis` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`pdfFileId`) REFERENCES `pdf_files`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pdf_annotations_pdfFileId_pageNumber` ON `pdf_annotations` (`pdfFileId`, `pageNumber`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_pdf_annotations_subjectId` ON `pdf_annotations` (`subjectId`)")
+            }
+        }
+
         fun getInstance(context: Context): StudyLocalDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     StudyLocalDatabase::class.java,
                     "study_companion_local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

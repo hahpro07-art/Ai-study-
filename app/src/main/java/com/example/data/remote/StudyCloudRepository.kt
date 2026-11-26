@@ -437,7 +437,7 @@ class StudyCloudRepository(
                     "subjectId" to subjectId,
                     "senderRole" to if (senderRole == "TUTOR") "TUTOR" else "USER",
                     "content" to cleanContent,
-                    "citations" to citations.take(20).map { it.take(200) },
+                    "citations" to citations.take(20).map { it.take(1200) },
                     "scopeFileName" to scopeFileName.trim().take(240),
                     "createdAt" to FieldValue.serverTimestamp()
                 )

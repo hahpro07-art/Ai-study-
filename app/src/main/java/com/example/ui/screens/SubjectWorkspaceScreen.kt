@@ -1,8 +1,8 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -34,11 +33,11 @@ import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FindReplace
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.VerticalSplit
 import androidx.compose.material.icons.rounded.ViewSidebar
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -56,55 +55,64 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import android.graphics.Bitmap
+import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.ai.AiUsageStats
-import com.example.core.AppLanguage
 import com.example.data.ai.AutonomousTeachingStyle
 import com.example.data.ai.GeminiModelOption
 import com.example.data.ai.KnowledgeBaseData
 import com.example.data.ai.TopicCoverageStatus
 import com.example.data.ai.TutorTeachingStyle
 import com.example.data.ai.WhiteboardSlide
+import com.example.data.local.PdfChunkEntity
 import com.example.data.local.PdfFileEntity
+import com.example.data.local.PdfPageEntity
 import com.example.data.remote.QuizResult
 import com.example.data.remote.StudyArtifact
 import com.example.data.remote.StudyFlashcard
 import com.example.data.remote.StudyMode
 import com.example.data.remote.StudySubject
 import com.example.data.remote.TutorChatMessage
+import com.example.domain.pdf.PdfAnnotationTool
+import com.example.domain.pdf.PdfPageAnnotation
+import com.example.domain.pdf.PdfPageRenderer
+import com.example.domain.pdf.PenToolSettings
+import com.example.domain.rag.PdfSourceAnchor
 import com.example.domain.voice.CloudTtsResult
 import com.example.ui.components.AiActionableErrorCard
 import com.example.ui.components.AiTutorPane
-import com.example.ui.components.GeminiModelUsageChip
 import com.example.ui.components.ClassroomActions
+import com.example.ui.components.GeminiModelUsageChip
 import com.example.ui.components.IngestionProgressCard
 import com.example.ui.components.KnowledgeBasePane
+import com.example.ui.components.PdfSplitWorkspace
 import com.example.ui.components.PdfViewerPane
 import com.example.ui.components.RenamePdfDialog
 import com.example.ui.components.StudyModesPane
+import com.example.ui.components.WorkspaceSplitDisplayMode
 import com.example.ui.theme.SubjectAccentColors
 import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.AutonomousTutorUiState
 import com.example.ui.viewmodel.WorkspaceUiState
+import java.io.File
 
 private enum class WorkspaceRightTab { STUDY, TUTOR, KNOWLEDGE }
-private enum class PhoneTab { PDF, STUDY, TUTOR, KNOWLEDGE }
+private enum class PhoneTab { SPLIT, PDF, STUDY, TUTOR, KNOWLEDGE }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -115,6 +123,13 @@ fun SubjectWorkspaceScreen(
     workspace: WorkspaceUiState,
     autonomousTutorState: AutonomousTutorUiState = AutonomousTutorUiState(),
     pdfFiles: List<PdfFileEntity>,
+    pdfPages: List<PdfPageEntity> = emptyList(),
+    pdfChunks: List<PdfChunkEntity> = emptyList(),
+    pdfPageRenderer: PdfPageRenderer? = null,
+    fileAnnotations: List<PdfPageAnnotation> = emptyList(),
+    penToolSettingsMap: Map<PdfAnnotationTool, PenToolSettings> = emptyMap(),
+    canUndoAnnotation: Boolean = false,
+    canRedoAnnotation: Boolean = false,
     artifacts: List<StudyArtifact>,
     flashcards: List<StudyFlashcard>,
     quizResults: List<QuizResult>,
@@ -132,6 +147,19 @@ fun SubjectWorkspaceScreen(
     onSelectPdf: (String, Int) -> Unit,
     onPageChange: (Int) -> Unit,
     onJumpToCitation: (String, Int) -> Unit,
+    onNavigateToSourceAnchor: (PdfSourceAnchor) -> Unit = { anchor ->
+        onJumpToCitation(anchor.documentName, anchor.pageNumber)
+    },
+    onDismissSourceHighlight: () -> Unit = {},
+    onReturnToPreviousPdfPosition: () -> Unit = {},
+    onAddAnnotation: (PdfPageAnnotation) -> Unit = {},
+    onDeleteAnnotations: (List<PdfPageAnnotation>) -> Unit = {},
+    onReplaceAnnotations: (List<PdfPageAnnotation>, List<PdfPageAnnotation>) -> Unit = { _, _ -> },
+    onClearPageAnnotations: (Int) -> Unit = {},
+    onUpdatePenToolSettings: (PenToolSettings) -> Unit = {},
+    onUndoAnnotation: () -> Unit = {},
+    onRedoAnnotation: () -> Unit = {},
+    onExportAnnotatedPdf: () -> Unit = {},
     onSelectScopeFile: (String?) -> Unit,
     onRunPageOcr: () -> Unit,
     onBuildKnowledgeBase: (Boolean) -> Unit,
@@ -170,10 +198,11 @@ fun SubjectWorkspaceScreen(
 ) {
     BackHandler(onBack = onBack)
 
-    var showFilesSidebar by remember { mutableStateOf(true) }
-    var showPdfSplitPane by remember { mutableStateOf(true) }
-    var rightTab by remember { mutableStateOf(WorkspaceRightTab.STUDY) }
-    var phoneTab by remember { mutableStateOf(PhoneTab.PDF) }
+    var showFilesSidebar by rememberSaveable { mutableStateOf(false) }
+    var splitDisplayMode by rememberSaveable { mutableStateOf(WorkspaceSplitDisplayMode.SPLIT) }
+    var splitRatio by rememberSaveable { mutableFloatStateOf(0.50f) }
+    var rightTab by rememberSaveable { mutableStateOf(WorkspaceRightTab.STUDY) }
+    var phoneTab by rememberSaveable { mutableStateOf(PhoneTab.SPLIT) }
     var pdfToRename by remember { mutableStateOf<PdfFileEntity?>(null) }
 
     val knowledgeBase = remember(artifacts) {
@@ -184,7 +213,265 @@ fun SubjectWorkspaceScreen(
     val selectedPdf = remember(pdfFiles, workspace.selectedPdfFileId) {
         pdfFiles.firstOrNull { it.id == workspace.selectedPdfFileId } ?: pdfFiles.firstOrNull()
     }
+    val selectedPdfLocalFile = remember(selectedPdf?.localPath) {
+        selectedPdf?.localPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+    }
+    val totalPagesForSelectedPdf = (selectedPdf?.pageCount ?: 1).coerceAtLeast(1)
     val accent = SubjectAccentColors[subject.colorIndex.coerceIn(0, SubjectAccentColors.lastIndex)]
+
+    // Navigating to an AI Source Anchor automatically ensures the PDF panel is visible
+    // while keeping the AI assistant panel open in Split-Screen!
+    val handleSourceAnchorNavigation: (PdfSourceAnchor) -> Unit = { anchor ->
+        if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_AI) {
+            splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
+        }
+        if (phoneTab != PhoneTab.SPLIT && phoneTab != PhoneTab.PDF) {
+            phoneTab = PhoneTab.SPLIT
+        }
+        onNavigateToSourceAnchor(anchor)
+    }
+
+    val handleExplainVisiblePage: () -> Unit = {
+        val fileLabel = selectedPdf?.displayName.orEmpty()
+        val pageNum = workspace.currentPageNumber
+        val pageExcerpt = workspace.currentPageEntity?.extractedText.orEmpty().take(550)
+        onSetSelectedSnippet(pageExcerpt)
+        rightTab = WorkspaceRightTab.TUTOR
+        if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) {
+            splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
+        }
+        val prompt = if (language == AppLanguage.AR) {
+            "اشرح محتوى الصفحة $pageNum من ملف $fileLabel بالتفصيل الأكاديمي المنهجي."
+        } else {
+            "Explain the content of page $pageNum of $fileLabel in structured academic detail."
+        }
+        onSendTutorQuestion(prompt)
+    }
+
+    val handleExplainSnippet: (String) -> Unit = { snippet ->
+        onSetSelectedSnippet(snippet)
+        rightTab = WorkspaceRightTab.TUTOR
+        if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) {
+            splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
+        }
+        val prompt = if (language == AppLanguage.AR) {
+            "اشرح هذا الجزء المحدد من الصفحة ${workspace.currentPageNumber} بالتفصيل مع التوضيح:"
+        } else {
+            "Explain this selected excerpt from page ${workspace.currentPageNumber} in detail:"
+        }
+        onSendTutorQuestion(prompt)
+    }
+
+    val pdfPanelComposable: @Composable (Modifier) -> Unit = { panelModifier ->
+        PdfViewerPane(
+            selectedFile = selectedPdf,
+            currentPageNumber = workspace.currentPageNumber,
+            totalPages = totalPagesForSelectedPdf,
+            currentPageEntity = workspace.currentPageEntity,
+            renderedBitmap = workspace.renderedBitmap,
+            isRendering = workspace.isRenderingPage,
+            isOcrRunning = workspace.isRunningPageOcr,
+            pdfLocalFile = selectedPdfLocalFile,
+            pdfPageRenderer = pdfPageRenderer,
+            fileAnnotations = fileAnnotations,
+            toolSettingsMap = penToolSettingsMap,
+            canUndoAnnotation = canUndoAnnotation,
+            canRedoAnnotation = canRedoAnnotation,
+            isExportingAnnotatedPdf = workspace.isExportingAnnotatedPdf,
+            activeSourceHighlight = workspace.activeSourceHighlight,
+            previousReadingPosition = workspace.previousReadingPosition,
+            onPreviousPage = {
+                val prev = (workspace.currentPageNumber - 1).coerceAtLeast(1)
+                onPageChange(prev)
+            },
+            onNextPage = {
+                val next = (workspace.currentPageNumber + 1).coerceAtMost(totalPagesForSelectedPdf)
+                onPageChange(next)
+            },
+            onSelectPage = onPageChange,
+            onExplainThisPage = handleExplainVisiblePage,
+            onExplainSelectedSnippet = handleExplainSnippet,
+            onAnalyzePageOcr = onRunPageOcr,
+            onAddAnnotation = onAddAnnotation,
+            onDeleteAnnotations = onDeleteAnnotations,
+            onReplaceAnnotations = onReplaceAnnotations,
+            onClearPageAnnotations = onClearPageAnnotations,
+            onUpdateToolSettings = onUpdatePenToolSettings,
+            onUndoAnnotation = onUndoAnnotation,
+            onRedoAnnotation = onRedoAnnotation,
+            onExportAnnotatedPdf = onExportAnnotatedPdf,
+            onDismissSourceHighlight = onDismissSourceHighlight,
+            onReturnToPreviousPosition = onReturnToPreviousPdfPosition,
+            modifier = panelModifier
+        )
+    }
+
+    val aiPanelComposable: @Composable (Modifier) -> Unit = { panelModifier ->
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            shape = RoundedCornerShape(18.dp),
+            border = studioHairlineBorder(),
+            modifier = panelModifier
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Studio top switcher
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    IconButton(
+                        onClick = { showFilesSidebar = !showFilesSidebar },
+                        modifier = Modifier.testTag("toggle_sidebar_button")
+                    ) {
+                        Icon(Icons.Rounded.ViewSidebar, contentDescription = strings.filesAndChapters)
+                    }
+
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.weight(1f)) {
+                        SegmentedButton(
+                            selected = rightTab == WorkspaceRightTab.STUDY,
+                            onClick = { rightTab = WorkspaceRightTab.STUDY },
+                            shape = SegmentedButtonDefaults.itemShape(0, 3),
+                            modifier = Modifier.testTag("tablet_tab_study")
+                        ) {
+                            Text(strings.studyStudio, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        SegmentedButton(
+                            selected = rightTab == WorkspaceRightTab.TUTOR,
+                            onClick = { rightTab = WorkspaceRightTab.TUTOR },
+                            shape = SegmentedButtonDefaults.itemShape(1, 3),
+                            modifier = Modifier.testTag("tablet_tab_tutor")
+                        ) {
+                            Text(strings.aiTutor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        SegmentedButton(
+                            selected = rightTab == WorkspaceRightTab.KNOWLEDGE,
+                            onClick = { rightTab = WorkspaceRightTab.KNOWLEDGE },
+                            shape = SegmentedButtonDefaults.itemShape(2, 3),
+                            modifier = Modifier.testTag("tablet_tab_kb")
+                        ) {
+                            Text(strings.knowledgeBase, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+
+                Box(modifier = Modifier.weight(1f)) {
+                    when (rightTab) {
+                        WorkspaceRightTab.STUDY -> StudyModesPane(
+                            strings = strings,
+                            language = language,
+                            isOnline = isOnline,
+                            activeMode = workspace.activeStudyMode,
+                            selectedModel = selectedModel,
+                            pdfFiles = pdfFiles,
+                            pdfPages = pdfPages,
+                            pdfChunks = pdfChunks,
+                            scopeFileId = workspace.scopeFileId,
+                            artifacts = artifacts,
+                            flashcards = flashcards,
+                            quizResults = quizResults,
+                            activeQuiz = workspace.activeQuiz,
+                            whiteboardTurns = workspace.whiteboardTurns,
+                            isProfessorEvaluating = workspace.isProfessorEvaluating,
+                            whiteboardFeedbackError = workspace.whiteboardFeedbackError,
+                            latestProfessorReplyEventId = workspace.latestProfessorReplyEventId,
+                            autonomousTutorState = autonomousTutorState,
+                            streamingText = workspace.streamingStudyText,
+                            isGenerating = workspace.isGeneratingStudy,
+                            errorMessage = workspace.studyError,
+                            onOpenAiEngineClick = onOpenAiEngineClick,
+                            onSelectMode = onSelectStudyMode,
+                            onSelectScopeFile = onSelectScopeFile,
+                            onGenerateMode = onGenerateStudyMode,
+                            onSubmitWhiteboardTurn = onSubmitWhiteboardTurn,
+                            onConsumeLatestProfessorReplyEvent = onConsumeLatestProfessorReplyEvent,
+                            onBuildAutonomousSyllabus = onBuildAutonomousSyllabus,
+                            onRunRemainingOcr = onRunRemainingOcr,
+                            onSelectAutonomousTopic = onSelectAutonomousTopic,
+                            onUpdateAutonomousTopicStatus = onUpdateAutonomousTopicStatus,
+                            onSelectAutonomousTeachingStyle = onSelectAutonomousTeachingStyle,
+                            onRequestNextAutonomousTurn = onRequestNextAutonomousTurn,
+                            onResumeFromInterrupt = onResumeFromInterrupt,
+                            onConsumeAutonomousTurnEvent = onConsumeAutonomousTurnEvent,
+                            onTurnPresentationFinished = onTurnPresentationFinished,
+                            onToggleAutonomousAutopilot = onToggleAutonomousAutopilot,
+                            onToggleAutonomousVoiceAutoListen = onToggleAutonomousVoiceAutoListen,
+                            onToggleAutonomousLessonPause = onToggleAutonomousLessonPause,
+                            onConsumeAutoListenTrigger = onConsumeAutoListenTrigger,
+                            onListeningStateChanged = onListeningStateChanged,
+                            onRetryScientificImage = onRetryScientificImage,
+                            onClearSmartboard = onClearSmartboard,
+                            onLoadSourcePageBitmap = onLoadSourcePageBitmap,
+                            onSynthesizeCloudSpeech = onSynthesizeCloudSpeech,
+                            onSelectQuizAnswer = onSelectQuizAnswer,
+                            onSubmitQuiz = onSubmitQuiz,
+                            onResetQuiz = onResetQuiz,
+                            onToggleFlashcardMastery = onToggleFlashcardMastery,
+                            onJumpToCitation = { file, page ->
+                                handleSourceAnchorNavigation(
+                                    PdfSourceAnchor(documentName = file, pageNumber = page)
+                                )
+                            },
+                            onNavigateToSourceAnchor = handleSourceAnchorNavigation,
+                            classroomActions = classroomActions
+                        )
+                        WorkspaceRightTab.TUTOR -> AiTutorPane(
+                            strings = strings,
+                            language = language,
+                            teachingStyle = workspace.tutorTeachingStyle,
+                            onSelectTeachingStyle = onSelectTutorStyle,
+                            pdfFiles = pdfFiles,
+                            pdfPages = pdfPages,
+                            pdfChunks = pdfChunks,
+                            activePdfFile = selectedPdf,
+                            currentPdfPageNumber = workspace.currentPageNumber,
+                            scopeFileId = workspace.scopeFileId,
+                            selectedSnippet = workspace.selectedSnippet,
+                            messages = chatMessages,
+                            streamingReply = workspace.streamingTutorReply,
+                            isResponding = workspace.isTutorResponding,
+                            errorMessage = workspace.tutorError,
+                            onSelectScopeFile = onSelectScopeFile,
+                            onClearSnippet = { onSetSelectedSnippet("") },
+                            onSendQuestion = onSendTutorQuestion,
+                            onAskAboutVisiblePdfPage = handleExplainVisiblePage,
+                            onJumpToCitation = { file, page ->
+                                handleSourceAnchorNavigation(
+                                    PdfSourceAnchor(documentName = file, pageNumber = page)
+                                )
+                            },
+                            onNavigateToSourceAnchor = handleSourceAnchorNavigation,
+                            onOpenAiEngineClick = onOpenAiEngineClick,
+                            onRetryLastQuestion = onRetryTutorQuestion
+                        )
+                        WorkspaceRightTab.KNOWLEDGE -> KnowledgeBasePane(
+                            strings = strings,
+                            knowledgeBase = knowledgeBase,
+                            isBuilding = workspace.isBuildingKnowledgeBase,
+                            errorMessage = workspace.knowledgeBaseError,
+                            hasFiles = pdfFiles.isNotEmpty(),
+                            onBuildClick = onBuildKnowledgeBase,
+                            onJumpToCitation = { file, page ->
+                                handleSourceAnchorNavigation(
+                                    PdfSourceAnchor(documentName = file, pageNumber = page)
+                                )
+                            },
+                            pdfFiles = pdfFiles,
+                            pdfPages = pdfPages,
+                            pdfChunks = pdfChunks,
+                            onNavigateToSourceAnchor = handleSourceAnchorNavigation,
+                            language = language,
+                            onOpenAiEngineClick = onOpenAiEngineClick
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -214,6 +501,16 @@ fun SubjectWorkspaceScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = { showFilesSidebar = !showFilesSidebar },
+                        modifier = Modifier.testTag("top_bar_toggle_files_sidebar_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ViewSidebar,
+                            contentDescription = strings.filesAndChapters,
+                            tint = if (showFilesSidebar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     GeminiModelUsageChip(
                         selectedModel = selectedModel,
                         usageStats = aiUsageStats,
@@ -242,7 +539,7 @@ fun SubjectWorkspaceScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            val isTablet = maxWidth >= 840.dp
+            val isTabletOrLandscape = maxWidth >= 720.dp || maxWidth > maxHeight
 
             Column(modifier = Modifier.fillMaxSize()) {
                 AnimatedVisibility(visible = !isOnline) {
@@ -279,8 +576,10 @@ fun SubjectWorkspaceScreen(
                     )
                 }
 
-                if (isTablet) {
-                    // TABLET-FIRST MULTI-PANE SPLIT-SCREEN WORKSPACE
+                if (isTabletOrLandscape) {
+                    // TABLET-FIRST PROFESSIONAL PDF + AI SPLIT-SCREEN WORKSPACE
+                    // Left Panel: Native PDF Viewer + 9-Tool Pen Canvas
+                    // Right Panel: AI Study Assistant + Smart Citations
                     Row(
                         modifier = Modifier
                             .weight(1f)
@@ -289,7 +588,6 @@ fun SubjectWorkspaceScreen(
                             .padding(10.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Pane 1: Collapsible Files & Chapters Sidebar
                         if (showFilesSidebar) {
                             FilesAndChaptersSidebar(
                                 strings = strings,
@@ -302,335 +600,95 @@ fun SubjectWorkspaceScreen(
                                 onReorderPdf = onReorderPdf,
                                 onDeletePdf = onDeletePdf,
                                 onJumpToUnit = { fileName, page ->
-                                    showPdfSplitPane = true
-                                    onJumpToCitation(fileName, page)
+                                    handleSourceAnchorNavigation(
+                                        PdfSourceAnchor(documentName = fileName, pageNumber = page)
+                                    )
                                 },
                                 modifier = Modifier
-                                    .width(250.dp)
+                                    .width(235.dp)
                                     .fillMaxHeight()
                             )
                         }
 
-                        // Pane 2: Interactive PDF Viewer (Split-screen toggleable!)
-                        if (showPdfSplitPane) {
-                            PdfViewerPane(
-                                strings = strings,
-                                selectedFile = selectedPdf,
-                                currentPageNumber = workspace.currentPageNumber,
-                                renderedBitmap = workspace.renderedBitmap,
-                                isRendering = workspace.isRenderingPage,
-                                pageEntity = workspace.currentPageEntity,
-                                isRunningOcr = workspace.isRunningPageOcr,
-                                onPageChange = onPageChange,
-                                onUploadPdfs = onUploadPdfs,
-                                onRunVisionOcr = onRunPageOcr,
-                                onAskTutorWithSnippet = { snippet, prompt ->
-                                    onSetSelectedSnippet(snippet)
-                                    rightTab = WorkspaceRightTab.TUTOR
-                                    onSendTutorQuestion(prompt)
-                                },
-                                modifier = Modifier
-                                    .weight(1.05f)
-                                    .fillMaxHeight()
-                            )
-                        }
-
-                        // Pane 3: Study Modes / AI Tutor / Knowledge Base Studio
-                        Surface(
-                            color = MaterialTheme.colorScheme.background,
-                            shape = RoundedCornerShape(18.dp),
-                            border = studioHairlineBorder(),
+                        PdfSplitWorkspace(
+                            splitDisplayMode = splitDisplayMode,
+                            splitRatio = splitRatio,
+                            onSplitDisplayModeChange = { splitDisplayMode = it },
+                            onSplitRatioChange = { splitRatio = it },
+                            pdfPanelContent = pdfPanelComposable,
+                            aiPanelContent = aiPanelComposable,
                             modifier = Modifier
-                                .weight(1.15f)
+                                .weight(1f)
                                 .fillMaxHeight()
-                        ) {
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                // Studio top switcher + Split toggles
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    IconButton(
-                                        onClick = { showFilesSidebar = !showFilesSidebar },
-                                        modifier = Modifier.testTag("toggle_sidebar_button")
-                                    ) {
-                                        Icon(Icons.Rounded.ViewSidebar, contentDescription = strings.filesAndChapters)
-                                    }
-
-                                    SingleChoiceSegmentedButtonRow(modifier = Modifier.weight(1f)) {
-                                        SegmentedButton(
-                                            selected = rightTab == WorkspaceRightTab.STUDY,
-                                            onClick = { rightTab = WorkspaceRightTab.STUDY },
-                                            shape = SegmentedButtonDefaults.itemShape(0, 3),
-                                            modifier = Modifier.testTag("tablet_tab_study")
-                                        ) {
-                                            Text(strings.studyStudio, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        SegmentedButton(
-                                            selected = rightTab == WorkspaceRightTab.TUTOR,
-                                            onClick = { rightTab = WorkspaceRightTab.TUTOR },
-                                            shape = SegmentedButtonDefaults.itemShape(1, 3),
-                                            modifier = Modifier.testTag("tablet_tab_tutor")
-                                        ) {
-                                            Text(strings.aiTutor, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        SegmentedButton(
-                                            selected = rightTab == WorkspaceRightTab.KNOWLEDGE,
-                                            onClick = { rightTab = WorkspaceRightTab.KNOWLEDGE },
-                                            shape = SegmentedButtonDefaults.itemShape(2, 3),
-                                            modifier = Modifier.testTag("tablet_tab_kb")
-                                        ) {
-                                            Text(strings.knowledgeBase, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-
-                                    TextButton(
-                                        onClick = { showPdfSplitPane = !showPdfSplitPane },
-                                        modifier = Modifier.testTag("toggle_pdf_split_button")
-                                    ) {
-                                        Text(
-                                            if (showPdfSplitPane) strings.hidePdfPane else strings.showSplitView,
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    }
-                                }
-
-                                HorizontalDivider()
-
-                                Box(modifier = Modifier.weight(1f)) {
-                                    when (rightTab) {
-                                        WorkspaceRightTab.STUDY -> StudyModesPane(
-                                            strings = strings,
-                                            language = language,
-                                            isOnline = isOnline,
-                                            activeMode = workspace.activeStudyMode,
-                                            selectedModel = selectedModel,
-                                            pdfFiles = pdfFiles,
-                                            scopeFileId = workspace.scopeFileId,
-                                            artifacts = artifacts,
-                                            flashcards = flashcards,
-                                            quizResults = quizResults,
-                                            activeQuiz = workspace.activeQuiz,
-                                            whiteboardTurns = workspace.whiteboardTurns,
-                                            isProfessorEvaluating = workspace.isProfessorEvaluating,
-                                            whiteboardFeedbackError = workspace.whiteboardFeedbackError,
-                                            latestProfessorReplyEventId = workspace.latestProfessorReplyEventId,
-                                            autonomousTutorState = autonomousTutorState,
-                                            streamingText = workspace.streamingStudyText,
-                                            isGenerating = workspace.isGeneratingStudy,
-                                            errorMessage = workspace.studyError,
-                                            onOpenAiEngineClick = onOpenAiEngineClick,
-                                            onSelectMode = onSelectStudyMode,
-                                            onSelectScopeFile = onSelectScopeFile,
-                                            onGenerateMode = onGenerateStudyMode,
-                                            onSubmitWhiteboardTurn = onSubmitWhiteboardTurn,
-                                            onConsumeLatestProfessorReplyEvent = onConsumeLatestProfessorReplyEvent,
-                                            onBuildAutonomousSyllabus = onBuildAutonomousSyllabus,
-                                            onRunRemainingOcr = onRunRemainingOcr,
-                                            onSelectAutonomousTopic = onSelectAutonomousTopic,
-                                            onUpdateAutonomousTopicStatus = onUpdateAutonomousTopicStatus,
-                                            onSelectAutonomousTeachingStyle = onSelectAutonomousTeachingStyle,
-                                            onRequestNextAutonomousTurn = onRequestNextAutonomousTurn,
-                                            onResumeFromInterrupt = onResumeFromInterrupt,
-                                            onConsumeAutonomousTurnEvent = onConsumeAutonomousTurnEvent,
-                                            onTurnPresentationFinished = onTurnPresentationFinished,
-                                            onToggleAutonomousAutopilot = onToggleAutonomousAutopilot,
-                                            onToggleAutonomousVoiceAutoListen = onToggleAutonomousVoiceAutoListen,
-                                            onToggleAutonomousLessonPause = onToggleAutonomousLessonPause,
-                                            onConsumeAutoListenTrigger = onConsumeAutoListenTrigger,
-                                            onListeningStateChanged = onListeningStateChanged,
-                                            onRetryScientificImage = onRetryScientificImage,
-                                            onClearSmartboard = onClearSmartboard,
-                                            onLoadSourcePageBitmap = onLoadSourcePageBitmap,
-                                            onSynthesizeCloudSpeech = onSynthesizeCloudSpeech,
-                                            onSelectQuizAnswer = onSelectQuizAnswer,
-                                            onSubmitQuiz = onSubmitQuiz,
-                                            onResetQuiz = onResetQuiz,
-                                            onToggleFlashcardMastery = onToggleFlashcardMastery,
-                                            onJumpToCitation = { file, page ->
-                                                showPdfSplitPane = true
-                                                onJumpToCitation(file, page)
-                                            },
-                                            classroomActions = classroomActions
-                                        )
-                                        WorkspaceRightTab.TUTOR -> AiTutorPane(
-                                            strings = strings,
-                                            language = language,
-                                            teachingStyle = workspace.tutorTeachingStyle,
-                                            onSelectTeachingStyle = onSelectTutorStyle,
-                                            pdfFiles = pdfFiles,
-                                            scopeFileId = workspace.scopeFileId,
-                                            selectedSnippet = workspace.selectedSnippet,
-                                            messages = chatMessages,
-                                            streamingReply = workspace.streamingTutorReply,
-                                            isResponding = workspace.isTutorResponding,
-                                            errorMessage = workspace.tutorError,
-                                            onSelectScopeFile = onSelectScopeFile,
-                                            onClearSnippet = { onSetSelectedSnippet("") },
-                                            onSendQuestion = onSendTutorQuestion,
-                                            onJumpToCitation = { file, page ->
-                                                showPdfSplitPane = true
-                                                onJumpToCitation(file, page)
-                                            },
-                                            onOpenAiEngineClick = onOpenAiEngineClick,
-                                            onRetryLastQuestion = onRetryTutorQuestion
-                                        )
-                                        WorkspaceRightTab.KNOWLEDGE -> KnowledgeBasePane(
-                                            strings = strings,
-                                            knowledgeBase = knowledgeBase,
-                                            isBuilding = workspace.isBuildingKnowledgeBase,
-                                            errorMessage = workspace.knowledgeBaseError,
-                                            hasFiles = pdfFiles.isNotEmpty(),
-                                            onBuildClick = onBuildKnowledgeBase,
-                                            onJumpToCitation = { file, page ->
-                                                showPdfSplitPane = true
-                                                onJumpToCitation(file, page)
-                                            },
-                                            language = language,
-                                            onOpenAiEngineClick = onOpenAiEngineClick
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                        )
                     }
                 } else {
-                    // PHONE ADAPTIVE LAYOUT WITH BOTTOM NAVIGATION BAR
-                    Box(modifier = Modifier.weight(1f)) {
+                    // PORTRAIT ADAPTIVE LAYOUT WITH SPLIT-SCREEN OR FOCUSED TABS
+                    AnimatedVisibility(visible = showFilesSidebar && pdfFiles.isNotEmpty()) {
+                        CompactFilesStrip(
+                            strings = strings,
+                            pdfFiles = pdfFiles,
+                            selectedFileId = selectedPdf?.id,
+                            onSelectPdf = { onSelectPdf(it.id, it.lastReadPage.coerceAtLeast(1)) },
+                            onRenamePdf = { pdfToRename = it },
+                            onReplacePdf = onReplacePdf,
+                            onReorderPdf = onReorderPdf,
+                            onDeletePdf = onDeletePdf
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
                         when (phoneTab) {
-                            PhoneTab.PDF -> {
-                                Column(modifier = Modifier.fillMaxSize()) {
-                                    if (pdfFiles.isNotEmpty()) {
-                                        CompactFilesStrip(
-                                            strings = strings,
-                                            pdfFiles = pdfFiles,
-                                            selectedFileId = selectedPdf?.id,
-                                            onSelectPdf = { onSelectPdf(it.id, it.lastReadPage.coerceAtLeast(1)) },
-                                            onRenamePdf = { pdfToRename = it },
-                                            onReplacePdf = onReplacePdf,
-                                            onReorderPdf = onReorderPdf,
-                                            onDeletePdf = onDeletePdf
-                                        )
-                                    }
-                                    PdfViewerPane(
-                                        strings = strings,
-                                        selectedFile = selectedPdf,
-                                        currentPageNumber = workspace.currentPageNumber,
-                                        renderedBitmap = workspace.renderedBitmap,
-                                        isRendering = workspace.isRenderingPage,
-                                        pageEntity = workspace.currentPageEntity,
-                                        isRunningOcr = workspace.isRunningPageOcr,
-                                        onPageChange = onPageChange,
-                                        onUploadPdfs = onUploadPdfs,
-                                        onRunVisionOcr = onRunPageOcr,
-                                        onAskTutorWithSnippet = { snippet, prompt ->
-                                            onSetSelectedSnippet(snippet)
-                                            phoneTab = PhoneTab.TUTOR
-                                            onSendTutorQuestion(prompt)
-                                        },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .padding(8.dp)
-                                    )
-                                }
+                            PhoneTab.SPLIT -> {
+                                PdfSplitWorkspace(
+                                    splitDisplayMode = splitDisplayMode,
+                                    splitRatio = splitRatio,
+                                    onSplitDisplayModeChange = { mode ->
+                                        splitDisplayMode = mode
+                                        when (mode) {
+                                            WorkspaceSplitDisplayMode.MAXIMIZE_PDF -> phoneTab = PhoneTab.PDF
+                                            WorkspaceSplitDisplayMode.MAXIMIZE_AI -> phoneTab = PhoneTab.TUTOR
+                                            WorkspaceSplitDisplayMode.SPLIT -> Unit
+                                        }
+                                    },
+                                    onSplitRatioChange = { splitRatio = it },
+                                    pdfPanelContent = pdfPanelComposable,
+                                    aiPanelContent = aiPanelComposable,
+                                    modifier = Modifier.fillMaxSize()
+                                )
                             }
-                            PhoneTab.STUDY -> StudyModesPane(
-                                strings = strings,
-                                language = language,
-                                isOnline = isOnline,
-                                activeMode = workspace.activeStudyMode,
-                                selectedModel = selectedModel,
-                                pdfFiles = pdfFiles,
-                                scopeFileId = workspace.scopeFileId,
-                                artifacts = artifacts,
-                                flashcards = flashcards,
-                                quizResults = quizResults,
-                                activeQuiz = workspace.activeQuiz,
-                                whiteboardTurns = workspace.whiteboardTurns,
-                                isProfessorEvaluating = workspace.isProfessorEvaluating,
-                                whiteboardFeedbackError = workspace.whiteboardFeedbackError,
-                                latestProfessorReplyEventId = workspace.latestProfessorReplyEventId,
-                                autonomousTutorState = autonomousTutorState,
-                                streamingText = workspace.streamingStudyText,
-                                isGenerating = workspace.isGeneratingStudy,
-                                errorMessage = workspace.studyError,
-                                onOpenAiEngineClick = onOpenAiEngineClick,
-                                onSelectMode = onSelectStudyMode,
-                                onSelectScopeFile = onSelectScopeFile,
-                                onGenerateMode = onGenerateStudyMode,
-                                onSubmitWhiteboardTurn = onSubmitWhiteboardTurn,
-                                onConsumeLatestProfessorReplyEvent = onConsumeLatestProfessorReplyEvent,
-                                onBuildAutonomousSyllabus = onBuildAutonomousSyllabus,
-                                onRunRemainingOcr = onRunRemainingOcr,
-                                onSelectAutonomousTopic = onSelectAutonomousTopic,
-                                onUpdateAutonomousTopicStatus = onUpdateAutonomousTopicStatus,
-                                onSelectAutonomousTeachingStyle = onSelectAutonomousTeachingStyle,
-                                onRequestNextAutonomousTurn = onRequestNextAutonomousTurn,
-                                onResumeFromInterrupt = onResumeFromInterrupt,
-                                onConsumeAutonomousTurnEvent = onConsumeAutonomousTurnEvent,
-                                onTurnPresentationFinished = onTurnPresentationFinished,
-                                onToggleAutonomousAutopilot = onToggleAutonomousAutopilot,
-                                onToggleAutonomousVoiceAutoListen = onToggleAutonomousVoiceAutoListen,
-                                onToggleAutonomousLessonPause = onToggleAutonomousLessonPause,
-                                onConsumeAutoListenTrigger = onConsumeAutoListenTrigger,
-                                onListeningStateChanged = onListeningStateChanged,
-                                onRetryScientificImage = onRetryScientificImage,
-                                onClearSmartboard = onClearSmartboard,
-                                onLoadSourcePageBitmap = onLoadSourcePageBitmap,
-                                onSynthesizeCloudSpeech = onSynthesizeCloudSpeech,
-                                onSelectQuizAnswer = onSelectQuizAnswer,
-                                onSubmitQuiz = onSubmitQuiz,
-                                onResetQuiz = onResetQuiz,
-                                onToggleFlashcardMastery = onToggleFlashcardMastery,
-                                onJumpToCitation = { file, page ->
-                                    onJumpToCitation(file, page)
-                                    phoneTab = PhoneTab.PDF
-                                },
-                                classroomActions = classroomActions
-                            )
-                            PhoneTab.TUTOR -> AiTutorPane(
-                                strings = strings,
-                                language = language,
-                                teachingStyle = workspace.tutorTeachingStyle,
-                                onSelectTeachingStyle = onSelectTutorStyle,
-                                pdfFiles = pdfFiles,
-                                scopeFileId = workspace.scopeFileId,
-                                selectedSnippet = workspace.selectedSnippet,
-                                messages = chatMessages,
-                                streamingReply = workspace.streamingTutorReply,
-                                isResponding = workspace.isTutorResponding,
-                                errorMessage = workspace.tutorError,
-                                onSelectScopeFile = onSelectScopeFile,
-                                onClearSnippet = { onSetSelectedSnippet("") },
-                                onSendQuestion = onSendTutorQuestion,
-                                onJumpToCitation = { file, page ->
-                                    onJumpToCitation(file, page)
-                                    phoneTab = PhoneTab.PDF
-                                },
-                                onOpenAiEngineClick = onOpenAiEngineClick,
-                                onRetryLastQuestion = onRetryTutorQuestion
-                            )
-                            PhoneTab.KNOWLEDGE -> KnowledgeBasePane(
-                                strings = strings,
-                                knowledgeBase = knowledgeBase,
-                                isBuilding = workspace.isBuildingKnowledgeBase,
-                                errorMessage = workspace.knowledgeBaseError,
-                                hasFiles = pdfFiles.isNotEmpty(),
-                                onBuildClick = onBuildKnowledgeBase,
-                                onJumpToCitation = { file, page ->
-                                    onJumpToCitation(file, page)
-                                    phoneTab = PhoneTab.PDF
-                                },
-                                language = language,
-                                onOpenAiEngineClick = onOpenAiEngineClick
-                            )
+                            PhoneTab.PDF -> {
+                                pdfPanelComposable(Modifier.fillMaxSize())
+                            }
+                            PhoneTab.STUDY -> {
+                                rightTab = WorkspaceRightTab.STUDY
+                                aiPanelComposable(Modifier.fillMaxSize())
+                            }
+                            PhoneTab.TUTOR -> {
+                                rightTab = WorkspaceRightTab.TUTOR
+                                aiPanelComposable(Modifier.fillMaxSize())
+                            }
+                            PhoneTab.KNOWLEDGE -> {
+                                rightTab = WorkspaceRightTab.KNOWLEDGE
+                                aiPanelComposable(Modifier.fillMaxSize())
+                            }
                         }
                     }
 
                     NavigationBar {
+                        NavigationBarItem(
+                            selected = phoneTab == PhoneTab.SPLIT,
+                            onClick = {
+                                splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
+                                phoneTab = PhoneTab.SPLIT
+                            },
+                            icon = { Icon(Icons.Rounded.VerticalSplit, contentDescription = "PDF + AI") },
+                            label = { Text("PDF + AI", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        )
                         NavigationBarItem(
                             selected = phoneTab == PhoneTab.PDF,
                             onClick = { phoneTab = PhoneTab.PDF },
@@ -639,19 +697,28 @@ fun SubjectWorkspaceScreen(
                         )
                         NavigationBarItem(
                             selected = phoneTab == PhoneTab.STUDY,
-                            onClick = { phoneTab = PhoneTab.STUDY },
+                            onClick = {
+                                rightTab = WorkspaceRightTab.STUDY
+                                phoneTab = PhoneTab.STUDY
+                            },
                             icon = { Icon(Icons.Rounded.School, contentDescription = strings.studyStudio) },
                             label = { Text(strings.studyStudio, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         )
                         NavigationBarItem(
                             selected = phoneTab == PhoneTab.TUTOR,
-                            onClick = { phoneTab = PhoneTab.TUTOR },
+                            onClick = {
+                                rightTab = WorkspaceRightTab.TUTOR
+                                phoneTab = PhoneTab.TUTOR
+                            },
                             icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = strings.aiTutor) },
                             label = { Text(strings.aiTutor, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         )
                         NavigationBarItem(
                             selected = phoneTab == PhoneTab.KNOWLEDGE,
-                            onClick = { phoneTab = PhoneTab.KNOWLEDGE },
+                            onClick = {
+                                rightTab = WorkspaceRightTab.KNOWLEDGE
+                                phoneTab = PhoneTab.KNOWLEDGE
+                            },
                             icon = { Icon(Icons.Rounded.AccountTree, contentDescription = strings.knowledgeBase) },
                             label = { Text(strings.knowledgeBase, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         )
@@ -823,34 +890,33 @@ private fun PdfFileRowItem(
     onMoveDown: () -> Unit,
     onDelete: () -> Unit
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
 
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-        border = studioHairlineBorder(0.65f),
+        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .testTag("pdf_file_item_${file.id}")
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = Icons.Rounded.PictureAsPdf,
                 contentDescription = null,
                 tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
                 else MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(20.dp)
             )
+            Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = file.displayName,
                     style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -862,40 +928,43 @@ private fun PdfFileRowItem(
             }
             Box {
                 IconButton(
-                    onClick = { expanded = true },
-                    modifier = Modifier.size(48.dp)
+                    onClick = { menuOpen = true },
+                    modifier = Modifier.size(30.dp)
                 ) {
-                    Icon(Icons.Rounded.MoreVert, contentDescription = "File options", modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.MoreVert, contentDescription = null, modifier = Modifier.size(16.dp))
                 }
-                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false }
+                ) {
                     DropdownMenuItem(
                         text = { Text(strings.rename) },
                         leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                        onClick = { expanded = false; onRename() }
+                        onClick = { menuOpen = false; onRename() }
                     )
                     DropdownMenuItem(
                         text = { Text(strings.replaceFile) },
                         leadingIcon = { Icon(Icons.Rounded.FindReplace, contentDescription = null) },
-                        onClick = { expanded = false; onReplace() }
+                        onClick = { menuOpen = false; onReplace() }
                     )
                     if (canMoveUp) {
                         DropdownMenuItem(
                             text = { Text(strings.moveUp) },
                             leadingIcon = { Icon(Icons.Rounded.ArrowUpward, contentDescription = null) },
-                            onClick = { expanded = false; onMoveUp() }
+                            onClick = { menuOpen = false; onMoveUp() }
                         )
                     }
                     if (canMoveDown) {
                         DropdownMenuItem(
                             text = { Text(strings.moveDown) },
                             leadingIcon = { Icon(Icons.Rounded.ArrowDownward, contentDescription = null) },
-                            onClick = { expanded = false; onMoveDown() }
+                            onClick = { menuOpen = false; onMoveDown() }
                         )
                     }
                     DropdownMenuItem(
                         text = { Text(strings.delete, color = MaterialTheme.colorScheme.error) },
                         leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                        onClick = { expanded = false; onDelete() }
+                        onClick = { menuOpen = false; onDelete() }
                     )
                 }
             }

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -146,6 +147,7 @@ fun ProfessorWhiteboardPane(
     var playSessionNonce by remember(lesson.lessonTitle, safeIndex) { mutableIntStateOf(0) }
 
     var isAskMode by rememberSaveable { mutableStateOf(false) }
+    var isMotionExplainerMode by rememberSaveable { mutableStateOf(true) }
     var studentInput by remember { mutableStateOf("") }
     var showHint by remember(safeIndex) { mutableStateOf(false) }
     var micPermissionDeniedMsg by remember { mutableStateOf<String?>(null) }
@@ -353,6 +355,27 @@ fun ProfessorWhiteboardPane(
             }
         }
 
+        // Mode Switch: Motion Explainer vs Smartboard
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(
+                selected = isMotionExplainerMode,
+                onClick = { isMotionExplainerMode = true },
+                label = { Text("Motion Explainer") },
+                modifier = Modifier.testTag("whiteboard_mode_motion_explainer")
+            )
+            Spacer(Modifier.width(8.dp))
+            FilterChip(
+                selected = !isMotionExplainerMode,
+                onClick = { isMotionExplainerMode = false },
+                label = { Text("Smartboard") },
+                modifier = Modifier.testTag("whiteboard_mode_smartboard")
+            )
+        }
+
         // 2. Horizontal Sibling Row: 80% Interactive Chalkboard Surface + 20% Full-Body Standing Professor
         val isRtlLayout = LocalLayoutDirection.current == LayoutDirection.Rtl
         val liveExpression = when {
@@ -405,23 +428,33 @@ fun ProfessorWhiteboardPane(
                     .weight(0.80f)
                     .fillMaxHeight()
             ) {
-                WhiteboardCanvasSection(
-                    slide = currentSlide,
-                    slideIndex = safeIndex,
-                    totalSlides = lesson.slides.size,
-                    revealCharCount = revealCharCount,
-                    totalBoardChars = totalBoardChars,
-                    isSpeaking = isSpeaking,
-                    isWriting = isWritingActive,
-                    liveAdditions = liveAdditions,
-                    liveDrawingAdditions = liveDrawingAdditions,
-                    strings = strings,
-                    onRevealAllClick = {
-                        revealCharCount = totalBoardChars
-                        isWritingActive = false
-                    },
-                    onJumpToCitation = onJumpToCitation
-                )
+                if (isMotionExplainerMode) {
+                    MotionExplainerCanvas(
+                        scenes = currentSlide.motionScenes,
+                        narrationProgress = spokenProgress,
+                        fallbackTitle = currentSlide.title,
+                        fallbackCaption = currentSlide.spokenScript,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    WhiteboardCanvasSection(
+                        slide = currentSlide,
+                        slideIndex = safeIndex,
+                        totalSlides = lesson.slides.size,
+                        revealCharCount = revealCharCount,
+                        totalBoardChars = totalBoardChars,
+                        isSpeaking = isSpeaking,
+                        isWriting = isWritingActive,
+                        liveAdditions = liveAdditions,
+                        liveDrawingAdditions = liveDrawingAdditions,
+                        strings = strings,
+                        onRevealAllClick = {
+                            revealCharCount = totalBoardChars
+                            isWritingActive = false
+                        },
+                        onJumpToCitation = onJumpToCitation
+                    )
+                }
             }
 
             if (!isRtlLayout) {

@@ -2,18 +2,17 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -37,12 +36,16 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.AppLanguage
+import com.example.data.local.PdfChunkEntity
+import com.example.data.local.PdfFileEntity
+import com.example.data.local.PdfPageEntity
+import com.example.domain.pdf.PdfSourceNavigator
+import com.example.domain.rag.PdfSourceAnchor
 import com.example.domain.text.CalloutKind
 import com.example.domain.text.EducationalBlock
 import com.example.domain.text.EducationalTextFormatter
@@ -53,21 +56,45 @@ import com.example.ui.theme.MonoFontFamily
  *
  * Features:
  * - Zero leaked JSON/tool/system directives via EducationalTextFormatter.
+ * - Statement-level precision source anchor parsing: replaces verbose `[fileName - p. X]` labels
+ *   with compact clickable `[●]` source dots (`AiSourceDot`) attached to the exact supporting statement.
  * - Clean RTL/LTR directional isolation for mixed Arabic + English scientific terms.
  * - Dedicated LTR-enforced mathematical & chemical equation cards that never mirror in RTL.
  * - Semantic academic callouts for Worked Examples, Key Summaries, and Conceptual Intuition.
- * - Parses inline **bold** and `term` styling without showing raw markdown syntax.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BilingualEducationalText(
     rawText: String,
     language: AppLanguage,
     modifier: Modifier = Modifier,
     bodyStyle: TextStyle = MaterialTheme.typography.bodyLarge,
-    textColor: Color = MaterialTheme.colorScheme.onSurface
+    textColor: Color = MaterialTheme.colorScheme.onSurface,
+    pdfFiles: List<PdfFileEntity> = emptyList(),
+    pdfPages: List<PdfPageEntity> = emptyList(),
+    pdfChunks: List<PdfChunkEntity> = emptyList(),
+    fallbackAnchors: List<PdfSourceAnchor> = emptyList(),
+    onNavigateToSourceAnchor: ((PdfSourceAnchor) -> Unit)? = null
 ) {
-    val blocks = remember(rawText, language) {
-        EducationalTextFormatter.parseEducationalBlocks(rawText, language)
+    val parsedAnchorsResult = remember(rawText, pdfFiles, pdfPages, pdfChunks, fallbackAnchors) {
+        if (onNavigateToSourceAnchor != null && (pdfFiles.isNotEmpty() || fallbackAnchors.isNotEmpty())) {
+            PdfSourceNavigator.parseTextWithInlineSourceAnchors(
+                rawText = rawText,
+                files = pdfFiles,
+                pages = pdfPages,
+                chunks = pdfChunks,
+                fallbackAnchors = fallbackAnchors
+            )
+        } else {
+            null
+        }
+    }
+
+    val effectiveRawText = parsedAnchorsResult?.textWithInlineTokens ?: rawText
+    val allInlineAnchors = parsedAnchorsResult?.anchors.orEmpty()
+
+    val blocks = remember(effectiveRawText, language) {
+        EducationalTextFormatter.parseEducationalBlocks(effectiveRawText, language)
     }
 
     val termBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
@@ -80,6 +107,9 @@ fun BilingualEducationalText(
         blocks.forEach { block ->
             when (block) {
                 is EducationalBlock.Heading -> {
+                    val (cleanTitle, blockAnchors) = remember(block.text, allInlineAnchors) {
+                        extractBlockAnchors(block.text, allInlineAnchors)
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -98,27 +128,56 @@ fun BilingualEducationalText(
                                 )
                         )
                         Text(
-                            text = parseInlineRichText(block.text, termBg, termFg),
+                            text = parseInlineRichText(cleanTitle, termBg, termFg),
                             style = when (block.level) {
                                 1 -> MaterialTheme.typography.titleMedium
                                 2 -> MaterialTheme.typography.titleSmall
                                 else -> MaterialTheme.typography.labelLarge
                             },
                             fontWeight = FontWeight.Bold,
-                            color = if (block.level == 1) MaterialTheme.colorScheme.primary else textColor
+                            color = if (block.level == 1) MaterialTheme.colorScheme.primary else textColor,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (blockAnchors.isNotEmpty() && onNavigateToSourceAnchor != null) {
+                            AiSourceDotsRow(
+                                anchors = blockAnchors,
+                                language = language,
+                                onNavigateToAnchor = onNavigateToSourceAnchor
+                            )
+                        }
                     }
                 }
 
                 is EducationalBlock.Paragraph -> {
-                    Text(
-                        text = parseInlineRichText(block.text, termBg, termFg),
-                        style = bodyStyle.copy(lineHeight = (bodyStyle.fontSize.value * 1.55f).sp),
-                        color = textColor
-                    )
+                    val (cleanParagraph, blockAnchors) = remember(block.text, allInlineAnchors) {
+                        extractBlockAnchors(block.text, allInlineAnchors)
+                    }
+                    if (blockAnchors.isEmpty() || onNavigateToSourceAnchor == null) {
+                        Text(
+                            text = parseInlineRichText(cleanParagraph, termBg, termFg),
+                            style = bodyStyle.copy(lineHeight = (bodyStyle.fontSize.value * 1.55f).sp),
+                            color = textColor
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = parseInlineRichText(cleanParagraph, termBg, termFg),
+                                style = bodyStyle.copy(lineHeight = (bodyStyle.fontSize.value * 1.55f).sp),
+                                color = textColor
+                            )
+                            AiSourceDotsRow(
+                                anchors = blockAnchors,
+                                language = language,
+                                onNavigateToAnchor = onNavigateToSourceAnchor
+                            )
+                        }
+                    }
                 }
 
                 is EducationalBlock.BulletItem -> {
+                    val (cleanBullet, blockAnchors) = remember(block.text, allInlineAnchors) {
+                        extractBlockAnchors(block.text, allInlineAnchors)
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -139,17 +198,30 @@ fun BilingualEducationalText(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                             )
                         }
-                        Text(
-                            text = parseInlineRichText(block.text, termBg, termFg),
-                            style = bodyStyle.copy(lineHeight = (bodyStyle.fontSize.value * 1.5f).sp),
-                            color = textColor,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = parseInlineRichText(cleanBullet, termBg, termFg),
+                                style = bodyStyle.copy(lineHeight = (bodyStyle.fontSize.value * 1.5f).sp),
+                                color = textColor
+                            )
+                            if (blockAnchors.isNotEmpty() && onNavigateToSourceAnchor != null) {
+                                AiSourceDotsRow(
+                                    anchors = blockAnchors,
+                                    language = language,
+                                    onNavigateToAnchor = onNavigateToSourceAnchor
+                                )
+                            }
+                        }
                     }
                 }
 
                 is EducationalBlock.EquationBlock -> {
-                    // Always render mathematical & chemical formulas strictly Left-to-Right (LTR) with 2D fractions/radicals
+                    val (cleanFormula, _) = remember(block.formula, allInlineAnchors) {
+                        extractBlockAnchors(block.formula, allInlineAnchors)
+                    }
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
@@ -171,7 +243,7 @@ fun BilingualEducationalText(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 MathExpressionText(
-                                    expression = block.formula,
+                                    expression = cleanFormula,
                                     textColor = MaterialTheme.colorScheme.onSurface,
                                     accentColor = MaterialTheme.colorScheme.primary,
                                     fontSize = 16.sp,
@@ -183,6 +255,9 @@ fun BilingualEducationalText(
                 }
 
                 is EducationalBlock.CalloutBlock -> {
+                    val (cleanBody, blockAnchors) = remember(block.body, allInlineAnchors) {
+                        extractBlockAnchors(block.body, allInlineAnchors)
+                    }
                     val (bg, accent, icon) = when (block.kind) {
                         CalloutKind.EXAMPLE -> Triple(
                             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
@@ -229,11 +304,19 @@ fun BilingualEducationalText(
                                     text = block.title,
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
-                                    color = accent
+                                    color = accent,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                if (blockAnchors.isNotEmpty() && onNavigateToSourceAnchor != null) {
+                                    AiSourceDotsRow(
+                                        anchors = blockAnchors,
+                                        language = language,
+                                        onNavigateToAnchor = onNavigateToSourceAnchor
+                                    )
+                                }
                             }
                             Text(
-                                text = parseInlineRichText(block.body, termBg, termFg),
+                                text = parseInlineRichText(cleanBody, termBg, termFg),
                                 style = bodyStyle.copy(lineHeight = (bodyStyle.fontSize.value * 1.48f).sp),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -243,6 +326,26 @@ fun BilingualEducationalText(
             }
         }
     }
+}
+
+private val inlineDotTokenRegex = Regex("""⟪SRC_DOT:(\d+)⟫""")
+
+private fun extractBlockAnchors(
+    blockText: String,
+    allAnchors: List<PdfSourceAnchor>
+): Pair<String, List<PdfSourceAnchor>> {
+    if (allAnchors.isEmpty() || !blockText.contains(PdfSourceNavigator.INLINE_DOT_TOKEN_PREFIX)) {
+        return blockText to emptyList()
+    }
+    val found = mutableListOf<PdfSourceAnchor>()
+    val cleaned = inlineDotTokenRegex.replace(blockText) { match ->
+        val idx = match.groupValues[1].toIntOrNull()
+        if (idx != null && idx in allAnchors.indices) {
+            found.add(allAnchors[idx])
+        }
+        ""
+    }.replace(Regex("""\s{2,}"""), " ").trim()
+    return cleaned to found
 }
 
 /**

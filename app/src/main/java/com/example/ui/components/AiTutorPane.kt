@@ -21,9 +21,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -47,9 +48,12 @@ import androidx.compose.ui.unit.dp
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.ai.TutorTeachingStyle
+import com.example.data.local.PdfChunkEntity
 import com.example.data.local.PdfFileEntity
+import com.example.data.local.PdfPageEntity
 import com.example.data.remote.TutorChatMessage
-import com.example.domain.rag.PdfCitation
+import com.example.domain.pdf.PdfSourceNavigator
+import com.example.domain.rag.PdfSourceAnchor
 import com.example.ui.theme.studioHairlineBorder
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -60,6 +64,10 @@ fun AiTutorPane(
     teachingStyle: TutorTeachingStyle = TutorTeachingStyle.SIMPLE,
     onSelectTeachingStyle: (TutorTeachingStyle) -> Unit = {},
     pdfFiles: List<PdfFileEntity>,
+    pdfPages: List<PdfPageEntity> = emptyList(),
+    pdfChunks: List<PdfChunkEntity> = emptyList(),
+    activePdfFile: PdfFileEntity? = null,
+    currentPdfPageNumber: Int = 1,
     scopeFileId: String?,
     selectedSnippet: String,
     messages: List<TutorChatMessage>,
@@ -69,13 +77,21 @@ fun AiTutorPane(
     onSelectScopeFile: (String?) -> Unit,
     onClearSnippet: () -> Unit,
     onSendQuestion: (String) -> Unit,
+    onAskAboutVisiblePdfPage: () -> Unit = {},
     onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit,
+    onNavigateToSourceAnchor: ((PdfSourceAnchor) -> Unit)? = null,
     onOpenAiEngineClick: (() -> Unit)? = null,
     onRetryLastQuestion: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+
+    val effectiveNavigateToAnchor: (PdfSourceAnchor) -> Unit = remember(onNavigateToSourceAnchor, onJumpToCitation) {
+        onNavigateToSourceAnchor ?: { anchor ->
+            onJumpToCitation(anchor.documentName, anchor.pageNumber)
+        }
+    }
 
     LaunchedEffect(messages.size, streamingReply) {
         val target = (messages.size + if (streamingReply != null) 1 else 0).coerceAtLeast(0)
@@ -90,8 +106,9 @@ fun AiTutorPane(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             FilterChip(
                 selected = scopeFileId == null,
@@ -110,6 +127,53 @@ fun AiTutorPane(
                             style = MaterialTheme.typography.labelMedium
                         )
                     }
+                )
+            }
+        }
+
+        // AI & PDF Context Synchronization Banner: shows currently visible PDF & page with 1-tap "Ask about visible page"
+        if (activePdfFile != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                AssistChip(
+                    onClick = {
+                        if (!isResponding) {
+                            onAskAboutVisiblePdfPage()
+                        }
+                    },
+                    enabled = !isResponding,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Visibility,
+                            contentDescription = "Visible PDF Page Context",
+                            modifier = Modifier.size(15.dp)
+                        )
+                    },
+                    label = {
+                        val labelText = if (language == AppLanguage.AR) {
+                            "الصفحة المعروضة الآن: ${activePdfFile.displayName.take(22)} (ص $currentPdfPageNumber) • اسأل عنها"
+                        } else {
+                            "Visible page: ${activePdfFile.displayName.take(22)} (p.$currentPdfPageNumber) • Ask about page"
+                        }
+                        Text(
+                            text = labelText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                        labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        leadingIconContentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ),
+                    modifier = Modifier.testTag("tutor_ask_visible_pdf_page_chip")
                 )
             }
         }
@@ -191,8 +255,10 @@ fun AiTutorPane(
                 TutorMessageBubble(
                     message = msg,
                     language = language,
-                    strings = strings,
-                    onJumpToCitation = onJumpToCitation
+                    pdfFiles = pdfFiles,
+                    pdfPages = pdfPages,
+                    pdfChunks = pdfChunks,
+                    onNavigateToSourceAnchor = effectiveNavigateToAnchor
                 )
             }
 
@@ -224,7 +290,11 @@ fun AiTutorPane(
                             BilingualEducationalText(
                                 rawText = streamingReply.ifBlank { strings.generatingWithAi },
                                 language = language,
-                                bodyStyle = MaterialTheme.typography.bodyMedium
+                                bodyStyle = MaterialTheme.typography.bodyMedium,
+                                pdfFiles = pdfFiles,
+                                pdfPages = pdfPages,
+                                pdfChunks = pdfChunks,
+                                onNavigateToSourceAnchor = effectiveNavigateToAnchor
                             )
                         }
                     }
@@ -350,12 +420,24 @@ fun AiTutorPane(
 private fun TutorMessageBubble(
     message: TutorChatMessage,
     language: AppLanguage,
-    strings: StudyStrings,
-    onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit
+    pdfFiles: List<PdfFileEntity>,
+    pdfPages: List<PdfPageEntity>,
+    pdfChunks: List<PdfChunkEntity>,
+    onNavigateToSourceAnchor: (PdfSourceAnchor) -> Unit
 ) {
     val isUser = message.senderRole == "USER"
-    val parsedCitations = remember(message.citations) {
-        message.citations.mapNotNull { PdfCitation.fromStorageString(it) }
+    val parsedAnchors = remember(message.citations, pdfFiles, pdfPages, pdfChunks) {
+        message.citations
+            .mapNotNull { PdfSourceAnchor.fromStorageString(it) }
+            .map { rawAnchor ->
+                PdfSourceNavigator.resolveAnchorAgainstMaterial(
+                    anchor = rawAnchor,
+                    files = pdfFiles,
+                    pages = pdfPages,
+                    chunks = pdfChunks
+                )
+            }
+            .distinctBy { "${it.documentId.ifBlank { it.documentName }}_${it.pageNumber}_${it.exactQuote.take(30)}" }
     }
 
     Row(
@@ -384,39 +466,25 @@ private fun TutorMessageBubble(
                         rawText = message.content,
                         language = language,
                         bodyStyle = MaterialTheme.typography.bodyMedium,
-                        textColor = MaterialTheme.colorScheme.onSurface
+                        textColor = MaterialTheme.colorScheme.onSurface,
+                        pdfFiles = pdfFiles,
+                        pdfPages = pdfPages,
+                        pdfChunks = pdfChunks,
+                        fallbackAnchors = parsedAnchors,
+                        onNavigateToSourceAnchor = onNavigateToSourceAnchor
                     )
                 }
 
-                if (!isUser && parsedCitations.isNotEmpty()) {
-                    Text(
-                        text = strings.citationsLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                // Compact source dots footer if message has saved anchors not already inline
+                if (!isUser && parsedAnchors.isNotEmpty()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        parsedCitations.forEach { cit ->
-                            AssistChip(
-                                onClick = { onJumpToCitation(cit.fileName, cit.pageNumber) },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Rounded.Bookmark,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = strings.jumpToPage(cit.fileName, cit.pageNumber),
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
-                            )
-                        }
+                        AiSourceDotsRow(
+                            anchors = parsedAnchors,
+                            onNavigateToSource = onNavigateToSourceAnchor
+                        )
                     }
                 }
             }

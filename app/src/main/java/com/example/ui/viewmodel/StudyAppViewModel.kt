@@ -60,6 +60,9 @@ import com.example.data.local.HomeworkSolutionEntity
 import com.example.data.local.LocalFlashcardEntity
 import com.example.data.local.LocalQuizResultEntity
 import com.example.data.local.MaterialExtractionReportEntity
+import com.example.data.local.AnnotationHistoryState
+import com.example.data.local.PdfAnnotationRepository
+import com.example.data.local.PdfChunkEntity
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
 import com.example.data.local.PdfStorageManager
@@ -78,15 +81,22 @@ import com.example.domain.ai.SmartPdfPageFilter
 import com.example.domain.ai.SubjectMemoryData
 import com.example.domain.ai.SubjectMemoryEngine
 import com.example.domain.ai.TaskBudgetProfile
+import com.example.domain.pdf.ActiveSourceHighlight
 import com.example.domain.pdf.DocumentFormat
 import com.example.domain.pdf.IngestionProgress
 import com.example.domain.pdf.MaterialPipelineStage
 import com.example.domain.pdf.MaterialPipelineState
 import com.example.domain.pdf.MultiFormatDocumentExtractor
 import com.example.domain.pdf.NativePdfTextExtractor
+import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfIngestionEngine
+import com.example.domain.pdf.PdfNavigationUndoEntry
+import com.example.domain.pdf.PdfPageAnnotation
 import com.example.domain.pdf.PdfPageRenderer
+import com.example.domain.pdf.PdfSourceNavigator
+import com.example.domain.pdf.PenToolSettings
 import com.example.domain.rag.PdfCitation
+import com.example.domain.rag.PdfSourceAnchor
 import com.example.domain.rag.RagRetriever
 import com.example.domain.study.RecallQuality
 import com.example.data.ai.BusyActivityItem
@@ -295,7 +305,10 @@ data class WorkspaceUiState(
     val statusBannerMessage: String? = null,
     val generatingStudyKeys: Set<String> = emptySet(),
     val streamingStudyTextByKey: Map<String, String> = emptyMap(),
-    val studyErrorByKey: Map<String, String> = emptyMap()
+    val studyErrorByKey: Map<String, String> = emptyMap(),
+    val activeSourceHighlight: ActiveSourceHighlight? = null,
+    val previousReadingPosition: PdfNavigationUndoEntry? = null,
+    val isExportingAnnotatedPdf: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -304,11 +317,12 @@ class StudyAppViewModel(
     private val localDao: StudyLocalDao,
     private val storageManager: PdfStorageManager,
     private val ingestionEngine: PdfIngestionEngine,
-    private val pageRenderer: PdfPageRenderer,
+    val pageRenderer: PdfPageRenderer,
     private val aiService: StudyAiService,
     private val prefsRepo: PreferencesRepository,
     private val networkMonitor: NetworkMonitor,
-    val currentUserId: String?
+    val currentUserId: String?,
+    val annotationRepository: PdfAnnotationRepository? = null
 ) : ViewModel() {
 
     val preferences: StateFlow<AppPreferences> = prefsRepo.preferencesFlow
@@ -341,6 +355,40 @@ class StudyAppViewModel(
             if (sid.isNullOrBlank()) flowOf(emptyList()) else localDao.observePdfFiles(sid)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val subjectPdfPages: StateFlow<List<PdfPageEntity>> = activeSubjectIdFlow
+        .flatMapLatest { sid ->
+            if (sid.isNullOrBlank()) flowOf(emptyList())
+            else kotlinx.coroutines.flow.flow { emit(localDao.getPagesForSubject(sid)) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val subjectPdfChunks: StateFlow<List<PdfChunkEntity>> = activeSubjectIdFlow
+        .flatMapLatest { sid ->
+            if (sid.isNullOrBlank()) flowOf(emptyList())
+            else kotlinx.coroutines.flow.flow { emit(localDao.getChunksForSubject(sid)) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val selectedPdfFileIdFlow: Flow<String?> = _workspace.map { it.selectedPdfFileId }
+
+    val activeFileAnnotations: StateFlow<List<PdfPageAnnotation>> = selectedPdfFileIdFlow
+        .flatMapLatest { fid ->
+            val repo = annotationRepository
+            if (fid.isNullOrBlank() || repo == null) flowOf(emptyList())
+            else repo.observeAnnotationsForFile(fid)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val penToolSettingsMap: StateFlow<Map<PdfAnnotationTool, PenToolSettings>> =
+        annotationRepository?.toolSettings
+            ?: MutableStateFlow(
+                PdfAnnotationTool.entries.associateWith { PenToolSettings.defaultFor(it) }
+            ).asStateFlow()
+
+    val annotationHistoryByFile: StateFlow<Map<String, AnnotationHistoryState>> =
+        annotationRepository?.historyStateByFile
+            ?: MutableStateFlow<Map<String, AnnotationHistoryState>>(emptyMap()).asStateFlow()
 
     val subjectArtifacts: StateFlow<List<StudyArtifact>> = activeSubjectIdFlow
         .flatMapLatest { sid ->
@@ -775,13 +823,191 @@ class StudyAppViewModel(
     }
 
     fun jumpToCitation(fileName: String, pageNumber: Int) {
-        val files = subjectPdfFiles.value
-        val matched = files.firstOrNull {
-            it.displayName.equals(fileName, ignoreCase = true) ||
-                it.displayName.contains(fileName.removeSuffix(".pdf"), ignoreCase = true) ||
-                fileName.contains(it.displayName.removeSuffix(".pdf"), ignoreCase = true)
-        } ?: files.firstOrNull() ?: return
-        selectPdfFile(matched.id, pageNumber)
+        navigateToSourceAnchor(
+            PdfSourceAnchor(
+                documentName = fileName,
+                pageNumber = pageNumber
+            )
+        )
+    }
+
+    /**
+     * Precision AI Source Anchor Navigation:
+     * 1. Resolves the exact target PDF document prioritizing `documentId` first, then `documentName`.
+     * 2. Saves the user's current reading position (`previousReadingPosition`) so they can return with one tap.
+     * 3. Resolves exact line bounding boxes via `PdfSourceNavigator.resolveAnchorAgainstMaterial`
+     *    (or falls back honestly to `PAGE_APPROXIMATE` without inventing coordinates).
+     * 4. Opens/switches to the target PDF page and triggers `activeSourceHighlight` to center & highlight the region.
+     */
+    fun navigateToSourceAnchor(anchor: PdfSourceAnchor) {
+        viewModelScope.launch {
+            val subjectId = _workspace.value.activeSubjectId ?: return@launch
+            val files = subjectPdfFiles.value.ifEmpty { localDao.getPdfFiles(subjectId) }
+            if (files.isEmpty()) return@launch
+
+            val pages = localDao.getPagesForSubject(subjectId)
+            val chunks = localDao.getChunksForSubject(subjectId)
+            val resolvedAnchor = PdfSourceNavigator.resolveAnchorAgainstMaterial(
+                anchor = anchor,
+                files = files,
+                pages = pages,
+                chunks = chunks
+            )
+
+            val matchedFile = PdfSourceNavigator.resolveDocument(
+                documentId = resolvedAnchor.documentId,
+                documentName = resolvedAnchor.documentName,
+                files = files
+            ) ?: files.firstOrNull() ?: return@launch
+
+            val currentFileId = _workspace.value.selectedPdfFileId
+            val currentFile = files.firstOrNull { it.id == currentFileId }
+            val currentPage = _workspace.value.currentPageNumber
+
+            val previousEntry = if (currentFile != null &&
+                (currentFile.id != matchedFile.id || currentPage != resolvedAnchor.pageNumber)
+            ) {
+                PdfNavigationUndoEntry(
+                    documentId = currentFile.id,
+                    documentName = currentFile.displayName,
+                    pageNumber = currentPage,
+                    zoomScale = 1f,
+                    panOffsetX = 0f,
+                    panOffsetY = 0f
+                )
+            } else {
+                _workspace.value.previousReadingPosition
+            }
+
+            val finalAnchor = resolvedAnchor.copy(
+                documentId = matchedFile.id,
+                documentName = matchedFile.displayName,
+                pageNumber = resolvedAnchor.pageNumber.coerceIn(1, matchedFile.pageCount.coerceAtLeast(1))
+            )
+
+            _workspace.update {
+                it.copy(
+                    previousReadingPosition = previousEntry,
+                    activeSourceHighlight = ActiveSourceHighlight(anchor = finalAnchor)
+                )
+            }
+
+            selectPdfFile(matchedFile.id, finalAnchor.pageNumber)
+        }
+    }
+
+    fun dismissSourceHighlight() {
+        _workspace.update { it.copy(activeSourceHighlight = null) }
+    }
+
+    fun returnToPreviousPdfPosition() {
+        val prev = _workspace.value.previousReadingPosition ?: return
+        _workspace.update {
+            it.copy(
+                previousReadingPosition = null,
+                activeSourceHighlight = null
+            )
+        }
+        selectPdfFile(prev.documentId, prev.pageNumber)
+    }
+
+    // --- PEN & ANNOTATION ACTIONS ---
+    fun addPdfAnnotation(annotation: PdfPageAnnotation) {
+        val repo = annotationRepository ?: return
+        viewModelScope.launch {
+            repo.addAnnotation(annotation)
+        }
+    }
+
+    fun deletePdfAnnotations(annotations: List<PdfPageAnnotation>) {
+        val repo = annotationRepository ?: return
+        val fileId = _workspace.value.selectedPdfFileId ?: annotations.firstOrNull()?.pdfFileId ?: return
+        viewModelScope.launch {
+            repo.deleteAnnotations(fileId, annotations)
+        }
+    }
+
+    fun replacePdfAnnotations(
+        oldAnnotations: List<PdfPageAnnotation>,
+        newAnnotations: List<PdfPageAnnotation>
+    ) {
+        val repo = annotationRepository ?: return
+        val fileId = _workspace.value.selectedPdfFileId
+            ?: oldAnnotations.firstOrNull()?.pdfFileId
+            ?: newAnnotations.firstOrNull()?.pdfFileId
+            ?: return
+        viewModelScope.launch {
+            repo.replaceAnnotations(fileId, oldAnnotations, newAnnotations)
+        }
+    }
+
+    fun clearPageAnnotations(pageNumber: Int) {
+        val repo = annotationRepository ?: return
+        val fileId = _workspace.value.selectedPdfFileId ?: return
+        viewModelScope.launch {
+            repo.clearPageAnnotations(fileId, pageNumber)
+        }
+    }
+
+    fun updatePenToolSettings(settings: PenToolSettings) {
+        annotationRepository?.updateToolSettings(settings)
+    }
+
+    fun undoPdfAnnotation() {
+        val repo = annotationRepository ?: return
+        val fileId = _workspace.value.selectedPdfFileId ?: return
+        viewModelScope.launch {
+            repo.undo(fileId)
+        }
+    }
+
+    fun redoPdfAnnotation() {
+        val repo = annotationRepository ?: return
+        val fileId = _workspace.value.selectedPdfFileId ?: return
+        viewModelScope.launch {
+            repo.redo(fileId)
+        }
+    }
+
+    fun exportCurrentAnnotatedPdf(onExportedFileReady: (File) -> Unit = {}) {
+        val repo = annotationRepository ?: return
+        val fileId = _workspace.value.selectedPdfFileId ?: return
+        val fileEntity = subjectPdfFiles.value.firstOrNull { it.id == fileId } ?: return
+        val sourceFile = File(fileEntity.localPath)
+        val lang = preferences.value.language
+
+        viewModelScope.launch {
+            _workspace.update { it.copy(isExportingAnnotatedPdf = true, statusBannerMessage = null) }
+            val result = repo.exportAnnotatedPdf(
+                sourcePdfFile = sourceFile,
+                pdfFileId = fileEntity.id,
+                originalFileName = fileEntity.displayName
+            )
+            result.onSuccess { exportedFile ->
+                _workspace.update {
+                    it.copy(
+                        isExportingAnnotatedPdf = false,
+                        statusBannerMessage = if (lang == AppLanguage.AR) {
+                            "تم تصدير ملف PDF مع شروحك وملاحظاتك بنجاح: ${exportedFile.name}"
+                        } else {
+                            "Successfully exported annotated PDF: ${exportedFile.name}"
+                        }
+                    )
+                }
+                onExportedFileReady(exportedFile)
+            }.onFailure { err ->
+                _workspace.update {
+                    it.copy(
+                        isExportingAnnotatedPdf = false,
+                        statusBannerMessage = if (lang == AppLanguage.AR) {
+                            "تعذّر تصدير ملف PDF مع الشروح: ${err.localizedMessage.orEmpty()}"
+                        } else {
+                            "Could not export annotated PDF: ${err.localizedMessage.orEmpty()}"
+                        }
+                    )
+                }
+            }
+        }
     }
 
     fun setScopeFileId(fileId: String?) {
@@ -2518,18 +2744,25 @@ class StudyAppViewModel(
                     )
                 }
 
-                val knownFiles = subjectPdfFiles.value.map { it.displayName }
-                // Never attach arbitrary top-ranked excerpts as citations. A citation is
-                // persisted only when Gemini explicitly names a file/page that exists in
-                // the evidence passed to this exact answer.
-                val parsedCitations = RagRetriever.extractCitationsFromText(fullReply, knownFiles)
-                val verifiedCitations = RagRetriever.validateCitations(parsedCitations, relevantChunks)
+                val allFilesForAnchors = subjectPdfFiles.value.ifEmpty { allFiles }
+                val parsedTextWithAnchors = PdfSourceNavigator.parseTextWithInlineSourceAnchors(
+                    rawText = fullReply,
+                    files = allFilesForAnchors,
+                    pages = allPages,
+                    chunks = relevantChunks
+                )
+                val allowedFilePagePairs = relevantChunks.map { it.fileName.lowercase() to it.pageNumber }.toSet() +
+                    allFilesForAnchors.flatMap { f -> (1..f.pageCount.coerceAtLeast(1)).map { p -> f.displayName.lowercase() to p } }.toSet()
+
+                val verifiedAnchors = parsedTextWithAnchors.anchors.filter { anchor ->
+                    (anchor.documentName.lowercase() to anchor.pageNumber) in allowedFilePagePairs
+                }
 
                 cloudRepo.addChatMessage(
                     subjectId = subjectId,
                     senderRole = "TUTOR",
                     content = fullReply,
-                    citations = verifiedCitations.map { it.toStorageString() },
+                    citations = verifiedAnchors.map { it.toStorageString() },
                     scopeFileName = scopeName
                 )
                 recordStudyProgress(subject, "TUTOR", cleanQuestion.take(80))

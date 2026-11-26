@@ -85,3 +85,35 @@ data class PdfChunkEntity(
     val text: String,
     val normalizedText: String
 )
+
+@Entity(
+    tableName = "pdf_annotations",
+    foreignKeys = [
+        ForeignKey(
+            entity = PdfFileEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["pdfFileId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["pdfFileId", "pageNumber"]),
+        Index(value = ["subjectId"])
+    ]
+)
+data class PdfAnnotationEntity(
+    @PrimaryKey val id: String,
+    val subjectId: String,
+    val pdfFileId: String,
+    val pageNumber: Int, // 1-based
+    val toolType: String,
+    val colorArgb: Long,
+    val strokeWidthNorm: Float,
+    val opacity: Float,
+    val pointsJson: String,
+    val isUnderlineMarkup: Boolean = false,
+    val textSnippet: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+

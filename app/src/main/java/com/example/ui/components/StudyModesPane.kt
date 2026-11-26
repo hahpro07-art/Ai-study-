@@ -83,12 +83,16 @@ import com.example.data.ai.TopicCoverageStatus
 import com.example.data.ai.WhiteboardInteractionEntry
 import com.example.data.ai.WhiteboardLesson
 import com.example.data.ai.WhiteboardSlide
+import com.example.data.local.PdfChunkEntity
 import com.example.data.local.PdfFileEntity
+import com.example.data.local.PdfPageEntity
 import com.example.data.remote.QuizResult
 import com.example.data.remote.StudyArtifact
 import com.example.data.remote.StudyFlashcard
 import com.example.data.remote.StudyMode
+import com.example.domain.pdf.PdfSourceNavigator
 import com.example.domain.rag.PdfCitation
+import com.example.domain.rag.PdfSourceAnchor
 import com.example.domain.rag.RagRetriever
 import com.example.domain.voice.CloudTtsResult
 import com.example.ui.theme.ErrorCoral
@@ -106,6 +110,8 @@ fun StudyModesPane(
     activeMode: StudyMode,
     selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
     pdfFiles: List<PdfFileEntity>,
+    pdfPages: List<PdfPageEntity> = emptyList(),
+    pdfChunks: List<PdfChunkEntity> = emptyList(),
     scopeFileId: String?,
     artifacts: List<StudyArtifact>,
     flashcards: List<StudyFlashcard>,
@@ -148,9 +154,15 @@ fun StudyModesPane(
     onResetQuiz: () -> Unit,
     onToggleFlashcardMastery: (StudyFlashcard, Boolean) -> Unit,
     onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit,
+    onNavigateToSourceAnchor: ((PdfSourceAnchor) -> Unit)? = null,
     classroomActions: ClassroomActions = ClassroomActions(),
     modifier: Modifier = Modifier
 ) {
+    val effectiveNavigateToAnchor: (PdfSourceAnchor) -> Unit = remember(onNavigateToSourceAnchor, onJumpToCitation) {
+        onNavigateToSourceAnchor ?: { anchor ->
+            onJumpToCitation(anchor.documentName, anchor.pageNumber)
+        }
+    }
     val modeLabels = listOf(
         StudyMode.EXPLAIN to strings.modeExplain,
         StudyMode.WHITEBOARD to strings.modeWhiteboard,
@@ -457,11 +469,13 @@ fun StudyModesPane(
                                 content = textToDisplay,
                                 isSavedOffline = streamingText == null && !isIncompleteSavedArtifact,
                                 isIncompleteSavedArtifact = isIncompleteSavedArtifact,
-                                knownFiles = pdfFiles.map { it.displayName },
+                                pdfFiles = pdfFiles,
+                                pdfPages = pdfPages,
+                                pdfChunks = pdfChunks,
                                 onRegenerate = if (hasFiles && !isGenerating) {
                                     { onGenerateMode(focusTopic, quizCount, true) }
                                 } else null,
-                                onJumpToCitation = onJumpToCitation
+                                onNavigateToSourceAnchor = effectiveNavigateToAnchor
                             )
                         }
                     } else if (!isGenerating) {
@@ -476,9 +490,11 @@ fun StudyModesPane(
                         items(qaItems) { qa ->
                             ExpandableQaCard(
                                 qa = qa,
-                                strings = strings,
                                 language = language,
-                                onJumpToCitation = onJumpToCitation
+                                pdfFiles = pdfFiles,
+                                pdfPages = pdfPages,
+                                pdfChunks = pdfChunks,
+                                onNavigateToSourceAnchor = effectiveNavigateToAnchor
                             )
                         }
                     }
@@ -492,8 +508,10 @@ fun StudyModesPane(
                         item {
                             ComparisonTableCard(
                                 table = table,
-                                strings = strings,
-                                onJumpToCitation = onJumpToCitation
+                                pdfFiles = pdfFiles,
+                                pdfPages = pdfPages,
+                                pdfChunks = pdfChunks,
+                                onNavigateToSourceAnchor = effectiveNavigateToAnchor
                             )
                         }
                     }
@@ -632,13 +650,12 @@ private fun ProseStudyCard(
     content: String,
     isSavedOffline: Boolean,
     isIncompleteSavedArtifact: Boolean = false,
-    knownFiles: List<String>,
+    pdfFiles: List<PdfFileEntity> = emptyList(),
+    pdfPages: List<PdfPageEntity> = emptyList(),
+    pdfChunks: List<PdfChunkEntity> = emptyList(),
     onRegenerate: (() -> Unit)? = null,
-    onJumpToCitation: (String, Int) -> Unit
+    onNavigateToSourceAnchor: (PdfSourceAnchor) -> Unit
 ) {
-    val citations = remember(content, knownFiles) {
-        RagRetriever.extractCitationsFromText(content, knownFiles)
-    }
     Card(
         shape = RoundedCornerShape(18.dp),
         border = studioHairlineBorder(),
@@ -697,28 +714,12 @@ private fun ProseStudyCard(
             BilingualEducationalText(
                 rawText = content,
                 language = language,
-                bodyStyle = MaterialTheme.typography.bodyLarge
+                bodyStyle = MaterialTheme.typography.bodyLarge,
+                pdfFiles = pdfFiles,
+                pdfPages = pdfPages,
+                pdfChunks = pdfChunks,
+                onNavigateToSourceAnchor = onNavigateToSourceAnchor
             )
-            if (citations.isNotEmpty()) {
-                HorizontalDivider()
-                Text(
-                    text = strings.citationsLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    citations.forEach { cit ->
-                        AssistChip(
-                            onClick = { onJumpToCitation(cit.fileName, cit.pageNumber) },
-                            leadingIcon = { Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                            label = { Text(strings.jumpToPage(cit.fileName, cit.pageNumber), style = MaterialTheme.typography.labelSmall) }
-                        )
-                    }
-                }
-            }
         }
     }
 }
@@ -726,11 +727,28 @@ private fun ProseStudyCard(
 @Composable
 private fun ExpandableQaCard(
     qa: QaItem,
-    strings: StudyStrings,
     language: AppLanguage,
-    onJumpToCitation: (String, Int) -> Unit
+    pdfFiles: List<PdfFileEntity> = emptyList(),
+    pdfPages: List<PdfPageEntity> = emptyList(),
+    pdfChunks: List<PdfChunkEntity> = emptyList(),
+    onNavigateToSourceAnchor: (PdfSourceAnchor) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val qaAnchor = remember(qa, pdfFiles, pdfPages, pdfChunks) {
+        if (qa.fileName.isBlank()) null
+        else PdfSourceNavigator.resolveAnchorAgainstMaterial(
+            anchor = PdfSourceAnchor(
+                documentName = qa.fileName,
+                pageNumber = qa.pageNumber,
+                exactQuote = qa.question,
+                extractedText = qa.answer
+            ),
+            files = pdfFiles,
+            pages = pdfPages,
+            chunks = pdfChunks
+        )
+    }
+
     Card(
         onClick = { expanded = !expanded },
         shape = RoundedCornerShape(16.dp),
@@ -739,7 +757,10 @@ private fun ExpandableQaCard(
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 BilingualInlineText(
                     rawText = qa.question,
                     language = language,
@@ -747,6 +768,12 @@ private fun ExpandableQaCard(
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
+                if (qaAnchor != null) {
+                    AiSourceDot(
+                        anchor = qaAnchor,
+                        onNavigateToSource = onNavigateToSourceAnchor
+                    )
+                }
                 Icon(
                     imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                     contentDescription = null
@@ -758,14 +785,13 @@ private fun ExpandableQaCard(
                     BilingualEducationalText(
                         rawText = qa.answer,
                         language = language,
-                        bodyStyle = MaterialTheme.typography.bodyMedium
+                        bodyStyle = MaterialTheme.typography.bodyMedium,
+                        pdfFiles = pdfFiles,
+                        pdfPages = pdfPages,
+                        pdfChunks = pdfChunks,
+                        fallbackAnchors = listOfNotNull(qaAnchor),
+                        onNavigateToSourceAnchor = onNavigateToSourceAnchor
                     )
-                    if (qa.fileName.isNotBlank()) {
-                        AssistChip(
-                            onClick = { onJumpToCitation(qa.fileName, qa.pageNumber) },
-                            label = { Text(strings.jumpToPage(qa.fileName, qa.pageNumber)) }
-                        )
-                    }
                 }
             }
         }
@@ -776,9 +802,23 @@ private fun ExpandableQaCard(
 @Composable
 private fun ComparisonTableCard(
     table: ComparisonTableData,
-    strings: StudyStrings,
-    onJumpToCitation: (String, Int) -> Unit
+    pdfFiles: List<PdfFileEntity> = emptyList(),
+    pdfPages: List<PdfPageEntity> = emptyList(),
+    pdfChunks: List<PdfChunkEntity> = emptyList(),
+    onNavigateToSourceAnchor: (PdfSourceAnchor) -> Unit
 ) {
+    val resolvedAnchors = remember(table.citations, pdfFiles, pdfPages, pdfChunks) {
+        table.citations
+            .mapNotNull { PdfSourceAnchor.fromStorageString(it) }
+            .map { raw ->
+                PdfSourceNavigator.resolveAnchorAgainstMaterial(
+                    anchor = raw,
+                    files = pdfFiles,
+                    pages = pdfPages,
+                    chunks = pdfChunks
+                )
+            }
+    }
     Card(
         shape = RoundedCornerShape(18.dp),
         border = studioHairlineBorder(),
@@ -789,7 +829,24 @@ private fun ComparisonTableCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(table.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = table.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                if (resolvedAnchors.isNotEmpty()) {
+                    AiSourceDotsRow(
+                        anchors = resolvedAnchors,
+                        onNavigateToSource = onNavigateToSourceAnchor
+                    )
+                }
+            }
 
             // Horizontally scrollable crisp academic table
             Column(
@@ -848,18 +905,6 @@ private fun ComparisonTableCard(
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(12.dp)
                     )
-                }
-            }
-
-            val parsed = table.citations.mapNotNull { PdfCitation.fromStorageString(it) }
-            if (parsed.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    parsed.forEach { cit ->
-                        AssistChip(
-                            onClick = { onJumpToCitation(cit.fileName, cit.pageNumber) },
-                            label = { Text(strings.jumpToPage(cit.fileName, cit.pageNumber)) }
-                        )
-                    }
                 }
             }
         }
@@ -1073,18 +1118,32 @@ fun QuizQuestionCard(
                         val modelText = if (question.type == QuizQuestionType.MATCHING && question.matchingPairs.isNotEmpty()) {
                             question.matchingPairs.joinToString(" • ") { "${it.first} → ${it.second}" }
                         } else question.correctAnswer
-                        Text(
-                            text = "${strings.quizModelAnswer} $modelText",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(text = question.explanation, style = MaterialTheme.typography.bodySmall)
-                        if (question.fileName.isNotBlank()) {
-                            AssistChip(
-                                onClick = { onJumpToCitation(question.fileName, question.pageNumber) },
-                                label = { Text(strings.jumpToPage(question.fileName, question.pageNumber)) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "${strings.quizModelAnswer} $modelText",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
                             )
+                            if (question.fileName.isNotBlank()) {
+                                AiSourceDot(
+                                    anchor = PdfSourceAnchor(
+                                        documentName = question.fileName,
+                                        pageNumber = question.pageNumber,
+                                        exactQuote = question.question,
+                                        extractedText = question.explanation
+                                    ),
+                                    onNavigateToSource = { anchor ->
+                                        onJumpToCitation(anchor.documentName, anchor.pageNumber)
+                                    }
+                                )
+                            }
                         }
+                        Text(text = question.explanation, style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -1178,17 +1237,22 @@ private fun InteractiveFlashcardDeck(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (citation != null) {
+                            AiSourceDot(
+                                anchor = PdfSourceAnchor(
+                                    documentName = citation.fileName,
+                                    pageNumber = citation.pageNumber,
+                                    exactQuote = card.front,
+                                    extractedText = card.back
+                                ),
+                                onNavigateToSource = { anchor ->
+                                    onJumpToCitation(anchor.documentName, anchor.pageNumber)
+                                }
+                            )
+                        }
                     }
                 }
             }
-        }
-
-        if (citation != null) {
-            AssistChip(
-                onClick = { onJumpToCitation(citation.fileName, citation.pageNumber) },
-                leadingIcon = { Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(14.dp)) },
-                label = { Text(strings.jumpToPage(citation.fileName, citation.pageNumber)) }
-            )
         }
 
         // Mastery & Navigation Controls

@@ -589,6 +589,56 @@ class StudyAiService(
         )
     }
 
+    private val motionCalloutSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "text" to Schema.string(
+                    description = "Short scientific label. Maximum 42 characters."
+                ),
+                "x" to Schema.double(
+                    description = "Normalized horizontal position from 0.04 to 0.92."
+                ),
+                "y" to Schema.double(
+                    description = "Normalized vertical position from 0.12 to 0.90."
+                ),
+                "color" to Schema.enumeration(
+                    listOf("YELLOW", "CYAN", "GREEN", "CORAL", "WHITE")
+                )
+            )
+        )
+    }
+
+    private val motionSceneSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "id" to Schema.string(),
+                "title" to Schema.string(),
+                "caption" to Schema.string(
+                    description = "One short subtitle shown during this visual beat."
+                ),
+                "narration" to Schema.string(
+                    description = "The exact narration sentence or sentences for this scene."
+                ),
+                "visualKind" to Schema.enumeration(
+                    listOf(
+                        "THYROID", "KIDNEY", "HEART", "LUNGS",
+                        "BRAIN", "MOLECULE", "CELL", "GENERIC"
+                    )
+                ),
+                "highlightText" to Schema.string(
+                    description = "The most important term to highlight."
+                ),
+                "startFraction" to Schema.double(
+                    description = "Scene start from 0.0 to 1.0 in the slide narration."
+                ),
+                "endFraction" to Schema.double(
+                    description = "Scene end from 0.0 to 1.0 in the slide narration."
+                ),
+                "callouts" to Schema.array(items = motionCalloutSchema)
+            )
+        )
+    }
+
     private val whiteboardLessonSchema by lazy {
         Schema.obj(
             properties = mapOf(
@@ -620,6 +670,9 @@ class StudyAiService(
                                 )
                             ),
                             "canvasScene" to canvasSceneSchema,
+                            "motionScenes" to Schema.array(
+                                items = motionSceneSchema
+                            ),
                             "checkpointQuestion" to Schema.obj(
                                 properties = mapOf(
                                     "prompt" to Schema.string(description = "Thoughtful interactive question the professor asks the student at the end of this board"),
@@ -1979,7 +2032,11 @@ class StudyAiService(
     ): Flow<String> {
         val sources = formatOptionalSources(chunks, pdfSources)
         val langInstruction = languagePrompt(language)
-        val citationFormat = if (language == AppLanguage.AR) "[اسم الملف - صفحة X]" else "[fileName - p. X]"
+        val citationFormat = if (language == AppLanguage.AR) {
+            "[اسم الملف - صفحة X | \"اقتباس حرفي قصير من الصفحة\"]"
+        } else {
+            "[fileName - p. X | \"short exact quote from the page\"]"
+        }
 
         val modeDirective = when (mode) {
             StudyMode.EXPLAIN -> """
@@ -2024,7 +2081,7 @@ class StudyAiService(
             COMPLETENESS & GROUNDING RULES (MANDATORY):
             - Deliver a COMPLETE, self-contained academic response from opening to closing takeaway — NEVER stop after an introduction or 1–2 lines.
             - Read and explain the attached study documents, page images, and excerpts directly (text, tables, equations, figures).
-            - Cite exact sources inline using $citationFormat with the exact fileName and 1-based page number.
+            - Immediately after each key statement or paragraph grounded in the material, cite its exact source inline using $citationFormat (using the exact fileName, 1-based page number, and a short 4-10 word verbatim quote from that page so the PDF viewer can highlight the exact line).
             - Never invent information not present in the student's uploaded material.
 
             $sources
@@ -2251,6 +2308,56 @@ class StudyAiService(
                - 'checkpointQuestion': an engaging interactive question where you pause the lecture to check the student's understanding! Provide 3 short 'quickOptions' (1 correct + 2 plausible distractors), 'expectedKeyPoints', a gentle 'hint', and 'difficulty'.
                - 'fileName' and 1-based 'pageNumber': exact citation from the student's documents.
             3. Ground EVERY concept strictly in the provided documents and excerpts. Never invent facts not in the sources.
+
+            MOTION EXPLAINER MODE — REQUIRED:
+            In addition to the existing chalkboard content, generate a "motionScenes"
+            array for every slide. This is a cinematic educational explainer, not a
+            static PowerPoint slide.
+
+            Visual style must closely follow a high-quality educational science reel:
+            - Deep navy/near-black background.
+            - Very subtle stars/particles, never visually noisy.
+            - One large central scientific illustration.
+            - Bright orange/cyan/yellow/green accents.
+            - Short labels around the illustration.
+            - One or two important terms highlighted in compact colored capsules.
+            - Captions appear as short readable phrases, not long paragraphs.
+            - Use visual changes to explain the mechanism, not decorative movement.
+
+            Generate 3 to 6 motionScenes per slide when the content supports it.
+            Each scene must include:
+            - id
+            - title
+            - caption
+            - narration
+            - visualKind
+            - highlightText
+            - startFraction
+            - endFraction
+            - callouts
+
+            visualKind must be selected from:
+            THYROID, KIDNEY, HEART, LUNGS, BRAIN, MOLECULE, CELL, GENERIC.
+
+            Choose the visualKind that genuinely matches the source material.
+            Never use a thyroid illustration for unrelated topics.
+            If the topic is not represented by a supported illustration, use GENERIC.
+
+            The startFraction/endFraction values must divide the spokenScript timeline
+            into ordered, non-overlapping intervals covering 0.0 to 1.0.
+            The narration in all scenes must follow the same order and meaning as
+            spokenScript. Do not invent extra scientific facts.
+
+            callouts must contain no more than 5 short labels per scene.
+            Coordinates are normalized from 0.0 to 1.0.
+            Keep labels away from the central illustration and avoid overlaps.
+
+            Captions must be concise and synchronized with the spoken narration.
+            Preserve scientific terms in English when appropriate.
+            Keep Arabic captions natural and correctly written.
+
+            The existing boardItems, canvasScene, checkpointQuestion, fileName,
+            and pageNumber fields remain required and must continue to be generated.
 
             $sources
         """.trimIndent()
@@ -2502,7 +2609,11 @@ class StudyAiService(
     ): Flow<String> {
         val sources = formatOptionalSources(retrievedChunks, pdfSources)
         val hasSourcePdf = pdfSources.isNotEmpty()
-        val citationFmt = if (language == AppLanguage.AR) "[اسم الملف - صفحة X]" else "[fileName - p. X]"
+        val citationFmt = if (language == AppLanguage.AR) {
+            "[اسم الملف - صفحة X | \"اقتباس حرفي قصير\"]"
+        } else {
+            "[fileName - p. X | \"short exact quote\"]"
+        }
         val externalTag = if (language == AppLanguage.AR) {
             "[توضيح علمي إضافي خارج الملفات]"
         } else {
@@ -2539,7 +2650,7 @@ class StudyAiService(
             5. If sources disagree, explain the discrepancy and cite both locations. Do not silently choose one.
             6. ${if (hasSourcePdf) "The original PDF file(s) are also attached for direct inspection. If the indexed excerpts do not answer the question, inspect the attached PDF before concluding the answer is missing." else "If no SOURCE excerpts are provided, do not claim to have checked the material. Ask the student to re-import/select the relevant pages or offer a clearly labelled general explanation."}
             7. Teach step by step at university level, explain technical terms, and preserve the scientific meaning. Put equations on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines.
-            Citation format when evidence exists: $citationFmt.
+            Citation format immediately after each supported claim: $citationFmt (include a 4-10 word exact quote from the referenced page so the PDF viewer can highlight the exact line).
             $memoryBlock${if (historyBlock.isNotBlank()) "RECENT CHAT (conversation continuity only; NOT source evidence):\n$historyBlock\n" else ""}$snippetBlock
             QUESTION: $question
 

@@ -103,7 +103,8 @@ data class WhiteboardSlide(
     val canvasScene: WhiteboardCanvasScene? = null,
     val checkpointQuestion: WhiteboardQuestion? = null,
     val fileName: String = "",
-    val pageNumber: Int = 1
+    val pageNumber: Int = 1,
+    val motionScenes: List<MotionScene> = emptyList()
 )
 
 data class WhiteboardLesson(
@@ -167,6 +168,8 @@ data class WhiteboardLesson(
                     )
                 } else null
 
+                val motionScenes = MotionScene.listFromJson(obj.optJSONArray("motionScenes"))
+
                 WhiteboardSlide(
                     slideNumber = obj.optInt("slideNumber", idx + 1).coerceAtLeast(1),
                     title = title.ifBlank { "Board ${idx + 1}" },
@@ -176,7 +179,8 @@ data class WhiteboardLesson(
                     canvasScene = canvasScene,
                     checkpointQuestion = question,
                     fileName = obj.optString("fileName").trim(),
-                    pageNumber = obj.optInt("pageNumber", 1).coerceAtLeast(1)
+                    pageNumber = obj.optInt("pageNumber", 1).coerceAtLeast(1),
+                    motionScenes = motionScenes
                 )
             }
             if (slides.isEmpty()) return null
@@ -186,6 +190,67 @@ data class WhiteboardLesson(
                 professorIntro = root.optString("professorIntro").trim(),
                 slides = slides,
                 summaryTakeaway = root.optString("summaryTakeaway").trim()
+            )
+        }.getOrNull() ?: parseFallbackWithoutOrgJson(raw)
+
+        private fun parseFallbackWithoutOrgJson(raw: String): WhiteboardLesson? = runCatching {
+            val cleaned = extractJsonObject(raw)
+            fun strField(src: String, key: String): String =
+                Regex("\"$key\"\\s*:\\s*\"([^\"]*)\"").find(src)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+
+            val lessonTitle = strField(cleaned, "lessonTitle").ifBlank { "Lecture" }
+            val intro = strField(cleaned, "professorIntro")
+            val takeaway = strField(cleaned, "summaryTakeaway")
+            val slideTitle = strField(cleaned, "title").ifBlank { "Board 1" }
+            val spokenScript = strField(cleaned, "spokenScript")
+            if (spokenScript.isBlank() && slideTitle.isBlank()) return null
+
+            val sceneBlocks = Regex("\\{\\s*\"id\"\\s*:\\s*\"([^\"]+)\"[\\s\\S]*?\"callouts\"\\s*:\\s*\\[[\\s\\S]*?\\]\\s*\\}")
+                .findAll(cleaned)
+                .toList()
+            val parsedScenes = sceneBlocks.mapIndexed { idx, match ->
+                val block = match.value
+                val start = Regex("\"startFraction\"\\s*:\\s*([0-9.]+)").find(block)?.groupValues?.getOrNull(1)?.toFloatOrNull() ?: 0f
+                val end = Regex("\"endFraction\"\\s*:\\s*([0-9.]+)").find(block)?.groupValues?.getOrNull(1)?.toFloatOrNull() ?: 1f
+                val calloutMatches = Regex("\\{\\s*\"text\"\\s*:\\s*\"([^\"]+)\"\\s*,\\s*\"x\"\\s*:\\s*([0-9.]+)\\s*,\\s*\"y\"\\s*:\\s*([0-9.]+)\\s*,\\s*\"color\"\\s*:\\s*\"([^\"]+)\"\\s*\\}")
+                    .findAll(block)
+                    .map { cm ->
+                        MotionCallout(
+                            text = cm.groupValues[1].take(42),
+                            x = (cm.groupValues[2].toFloatOrNull() ?: 0.5f).coerceIn(0.04f, 0.92f),
+                            y = (cm.groupValues[3].toFloatOrNull() ?: 0.72f).coerceIn(0.12f, 0.90f),
+                            color = cm.groupValues[4].uppercase()
+                        )
+                    }.toList()
+
+                MotionScene(
+                    id = strField(block, "id").ifBlank { "motion_scene_${idx + 1}" },
+                    title = strField(block, "title"),
+                    caption = strField(block, "caption"),
+                    narration = strField(block, "narration"),
+                    visualKind = MotionVisualKind.fromRaw(strField(block, "visualKind")),
+                    highlightText = strField(block, "highlightText"),
+                    startFraction = start.coerceIn(0f, 0.99f),
+                    endFraction = end.coerceIn(start + 0.01f, 1f),
+                    callouts = calloutMatches.take(5)
+                )
+            }
+
+            WhiteboardLesson(
+                lessonTitle = lessonTitle,
+                professorIntro = intro,
+                slides = listOf(
+                    WhiteboardSlide(
+                        slideNumber = 1,
+                        title = slideTitle,
+                        spokenScript = spokenScript,
+                        boardItems = emptyList(),
+                        fileName = strField(cleaned, "fileName"),
+                        pageNumber = Regex("\"pageNumber\"\\s*:\\s*(\\d+)").find(cleaned)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 1,
+                        motionScenes = parsedScenes
+                    )
+                ),
+                summaryTakeaway = takeaway
             )
         }.getOrNull()
     }

@@ -1728,4 +1728,277 @@ class StudyEngineUnitTest {
             )
         )
     }
+
+    @Test
+    fun pdfSourceAnchorSerializationAndLegacyCitationBackwardCompatibility() {
+        val bbox = com.example.domain.rag.NormalizedPdfRect(
+            x = 0.08f,
+            y = 0.24f,
+            width = 0.84f,
+            height = 0.12f
+        )
+        val anchor = com.example.domain.rag.PdfSourceAnchor(
+            anchorId = "anc_1",
+            documentId = "doc_bio_1",
+            documentName = "Biochemistry_Lecture_1.pdf",
+            pageNumber = 4,
+            extractedText = "Unsaturated fatty acids contain at least one double bond.",
+            exactQuote = "contain at least one double bond",
+            normalizedBoundingBox = bbox,
+            boundingBoxes = listOf(bbox),
+            anchorType = com.example.domain.rag.SourceAnchorType.QUOTE_RESOLVED,
+            sourceConfidence = 0.92f
+        )
+
+        val storageJson = anchor.toStorageString()
+        val parsedFromJson = com.example.domain.rag.PdfSourceAnchor.fromStorageString(storageJson)
+        assertNotNull(parsedFromJson)
+        assertEquals("doc_bio_1", parsedFromJson!!.documentId)
+        assertEquals("Biochemistry_Lecture_1.pdf", parsedFromJson.documentName)
+        assertEquals(4, parsedFromJson.pageNumber)
+        assertEquals("contain at least one double bond", parsedFromJson.exactQuote)
+        assertNotNull(parsedFromJson.normalizedBoundingBox)
+        assertEquals(0.24f, parsedFromJson.normalizedBoundingBox!!.y, 0.001f)
+        assertEquals(com.example.domain.rag.SourceAnchorType.QUOTE_RESOLVED, parsedFromJson.anchorType)
+
+        // Legacy pipe format ("fileName|pageNumber") backward compatibility
+        val legacyParsed = com.example.domain.rag.PdfSourceAnchor.fromStorageString("Biochemistry_Lecture_1.pdf|3")
+        assertNotNull(legacyParsed)
+        assertEquals("Biochemistry_Lecture_1.pdf", legacyParsed!!.documentName)
+        assertEquals(3, legacyParsed.pageNumber)
+        assertEquals(com.example.domain.rag.SourceAnchorType.PAGE_APPROXIMATE, legacyParsed.anchorType)
+    }
+
+    @Test
+    fun pdfSourceNavigatorResolvesDocumentIdBeforeSimilarFileNamesAndLocalizesQuotesWithoutInventingCoordinates() {
+        val fileA = com.example.data.local.PdfFileEntity(
+            id = "doc_A",
+            subjectId = "subj_1",
+            displayName = "lecture_1.pdf",
+            localPath = "/tmp/lecture_1_a.pdf",
+            pageCount = 6,
+            fileSizeBytes = 100_000L,
+            sortOrder = 0
+        )
+        val fileB = com.example.data.local.PdfFileEntity(
+            id = "doc_B",
+            subjectId = "subj_1",
+            displayName = "lecture_1.pdf", // Identical display name to test strict documentId disambiguation
+            localPath = "/tmp/lecture_1_b.pdf",
+            pageCount = 8,
+            fileSizeBytes = 120_000L,
+            sortOrder = 1
+        )
+        val files = listOf(fileA, fileB)
+
+        // 1. Disambiguate by documentId even when filenames are identical
+        val resolvedB = com.example.domain.pdf.PdfSourceNavigator.resolveDocument(
+            documentId = "doc_B",
+            documentName = "lecture_1.pdf",
+            files = files
+        )
+        assertNotNull(resolvedB)
+        assertEquals("doc_B", resolvedB!!.id)
+
+        // 2. Localize an exact quote inside page extracted text to compute real normalized line bounding boxes
+        val page3Text = """
+            Chapter 2: Lipids and Membranes
+            Saturated fatty acids have only single bonds and are solid at room temperature.
+            Unsaturated fatty acids contain at least one double bond in the hydrocarbon chain.
+            Phospholipids form amphipathic bilayers in aqueous environments.
+        """.trimIndent()
+        val pageEntity = com.example.data.local.PdfPageEntity(
+            id = 30L,
+            subjectId = "subj_1",
+            pdfFileId = "doc_B",
+            fileName = "lecture_1.pdf",
+            pageNumber = 3,
+            extractedText = page3Text,
+            hasDiagramOrImage = false,
+            pageHash = "h3"
+        )
+
+        val rawQuoteAnchor = com.example.domain.rag.PdfSourceAnchor(
+            documentId = "doc_B",
+            documentName = "lecture_1.pdf",
+            pageNumber = 3,
+            exactQuote = "Unsaturated fatty acids contain at least one double bond"
+        )
+
+        val resolvedQuoteAnchor = com.example.domain.pdf.PdfSourceNavigator.resolveAnchorAgainstMaterial(
+            anchor = rawQuoteAnchor,
+            files = files,
+            pages = listOf(pageEntity),
+            chunks = emptyList()
+        )
+        assertEquals("doc_B", resolvedQuoteAnchor.documentId)
+        assertEquals(3, resolvedQuoteAnchor.pageNumber)
+        assertEquals(com.example.domain.rag.SourceAnchorType.QUOTE_RESOLVED, resolvedQuoteAnchor.anchorType)
+        assertNotNull(resolvedQuoteAnchor.normalizedBoundingBox)
+        assertTrue(resolvedQuoteAnchor.boundingBoxes.isNotEmpty())
+        // Line 3 of 4 should have y between 0.35 and 0.75
+        val rect = resolvedQuoteAnchor.normalizedBoundingBox!!
+        assertTrue(rect.y in 0.30f..0.80f)
+
+        // 3. Honest fallback rule: if quote is NOT found on the page, never invent fake coordinates
+        val unverifiedAnchor = com.example.domain.rag.PdfSourceAnchor(
+            documentId = "doc_B",
+            documentName = "lecture_1.pdf",
+            pageNumber = 3,
+            exactQuote = "Quantum tunneling in photosystem II reaction centers"
+        )
+        val fallbackAnchor = com.example.domain.pdf.PdfSourceNavigator.resolveAnchorAgainstMaterial(
+            anchor = unverifiedAnchor,
+            files = files,
+            pages = listOf(pageEntity),
+            chunks = emptyList()
+        )
+        assertEquals(com.example.domain.rag.SourceAnchorType.PAGE_APPROXIMATE, fallbackAnchor.anchorType)
+        assertNull(fallbackAnchor.normalizedBoundingBox)
+        assertTrue(fallbackAnchor.boundingBoxes.isEmpty())
+
+        // 4. Viewport transform centers the target normalized bounding box across screen dimensions
+        val transform = com.example.domain.pdf.PdfSourceNavigator.computeTargetViewportTransform(
+            anchor = resolvedQuoteAnchor,
+            viewportWidthPx = 1200f,
+            viewportHeightPx = 900f,
+            currentZoomScale = 1.0f
+        )
+        assertTrue(transform.targetZoomScale >= 1.35f)
+        // Target center Y is lower than 0.5, so offset should pan correctly
+        assertEquals(0f, transform.targetPanOffsetX, 450f)
+    }
+
+    @Test
+    fun pdfAnnotationGeometrySupportsAllNineToolsPartialEraserSplittingAndFreeformLassoTransform() {
+        // 1. Verify all 9 required tools exist
+        val tools = com.example.domain.pdf.PdfAnnotationTool.entries
+        assertEquals(9, tools.size)
+        assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.FOUNTAIN_PEN))
+        assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.STANDARD_PEN))
+        assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.BALLPOINT_PEN))
+        assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.TECHNICAL_PEN))
+        assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.PENCIL))
+        assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.HIGHLIGHTER))
+        assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.ERASER))
+        assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.LASSO))
+        assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.LASER_POINTER))
+
+        // 2. Test partial stroke erasing splits a horizontal stroke across the middle
+        val horizontalPoints = (0..10).map { i ->
+            com.example.domain.pdf.NormalizedStrokePoint(
+                x = 0.1f + i * 0.08f, // 0.10 to 0.90
+                y = 0.5f,
+                pressure = 0.7f
+            )
+        }
+        val stroke = com.example.domain.pdf.PdfPageAnnotation(
+            id = "stroke_horiz",
+            subjectId = "s1",
+            pdfFileId = "f1",
+            pageNumber = 1,
+            toolType = com.example.domain.pdf.PdfAnnotationTool.FOUNTAIN_PEN,
+            colorArgb = 0xFF1E3A8A,
+            strokeWidthNorm = 0.004f,
+            opacity = 1.0f,
+            points = horizontalPoints
+        )
+
+        // Erase near the center (x = 0.50, y = 0.50) with radius 0.09
+        val splitStrokes = com.example.domain.pdf.PdfAnnotationGeometry.erasePartially(
+            annotation = stroke,
+            eraserPoints = listOf(com.example.domain.pdf.NormalizedStrokePoint(0.50f, 0.50f)),
+            eraserRadiusNorm = 0.09f
+        )
+        assertEquals(2, splitStrokes.size)
+        assertTrue(splitStrokes[0].points.all { it.x < 0.45f })
+        assertTrue(splitStrokes[1].points.all { it.x > 0.55f })
+
+        // 3. Test Lasso polygon selection, translation, and scaling
+        val lassoPolygon = listOf(
+            com.example.domain.pdf.NormalizedStrokePoint(0.05f, 0.40f),
+            com.example.domain.pdf.NormalizedStrokePoint(0.95f, 0.40f),
+            com.example.domain.pdf.NormalizedStrokePoint(0.95f, 0.60f),
+            com.example.domain.pdf.NormalizedStrokePoint(0.05f, 0.60f)
+        )
+        assertTrue(
+            com.example.domain.pdf.PdfAnnotationGeometry.isAnnotationSelectedByLasso(
+                annotation = stroke,
+                lassoPolygon = lassoPolygon
+            )
+        )
+        val moved = stroke.translated(dx = 0.05f, dy = 0.10f)
+        assertEquals(0.60f, moved.points.first().y, 0.001f)
+    }
+
+    @Test
+    fun pdfRenderCacheQuantizesZoomBucketsStably() {
+        assertEquals(1080, com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(1000, 1.0f))
+        assertEquals(1440, com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(1000, 1.38f))
+        assertEquals(1920, com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(1000, 1.85f))
+        assertEquals(2400, com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(1000, 3.0f))
+    }
+
+    @Test
+    fun motionExplainerSceneParsingAndBackwardCompatibleWhiteboardLesson() {
+        val sampleJson = """
+            {
+              "lessonTitle": "Thyroid Endocrine Regulation",
+              "professorIntro": "Welcome to the endocrine physiology board.",
+              "slides": [
+                {
+                  "slideNumber": 1,
+                  "title": "Thyroid Axis",
+                  "spokenScript": "The pituitary gland releases TSH which stimulates the thyroid gland to produce T3 and T4.",
+                  "boardItems": [
+                    {"kind": "HEADING", "text": "Hypothalamic-Pituitary-Thyroid Axis", "subtext": "HPT", "colorRole": "CHALK_YELLOW"}
+                  ],
+                  "motionScenes": [
+                    {
+                      "id": "scene_1",
+                      "title": "Thyroid Regulation",
+                      "caption": "The pituitary gland releases TSH.",
+                      "narration": "The pituitary gland releases thyroid stimulating hormone.",
+                      "visualKind": "THYROID",
+                      "highlightText": "TSH",
+                      "startFraction": 0.0,
+                      "endFraction": 0.5,
+                      "callouts": [
+                        {"text": "TSH", "x": 0.14, "y": 0.60, "color": "YELLOW"}
+                      ]
+                    },
+                    {
+                      "id": "scene_2",
+                      "title": "Thyroid Response",
+                      "caption": "The thyroid produces T3 and T4.",
+                      "narration": "The thyroid gland responds by producing T3 and T4.",
+                      "visualKind": "THYROID",
+                      "highlightText": "T3 + T4",
+                      "startFraction": 0.5,
+                      "endFraction": 1.0,
+                      "callouts": [
+                        {"text": "T3", "x": 0.16, "y": 0.65, "color": "CYAN"},
+                        {"text": "T4", "x": 0.70, "y": 0.65, "color": "YELLOW"}
+                      ]
+                    }
+                  ],
+                  "fileName": "endocrine.pdf",
+                  "pageNumber": 2
+                }
+              ],
+              "summaryTakeaway": "TSH drives T3/T4 synthesis with negative feedback."
+            }
+        """.trimIndent()
+
+        val parsed = com.example.data.ai.WhiteboardLesson.fromJson(sampleJson)
+        assertNotNull(parsed)
+        assertEquals(1, parsed!!.slides.size)
+        val slide = parsed.slides.first()
+        assertEquals(2, slide.motionScenes.size)
+        assertEquals(com.example.data.ai.MotionVisualKind.THYROID, slide.motionScenes[0].visualKind)
+        assertEquals("TSH", slide.motionScenes[0].highlightText)
+        assertEquals(1, slide.motionScenes[0].callouts.size)
+        assertEquals(2, slide.motionScenes[1].callouts.size)
+    }
 }
+

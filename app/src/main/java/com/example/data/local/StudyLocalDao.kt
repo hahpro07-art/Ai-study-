@@ -87,4 +87,30 @@ interface StudyLocalDao {
 
     @Query("DELETE FROM pdf_chunks WHERE pdfFileId = :pdfFileId AND pageNumber = :pageNumber")
     suspend fun deleteChunksForPage(pdfFileId: String, pageNumber: Int)
+
+    // PDF Annotations
+    @Query("SELECT * FROM pdf_annotations WHERE pdfFileId = :pdfFileId ORDER BY pageNumber ASC, createdAtMillis ASC")
+    fun observeAnnotationsForFile(pdfFileId: String): Flow<List<PdfAnnotationEntity>>
+
+    @Query("SELECT * FROM pdf_annotations WHERE pdfFileId = :pdfFileId ORDER BY pageNumber ASC, createdAtMillis ASC")
+    suspend fun getAnnotationsForFile(pdfFileId: String): List<PdfAnnotationEntity>
+
+    @Query("SELECT * FROM pdf_annotations WHERE pdfFileId = :pdfFileId AND pageNumber = :pageNumber ORDER BY createdAtMillis ASC")
+    suspend fun getAnnotationsForPage(pdfFileId: String, pageNumber: Int): List<PdfAnnotationEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAnnotation(annotation: PdfAnnotationEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAnnotations(annotations: List<PdfAnnotationEntity>)
+
+    @Query("DELETE FROM pdf_annotations WHERE id = :annotationId")
+    suspend fun deleteAnnotationById(annotationId: String)
+
+    @Query("DELETE FROM pdf_annotations WHERE id IN (:annotationIds)")
+    suspend fun deleteAnnotationsByIds(annotationIds: List<String>)
+
+    @Query("DELETE FROM pdf_annotations WHERE pdfFileId = :pdfFileId AND pageNumber = :pageNumber")
+    suspend fun deleteAnnotationsForPage(pdfFileId: String, pageNumber: Int)
 }
+

@@ -334,6 +334,6 @@ fun LocalActivityEntity.toDomain(): StudyActivity = StudyActivity(
 
 fun encodeCitationsToJson(citations: List<String>): String {
     val arr = JSONArray()
-    citations.take(20).forEach { arr.put(it.take(200)) }
+    citations.take(25).forEach { arr.put(it.take(1200)) }
     return arr.toString()
 }

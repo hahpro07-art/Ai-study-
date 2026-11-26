@@ -1,0 +1,538 @@
+package com.example.data.local
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
+import android.graphics.pdf.PdfDocument
+import com.example.domain.pdf.NormalizedStrokePoint
+import com.example.domain.pdf.PdfAnnotationGeometry
+import com.example.domain.pdf.PdfAnnotationTool
+import com.example.domain.pdf.PdfPageAnnotation
+import com.example.domain.pdf.PdfPageRenderer
+import com.example.domain.pdf.PenToolSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+sealed class UndoableAnnotationCommand {
+    data class AddAnnotation(val annotation: PdfPageAnnotation) : UndoableAnnotationCommand()
+    data class DeleteAnnotations(val deletedAnnotations: List<PdfPageAnnotation>) : UndoableAnnotationCommand()
+    data class ReplaceAnnotations(
+        val oldAnnotations: List<PdfPageAnnotation>,
+        val newAnnotations: List<PdfPageAnnotation>
+    ) : UndoableAnnotationCommand()
+}
+
+data class AnnotationHistoryState(
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false
+)
+
+class PdfAnnotationRepository(
+    private val context: Context,
+    private val localDao: StudyLocalDao,
+    private val pdfPageRenderer: PdfPageRenderer
+) {
+    private val prefs by lazy {
+        context.getSharedPreferences("scholar_pdf_pen_settings", Context.MODE_PRIVATE)
+    }
+
+    private val historyMutex = Mutex()
+    private val undoStackByFile = mutableMapOf<String, ArrayDeque<UndoableAnnotationCommand>>()
+    private val redoStackByFile = mutableMapOf<String, ArrayDeque<UndoableAnnotationCommand>>()
+
+    private val _historyStateByFile = MutableStateFlow<Map<String, AnnotationHistoryState>>(emptyMap())
+    val historyStateByFile: StateFlow<Map<String, AnnotationHistoryState>> = _historyStateByFile.asStateFlow()
+
+    private val _toolSettings = MutableStateFlow<Map<PdfAnnotationTool, PenToolSettings>>(loadSavedToolSettings())
+    val toolSettings: StateFlow<Map<PdfAnnotationTool, PenToolSettings>> = _toolSettings.asStateFlow()
+
+    fun observeAnnotationsForFile(pdfFileId: String): Flow<List<PdfPageAnnotation>> {
+        return localDao.observeAnnotationsForFile(pdfFileId).map { entities ->
+            entities.mapNotNull { it.toDomainModel() }
+        }
+    }
+
+    suspend fun getAnnotationsForFile(pdfFileId: String): List<PdfPageAnnotation> {
+        return withContext(Dispatchers.IO) {
+            localDao.getAnnotationsForFile(pdfFileId).mapNotNull { it.toDomainModel() }
+        }
+    }
+
+    suspend fun getAnnotationsForPage(pdfFileId: String, pageNumber: Int): List<PdfPageAnnotation> {
+        return withContext(Dispatchers.IO) {
+            localDao.getAnnotationsForPage(pdfFileId, pageNumber).mapNotNull { it.toDomainModel() }
+        }
+    }
+
+    fun getSettingsForTool(tool: PdfAnnotationTool): PenToolSettings {
+        return _toolSettings.value[tool] ?: PenToolSettings.defaultFor(tool)
+    }
+
+    fun updateToolSettings(settings: PenToolSettings) {
+        val updated = _toolSettings.value.toMutableMap().apply {
+            put(settings.tool, settings)
+        }
+        _toolSettings.value = updated
+        saveToolSettingsToPrefs(settings)
+    }
+
+    suspend fun addAnnotation(annotation: PdfPageAnnotation, recordUndo: Boolean = true) {
+        if (annotation.tool == PdfAnnotationTool.LASER_POINTER) {
+            // Laser pointer strokes are strictly temporary and never persisted.
+            return
+        }
+        withContext(Dispatchers.IO) {
+            localDao.upsertAnnotation(annotation.toEntity())
+            if (recordUndo) {
+                pushUndoCommand(
+                    pdfFileId = annotation.pdfFileId,
+                    command = UndoableAnnotationCommand.AddAnnotation(annotation)
+                )
+            }
+        }
+    }
+
+    suspend fun deleteAnnotations(
+        pdfFileId: String,
+        annotations: List<PdfPageAnnotation>,
+        recordUndo: Boolean = true
+    ) {
+        if (annotations.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            localDao.deleteAnnotationsByIds(annotations.map { it.id })
+            if (recordUndo) {
+                pushUndoCommand(
+                    pdfFileId = pdfFileId,
+                    command = UndoableAnnotationCommand.DeleteAnnotations(annotations)
+                )
+            }
+        }
+    }
+
+    suspend fun replaceAnnotations(
+        pdfFileId: String,
+        oldAnnotations: List<PdfPageAnnotation>,
+        newAnnotations: List<PdfPageAnnotation>,
+        recordUndo: Boolean = true
+    ) {
+        if (oldAnnotations.isEmpty() && newAnnotations.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            if (oldAnnotations.isNotEmpty()) {
+                localDao.deleteAnnotationsByIds(oldAnnotations.map { it.id })
+            }
+            if (newAnnotations.isNotEmpty()) {
+                localDao.upsertAnnotations(newAnnotations.map { it.toEntity() })
+            }
+            if (recordUndo) {
+                pushUndoCommand(
+                    pdfFileId = pdfFileId,
+                    command = UndoableAnnotationCommand.ReplaceAnnotations(
+                        oldAnnotations = oldAnnotations,
+                        newAnnotations = newAnnotations
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun clearPageAnnotations(pdfFileId: String, pageNumber: Int) {
+        withContext(Dispatchers.IO) {
+            val existing = getAnnotationsForPage(pdfFileId, pageNumber)
+            if (existing.isEmpty()) return@withContext
+            localDao.deleteAnnotationsForPage(pdfFileId, pageNumber)
+            pushUndoCommand(
+                pdfFileId = pdfFileId,
+                command = UndoableAnnotationCommand.DeleteAnnotations(existing)
+            )
+        }
+    }
+
+    suspend fun undo(pdfFileId: String): Boolean {
+        val command = historyMutex.withLock {
+            val stack = undoStackByFile[pdfFileId] ?: return@withLock null
+            if (stack.isEmpty()) return@withLock null
+            val cmd = stack.removeLast()
+            val redoStack = redoStackByFile.getOrPut(pdfFileId) { ArrayDeque() }
+            redoStack.addLast(cmd)
+            refreshHistoryStateLocked(pdfFileId)
+            cmd
+        } ?: return false
+
+        withContext(Dispatchers.IO) {
+            when (command) {
+                is UndoableAnnotationCommand.AddAnnotation -> {
+                    localDao.deleteAnnotationById(command.annotation.id)
+                }
+                is UndoableAnnotationCommand.DeleteAnnotations -> {
+                    localDao.upsertAnnotations(command.deletedAnnotations.map { it.toEntity() })
+                }
+                is UndoableAnnotationCommand.ReplaceAnnotations -> {
+                    if (command.newAnnotations.isNotEmpty()) {
+                        localDao.deleteAnnotationsByIds(command.newAnnotations.map { it.id })
+                    }
+                    if (command.oldAnnotations.isNotEmpty()) {
+                        localDao.upsertAnnotations(command.oldAnnotations.map { it.toEntity() })
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    suspend fun redo(pdfFileId: String): Boolean {
+        val command = historyMutex.withLock {
+            val redoStack = redoStackByFile[pdfFileId] ?: return@withLock null
+            if (redoStack.isEmpty()) return@withLock null
+            val cmd = redoStack.removeLast()
+            val undoStack = undoStackByFile.getOrPut(pdfFileId) { ArrayDeque() }
+            undoStack.addLast(cmd)
+            refreshHistoryStateLocked(pdfFileId)
+            cmd
+        } ?: return false
+
+        withContext(Dispatchers.IO) {
+            when (command) {
+                is UndoableAnnotationCommand.AddAnnotation -> {
+                    localDao.upsertAnnotation(command.annotation.toEntity())
+                }
+                is UndoableAnnotationCommand.DeleteAnnotations -> {
+                    localDao.deleteAnnotationsByIds(command.deletedAnnotations.map { it.id })
+                }
+                is UndoableAnnotationCommand.ReplaceAnnotations -> {
+                    if (command.oldAnnotations.isNotEmpty()) {
+                        localDao.deleteAnnotationsByIds(command.oldAnnotations.map { it.id })
+                    }
+                    if (command.newAnnotations.isNotEmpty()) {
+                        localDao.upsertAnnotations(command.newAnnotations.map { it.toEntity() })
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    /**
+     * Exports a new PDF file containing all pages of the original PDF with user annotations
+     * rendered cleanly at high resolution onto each page without modifying the original file.
+     */
+    suspend fun exportAnnotatedPdf(
+        sourcePdfFile: File,
+        pdfFileId: String,
+        originalFileName: String
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(sourcePdfFile.exists()) { "ملف PDF الأصلي غير موجود" }
+            val pageCount = pdfPageRenderer.getPageCount(sourcePdfFile)
+            require(pageCount > 0) { "ملف PDF فارغ أو تالف" }
+
+            val allAnnotations = getAnnotationsForFile(pdfFileId)
+            val annotationsByPage = allAnnotations.groupBy { it.pageNumber }
+
+            val pdfDocument = PdfDocument()
+            try {
+                for (pageIndex in 0 until pageCount) {
+                    val pageNumber = pageIndex + 1
+                    val dims = pdfPageRenderer.getPageDimensions(sourcePdfFile, pageNumber)
+                    val pageWidth = dims?.widthPoints?.coerceAtLeast(595) ?: 1080
+                    val pageHeight = dims?.heightPoints?.coerceAtLeast(842) ?: 1527
+                    val renderWidth = max(1440, pageWidth * 2)
+
+                    val pageBitmap = pdfPageRenderer.renderPageToBitmap(
+                        file = sourcePdfFile,
+                        pageNumber = pageNumber,
+                        maxDimension = renderWidth,
+                        zoomScale = 1.5f
+                    )
+
+                    val outWidth = pageBitmap?.width ?: pageWidth
+                    val outHeight = pageBitmap?.height ?: pageHeight
+
+                    val pageInfo = PdfDocument.PageInfo.Builder(outWidth, outHeight, pageNumber).create()
+                    val page = pdfDocument.startPage(pageInfo)
+                    val canvas = page.canvas
+
+                    canvas.drawColor(Color.WHITE)
+                    if (pageBitmap != null && !pageBitmap.isRecycled) {
+                        canvas.drawBitmap(
+                            pageBitmap,
+                            null,
+                            Rect(0, 0, outWidth, outHeight),
+                            null
+                        )
+                    }
+
+                    val pageAnnotations = annotationsByPage[pageNumber].orEmpty()
+                    if (pageAnnotations.isNotEmpty()) {
+                        drawAnnotationsOnAndroidCanvas(
+                            canvas = canvas,
+                            annotations = pageAnnotations,
+                            widthPx = outWidth.toFloat(),
+                            heightPx = outHeight.toFloat()
+                        )
+                    }
+
+                    pdfDocument.finishPage(page)
+                }
+
+                val safeStem = originalFileName
+                    .removeSuffix(".pdf")
+                    .removeSuffix(".PDF")
+                    .replace(Regex("[^a-zA-Z0-9_\\-\\u0600-\\u06FF ]"), "_")
+                    .trim()
+                    .ifBlank { "document" }
+
+                val exportDir = File(context.cacheDir, "exported_annotated_pdfs").apply { mkdirs() }
+                val outFile = File(exportDir, "${safeStem}_annotated_${System.currentTimeMillis()}.pdf")
+                FileOutputStream(outFile).use { outStream ->
+                    pdfDocument.writeTo(outStream)
+                }
+                outFile
+            } finally {
+                pdfDocument.close()
+            }
+        }
+    }
+
+    private fun drawAnnotationsOnAndroidCanvas(
+        canvas: Canvas,
+        annotations: List<PdfPageAnnotation>,
+        widthPx: Float,
+        heightPx: Float
+    ) {
+        val baseDim = min(widthPx, heightPx).coerceAtLeast(1f)
+        for (annotation in annotations) {
+            val pts = annotation.points
+            if (pts.isEmpty()) continue
+
+            val rawArgb = annotation.colorArgb.toInt()
+            val effectiveAlpha = (annotation.opacity.coerceIn(0.08f, 1f) * 255f).toInt().coerceIn(15, 255)
+            val colorWithAlpha = Color.argb(
+                effectiveAlpha,
+                Color.red(rawArgb),
+                Color.green(rawArgb),
+                Color.blue(rawArgb)
+            )
+
+            val strokePx = (annotation.strokeWidthNormalized * baseDim).coerceIn(1.5f, 80f)
+
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = colorWithAlpha
+                style = Paint.Style.STROKE
+                strokeWidth = strokePx
+                strokeJoin = Paint.Join.ROUND
+                strokeCap = when (annotation.tool) {
+                    PdfAnnotationTool.HIGHLIGHTER -> Paint.Cap.BUTT
+                    PdfAnnotationTool.TECHNICAL_PEN -> Paint.Cap.SQUARE
+                    else -> Paint.Cap.ROUND
+                }
+                if (annotation.tool == PdfAnnotationTool.HIGHLIGHTER && !annotation.isUnderlineMarkup) {
+                    xfermode = PorterDuffXfermode(PorterDuff.Mode.DARKEN)
+                }
+            }
+
+            if (annotation.isUnderlineMarkup && pts.size >= 2) {
+                val first = pts.first()
+                val last = pts.last()
+                val y = ((first.y + last.y) * 0.5f) * heightPx
+                canvas.drawLine(
+                    first.x * widthPx,
+                    y,
+                    last.x * widthPx,
+                    y,
+                    paint.apply { strokeWidth = max(2.5f, strokePx * 0.45f) }
+                )
+                continue
+            }
+
+            if (pts.size == 1) {
+                val pt = pts.first()
+                val dotPaint = Paint(paint).apply { style = Paint.Style.FILL }
+                canvas.drawCircle(pt.x * widthPx, pt.y * heightPx, strokePx * 0.5f, dotPaint)
+                continue
+            }
+
+            if (annotation.tool == PdfAnnotationTool.FOUNTAIN_PEN && annotation.pressureSensitive) {
+                for (i in 0 until pts.size - 1) {
+                    val a = pts[i]
+                    val b = pts[i + 1]
+                    val pressureFactor = ((a.pressure + b.pressure) * 0.5f).coerceIn(0.35f, 1.45f)
+                    paint.strokeWidth = (strokePx * pressureFactor).coerceIn(1.5f, 64f)
+                    canvas.drawLine(
+                        a.x * widthPx,
+                        a.y * heightPx,
+                        b.x * widthPx,
+                        b.y * heightPx,
+                        paint
+                    )
+                }
+            } else {
+                val path = Path()
+                path.moveTo(pts[0].x * widthPx, pts[0].y * heightPx)
+                for (i in 1 until pts.size) {
+                    val prev = pts[i - 1]
+                    val curr = pts[i]
+                    val midX = (prev.x + curr.x) * 0.5f * widthPx
+                    val midY = (prev.y + curr.y) * 0.5f * heightPx
+                    path.quadTo(prev.x * widthPx, prev.y * heightPx, midX, midY)
+                }
+                val last = pts.last()
+                path.lineTo(last.x * widthPx, last.y * heightPx)
+                canvas.drawPath(path, paint)
+            }
+        }
+    }
+
+    private suspend fun pushUndoCommand(pdfFileId: String, command: UndoableAnnotationCommand) {
+        historyMutex.withLock {
+            val undoStack = undoStackByFile.getOrPut(pdfFileId) { ArrayDeque() }
+            undoStack.addLast(command)
+            while (undoStack.size > 50) {
+                undoStack.removeFirst()
+            }
+            redoStackByFile[pdfFileId]?.clear()
+            refreshHistoryStateLocked(pdfFileId)
+        }
+    }
+
+    private fun refreshHistoryStateLocked(pdfFileId: String) {
+        val canUndo = undoStackByFile[pdfFileId]?.isNotEmpty() == true
+        val canRedo = redoStackByFile[pdfFileId]?.isNotEmpty() == true
+        val current = _historyStateByFile.value.toMutableMap()
+        current[pdfFileId] = AnnotationHistoryState(canUndo = canUndo, canRedo = canRedo)
+        _historyStateByFile.value = current
+    }
+
+    private fun loadSavedToolSettings(): Map<PdfAnnotationTool, PenToolSettings> {
+        val result = mutableMapOf<PdfAnnotationTool, PenToolSettings>()
+        for (tool in PdfAnnotationTool.entries) {
+            val def = PenToolSettings.defaultFor(tool)
+            val raw = prefs.getString("tool_${tool.name}", null)
+            if (raw.isNullOrBlank()) {
+                result[tool] = def
+            } else {
+                val parsed = runCatching {
+                    val obj = JSONObject(raw)
+                    PenToolSettings(
+                        tool = tool,
+                        colorArgb = obj.optLong("colorArgb", def.colorArgb),
+                        strokeWidthDp = obj.optDouble("strokeWidthDp", def.strokeWidthDp.toDouble()).toFloat(),
+                        opacity = obj.optDouble("opacity", def.opacity.toDouble()).toFloat(),
+                        pressureSensitive = obj.optBoolean("pressureSensitive", def.pressureSensitive)
+                    )
+                }.getOrDefault(def)
+                result[tool] = parsed
+            }
+        }
+        return result
+    }
+
+    private fun saveToolSettingsToPrefs(settings: PenToolSettings) {
+        runCatching {
+            val obj = JSONObject().apply {
+                put("colorArgb", settings.colorArgb)
+                put("strokeWidthDp", settings.strokeWidthDp.toDouble())
+                put("opacity", settings.opacity.toDouble())
+                put("pressureSensitive", settings.pressureSensitive)
+            }
+            prefs.edit().putString("tool_${settings.tool.name}", obj.toString()).apply()
+        }
+    }
+
+    companion object {
+        fun encodePointsToJson(points: List<NormalizedStrokePoint>): String {
+            val arr = JSONArray()
+            for (pt in points) {
+                val item = JSONArray()
+                item.put((pt.x * 10000f).toInt() / 10000.0)
+                item.put((pt.y * 10000f).toInt() / 10000.0)
+                item.put((pt.pressure * 100f).toInt() / 100.0)
+                arr.put(item)
+            }
+            return arr.toString()
+        }
+
+        fun decodePointsFromJson(json: String): List<NormalizedStrokePoint> {
+            if (json.isBlank()) return emptyList()
+            return runCatching {
+                val arr = JSONArray(json)
+                val list = ArrayList<NormalizedStrokePoint>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONArray(i)
+                    if (item != null && item.length() >= 2) {
+                        val x = item.optDouble(0, 0.0).toFloat().coerceIn(0f, 1f)
+                        val y = item.optDouble(1, 0.0).toFloat().coerceIn(0f, 1f)
+                        val p = item.optDouble(2, 1.0).toFloat().coerceIn(0.1f, 2f)
+                        list.add(NormalizedStrokePoint(x = x, y = y, pressure = p))
+                    } else {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val x = obj.optDouble("x", 0.0).toFloat().coerceIn(0f, 1f)
+                        val y = obj.optDouble("y", 0.0).toFloat().coerceIn(0f, 1f)
+                        val p = obj.optDouble("p", 1.0).toFloat().coerceIn(0.1f, 2f)
+                        list.add(NormalizedStrokePoint(x = x, y = y, pressure = p))
+                    }
+                }
+                list
+            }.getOrDefault(emptyList())
+        }
+    }
+}
+
+fun PdfPageAnnotation.toEntity(): PdfAnnotationEntity {
+    return PdfAnnotationEntity(
+        id = id,
+        subjectId = subjectId,
+        pdfFileId = pdfFileId,
+        pageNumber = pageNumber,
+        toolType = tool.name,
+        colorArgb = colorArgb,
+        strokeWidthNorm = strokeWidthNormalized,
+        opacity = opacity,
+        pointsJson = PdfAnnotationRepository.encodePointsToJson(points),
+        isUnderlineMarkup = isUnderlineMarkup,
+        textSnippet = textOverlay,
+        createdAtMillis = createdAtMillis,
+        updatedAtMillis = updatedAtMillis
+    )
+}
+
+fun PdfAnnotationEntity.toDomainModel(): PdfPageAnnotation? {
+    val parsedTool = runCatching { PdfAnnotationTool.valueOf(toolType) }.getOrNull() ?: return null
+    val pts = PdfAnnotationRepository.decodePointsFromJson(pointsJson)
+    if (pts.isEmpty() && textSnippet.isBlank()) return null
+    return PdfPageAnnotation(
+        id = id,
+        subjectId = subjectId,
+        pdfFileId = pdfFileId,
+        pageNumber = pageNumber,
+        tool = parsedTool,
+        colorArgb = colorArgb,
+        strokeWidthNormalized = strokeWidthNorm,
+        opacity = opacity,
+        pressureSensitive = parsedTool.supportsPressure,
+        points = pts,
+        textOverlay = textSnippet,
+        isUnderlineMarkup = isUnderlineMarkup,
+        createdAtMillis = createdAtMillis,
+        updatedAtMillis = updatedAtMillis
+    )
+}

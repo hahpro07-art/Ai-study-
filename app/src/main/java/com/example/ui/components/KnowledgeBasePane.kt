@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,7 +23,6 @@ import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -35,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -44,6 +42,11 @@ import androidx.compose.ui.unit.dp
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.ai.KnowledgeBaseData
+import com.example.data.local.PdfChunkEntity
+import com.example.data.local.PdfFileEntity
+import com.example.data.local.PdfPageEntity
+import com.example.domain.pdf.PdfSourceNavigator
+import com.example.domain.rag.PdfSourceAnchor
 import com.example.ui.theme.studioHairlineBorder
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -56,10 +59,20 @@ fun KnowledgeBasePane(
     hasFiles: Boolean,
     onBuildClick: (forceRefresh: Boolean) -> Unit,
     onJumpToCitation: (fileName: String, pageNumber: Int) -> Unit,
+    pdfFiles: List<PdfFileEntity> = emptyList(),
+    pdfPages: List<PdfPageEntity> = emptyList(),
+    pdfChunks: List<PdfChunkEntity> = emptyList(),
+    onNavigateToSourceAnchor: ((PdfSourceAnchor) -> Unit)? = null,
     language: AppLanguage = AppLanguage.AR,
     onOpenAiEngineClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val effectiveNavigateToAnchor: (PdfSourceAnchor) -> Unit = remember(onNavigateToSourceAnchor, onJumpToCitation) {
+        onNavigateToSourceAnchor ?: { anchor ->
+            onJumpToCitation(anchor.documentName, anchor.pageNumber)
+        }
+    }
+
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -191,6 +204,20 @@ fun KnowledgeBasePane(
             if (knowledgeBase.units.isNotEmpty()) {
                 item { SectionHeader(Icons.Rounded.MenuBook, strings.unitsAndChapters) }
                 items(knowledgeBase.units) { unit ->
+                    val anchor = remember(unit, pdfFiles, pdfPages, pdfChunks) {
+                        if (unit.fileName.isBlank()) null
+                        else PdfSourceNavigator.resolveAnchorAgainstMaterial(
+                            anchor = PdfSourceAnchor(
+                                documentName = unit.fileName,
+                                pageNumber = unit.pageNumber,
+                                exactQuote = unit.unitTitle,
+                                extractedText = unit.summary
+                            ),
+                            files = pdfFiles,
+                            pages = pdfPages,
+                            chunks = pdfChunks
+                        )
+                    }
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         border = studioHairlineBorder(),
@@ -200,11 +227,24 @@ fun KnowledgeBasePane(
                             modifier = Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = unit.unitTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = unit.unitTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (anchor != null) {
+                                    AiSourceDot(
+                                        anchor = anchor,
+                                        onNavigateToSource = effectiveNavigateToAnchor
+                                    )
+                                }
+                            }
                             Text(
                                 text = unit.summary,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -227,13 +267,6 @@ fun KnowledgeBasePane(
                                     }
                                 }
                             }
-                            if (unit.fileName.isNotBlank()) {
-                                AssistChip(
-                                    onClick = { onJumpToCitation(unit.fileName, unit.pageNumber) },
-                                    label = { Text(strings.jumpToPage(unit.fileName, unit.pageNumber)) },
-                                    leadingIcon = { Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                                )
-                            }
                         }
                     }
                 }
@@ -243,6 +276,20 @@ fun KnowledgeBasePane(
             if (knowledgeBase.concepts.isNotEmpty()) {
                 item { SectionHeader(Icons.Rounded.Bookmark, strings.keyConcepts) }
                 items(knowledgeBase.concepts) { concept ->
+                    val anchor = remember(concept, pdfFiles, pdfPages, pdfChunks) {
+                        if (concept.fileName.isBlank()) null
+                        else PdfSourceNavigator.resolveAnchorAgainstMaterial(
+                            anchor = PdfSourceAnchor(
+                                documentName = concept.fileName,
+                                pageNumber = concept.pageNumber,
+                                exactQuote = concept.term,
+                                extractedText = concept.definition
+                            ),
+                            files = pdfFiles,
+                            pages = pdfPages,
+                            chunks = pdfChunks
+                        )
+                    }
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         border = studioHairlineBorder(),
@@ -252,19 +299,26 @@ fun KnowledgeBasePane(
                             modifier = Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = concept.term,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(text = concept.definition, style = MaterialTheme.typography.bodyMedium)
-                            if (concept.fileName.isNotBlank()) {
-                                AssistChip(
-                                    onClick = { onJumpToCitation(concept.fileName, concept.pageNumber) },
-                                    label = { Text(strings.jumpToPage(concept.fileName, concept.pageNumber)) }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = concept.term,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                if (anchor != null) {
+                                    AiSourceDot(
+                                        anchor = anchor,
+                                        onNavigateToSource = effectiveNavigateToAnchor
+                                    )
+                                }
                             }
+                            Text(text = concept.definition, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
@@ -274,6 +328,21 @@ fun KnowledgeBasePane(
             if (knowledgeBase.crossFileRelations.isNotEmpty()) {
                 item { SectionHeader(Icons.Rounded.Hub, strings.crossFileRelations) }
                 items(knowledgeBase.crossFileRelations) { rel ->
+                    val anchors = remember(rel.sourceFiles, pdfFiles, pdfPages, pdfChunks) {
+                        rel.sourceFiles.map { sf ->
+                            PdfSourceNavigator.resolveAnchorAgainstMaterial(
+                                anchor = PdfSourceAnchor(
+                                    documentName = sf,
+                                    pageNumber = 1,
+                                    exactQuote = rel.title,
+                                    extractedText = rel.explanation
+                                ),
+                                files = pdfFiles,
+                                pages = pdfPages,
+                                chunks = pdfChunks
+                            )
+                        }
+                    }
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         border = studioHairlineBorder(),
@@ -283,16 +352,25 @@ fun KnowledgeBasePane(
                             modifier = Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(rel.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text(rel.explanation, style = MaterialTheme.typography.bodyMedium)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                rel.sourceFiles.forEach { sf ->
-                                    AssistChip(
-                                        onClick = { onJumpToCitation(sf, 1) },
-                                        label = { Text(sf, style = MaterialTheme.typography.labelSmall) }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = rel.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (anchors.isNotEmpty()) {
+                                    AiSourceDotsRow(
+                                        anchors = anchors,
+                                        onNavigateToSource = effectiveNavigateToAnchor
                                     )
                                 }
                             }
+                            Text(rel.explanation, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
@@ -319,13 +397,6 @@ fun KnowledgeBasePane(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(item.details, style = MaterialTheme.typography.bodyMedium)
-                            if (item.references.isNotBlank()) {
-                                Text(
-                                    text = item.references,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
                         }
                     }
                 }
@@ -335,6 +406,20 @@ fun KnowledgeBasePane(
             if (knowledgeBase.glossary.isNotEmpty()) {
                 item { SectionHeader(Icons.Rounded.Translate, strings.scientificGlossary) }
                 items(knowledgeBase.glossary) { term ->
+                    val anchor = remember(term, pdfFiles, pdfPages, pdfChunks) {
+                        if (term.fileName.isBlank()) null
+                        else PdfSourceNavigator.resolveAnchorAgainstMaterial(
+                            anchor = PdfSourceAnchor(
+                                documentName = term.fileName,
+                                pageNumber = term.pageNumber,
+                                exactQuote = term.termEnglish.ifBlank { term.termArabic },
+                                extractedText = term.meaning
+                            ),
+                            files = pdfFiles,
+                            pages = pdfPages,
+                            chunks = pdfChunks
+                        )
+                    }
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         border = studioHairlineBorder(),
@@ -346,13 +431,26 @@ fun KnowledgeBasePane(
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = term.termArabic,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = term.termArabic,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    if (anchor != null) {
+                                        AiSourceDot(
+                                            anchor = anchor,
+                                            onNavigateToSource = effectiveNavigateToAnchor
+                                        )
+                                    }
+                                }
                                 Text(
                                     text = term.termEnglish,
                                     style = MaterialTheme.typography.labelLarge,
@@ -360,12 +458,6 @@ fun KnowledgeBasePane(
                                 )
                             }
                             Text(term.meaning, style = MaterialTheme.typography.bodyMedium)
-                            if (term.fileName.isNotBlank()) {
-                                AssistChip(
-                                    onClick = { onJumpToCitation(term.fileName, term.pageNumber) },
-                                    label = { Text(strings.jumpToPage(term.fileName, term.pageNumber)) }
-                                )
-                            }
                         }
                     }
                 }

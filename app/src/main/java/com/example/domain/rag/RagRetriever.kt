@@ -211,7 +211,7 @@ object RagRetriever {
         return chunks.joinToString("\n\n---\n\n") { chunk ->
             val text = chunk.text.replace(Regex("[ \\t]+"), " ")
                 .replace(Regex("\\n{3,}"), "\n\n").trim()
-            "[SOURCE: ${chunk.fileName} | PAGE: ${chunk.pageNumber}]\n$text"
+            "[DOC_ID: ${chunk.pdfFileId} | SOURCE: ${chunk.fileName} | PAGE: ${chunk.pageNumber}]\n$text"
         }
     }
 

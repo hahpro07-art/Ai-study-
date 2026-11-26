@@ -6,11 +6,14 @@ import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.util.LinkedHashMap
 
 sealed interface PdfValidationResult {
     data class Valid(val pageCount: Int) : PdfValidationResult
@@ -18,68 +21,237 @@ sealed interface PdfValidationResult {
     data class Corrupted(val reason: String) : PdfValidationResult
 }
 
-class PdfPageRenderer {
-    private val renderMutex = Mutex()
+data class PdfPageDimensions(
+    val widthPt: Int,
+    val heightPt: Int
+) {
+    val widthPoints: Int get() = widthPt
+    val heightPoints: Int get() = heightPt
+    val aspectRatioHeightOverWidth: Float
+        get() = heightPt.coerceAtLeast(1).toFloat() / widthPt.coerceAtLeast(1).toFloat()
+}
+
+/**
+ * High-performance Android PDF rendering engine featuring:
+ * - Reusable `PdfRenderer` + `ParcelFileDescriptor` sessions (up to 4 open documents in an LRU pool)
+ *   so navigating or zooming pages does not reopen and re-parse the PDF file on every frame.
+ * - Integrated [PdfRenderCache] with configurable byte budget and adaptive zoom-tier quantization.
+ * - Coroutine cancellation checks (`ensureActive()`) before acquiring locks or allocating bitmaps.
+ * - Prioritized current-page rendering and background neighbor page pre-rendering.
+ */
+class PdfPageRenderer(
+    val renderCache: PdfRenderCache = PdfRenderCache()
+) {
+    private class OpenPdfSession(
+        val fileKey: String,
+        val lastModified: Long,
+        val pfd: ParcelFileDescriptor,
+        val renderer: PdfRenderer,
+        val pageMutex: Mutex = Mutex(),
+        val dimensionsByPage: MutableMap<Int, PdfPageDimensions> = HashMap()
+    ) {
+        fun closeQuietly() {
+            runCatching { renderer.close() }
+            runCatching { pfd.close() }
+        }
+    }
+
+    private val poolMutex = Mutex()
+    private val maxOpenSessions = 4
+    private val sessionPool = LinkedHashMap<String, OpenPdfSession>(8, 0.75f, true)
+
+    private fun fileSessionKey(file: File): String =
+        runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+
+    private suspend fun acquireSession(file: File): OpenPdfSession? {
+        if (!file.exists() || file.length() < 16L) return null
+        val key = fileSessionKey(file)
+        val mod = file.lastModified()
+        return poolMutex.withLock {
+            val existing = sessionPool[key]
+            if (existing != null && existing.lastModified == mod) {
+                return@withLock existing
+            }
+            if (existing != null) {
+                sessionPool.remove(key)
+                existing.closeQuietly()
+                renderCache.invalidateFile(key)
+            }
+            while (sessionPool.size >= maxOpenSessions) {
+                val eldestKey = sessionPool.keys.firstOrNull() ?: break
+                sessionPool.remove(eldestKey)?.closeQuietly()
+            }
+            var pfd: ParcelFileDescriptor? = null
+            var renderer: PdfRenderer? = null
+            try {
+                pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                renderer = PdfRenderer(pfd)
+                val session = OpenPdfSession(
+                    fileKey = key,
+                    lastModified = mod,
+                    pfd = pfd,
+                    renderer = renderer
+                )
+                sessionPool[key] = session
+                session
+            } catch (_: Exception) {
+                runCatching { renderer?.close() }
+                runCatching { pfd?.close() }
+                null
+            }
+        }
+    }
+
+    suspend fun closeSession(file: File) {
+        val key = fileSessionKey(file)
+        poolMutex.withLock {
+            sessionPool.remove(key)?.closeQuietly()
+        }
+        renderCache.invalidateFile(key)
+    }
+
+    suspend fun closeAllSessions() {
+        poolMutex.withLock {
+            sessionPool.values.forEach { it.closeQuietly() }
+            sessionPool.clear()
+        }
+    }
+
+    suspend fun getPageCount(file: File): Int = withContext(Dispatchers.IO) {
+        val session = acquireSession(file) ?: return@withContext 0
+        session.pageMutex.withLock {
+            runCatching { session.renderer.pageCount }.getOrDefault(0)
+        }
+    }
 
     suspend fun validatePdf(file: File): PdfValidationResult = withContext(Dispatchers.IO) {
         if (!file.exists() || file.length() < 16L) {
             return@withContext PdfValidationResult.Corrupted("File does not exist or is empty.")
         }
-        renderMutex.withLock {
-            var pfd: ParcelFileDescriptor? = null
-            var renderer: PdfRenderer? = null
-            try {
-                pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                renderer = PdfRenderer(pfd)
-                val count = renderer.pageCount
-                if (count <= 0) {
-                    PdfValidationResult.Corrupted("PDF contains zero pages.")
-                } else {
-                    PdfValidationResult.Valid(count)
-                }
-            } catch (_: SecurityException) {
-                PdfValidationResult.PasswordProtected
-            } catch (e: IOException) {
-                PdfValidationResult.Corrupted(e.localizedMessage ?: "Invalid or corrupted PDF format.")
-            } catch (e: Exception) {
-                PdfValidationResult.Corrupted(e.localizedMessage ?: "Failed to inspect PDF.")
-            } finally {
-                runCatching { renderer?.close() }
-                runCatching { pfd?.close() }
+        var pfd: ParcelFileDescriptor? = null
+        var renderer: PdfRenderer? = null
+        try {
+            pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            renderer = PdfRenderer(pfd)
+            val count = renderer.pageCount
+            if (count <= 0) {
+                PdfValidationResult.Corrupted("PDF contains zero pages.")
+            } else {
+                PdfValidationResult.Valid(count)
             }
+        } catch (_: SecurityException) {
+            PdfValidationResult.PasswordProtected
+        } catch (e: IOException) {
+            PdfValidationResult.Corrupted(e.localizedMessage ?: "Invalid or corrupted PDF format.")
+        } catch (e: Exception) {
+            PdfValidationResult.Corrupted(e.localizedMessage ?: "Failed to inspect PDF.")
+        } finally {
+            runCatching { renderer?.close() }
+            runCatching { pfd?.close() }
         }
     }
+
+    suspend fun getPageDimensions(
+        file: File,
+        pageIndexZeroBased: Int
+    ): PdfPageDimensions? = withContext(Dispatchers.IO) {
+        val session = acquireSession(file) ?: return@withContext null
+        session.pageMutex.withLock {
+            val total = session.renderer.pageCount
+            if (total <= 0) return@withLock null
+            val idx = if (pageIndexZeroBased in 0 until total) {
+                pageIndexZeroBased
+            } else {
+                (pageIndexZeroBased - 1).coerceIn(0, total - 1)
+            }
+            session.dimensionsByPage[idx]?.let { return@withLock it }
+            runCatching {
+                session.renderer.openPage(idx).use { page ->
+                    val dims = PdfPageDimensions(
+                        widthPt = page.width.coerceAtLeast(1),
+                        heightPt = page.height.coerceAtLeast(1)
+                    )
+                    session.dimensionsByPage[idx] = dims
+                    dims
+                }
+            }.getOrNull()
+        }
+    }
+
+    fun getCachedPageBitmap(
+        file: File,
+        pageNumberOrIndex: Int,
+        targetWidthPx: Int = 1080,
+        zoomScale: Float = 1f
+    ): Bitmap? {
+        val key = fileSessionKey(file)
+        val bucketWidth = PdfRenderCache.quantizeTargetWidthPx(targetWidthPx, zoomScale)
+        val idxZero = (pageNumberOrIndex - 1).coerceAtLeast(0)
+        return renderCache.get(key, idxZero, bucketWidth)
+            ?: renderCache.get(key, pageNumberOrIndex, bucketWidth)
+            ?: renderCache.getBestAvailable(key, idxZero, bucketWidth)
+            ?: renderCache.getBestAvailable(key, pageNumberOrIndex, bucketWidth)
+    }
+
+    suspend fun renderPageToBitmap(
+        file: File,
+        pageNumber: Int,
+        maxDimension: Int = 1280,
+        zoomScale: Float = 1f,
+        useCache: Boolean = true
+    ): Bitmap? = renderPageBitmap(
+        file = file,
+        pageIndexZeroBased = (pageNumber - 1).coerceAtLeast(0),
+        targetWidthPx = maxDimension,
+        zoomScale = zoomScale,
+        useCache = useCache
+    )
 
     suspend fun renderPageBitmap(
         file: File,
         pageIndexZeroBased: Int,
-        targetWidthPx: Int = 1280
+        targetWidthPx: Int = 1280,
+        zoomScale: Float = 1f,
+        useCache: Boolean = true
     ): Bitmap? = withContext(Dispatchers.IO) {
+        currentCoroutineContext().ensureActive()
         if (!file.exists()) return@withContext null
-        renderMutex.withLock {
-            var pfd: ParcelFileDescriptor? = null
-            var renderer: PdfRenderer? = null
+        val key = fileSessionKey(file)
+        val bucketWidth = PdfRenderCache.quantizeTargetWidthPx(targetWidthPx, zoomScale)
+
+        if (useCache) {
+            renderCache.get(key, pageIndexZeroBased, bucketWidth)?.let { return@withContext it }
+        }
+
+        val session = acquireSession(file) ?: return@withContext null
+        currentCoroutineContext().ensureActive()
+
+        val rendered = session.pageMutex.withLock {
+            currentCoroutineContext().ensureActive()
+            if (useCache) {
+                renderCache.get(key, pageIndexZeroBased, bucketWidth)?.let { return@withLock it }
+            }
+            if (pageIndexZeroBased !in 0 until session.renderer.pageCount) return@withLock null
+
             try {
-                pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                renderer = PdfRenderer(pfd)
-                if (pageIndexZeroBased !in 0 until renderer.pageCount) return@withLock null
+                session.renderer.openPage(pageIndexZeroBased).use { page ->
+                    val rawW = page.width.coerceAtLeast(1)
+                    val rawH = page.height.coerceAtLeast(1)
+                    session.dimensionsByPage[pageIndexZeroBased] = PdfPageDimensions(rawW, rawH)
+                    val aspect = rawH.toFloat() / rawW.toFloat()
 
-                renderer.openPage(pageIndexZeroBased).use { page ->
-                    val rawW = page.width.coerceAtLeast(1).toFloat()
-                    val rawH = page.height.coerceAtLeast(1).toFloat()
-                    val aspect = rawH / rawW
-
-                    var width = targetWidthPx.coerceIn(480, 2048)
+                    var width = bucketWidth.coerceIn(480, 2400)
                     var height = (width * aspect).toInt().coerceAtLeast(320)
-                    if (height > 3200) {
-                        val clampScale = 3200f / height.toFloat()
-                        height = 3200
+                    if (height > 3360) {
+                        val clampScale = 3360f / height.toFloat()
+                        height = 3360
                         width = (width * clampScale).toInt().coerceAtLeast(320)
                     }
 
                     val bitmap = try {
                         Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                     } catch (_: OutOfMemoryError) {
+                        renderCache.clear()
                         val halfW = (width / 2).coerceAtLeast(360)
                         val halfH = (height / 2).coerceAtLeast(240)
                         Bitmap.createBitmap(halfW, halfH, Bitmap.Config.ARGB_8888)
@@ -91,10 +263,54 @@ class PdfPageRenderer {
                 }
             } catch (_: Exception) {
                 null
-            } finally {
-                runCatching { renderer?.close() }
-                runCatching { pfd?.close() }
+            }
+        }
+
+        if (rendered != null && useCache) {
+            renderCache.put(key, pageIndexZeroBased, bucketWidth, rendered)
+        }
+        rendered
+    }
+
+    /**
+     * Pre-renders nearby pages (`currentPage - 1`, `currentPage + 1`) at base resolution
+     * in the background when not already cached so page scrolling feels instantaneous.
+     */
+    suspend fun prefetchNearbyPages(
+        file: File,
+        centerPageZeroBased: Int,
+        totalPages: Int,
+        baseWidthPx: Int = 1080
+    ) = withContext(Dispatchers.IO) {
+        if (!file.exists() || totalPages <= 1) return@withContext
+        val key = fileSessionKey(file)
+        val bucketWidth = PdfRenderCache.quantizeTargetWidthPx(baseWidthPx, 1f)
+        val neighbors = listOf(centerPageZeroBased + 1, centerPageZeroBased - 1)
+            .filter { it in 0 until totalPages }
+        for (neighborIdx in neighbors) {
+            currentCoroutineContext().ensureActive()
+            if (renderCache.get(key, neighborIdx, bucketWidth) == null) {
+                renderPageBitmap(
+                    file = file,
+                    pageIndexZeroBased = neighborIdx,
+                    targetWidthPx = bucketWidth,
+                    zoomScale = 1f,
+                    useCache = true
+                )
             }
         }
     }
+
+    suspend fun prefetchNearbyPages(
+        file: File,
+        centerPageNumber: Int,
+        totalPages: Int,
+        baseDimension: Int = 1080,
+        @Suppress("UNUSED_PARAMETER") radius: Int = 1
+    ) = prefetchNearbyPages(
+        file = file,
+        centerPageZeroBased = (centerPageNumber - 1).coerceAtLeast(0),
+        totalPages = totalPages,
+        baseWidthPx = baseDimension
+    )
 }
