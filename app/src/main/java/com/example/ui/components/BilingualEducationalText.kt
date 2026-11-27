@@ -127,8 +127,11 @@ fun BilingualEducationalText(
                                     else MaterialTheme.colorScheme.secondary
                                 )
                         )
+                        val styledTitle = remember(cleanTitle, termBg, termFg) {
+                            parseInlineRichText(cleanTitle, termBg, termFg)
+                        }
                         Text(
-                            text = parseInlineRichText(cleanTitle, termBg, termFg),
+                            text = styledTitle,
                             style = when (block.level) {
                                 1 -> MaterialTheme.typography.titleMedium
                                 2 -> MaterialTheme.typography.titleSmall
@@ -152,16 +155,19 @@ fun BilingualEducationalText(
                     val (cleanParagraph, blockAnchors) = remember(block.text, allInlineAnchors) {
                         extractBlockAnchors(block.text, allInlineAnchors)
                     }
+                    val styledParagraph = remember(cleanParagraph, termBg, termFg) {
+                        parseInlineRichText(cleanParagraph, termBg, termFg)
+                    }
                     if (blockAnchors.isEmpty() || onNavigateToSourceAnchor == null) {
                         Text(
-                            text = parseInlineRichText(cleanParagraph, termBg, termFg),
+                            text = styledParagraph,
                             style = bodyStyle.copy(lineHeight = (bodyStyle.fontSize.value * 1.55f).sp),
                             color = textColor
                         )
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = parseInlineRichText(cleanParagraph, termBg, termFg),
+                                text = styledParagraph,
                                 style = bodyStyle.copy(lineHeight = (bodyStyle.fontSize.value * 1.55f).sp),
                                 color = textColor
                             )
@@ -202,8 +208,11 @@ fun BilingualEducationalText(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            val styledBullet = remember(cleanBullet, termBg, termFg) {
+                                parseInlineRichText(cleanBullet, termBg, termFg)
+                            }
                             Text(
-                                text = parseInlineRichText(cleanBullet, termBg, termFg),
+                                text = styledBullet,
                                 style = bodyStyle.copy(lineHeight = (bodyStyle.fontSize.value * 1.5f).sp),
                                 color = textColor
                             )
@@ -315,8 +324,11 @@ fun BilingualEducationalText(
                                     )
                                 }
                             }
+                            val styledBody = remember(cleanBody, termBg, termFg) {
+                                parseInlineRichText(cleanBody, termBg, termFg)
+                            }
                             Text(
-                                text = parseInlineRichText(cleanBody, termBg, termFg),
+                                text = styledBody,
                                 style = bodyStyle.copy(lineHeight = (bodyStyle.fontSize.value * 1.48f).sp),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -329,6 +341,8 @@ fun BilingualEducationalText(
 }
 
 private val inlineDotTokenRegex = Regex("""⟪\u2066?SRC_DOT:(\d+)\u2069?⟫""")
+private val multiWhitespaceRegex = Regex("""\s{2,}""")
+private val inlineRichTokenRegex = Regex("""(\*\*[^*]+\*\*|`[^`]+`)""")
 
 private fun extractBlockAnchors(
     blockText: String,
@@ -344,7 +358,7 @@ private fun extractBlockAnchors(
             found.add(allAnchors[idx])
         }
         ""
-    }.replace(Regex("""\s{2,}"""), " ").trim()
+    }.replace(multiWhitespaceRegex, " ").trim()
     return cleaned to found
 }
 
@@ -366,8 +380,11 @@ fun BilingualInlineText(
     }
     val termBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
     val termFg = MaterialTheme.colorScheme.onPrimaryContainer
+    val styled = remember(formatted, termBg, termFg) {
+        parseInlineRichText(formatted, termBg, termFg)
+    }
     Text(
-        text = parseInlineRichText(formatted, termBg, termFg),
+        text = styled,
         style = style.copy(lineHeight = (style.fontSize.value * 1.48f).sp),
         color = color,
         fontWeight = fontWeight,
@@ -384,10 +401,12 @@ private fun parseInlineRichText(
     termBg: Color,
     termFg: Color
 ): AnnotatedString {
-    val tokenRegex = Regex("""(\*\*[^*]+\*\*|`[^`]+`)""")
+    if (!input.contains("**") && !input.contains('`')) {
+        return AnnotatedString(input)
+    }
     return buildAnnotatedString {
         var cursor = 0
-        for (match in tokenRegex.findAll(input)) {
+        for (match in inlineRichTokenRegex.findAll(input)) {
             if (match.range.first > cursor) {
                 append(input.substring(cursor, match.range.first))
             }

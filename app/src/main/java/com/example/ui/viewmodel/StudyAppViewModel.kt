@@ -129,8 +129,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -348,7 +350,11 @@ class StudyAppViewModel(
     private val _workspace = MutableStateFlow(WorkspaceUiState())
     val workspace: StateFlow<WorkspaceUiState> = _workspace.asStateFlow()
 
-    private val activeSubjectIdFlow: Flow<String?> = _workspace.map { it.activeSubjectId }
+    // CRITICAL PERFORMANCE GUARD: distinctUntilChanged() prevents every _workspace mutation
+    // (page scroll, AI state, source highlight, etc.) from cancelling & restarting all 7 DB/Firestore flows!
+    private val activeSubjectIdFlow: Flow<String?> = _workspace
+        .map { it.activeSubjectId }
+        .distinctUntilChanged()
 
     val subjectPdfFiles: StateFlow<List<PdfFileEntity>> = activeSubjectIdFlow
         .flatMapLatest { sid ->
@@ -360,6 +366,7 @@ class StudyAppViewModel(
         .flatMapLatest { sid ->
             if (sid.isNullOrBlank()) flowOf(emptyList())
             else kotlinx.coroutines.flow.flow { emit(localDao.getPagesForSubject(sid)) }
+                .flowOn(Dispatchers.IO)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
@@ -367,10 +374,13 @@ class StudyAppViewModel(
         .flatMapLatest { sid ->
             if (sid.isNullOrBlank()) flowOf(emptyList())
             else kotlinx.coroutines.flow.flow { emit(localDao.getChunksForSubject(sid)) }
+                .flowOn(Dispatchers.IO)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    private val selectedPdfFileIdFlow: Flow<String?> = _workspace.map { it.selectedPdfFileId }
+    private val selectedPdfFileIdFlow: Flow<String?> = _workspace
+        .map { it.selectedPdfFileId }
+        .distinctUntilChanged()
 
     val activeFileAnnotations: StateFlow<List<PdfPageAnnotation>> = selectedPdfFileIdFlow
         .flatMapLatest { fid ->
@@ -791,39 +801,54 @@ class StudyAppViewModel(
         }
     }
 
+    private var selectPdfPageJob: Job? = null
+
     // --- PDF VIEWER & PAGE RENDERING ---
     fun selectPdfFile(pdfFileId: String, pageNumber: Int = 1) {
-        viewModelScope.launch {
-            val file = localDao.getPdfFileById(pdfFileId) ?: return@launch
+        selectPdfPageJob?.cancel()
+        selectPdfPageJob = viewModelScope.launch {
+            val file = withContext(Dispatchers.IO) { localDao.getPdfFileById(pdfFileId) } ?: return@launch
             val clampedPage = pageNumber.coerceIn(1, file.pageCount.coerceAtLeast(1))
+            val format = DocumentFormat.fromStored(file.docFormat)
+            val isSameFile = _workspace.value.selectedPdfFileId == pdfFileId
+
+            // Native PDF pages are rendered & cached directly by PdfContinuousPageSurface via PdfPageRenderer.
+            // Only decode a fallback bitmap for standalone IMAGE documents to eliminate duplicate rendering!
+            val needsFallbackBitmap = format == DocumentFormat.IMAGE && (!isSameFile || _workspace.value.renderedBitmap == null)
+
             _workspace.update {
                 it.copy(
                     selectedPdfFileId = pdfFileId,
                     currentPageNumber = clampedPage,
-                    isRenderingPage = true
+                    isRenderingPage = needsFallbackBitmap,
+                    renderedBitmap = if (isSameFile) it.renderedBitmap else null
                 )
             }
-            localDao.updateLastReadPage(pdfFileId, clampedPage)
-            val pageEntity = localDao.getPage(pdfFileId, clampedPage)
-            val format = DocumentFormat.fromStored(file.docFormat)
-            val bitmap = when (format) {
-                DocumentFormat.PDF -> pageRenderer.renderPageBitmap(File(file.localPath), clampedPage - 1)
-                DocumentFormat.IMAGE -> withContext(Dispatchers.IO) {
+
+            val pageEntity = withContext(Dispatchers.IO) {
+                localDao.updateLastReadPage(pdfFileId, clampedPage)
+                localDao.getPage(pdfFileId, clampedPage)
+            }
+
+            val bitmap = if (needsFallbackBitmap) {
+                withContext(Dispatchers.IO) {
                     MultiFormatDocumentExtractor.decodeSampledImageBitmap(File(file.localPath), maxDimensionPx = 1440)
                 }
-                DocumentFormat.DOCX, DocumentFormat.PPTX, DocumentFormat.TXT -> null
+            } else {
+                null
             }
+
             _workspace.update {
                 it.copy(
-                    renderedBitmap = bitmap,
+                    renderedBitmap = if (needsFallbackBitmap) bitmap else it.renderedBitmap,
                     isRenderingPage = false,
                     currentPageEntity = pageEntity
                 )
             }
 
-            // Persist last read file & page + reading progress
+            // Persist last read file & page + reading progress asynchronously
             val sid = file.subjectId
-            val allFiles = localDao.getPdfFiles(sid)
+            val allFiles = withContext(Dispatchers.IO) { localDao.getPdfFiles(sid) }
             val currentSubject = currentSubjectsList().firstOrNull { it.id == sid }
             val updatedPct = computeSubjectProgress(allFiles, currentSubject?.progressPercent ?: 0)
             cloudRepo.updateSubjectProgress(
@@ -837,6 +862,7 @@ class StudyAppViewModel(
 
     fun goToPage(pageNumber: Int) {
         val currentFileId = _workspace.value.selectedPdfFileId ?: return
+        if (_workspace.value.currentPageNumber == pageNumber) return
         selectPdfFile(currentFileId, pageNumber)
     }
 
@@ -1575,8 +1601,8 @@ class StudyAppViewModel(
                 when (mode) {
                     StudyMode.EXPLAIN, StudyMode.SUMMARY, StudyMode.SIMPLIFIED,
                     StudyMode.DETAILED, StudyMode.EXAM_REVIEW -> {
+                        // Accumulate full AI response silently in the background so UI renders ONCE when complete (zero jank!)
                         var finalContent = ""
-                        var lastStreamUiUpdateMs = 0L
                         aiService.streamProseStudyMode(
                             mode = mode,
                             subjectTitle = subject.title,
@@ -1591,22 +1617,6 @@ class StudyAppViewModel(
                             }
                         ).collect { partial ->
                             finalContent = partial
-                            val now = System.currentTimeMillis()
-                            if (lastStreamUiUpdateMs == 0L || now - lastStreamUiUpdateMs >= 55L) {
-                                lastStreamUiUpdateMs = now
-                                updateModeGenerationState(
-                                    subjectId = subjectId,
-                                    mode = mode,
-                                    streamingText = partial
-                                )
-                            }
-                        }
-                        if (finalContent.isNotBlank()) {
-                            updateModeGenerationState(
-                                subjectId = subjectId,
-                                mode = mode,
-                                streamingText = finalContent
-                            )
                         }
 
                         val title = "${mode.key} - $scopeLabel"
@@ -2498,13 +2508,14 @@ class StudyAppViewModel(
             it.copy(
                 followUpTurns = updatedHistory,
                 isFollowUpResponding = true,
-                streamingFollowUp = "",
+                streamingFollowUp = null,
                 solverError = null
             )
         }
 
         viewModelScope.launch {
             try {
+                // Accumulate follow-up answer silently in background and render ONCE when complete
                 var reply = ""
                 aiService.streamHomeworkFollowUp(
                     solution = activeSol,
@@ -2514,7 +2525,6 @@ class StudyAppViewModel(
                     selectedModel = preferences.value.selectedModel
                 ).collect { partial ->
                     reply = partial
-                    _solverState.update { it.copy(streamingFollowUp = partial) }
                 }
                 val finalTurns = updatedHistory + HomeworkFollowUpTurn(isUser = false, text = reply)
                 _solverState.update {
@@ -2681,7 +2691,7 @@ class StudyAppViewModel(
                 it.copy(
                     isTutorResponding = true,
                     tutorError = null,
-                    streamingTutorReply = "",
+                    streamingTutorReply = null,
                     selectedSnippet = ""
                 )
             }
@@ -2726,8 +2736,8 @@ class StudyAppViewModel(
                     recentMessages = subjectChatMessages.value
                 )
 
+                // Accumulate full Gemini reply silently in background so UI displays the formatted answer ONCE!
                 var fullReply = ""
-                var lastTutorUiUpdateMs = 0L
                 aiService.streamTutorReply(
                     subjectTitle = subject.title,
                     question = cleanQuestion,
@@ -2744,14 +2754,6 @@ class StudyAppViewModel(
                     earlierConversationSummary = contextBundle.earlierConversationSummary
                 ).collect { partial ->
                     fullReply = partial
-                    val now = System.currentTimeMillis()
-                    if (lastTutorUiUpdateMs == 0L || now - lastTutorUiUpdateMs >= 55L) {
-                        lastTutorUiUpdateMs = now
-                        _workspace.update { it.copy(streamingTutorReply = partial) }
-                    }
-                }
-                if (fullReply.isNotBlank()) {
-                    _workspace.update { it.copy(streamingTutorReply = fullReply) }
                 }
 
                 val tutorTruncReason = AiCompletenessValidator.detectTruncationReason(
@@ -2833,6 +2835,20 @@ class StudyAppViewModel(
                 }
             } finally {
                 requestCoordinator.release(reqKey)
+            }
+        }
+    }
+
+    fun clearSubjectChat() {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        if (_workspace.value.isTutorResponding) return
+        viewModelScope.launch(Dispatchers.IO) {
+            cloudRepo.clearChatMessages(subjectId)
+            _workspace.update {
+                it.copy(
+                    streamingTutorReply = null,
+                    tutorError = null
+                )
             }
         }
     }

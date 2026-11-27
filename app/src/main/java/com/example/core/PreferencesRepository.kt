@@ -112,7 +112,7 @@ class PreferencesRepository(private val context: Context) {
                 prefs[Keys.STYLUS_SWIPE],
                 com.example.domain.pdf.StylusShortcutAction.NONE
             ),
-            enableCanvasStylusDoubleTap = prefs[Keys.STYLUS_CANVAS_DOUBLE_TAP] ?: true
+            enableCanvasStylusDoubleTap = prefs[Keys.STYLUS_CANVAS_DOUBLE_TAP] ?: false
         )
         AppPreferences(
             language = lang,

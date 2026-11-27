@@ -928,6 +928,10 @@ fun PdfViewerPane(
                             }
                         }
 
+                        val annotationsByPage = remember(fileAnnotations) {
+                            fileAnnotations.groupBy { it.pageNumber }
+                        }
+
                         LazyColumn(
                             state = listState,
                             userScrollEnabled = allowListSingleFingerScroll,
@@ -942,8 +946,11 @@ fun PdfViewerPane(
                                 key = { idx -> "${selectedFile.id}_page_${idx + 1}" }
                             ) { pageIdx ->
                                 val pageNum = pageIdx + 1
-                                val pageAnnotations = remember(fileAnnotations, pageNum) {
-                                    fileAnnotations.filter { it.pageNumber == pageNum }
+                                val pageAnnotations = annotationsByPage[pageNum].orEmpty()
+                                val pageLasers = if (laserStrokes.isEmpty()) {
+                                    emptyList()
+                                } else {
+                                    laserStrokes.filter { it.pageNumber == pageNum }
                                 }
 
                                 PdfContinuousPageSurface(
@@ -962,7 +969,7 @@ fun PdfViewerPane(
                                     pageAnnotations = pageAnnotations,
                                     lassoSelection = lassoSelection?.takeIf { it.pageNumber == pageNum },
                                     eraserRadiusNorm = handwritingSettings.effectiveEraserRadiusNorm,
-                                    laserStrokes = laserStrokes.filter { it.pageNumber == pageNum },
+                                    laserStrokes = pageLasers,
                                     activeSourceHighlight = activeSourceHighlight?.takeIf { it.anchor.pageNumber == pageNum },
                                     onAspectRatioMeasured = { ratio ->
                                         pageAspectRatios[pageNum] = ratio
@@ -995,9 +1002,7 @@ fun PdfViewerPane(
                                                 isDraggingLassoResize = resize
                                                 lassoDragLastPoint = lastPt
                                             },
-                                            onClearLasso = { lassoSelection = null },
-                                            onDeleteAnnotations = onDeleteAnnotations,
-                                            onReplaceAnnotations = onReplaceAnnotations
+                                            onClearLasso = { lassoSelection = null }
                                         )
                                     },
                                     onStrokeMove = { pt ->
@@ -1016,7 +1021,6 @@ fun PdfViewerPane(
                                             liveDrawingState = liveDrawingState,
                                             onUpdateLassoDragLastPoint = { lassoDragLastPoint = it },
                                             onUpdateLassoSelection = { lassoSelection = it },
-                                            onDeleteAnnotations = onDeleteAnnotations,
                                             onReplaceAnnotations = onReplaceAnnotations
                                         )
                                     },
@@ -1041,7 +1045,9 @@ fun PdfViewerPane(
                                                     lastTinyDotAddedAtMs = System.currentTimeMillis()
                                                 }
                                                 onAddAnnotation(annotation)
-                                            }
+                                            },
+                                            onDeleteAnnotations = onDeleteAnnotations,
+                                            onReplaceAnnotations = onReplaceAnnotations
                                         )
                                     },
                                     onStrokeCancel = {
@@ -1446,16 +1452,30 @@ private fun PdfContinuousPageSurface(
                 .testTag("pdf_page_surface_$pageNumber")
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
+                val directInkModifier = Modifier
+                    .fillMaxSize()
+                    .drawDirectPdfInk(
+                        pageNumber = pageNumber,
+                        savedAnnotations = pageAnnotations,
+                        liveDrawingState = liveDrawingState,
+                        lassoSelection = lassoSelection,
+                        eraserRadiusNorm = eraserRadiusNorm,
+                        laserStrokes = laserStrokes,
+                        activeSourceHighlight = activeSourceHighlight,
+                        onExpireLaserStrokes = onExpireLaserStrokes
+                    )
+
                 if (displayBitmap != null && !displayBitmap.isRecycled) {
+                    // Direct-on-PDF ink rendering: NO separate stacked annotation Canvas layer!
                     Image(
                         bitmap = displayBitmap.asImageBitmap(),
                         contentDescription = "صفحة PDF رقم $pageNumber",
                         contentScale = ContentScale.FillBounds,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = directInkModifier
                     )
                 } else if (isFallbackRendering || pdfLocalFile != null) {
                     Box(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = directInkModifier,
                         contentAlignment = Alignment.Center
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1469,19 +1489,6 @@ private fun PdfContinuousPageSurface(
                         }
                     }
                 }
-
-                // Synchronized 120Hz Vector Annotation & Source Highlight Layer
-                PdfAnnotationLayer(
-                    pageNumber = pageNumber,
-                    savedAnnotations = pageAnnotations,
-                    liveDrawingState = liveDrawingState,
-                    lassoSelection = lassoSelection,
-                    eraserRadiusNorm = eraserRadiusNorm,
-                    laserStrokes = laserStrokes,
-                    activeSourceHighlight = activeSourceHighlight,
-                    onExpireLaserStrokes = onExpireLaserStrokes,
-                    modifier = Modifier.fillMaxSize()
-                )
 
                 // Subtle Page Number Corner Badge
                 Surface(
@@ -1515,9 +1522,7 @@ private fun handlePenStrokeStart(
     currentLasso: LassoSelectionState?,
     liveDrawingState: PdfLiveDrawingState,
     onSetLassoDragState: (Boolean, Boolean, NormalizedStrokePoint?) -> Unit,
-    onClearLasso: () -> Unit,
-    onDeleteAnnotations: (List<PdfPageAnnotation>) -> Unit,
-    onReplaceAnnotations: (List<PdfPageAnnotation>, List<PdfPageAnnotation>) -> Unit
+    onClearLasso: () -> Unit
 ) {
     liveDrawingState.activePageNumber = pageNumber
     when {
@@ -1539,16 +1544,13 @@ private fun handlePenStrokeStart(
         }
 
         activeTool == PdfAnnotationTool.ERASER -> {
+            // Start zero-lag in-memory eraser session (ZERO Room DB writes during drag!)
             onClearLasso()
-            liveDrawingState.eraserCursorPoint = point
-            liveDrawingState.invalidateDraw()
-            applyEraserAtPoint(
+            liveDrawingState.beginEraserSession(pageNumber, pageAnnotations)
+            liveDrawingState.applyLiveEraseAt(
                 point = point,
                 eraserRadiusNorm = eraserRadiusNorm,
-                eraserMode = eraserMode,
-                pageAnnotations = pageAnnotations,
-                onDeleteAnnotations = onDeleteAnnotations,
-                onReplaceAnnotations = onReplaceAnnotations
+                eraserMode = eraserMode
             )
         }
 
@@ -1603,7 +1605,6 @@ private fun handlePenStrokeMove(
     liveDrawingState: PdfLiveDrawingState,
     onUpdateLassoDragLastPoint: (NormalizedStrokePoint) -> Unit,
     onUpdateLassoSelection: (LassoSelectionState) -> Unit,
-    onDeleteAnnotations: (List<PdfPageAnnotation>) -> Unit,
     onReplaceAnnotations: (List<PdfPageAnnotation>, List<PdfPageAnnotation>) -> Unit
 ) {
     when {
@@ -1612,15 +1613,14 @@ private fun handlePenStrokeMove(
         }
 
         activeTool == PdfAnnotationTool.ERASER -> {
-            liveDrawingState.eraserCursorPoint = point
-            liveDrawingState.invalidateDraw()
-            applyEraserAtPoint(
+            // Pure in-memory 120Hz erasing — committed in ONE atomic DB write on finger/stylus lift!
+            if (!liveDrawingState.isErasingPage(pageNumber)) {
+                liveDrawingState.beginEraserSession(pageNumber, pageAnnotations)
+            }
+            liveDrawingState.applyLiveEraseAt(
                 point = point,
                 eraserRadiusNorm = eraserRadiusNorm,
-                eraserMode = eraserMode,
-                pageAnnotations = pageAnnotations,
-                onDeleteAnnotations = onDeleteAnnotations,
-                onReplaceAnnotations = onReplaceAnnotations
+                eraserMode = eraserMode
             )
         }
 
@@ -1681,7 +1681,9 @@ private fun handlePenStrokeEnd(
     laserStrokes: MutableList<TemporaryLaserStroke>,
     onSetLassoSelection: (LassoSelectionState?) -> Unit,
     onResetLassoDrag: () -> Unit,
-    onAddAnnotation: (PdfPageAnnotation) -> Unit
+    onAddAnnotation: (PdfPageAnnotation) -> Unit,
+    onDeleteAnnotations: (List<PdfPageAnnotation>) -> Unit,
+    onReplaceAnnotations: (List<PdfPageAnnotation>, List<PdfPageAnnotation>) -> Unit
 ) {
     when {
         activeTool.isDrawingTool -> {
@@ -1692,8 +1694,14 @@ private fun handlePenStrokeEnd(
         }
 
         activeTool == PdfAnnotationTool.ERASER -> {
-            liveDrawingState.eraserCursorPoint = null
-            liveDrawingState.invalidateDraw()
+            val diff = liveDrawingState.commitEraserSession()
+            if (diff != null) {
+                if (diff.createdRemainders.isEmpty() && diff.deletedOriginals.isNotEmpty()) {
+                    onDeleteAnnotations(diff.deletedOriginals)
+                } else if (diff.deletedOriginals.isNotEmpty() || diff.createdRemainders.isNotEmpty()) {
+                    onReplaceAnnotations(diff.deletedOriginals, diff.createdRemainders)
+                }
+            }
         }
 
         activeTool == PdfAnnotationTool.LASSO -> {
@@ -1731,44 +1739,6 @@ private fun handlePenStrokeEnd(
             }
             liveDrawingState.inProgressLaserPoints.clear()
             liveDrawingState.invalidateDraw()
-        }
-    }
-}
-
-private fun applyEraserAtPoint(
-    point: NormalizedStrokePoint,
-    eraserRadiusNorm: Float,
-    eraserMode: EraserBehaviorMode,
-    pageAnnotations: List<PdfPageAnnotation>,
-    onDeleteAnnotations: (List<PdfPageAnnotation>) -> Unit,
-    onReplaceAnnotations: (List<PdfPageAnnotation>, List<PdfPageAnnotation>) -> Unit
-) {
-    val hitAnnotations = pageAnnotations.filter { ann ->
-        PdfAnnotationGeometry.hitTestStroke(
-            annotation = ann,
-            testX = point.x,
-            testY = point.y,
-            radiusNorm = eraserRadiusNorm
-        )
-    }
-    if (hitAnnotations.isEmpty()) return
-
-    when (eraserMode) {
-        EraserBehaviorMode.WHOLE_STROKE -> {
-            onDeleteAnnotations(hitAnnotations)
-        }
-        EraserBehaviorMode.PARTIAL_SPLIT -> {
-            val replacements = mutableListOf<PdfPageAnnotation>()
-            for (hit in hitAnnotations) {
-                val remainders = PdfAnnotationGeometry.erasePartially(
-                    annotation = hit,
-                    eraserX = point.x,
-                    eraserY = point.y,
-                    eraserRadiusNorm = eraserRadiusNorm
-                )
-                replacements.addAll(remainders)
-            }
-            onReplaceAnnotations(hitAnnotations, replacements)
         }
     }
 }

@@ -58,7 +58,7 @@ data class HandwritingToolSettings(
     val stylusMainButtonAction: StylusShortcutAction = StylusShortcutAction.TOGGLE_ERASER,
     val stylusSecondaryButtonAction: StylusShortcutAction = StylusShortcutAction.NONE,
     val stylusSwipeAction: StylusShortcutAction = StylusShortcutAction.NONE,
-    val enableCanvasStylusDoubleTap: Boolean = true
+    val enableCanvasStylusDoubleTap: Boolean = false
 ) {
     /**
      * Normalized minimum distance between recorded stroke points based on [penSensitivity].
@@ -108,8 +108,8 @@ data class HandwritingToolSettings(
 }
 
 /**
- * Lightweight event bus delivering Android Activity hardware stylus key events
- * (`KEYCODE_STYLUS_BUTTON_*`, vendor barrel double-tap/swipe key events) to the active PDF viewer.
+ * Lightweight event bus delivering Android Activity hardware stylus barrel button / double-tap /
+ * hover button events to the active PDF viewer.
  */
 object StylusHardwareEventBus {
     private val _events = MutableSharedFlow<StylusHardwareTrigger>(extraBufferCapacity = 8)
@@ -117,5 +117,133 @@ object StylusHardwareEventBus {
 
     fun emit(trigger: StylusHardwareTrigger) {
         _events.tryEmit(trigger)
+    }
+}
+
+/**
+ * Deterministic, unit-testable state machine for hardware Stylus barrel buttons
+ * (works across KeyEvents + Hover/Touch MotionEvents on Huawei, Honor, Xiaomi, OPPO, vivo, Lenovo, Samsung S Pen).
+ *
+ * Capabilities:
+ * - Detects **Double-Tap on the Stylus Primary Barrel Button** (two quick presses within 380ms,
+ *   even while hovering in mid-air without touching the screen!).
+ * - Detects **Direct Capacitive Barrel Double-Tap** (`KEYCODE_STYLUS_BUTTON_TAIL`, `TERTIARY`, `F19`, `F20`).
+ * - Detects **Long Press** (`>= 450ms`) on the primary barrel button.
+ * - Detects **Single Click** on primary & secondary barrel buttons (debounced cleanly when double-tap is enabled,
+ *   or immediate when double-tap is disabled).
+ * - Deduplicates simultaneous `KeyEvent` + `MotionEvent` notifications fired by OEM stylus drivers within 45ms.
+ */
+class StylusHardwareButtonController(
+    private val onEmitTrigger: (StylusHardwareTrigger) -> Unit,
+    private val scheduleDelayed: (delayMs: Long, runnable: () -> Unit) -> () -> Unit = { _, action ->
+        action()
+        ({})
+    }
+) {
+    private var primaryDownTimeMs: Long = -1L
+    private var lastPrimaryDownEdgeMs: Long = -1000L
+    private var lastPrimaryUpEdgeMs: Long = -1000L
+    private var pendingFirstClickUpMs: Long = -1000L
+    private var cancelPendingSingleClick: (() -> Unit)? = null
+
+    private var secondaryDownTimeMs: Long = -1L
+    private var lastSecondaryUpEdgeMs: Long = -1000L
+    private var lastDirectDoubleTapMs: Long = -1000L
+
+    fun onPrimaryButtonDown(eventTimeMs: Long) {
+        // Deduplicate KeyEvent + MotionEvent firing on the same physical press (< 45ms apart)
+        if (eventTimeMs - lastPrimaryDownEdgeMs in 0..EVENT_DEDUP_WINDOW_MS) return
+        lastPrimaryDownEdgeMs = eventTimeMs
+        primaryDownTimeMs = eventTimeMs
+    }
+
+    fun onPrimaryButtonUp(
+        eventTimeMs: Long,
+        doubleTapEnabled: Boolean = true
+    ) {
+        // Deduplicate KeyEvent + MotionEvent firing on the same physical release (< 45ms apart)
+        if (eventTimeMs - lastPrimaryUpEdgeMs in 0..EVENT_DEDUP_WINDOW_MS) return
+        lastPrimaryUpEdgeMs = eventTimeMs
+
+        val downMs = primaryDownTimeMs
+        primaryDownTimeMs = -1L
+        val heldMs = if (downMs >= 0L) (eventTimeMs - downMs).coerceAtLeast(0L) else 0L
+
+        if (heldMs >= LONG_PRESS_THRESHOLD_MS) {
+            clearPendingSingleClick()
+            onEmitTrigger(StylusHardwareTrigger.BUTTON_LONG_PRESS)
+            return
+        }
+
+        if (doubleTapEnabled) {
+            val sincePrevClick = eventTimeMs - pendingFirstClickUpMs
+            if (pendingFirstClickUpMs > 0L && sincePrevClick in MIN_DOUBLE_TAP_GAP_MS..DOUBLE_TAP_WINDOW_MS) {
+                clearPendingSingleClick()
+                onEmitTrigger(StylusHardwareTrigger.DOUBLE_TAP)
+                return
+            }
+
+            clearPendingSingleClick()
+            pendingFirstClickUpMs = eventTimeMs
+            cancelPendingSingleClick = scheduleDelayed(SINGLE_CLICK_DEBOUNCE_MS) {
+                pendingFirstClickUpMs = -1000L
+                cancelPendingSingleClick = null
+                onEmitTrigger(StylusHardwareTrigger.MAIN_BUTTON_SINGLE_CLICK)
+            }
+        } else {
+            clearPendingSingleClick()
+            onEmitTrigger(StylusHardwareTrigger.MAIN_BUTTON_SINGLE_CLICK)
+        }
+    }
+
+    fun onSecondaryButtonDown(eventTimeMs: Long) {
+        secondaryDownTimeMs = eventTimeMs
+    }
+
+    fun onSecondaryButtonUp(
+        eventTimeMs: Long,
+        doubleTapFallbackWhenSecondaryUnbound: Boolean = false
+    ) {
+        if (eventTimeMs - lastSecondaryUpEdgeMs in 0..EVENT_DEDUP_WINDOW_MS) return
+        val prevUp = lastSecondaryUpEdgeMs
+        lastSecondaryUpEdgeMs = eventTimeMs
+        secondaryDownTimeMs = -1L
+
+        if (doubleTapFallbackWhenSecondaryUnbound &&
+            prevUp > 0L &&
+            (eventTimeMs - prevUp) in MIN_DOUBLE_TAP_GAP_MS..DOUBLE_TAP_WINDOW_MS
+        ) {
+            lastSecondaryUpEdgeMs = -1000L
+            onEmitTrigger(StylusHardwareTrigger.DOUBLE_TAP)
+            return
+        }
+        onEmitTrigger(StylusHardwareTrigger.SECONDARY_BUTTON_SINGLE_CLICK)
+    }
+
+    fun onDirectBarrelDoubleTap(eventTimeMs: Long) {
+        if (eventTimeMs - lastDirectDoubleTapMs in 0..EVENT_DEDUP_WINDOW_MS) return
+        lastDirectDoubleTapMs = eventTimeMs
+        clearPendingSingleClick()
+        onEmitTrigger(StylusHardwareTrigger.DOUBLE_TAP)
+    }
+
+    fun reset() {
+        clearPendingSingleClick()
+        primaryDownTimeMs = -1L
+        secondaryDownTimeMs = -1L
+    }
+
+    private fun clearPendingSingleClick() {
+        cancelPendingSingleClick?.invoke()
+        cancelPendingSingleClick = null
+        pendingFirstClickUpMs = -1000L
+    }
+
+    companion object {
+        const val EVENT_DEDUP_WINDOW_MS = 45L
+        const val MIN_DOUBLE_TAP_GAP_MS = 46L
+        const val DOUBLE_TAP_WINDOW_MS = 380L
+        const val SINGLE_CLICK_DEBOUNCE_MS = 340L
+        const val LONG_PRESS_THRESHOLD_MS = 450L
     }
 }

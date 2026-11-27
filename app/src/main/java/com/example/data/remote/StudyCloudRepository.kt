@@ -451,6 +451,33 @@ class StudyCloudRepository(
         }
     }
 
+    suspend fun clearChatMessages(subjectId: String): Result<Unit> {
+        if (subjectId.isBlank()) return Result.success(Unit)
+        var path = "users/${auth.currentUser?.uid ?: "unauth"}/chatMessages"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/chatMessages"
+            val snap = userRoot(uid).collection("chatMessages")
+                .whereEqualTo("subjectId", subjectId)
+                .get()
+                .await()
+            val docs = snap.documents
+            if (docs.isNotEmpty()) {
+                docs.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     // --- RECENT ACTIVITIES ---
     fun observeActivities(userId: String): Flow<List<StudyActivity>> = flow {
         val path = "users/$userId/activities"

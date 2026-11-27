@@ -2,7 +2,10 @@ package com.example
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -148,29 +151,50 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
     }
 
-    private var stylusPrimaryDownMs: Long = 0L
+    private val stylusUiHandler = Handler(Looper.getMainLooper())
+    internal var stylusDoubleTapEnabled: Boolean = true
+    internal var stylusSecondaryUnbound: Boolean = true
+    private var motionStylusPrimaryDown: Boolean = false
+    private var motionStylusSecondaryDown: Boolean = false
+
+    private val stylusButtonController = com.example.domain.pdf.StylusHardwareButtonController(
+        onEmitTrigger = { trigger ->
+            com.example.domain.pdf.StylusHardwareEventBus.emit(trigger)
+        },
+        scheduleDelayed = { delayMs, action ->
+            val runnable = Runnable { action() }
+            stylusUiHandler.postDelayed(runnable, delayMs)
+            ({ stylusUiHandler.removeCallbacks(runnable) })
+        }
+    )
+
+    override fun onDestroy() {
+        stylusButtonController.reset()
+        super.onDestroy()
+    }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val code = event.keyCode
-        when (code) {
+        when (event.keyCode) {
             KeyEvent.KEYCODE_STYLUS_BUTTON_PRIMARY -> {
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                    stylusPrimaryDownMs = event.eventTime
+                    stylusButtonController.onPrimaryButtonDown(event.eventTime)
+                    return true
                 } else if (event.action == KeyEvent.ACTION_UP) {
-                    val held = event.eventTime - stylusPrimaryDownMs
-                    val trigger = if (held >= 430L) {
-                        com.example.domain.pdf.StylusHardwareTrigger.BUTTON_LONG_PRESS
-                    } else {
-                        com.example.domain.pdf.StylusHardwareTrigger.MAIN_BUTTON_SINGLE_CLICK
-                    }
-                    com.example.domain.pdf.StylusHardwareEventBus.emit(trigger)
+                    stylusButtonController.onPrimaryButtonUp(
+                        eventTimeMs = event.eventTime,
+                        doubleTapEnabled = stylusDoubleTapEnabled
+                    )
                     return true
                 }
             }
             KeyEvent.KEYCODE_STYLUS_BUTTON_SECONDARY -> {
-                if (event.action == KeyEvent.ACTION_UP) {
-                    com.example.domain.pdf.StylusHardwareEventBus.emit(
-                        com.example.domain.pdf.StylusHardwareTrigger.SECONDARY_BUTTON_SINGLE_CLICK
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    stylusButtonController.onSecondaryButtonDown(event.eventTime)
+                    return true
+                } else if (event.action == KeyEvent.ACTION_UP) {
+                    stylusButtonController.onSecondaryButtonUp(
+                        eventTimeMs = event.eventTime,
+                        doubleTapFallbackWhenSecondaryUnbound = stylusSecondaryUnbound && stylusDoubleTapEnabled
                     )
                     return true
                 }
@@ -180,14 +204,59 @@ class MainActivity : ComponentActivity() {
             KeyEvent.KEYCODE_F20,
             KeyEvent.KEYCODE_F19 -> {
                 if (event.action == KeyEvent.ACTION_UP) {
-                    com.example.domain.pdf.StylusHardwareEventBus.emit(
-                        com.example.domain.pdf.StylusHardwareTrigger.DOUBLE_TAP
-                    )
+                    stylusButtonController.onDirectBarrelDoubleTap(event.eventTime)
                     return true
                 }
             }
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        inspectStylusMotionButtons(ev)
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        inspectStylusMotionButtons(ev)
+        return super.dispatchTouchEvent(ev)
+    }
+
+    /**
+     * Inspects stylus hover & touch MotionEvents so pressing/double-tapping the physical stylus
+     * barrel button works reliably across Samsung S Pen, Xiaomi Pen, Huawei/Honor M-Pencil,
+     * OPPO Pencil, vivo Pencil, and Lenovo Precision Pen — EVEN while hovering above the screen!
+     */
+    private fun inspectStylusMotionButtons(ev: MotionEvent) {
+        if (ev.pointerCount <= 0) return
+        val toolType = ev.getToolType(0)
+        if (toolType != MotionEvent.TOOL_TYPE_STYLUS && toolType != MotionEvent.TOOL_TYPE_ERASER) return
+
+        val nowMs = ev.eventTime
+        val primaryPressed = (ev.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
+        val secondaryPressed = (ev.buttonState and MotionEvent.BUTTON_STYLUS_SECONDARY) != 0
+
+        if (primaryPressed && !motionStylusPrimaryDown) {
+            motionStylusPrimaryDown = true
+            stylusButtonController.onPrimaryButtonDown(nowMs)
+        } else if (!primaryPressed && motionStylusPrimaryDown) {
+            motionStylusPrimaryDown = false
+            stylusButtonController.onPrimaryButtonUp(
+                eventTimeMs = nowMs,
+                doubleTapEnabled = stylusDoubleTapEnabled
+            )
+        }
+
+        if (secondaryPressed && !motionStylusSecondaryDown) {
+            motionStylusSecondaryDown = true
+            stylusButtonController.onSecondaryButtonDown(nowMs)
+        } else if (!secondaryPressed && motionStylusSecondaryDown) {
+            motionStylusSecondaryDown = false
+            stylusButtonController.onSecondaryButtonUp(
+                eventTimeMs = nowMs,
+                doubleTapFallbackWhenSecondaryUnbound = stylusSecondaryUnbound && stylusDoubleTapEnabled
+            )
+        }
     }
 }
 
@@ -197,6 +266,17 @@ private fun StudyCompanionRoot() {
     val activity = context as? ComponentActivity
     val prefsRepo = remember { PreferencesRepository(context.applicationContext) }
     val prefs by prefsRepo.preferencesFlow.collectAsStateWithLifecycle(initialValue = AppPreferences())
+
+    // Sync live stylus double-tap / secondary button settings to MainActivity hardware button processor
+    DisposableEffect(activity, prefs.handwritingSettings) {
+        (activity as? MainActivity)?.let { mainAct ->
+            mainAct.stylusDoubleTapEnabled =
+                prefs.handwritingSettings.stylusDoubleTapAction != com.example.domain.pdf.StylusShortcutAction.NONE
+            mainAct.stylusSecondaryUnbound =
+                prefs.handwritingSettings.stylusSecondaryButtonAction == com.example.domain.pdf.StylusShortcutAction.NONE
+        }
+        onDispose {}
+    }
 
     // Apply "Don't Turn Off Screen" (FLAG_KEEP_SCREEN_ON) cleanly at Activity Window level
     DisposableEffect(activity, prefs.keepScreenOn) {
@@ -533,6 +613,7 @@ private fun StudyAppShell(
             onToggleFlashcardMastery = { card, m -> viewModel.toggleFlashcardMastery(card, m) },
             onSendTutorQuestion = { viewModel.sendTutorQuestion(it) },
             onRetryTutorQuestion = { viewModel.retryLastTutorQuestion() },
+            onClearTutorChat = { viewModel.clearSubjectChat() },
             onSelectTutorStyle = { viewModel.setTutorTeachingStyle(it) },
             onSetSelectedSnippet = { viewModel.setSelectedSnippet(it) },
             onDismissBanner = { viewModel.dismissBanner() },

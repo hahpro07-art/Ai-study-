@@ -17,10 +17,6 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerType
-import androidx.compose.ui.input.pointer.isBackPressed
-import androidx.compose.ui.input.pointer.isForwardPressed
-import androidx.compose.ui.input.pointer.isSecondaryPressed
-import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import com.example.domain.pdf.NormalizedStrokePoint
@@ -297,9 +293,6 @@ fun Modifier.pdfViewportZoomPanRouter(
 private class StylusDoubleTapTracker {
     var lastTapTimeMs: Long = 0L
     var lastTapPos: Offset = Offset.Unspecified
-    var lastButtonDownTimeMs: Long = 0L
-    var secondaryWasPressed: Boolean = false
-    var tertiaryWasPressed: Boolean = false
 }
 
 /**
@@ -373,36 +366,6 @@ fun Modifier.pdfPageGestureRouter(
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Main)
                 val nowMs = System.currentTimeMillis()
-
-                // Detect hardware stylus barrel buttons (hover or touch)
-                val isStylusEvent = event.changes.any {
-                    it.type == PointerType.Stylus || it.type == PointerType.Eraser
-                }
-                if (isStylusEvent) {
-                    val secDown = event.buttons.isSecondaryPressed || event.buttons.isBackPressed
-                    val tertDown = event.buttons.isTertiaryPressed || event.buttons.isForwardPressed
-
-                    if (secDown && !stylusTracker.secondaryWasPressed) {
-                        stylusTracker.secondaryWasPressed = true
-                        stylusTracker.lastButtonDownTimeMs = nowMs
-                    } else if (!secDown && stylusTracker.secondaryWasPressed) {
-                        stylusTracker.secondaryWasPressed = false
-                        val heldMs = nowMs - stylusTracker.lastButtonDownTimeMs
-                        if (heldMs >= 430L) {
-                            latestOnStylusTrigger(com.example.domain.pdf.StylusHardwareTrigger.BUTTON_LONG_PRESS)
-                        } else {
-                            latestOnStylusTrigger(com.example.domain.pdf.StylusHardwareTrigger.MAIN_BUTTON_SINGLE_CLICK)
-                        }
-                    }
-
-                    if (tertDown && !stylusTracker.tertiaryWasPressed) {
-                        stylusTracker.tertiaryWasPressed = true
-                    } else if (!tertDown && stylusTracker.tertiaryWasPressed) {
-                        stylusTracker.tertiaryWasPressed = false
-                        latestOnStylusTrigger(com.example.domain.pdf.StylusHardwareTrigger.SECONDARY_BUTTON_SINGLE_CLICK)
-                    }
-                }
-
                 val pressed = event.changes.filter { it.pressed }
 
                 if (pressed.isEmpty()) {

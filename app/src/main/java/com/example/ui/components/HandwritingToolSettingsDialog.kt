@@ -393,7 +393,7 @@ fun HandwritingToolSettingsDialog(
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 StylusSettingNavigationRow(
-                                    title = if (isAr) "النقر المزدوج بالقلم (Stylus Double Tap)" else "Stylus (Double Tap)",
+                                    title = if (isAr) "النقر المزدوج على زر/جسم القلم (Double Tap)" else "Stylus Button / Barrel (Double Tap)",
                                     currentAction = settings.stylusDoubleTapAction,
                                     isAr = isAr,
                                     testTagName = "stylus_double_tap_row",
@@ -423,15 +423,15 @@ fun HandwritingToolSettingsDialog(
                                         )
                                         Column {
                                             Text(
-                                                text = if (isAr) "تفعيل النقر المزدوج بالقلم على الصفحة" else "On-Canvas Stylus Double Tap",
+                                                text = if (isAr) "بديل النقر المزدوج على الشاشة (اختياري)" else "On-Screen Double Tap Fallback (Optional)",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 fontWeight = FontWeight.SemiBold
                                             )
                                             Text(
                                                 text = if (isAr) {
-                                                    "ينفذ الميزة المحددة عند النقر مرتين بسرعة بالقلم على ورقة الـ PDF"
+                                                    "النقر المزدوج على زر القلم يعمل تلقائياً (حتى بدون لمس الشاشة). فعّل هذا الخيار فقط إذا كان قلمك بلا زر جانبي."
                                                 } else {
-                                                    "Triggers the selected action when double-tapping quickly on the PDF with your stylus"
+                                                    "Stylus barrel/button double-tap works automatically (even while hovering). Enable this only if your pen has no button."
                                                 },
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant

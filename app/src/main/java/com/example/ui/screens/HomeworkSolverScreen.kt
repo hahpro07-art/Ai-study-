@@ -431,7 +431,29 @@ fun HomeworkSolverScreen(
                                     }
                                 }
                             }
-                            if (!solverState.streamingFollowUp.isNullOrBlank()) {
+                            if (solverState.isFollowUpResponding) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        Text(
+                                            text = if (language == AppLanguage.AR)
+                                                "جيميناي يجهّز الرد الكامل..."
+                                            else
+                                                "Preparing complete answer...",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            } else if (!solverState.streamingFollowUp.isNullOrBlank()) {
                                 Surface(
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                                     shape = RoundedCornerShape(12.dp),

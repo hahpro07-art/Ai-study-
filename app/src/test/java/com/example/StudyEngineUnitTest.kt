@@ -2153,7 +2153,137 @@ class StudyEngineUnitTest {
             com.example.domain.pdf.StylusShortcutAction.UNDO,
             com.example.domain.pdf.StylusShortcutAction.fromKey("invalid_key", com.example.domain.pdf.StylusShortcutAction.UNDO)
         )
+        // Canvas screen double-tap must default to false (hardware stylus barrel button double-tap is default)
+        assertFalse(balanced.enableCanvasStylusDoubleTap)
+    }
+
+    @Test
+    fun stylusHardwareButtonControllerDetectsBarrelDoubleTapLongPressAndDeduplicates() {
+        val emitted = mutableListOf<com.example.domain.pdf.StylusHardwareTrigger>()
+        val scheduled = mutableListOf<Pair<Long, () -> Unit>>()
+        val controller = com.example.domain.pdf.StylusHardwareButtonController(
+            onEmitTrigger = { emitted.add(it) },
+            scheduleDelayed = { delayMs, runnable ->
+                val entry = delayMs to runnable
+                scheduled.add(entry)
+                val cancel: () -> Unit = { scheduled.remove(entry) }
+                cancel
+            }
+        )
+
+        // 1. Primary barrel button double-tap (two quick presses within 380ms)
+        // Also simulate duplicate KeyEvent + MotionEvent firing 10ms apart — must NOT falsely trigger double-tap!
+        controller.onPrimaryButtonDown(1_000L)
+        controller.onPrimaryButtonDown(1_010L) // deduped
+        controller.onPrimaryButtonUp(1_050L, doubleTapEnabled = true)
+        controller.onPrimaryButtonUp(1_060L, doubleTapEnabled = true) // deduped
+        assertTrue(emitted.isEmpty()) // waiting for double-tap window
+        assertEquals(1, scheduled.size)
+
+        // Second real barrel button press 150ms later -> DOUBLE_TAP, pending single click cancelled!
+        controller.onPrimaryButtonDown(1_200L)
+        controller.onPrimaryButtonUp(1_240L, doubleTapEnabled = true)
+        assertEquals(listOf(com.example.domain.pdf.StylusHardwareTrigger.DOUBLE_TAP), emitted)
+        assertTrue(scheduled.isEmpty())
+
+        // 2. Primary barrel single click fires after debounce completes
+        emitted.clear()
+        controller.onPrimaryButtonDown(2_000L)
+        controller.onPrimaryButtonUp(2_040L, doubleTapEnabled = true)
+        assertEquals(1, scheduled.size)
+        scheduled.removeAt(0).second.invoke()
+        assertEquals(listOf(com.example.domain.pdf.StylusHardwareTrigger.MAIN_BUTTON_SINGLE_CLICK), emitted)
+
+        // 3. Primary barrel long press (>= 450ms) emits BUTTON_LONG_PRESS immediately
+        emitted.clear()
+        controller.onPrimaryButtonDown(3_000L)
+        controller.onPrimaryButtonUp(3_520L, doubleTapEnabled = true)
+        assertEquals(listOf(com.example.domain.pdf.StylusHardwareTrigger.BUTTON_LONG_PRESS), emitted)
+
+        // 4. Direct capacitive barrel double-tap (e.g., Huawei/Xiaomi/OPPO tail/F20)
+        emitted.clear()
+        controller.onDirectBarrelDoubleTap(4_000L)
+        controller.onDirectBarrelDoubleTap(4_020L) // deduped
+        assertEquals(listOf(com.example.domain.pdf.StylusHardwareTrigger.DOUBLE_TAP), emitted)
+
+        // 5. Secondary button double-tap fallback when secondary button is unbound
+        emitted.clear()
+        controller.onSecondaryButtonDown(5_000L)
+        controller.onSecondaryButtonUp(5_030L, doubleTapFallbackWhenSecondaryUnbound = true)
+        controller.onSecondaryButtonDown(5_150L)
+        controller.onSecondaryButtonUp(5_180L, doubleTapFallbackWhenSecondaryUnbound = true)
+        assertEquals(
+            listOf(
+                com.example.domain.pdf.StylusHardwareTrigger.SECONDARY_BUTTON_SINGLE_CLICK,
+                com.example.domain.pdf.StylusHardwareTrigger.DOUBLE_TAP
+            ),
+            emitted
+        )
+    }
+
+    @Test
+    fun pdfLiveDrawingStateBatchedEraserComputesAtomicDiffOnlyOnCommit() {
+        val liveState = com.example.ui.components.PdfLiveDrawingState()
+
+        val strokeA = com.example.domain.pdf.PdfPageAnnotation(
+            id = "stroke_a",
+            pdfFileId = "pdf_1",
+            subjectId = "sub_1",
+            pageNumber = 1,
+            tool = com.example.domain.pdf.PdfAnnotationTool.FOUNTAIN_PEN,
+            colorArgb = 0xFF1E3A8A,
+            strokeWidthNormalized = 0.004f,
+            opacity = 1f,
+            points = (1..10).map { i ->
+                com.example.domain.pdf.NormalizedStrokePoint(x = i * 0.08f, y = 0.20f)
+            }
+        )
+        val strokeB = com.example.domain.pdf.PdfPageAnnotation(
+            id = "stroke_b",
+            pdfFileId = "pdf_1",
+            subjectId = "sub_1",
+            pageNumber = 1,
+            tool = com.example.domain.pdf.PdfAnnotationTool.STANDARD_PEN,
+            colorArgb = 0xFFDC2626,
+            strokeWidthNormalized = 0.004f,
+            opacity = 1f,
+            points = (1..10).map { i ->
+                com.example.domain.pdf.NormalizedStrokePoint(x = i * 0.08f, y = 0.70f)
+            }
+        )
+
+        // 1. Whole-stroke batched erase
+        liveState.beginEraserSession(pageNumber = 1, savedPageAnnotations = listOf(strokeA, strokeB))
+        assertTrue(liveState.isErasingPage(1))
+        val erasedWhole = liveState.applyLiveEraseAt(
+            point = com.example.domain.pdf.NormalizedStrokePoint(0.40f, 0.20f),
+            eraserRadiusNorm = 0.03f,
+            eraserMode = com.example.domain.pdf.EraserBehaviorMode.WHOLE_STROKE
+        )
+        assertTrue(erasedWhole)
+        assertEquals(1, liveState.currentErasingAnnotationsForPage(1)?.size)
+        val wholeDiff = liveState.commitEraserSession()
+        assertNotNull(wholeDiff)
+        assertEquals(1, wholeDiff!!.deletedOriginals.size)
+        assertEquals("stroke_a", wholeDiff.deletedOriginals.first().id)
+        assertTrue(wholeDiff.createdRemainders.isEmpty())
+        assertFalse(liveState.isErasingPage(1))
+
+        // 2. Partial-split batched erase splits strokeB into 2 remainders atomically
+        liveState.beginEraserSession(pageNumber = 1, savedPageAnnotations = listOf(strokeB))
+        val erasedPartial = liveState.applyLiveEraseAt(
+            point = com.example.domain.pdf.NormalizedStrokePoint(0.44f, 0.70f),
+            eraserRadiusNorm = 0.08f,
+            eraserMode = com.example.domain.pdf.EraserBehaviorMode.PARTIAL_SPLIT
+        )
+        assertTrue(erasedPartial)
+        assertEquals(2, liveState.currentErasingAnnotationsForPage(1)?.size)
+        val partialDiff = liveState.commitEraserSession()
+        assertNotNull(partialDiff)
+        assertEquals(listOf("stroke_b"), partialDiff!!.deletedOriginals.map { it.id })
+        assertEquals(2, partialDiff.createdRemainders.size)
     }
 }
+
 
 

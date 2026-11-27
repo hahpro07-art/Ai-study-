@@ -398,6 +398,22 @@ class HybridStudyRepository(
         }
     }
 
+    suspend fun clearChatMessages(subjectId: String): Result<Unit> {
+        if (subjectId.isBlank()) return Result.success(Unit)
+        return try {
+            localWorkspaceDao.deleteChatMessagesBySubject(subjectId)
+            if (activeCloudUid() != null) {
+                cloudRepo.clearChatMessages(subjectId)
+            } else {
+                Result.success(Unit)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     // --- RECENT ACTIVITIES ---
     fun observeActivities(signedInUserId: String?): Flow<List<StudyActivity>> {
         val uid = activeCloudUid(signedInUserId)

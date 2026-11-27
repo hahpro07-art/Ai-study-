@@ -26,11 +26,15 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -38,12 +42,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -101,12 +107,16 @@ fun AiTutorPane(
     onNavigateToSourceAnchor: ((PdfSourceAnchor) -> Unit)? = null,
     onOpenAiEngineClick: (() -> Unit)? = null,
     onRetryLastQuestion: (() -> Unit)? = null,
+    onClearChat: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf("") }
     var showScopeMenu by remember { mutableStateOf(false) }
     var showStyleMenu by remember { mutableStateOf(false) }
     var showQuickPrompts by remember { mutableStateOf(false) }
+    var showClearChatDialog by remember { mutableStateOf(false) }
+    // Keep long page-by-page study sessions silky smooth by rendering the latest window first
+    var visibleMessageWindow by remember { mutableIntStateOf(DEFAULT_VISIBLE_CHAT_WINDOW) }
     val listState = rememberLazyListState()
 
     val isAr = language == AppLanguage.AR
@@ -124,10 +134,18 @@ fun AiTutorPane(
         }
     }
 
-    LaunchedEffect(messages.size, streamingReply) {
-        val target = (messages.size + if (streamingReply != null) 1 else 0).coerceAtLeast(0)
-        if (target > 0) {
-            runCatching { listState.animateScrollToItem(target) }
+    val hiddenEarlierCount = (messages.size - visibleMessageWindow).coerceAtLeast(0)
+    val visibleMessages = remember(messages, visibleMessageWindow) {
+        if (messages.size <= visibleMessageWindow) messages
+        else messages.subList(messages.size - visibleMessageWindow, messages.size)
+    }
+
+    LaunchedEffect(messages.size, isResponding) {
+        val totalItems = visibleMessages.size +
+            (if (hiddenEarlierCount > 0) 1 else 0) +
+            (if (isResponding || !streamingReply.isNullOrBlank()) 1 else 0)
+        if (totalItems > 0) {
+            runCatching { listState.animateScrollToItem((totalItems - 1).coerceAtLeast(0)) }
         }
     }
 
@@ -312,19 +330,51 @@ fun AiTutorPane(
                     }
                 }
             }
+            // 4. Compact Clear Chat Pill (keeps long page-by-page study sessions light & clutter-free)
+            if (messages.isNotEmpty() && onClearChat != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = studioHairlineBorder(0.6f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(enabled = !isResponding) { showClearChatDialog = true }
+                        .testTag("tutor_clear_chat_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteSweep,
+                            contentDescription = if (isAr) "مسح المحادثة" else "Clear Chat",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (isAr) "مسح" else "Clear",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
         }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
-        // Unobstructed Chat Reading Stream
+        // Unobstructed Chat Reading Stream (windowed so long page-by-page chats stay ultra-fast!)
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f)
         ) {
-            if (messages.isEmpty() && streamingReply == null) {
-                item {
+            if (messages.isEmpty() && !isResponding && streamingReply.isNullOrBlank()) {
+                item(key = "tutor_welcome_card") {
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.50f),
                         shape = RoundedCornerShape(18.dp),
@@ -359,7 +409,49 @@ fun AiTutorPane(
                 }
             }
 
-            items(messages, key = { it.id.ifBlank { "${it.createdAt}_${it.content.hashCode()}" } }) { msg ->
+            if (hiddenEarlierCount > 0) {
+                item(key = "load_earlier_messages_pill") {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            border = studioHairlineBorder(0.6f),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { visibleMessageWindow += DEFAULT_VISIBLE_CHAT_WINDOW }
+                                .testTag("tutor_show_earlier_messages_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.History,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = if (isAr) {
+                                        "عرض الرسائل الأقدم (+$hiddenEarlierCount)"
+                                    } else {
+                                        "Show earlier messages (+$hiddenEarlierCount)"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            items(visibleMessages, key = { it.id.ifBlank { "${it.createdAt}_${it.content.hashCode()}" } }) { msg ->
                 TutorMessageBubble(
                     message = msg,
                     language = language,
@@ -370,8 +462,49 @@ fun AiTutorPane(
                 )
             }
 
-            if (streamingReply != null) {
-                item {
+            // Lightweight single-shot progress card while Gemini generates the complete answer in background
+            if (isResponding) {
+                item(key = "tutor_generating_card") {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(16.dp),
+                        border = studioHairlineBorder(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("tutor_generating_indicator_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.2.dp
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = strings.aiTutor,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = if (isAr) {
+                                        "جيميناي يجهّز الشرح الكامل في الخلفية وسيعرضه لك دفعة واحدة..."
+                                    } else {
+                                        "Gemini is preparing the complete response and will display it all at once..."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (!streamingReply.isNullOrBlank()) {
+                // Only displayed if a response was interrupted mid-way so user keeps any partial fallback text
+                item(key = "tutor_partial_fallback_card") {
                     Surface(
                         color = MaterialTheme.colorScheme.surface,
                         shape = RoundedCornerShape(16.dp),
@@ -382,21 +515,13 @@ fun AiTutorPane(
                             modifier = Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (isResponding) {
-                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                }
-                                Text(
-                                    text = strings.aiTutor,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (isResponding) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                                )
-                            }
+                            Text(
+                                text = strings.aiTutor,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.error
+                            )
                             BilingualEducationalText(
-                                rawText = streamingReply.ifBlank { strings.generatingWithAi },
+                                rawText = streamingReply,
                                 language = language,
                                 bodyStyle = MaterialTheme.typography.bodyMedium,
                                 pdfFiles = pdfFiles,
@@ -410,7 +535,7 @@ fun AiTutorPane(
             }
 
             if (!errorMessage.isNullOrBlank()) {
-                item {
+                item(key = "tutor_error_card") {
                     AiActionableErrorCard(
                         message = errorMessage,
                         language = language,
@@ -544,7 +669,44 @@ fun AiTutorPane(
             }
         }
     }
+
+    if (showClearChatDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearChatDialog = false },
+            title = {
+                Text(if (isAr) "مسح محادثة المدرّس الذكي؟" else "Clear AI Tutor Chat?")
+            },
+            text = {
+                Text(
+                    if (isAr) {
+                        "سيتم حذف رسائل هذه المادة لتخفيف الذاكرة وتسريع التطبيق، دون المساس بملفات الـ PDF أو شروحك المكتوبة."
+                    } else {
+                        "This clears chat messages for this subject to keep memory light without touching your PDFs or annotations."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearChatDialog = false
+                        visibleMessageWindow = DEFAULT_VISIBLE_CHAT_WINDOW
+                        onClearChat?.invoke()
+                    },
+                    modifier = Modifier.testTag("confirm_clear_tutor_chat_button")
+                ) {
+                    Text(if (isAr) "مسح المحادثة" else "Clear Chat")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showClearChatDialog = false }) {
+                    Text(if (isAr) "إلغاء" else "Cancel")
+                }
+            }
+        )
+    }
 }
+
+private const val DEFAULT_VISIBLE_CHAT_WINDOW = 14
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -557,18 +719,22 @@ private fun TutorMessageBubble(
     onNavigateToSourceAnchor: (PdfSourceAnchor) -> Unit
 ) {
     val isUser = message.senderRole == "USER"
-    val parsedAnchors = remember(message.citations, pdfFiles, pdfPages, pdfChunks) {
-        message.citations
-            .mapNotNull { PdfSourceAnchor.fromStorageString(it) }
-            .map { rawAnchor ->
-                PdfSourceNavigator.resolveAnchorAgainstMaterial(
-                    anchor = rawAnchor,
-                    files = pdfFiles,
-                    pages = pdfPages,
-                    chunks = pdfChunks
-                )
-            }
-            .distinctBy { "${it.documentId.ifBlank { it.documentName }}_${it.pageNumber}_${it.exactQuote.take(30)}" }
+    val parsedAnchors = remember(message.id, message.citations, pdfFiles, pdfPages, pdfChunks) {
+        if (isUser || message.citations.isEmpty()) {
+            emptyList()
+        } else {
+            message.citations
+                .mapNotNull { PdfSourceAnchor.fromStorageString(it) }
+                .map { rawAnchor ->
+                    PdfSourceNavigator.resolveAnchorAgainstMaterial(
+                        anchor = rawAnchor,
+                        files = pdfFiles,
+                        pages = pdfPages,
+                        chunks = pdfChunks
+                    )
+                }
+                .distinctBy { "${it.documentId.ifBlank { it.documentName }}_${it.pageNumber}_${it.exactQuote.take(30)}" }
+        }
     }
 
     Row(

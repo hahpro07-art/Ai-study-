@@ -203,6 +203,7 @@ fun SubjectWorkspaceScreen(
     onSelectTutorStyle: (TutorTeachingStyle) -> Unit = {},
     onSendTutorQuestion: (String) -> Unit,
     onRetryTutorQuestion: (() -> Unit)? = null,
+    onClearTutorChat: (() -> Unit)? = null,
     onSetSelectedSnippet: (String) -> Unit,
     onDismissBanner: () -> Unit,
     classroomActions: ClassroomActions = ClassroomActions()
@@ -453,7 +454,8 @@ fun SubjectWorkspaceScreen(
                             },
                             onNavigateToSourceAnchor = handleSourceAnchorNavigation,
                             onOpenAiEngineClick = onOpenAiEngineClick,
-                            onRetryLastQuestion = onRetryTutorQuestion
+                            onRetryLastQuestion = onRetryTutorQuestion,
+                            onClearChat = onClearTutorChat
                         )
                         WorkspaceRightTab.KNOWLEDGE -> KnowledgeBasePane(
                             strings = strings,

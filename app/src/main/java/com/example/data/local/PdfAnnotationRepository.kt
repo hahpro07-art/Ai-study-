@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -67,9 +68,9 @@ class PdfAnnotationRepository(
     val toolSettings: StateFlow<Map<PdfAnnotationTool, PenToolSettings>> = _toolSettings.asStateFlow()
 
     fun observeAnnotationsForFile(pdfFileId: String): Flow<List<PdfPageAnnotation>> {
-        return localDao.observeAnnotationsForFile(pdfFileId).map { entities ->
-            entities.mapNotNull { it.toDomainModel() }
-        }
+        return localDao.observeAnnotationsForFile(pdfFileId)
+            .map { entities -> entities.mapNotNull { it.toDomainModel() } }
+            .flowOn(Dispatchers.Default)
     }
 
     suspend fun getAnnotationsForFile(pdfFileId: String): List<PdfPageAnnotation> {
