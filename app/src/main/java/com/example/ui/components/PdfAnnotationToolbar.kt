@@ -3,7 +3,6 @@ package com.example.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,28 +21,28 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Create
-import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FormatUnderlined
 import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.Highlight
+import androidx.compose.material.icons.filled.ModeEdit
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,28 +56,29 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.domain.pdf.CustomPenPreset
 import com.example.domain.pdf.EraserBehaviorMode
 import com.example.domain.pdf.HandwritingToolSettings
 import com.example.domain.pdf.MarkupSubTool
 import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfInteractionMode
 import com.example.domain.pdf.PenToolSettings
-import kotlin.math.roundToInt
+import com.example.domain.pdf.ShapeToolKind
 
 /**
- * Decluttered, contextual PDF Annotation Strip shown ONLY when the user is actively in
- * `PEN` or `MARKUP` mode (in `READ` mode, this bar stays completely hidden for clean reading).
+ * Minimalist Goodnotes / Samsung Notes-inspired single-row PDF Annotation Toolbar.
+ * Shown ONLY in `PEN` or `MARKUP` mode; completely hidden in `READ` mode.
  *
- * Includes:
- * - Compact single-row strip of all 9 Annotation Tools (PEN mode) or Highlight/Underline (MARKUP mode)
- * - Undo, Redo, Tool Settings Drawer toggle, and Stylus Shortcut Settings launcher
- * - Expandable contextual settings panel with Color swatches, Stroke Width, Opacity,
- *   Pen Sensitivity slider, Eraser Sensitivity slider, and Pressure Sensitivity toggle
+ * Features:
+ * - All 11 professional tools (Fountain, Ballpoint, Fineliner, Brush, Pencil, Highlighter,
+ *   Marker, Shape Tool, Eraser, Lasso, Laser Pointer)
+ * - 1-tap Pen ⇄ Eraser quick toggle button (ideal for Huawei MatePad M-Pencil workflow)
+ * - Quick Favorite Pen Presets pills
+ * - Auto-closing contextual settings popover ([PdfPenSettingsPopover])
+ * - Lasso action bar with Copy, Paste, Delete, and Clear
  */
 @Composable
 fun PdfAnnotationToolbar(
@@ -103,34 +102,41 @@ fun PdfAnnotationToolbar(
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onOpenStylusSettings: () -> Unit,
+    activeShapeKind: ShapeToolKind = ShapeToolKind.AUTO,
+    onSelectShapeKind: (ShapeToolKind) -> Unit = {},
+    customPenPresets: List<CustomPenPreset> = CustomPenPreset.defaultPresets(),
+    favoritePenColors: List<Long> = emptyList(),
+    onApplyCustomPenPreset: (CustomPenPreset) -> Unit = { preset ->
+        onSelectTool(preset.settings.tool)
+        onUpdateToolSettings(preset.settings)
+    },
+    onSaveCustomPenPreset: (CustomPenPreset) -> Unit = {},
+    onDeleteCustomPenPreset: (String) -> Unit = {},
+    onToggleFavoriteColor: (Long) -> Unit = {},
+    hasLassoClipboard: Boolean = false,
+    onCopyLassoSelection: () -> Unit = {},
+    onPasteLassoSelection: () -> Unit = {},
+    onQuickSwapPenEraser: () -> Unit = {},
+    showSettingsPanel: Boolean? = null,
+    onToggleSettingsPanel: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (interactionMode == PdfInteractionMode.READ) return
 
-    var showSettingsPanel by remember { mutableStateOf(false) }
-
-    val colorPresets = remember {
-        listOf(
-            0xFF1A237EL, // Deep Indigo
-            0xFF111827L, // Charcoal Black
-            0xFF00796BL, // Scholar Emerald
-            0xFFD32F2FL, // Academic Crimson
-            0xFF1976D2L, // Royal Blue
-            0xFFE65100L, // Deep Amber
-            0xFF6A1B9AL, // Violet
-            0xFFFFEB3BL, // Classic Yellow Highlighter
-            0xFF69F0AEL, // Mint Highlighter
-            0xFFFF80ABL  // Rose Highlighter
-        )
+    var internalShowSettings by remember { mutableStateOf(false) }
+    val isSettingsExpanded = showSettingsPanel ?: internalShowSettings
+    val setSettingsExpanded: (Boolean) -> Unit = { next ->
+        if (onToggleSettingsPanel != null) onToggleSettingsPanel(next) else internalShowSettings = next
     }
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .testTag("pdf_annotation_toolbar"),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 2.dp
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+        tonalElevation = 3.dp,
+        shadowElevation = 2.dp
     ) {
         Column(
             modifier = Modifier
@@ -138,7 +144,7 @@ fun PdfAnnotationToolbar(
                 .padding(horizontal = 8.dp, vertical = 5.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            // Single compact tools + quick actions row
+            // Single sleek horizontal tools + quick actions strip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -147,7 +153,40 @@ fun PdfAnnotationToolbar(
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 if (interactionMode == PdfInteractionMode.PEN) {
-                    PdfAnnotationTool.entries.forEach { tool ->
+                    // Instant 1-tap Pen <-> Eraser swap pill
+                    Surface(
+                        onClick = {
+                            setSettingsExpanded(false)
+                            onQuickSwapPenEraser()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (activeTool == PdfAnnotationTool.ERASER) {
+                            MaterialTheme.colorScheme.errorContainer
+                        } else {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        },
+                        modifier = Modifier.testTag("pdf_quick_swap_pen_eraser")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SwapHoriz,
+                                contentDescription = "تبديل سريع بين القلم والممحاة",
+                                tint = if (activeTool == PdfAnnotationTool.ERASER) {
+                                    MaterialTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                },
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    // All 11 professional tools
+                    PdfAnnotationTool.ALL_NINE_TOOLS.forEach { tool ->
                         val isSelected = activeTool == tool
                         val toolColor = if (tool.isDrawingTool) {
                             Color(activeToolSettings.colorArgb.takeIf { isSelected } ?: tool.defaultColorArgb)
@@ -157,9 +196,10 @@ fun PdfAnnotationToolbar(
                         Surface(
                             onClick = {
                                 if (activeTool == tool) {
-                                    showSettingsPanel = !showSettingsPanel
+                                    setSettingsExpanded(!isSettingsExpanded)
                                 } else {
                                     onSelectTool(tool)
+                                    setSettingsExpanded(false)
                                 }
                             },
                             shape = RoundedCornerShape(10.dp),
@@ -208,6 +248,45 @@ fun PdfAnnotationToolbar(
                                             .size(7.dp)
                                             .clip(CircleShape)
                                             .background(toolColor)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Compact quick favorite preset dots (top 3)
+                    if (customPenPresets.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 2.dp)
+                                .width(1.dp)
+                                .size(width = 1.dp, height = 20.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        )
+                        customPenPresets.take(3).forEach { preset ->
+                            val isActivePreset = activeTool == preset.settings.tool &&
+                                activeToolSettings.colorArgb == preset.settings.colorArgb &&
+                                kotlin.math.abs(activeToolSettings.strokeWidthDp - preset.settings.strokeWidthDp) < 0.35f
+                            Surface(
+                                onClick = {
+                                    setSettingsExpanded(false)
+                                    onApplyCustomPenPreset(preset)
+                                },
+                                shape = CircleShape,
+                                color = if (isActivePreset) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    width = if (isActivePreset) 1.5.dp else 1.dp,
+                                    color = Color(preset.settings.colorArgb)
+                                ),
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(11.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(preset.settings.colorArgb))
                                     )
                                 }
                             }
@@ -272,17 +351,17 @@ fun PdfAnnotationToolbar(
                     )
                 }
 
-                // Tool Settings Drawer Toggle
+                // Tool Settings Popover Toggle
                 IconButton(
-                    onClick = { showSettingsPanel = !showSettingsPanel },
+                    onClick = { setSettingsExpanded(!isSettingsExpanded) },
                     modifier = Modifier
                         .size(34.dp)
                         .testTag("pdf_tool_settings_toggle")
                 ) {
                     Icon(
                         imageVector = Icons.Default.Tune,
-                        contentDescription = "إعدادات القلم والحساسية",
-                        tint = if (showSettingsPanel) {
+                        contentDescription = "إعدادات القلم والثبات",
+                        tint = if (isSettingsExpanded) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -291,9 +370,12 @@ fun PdfAnnotationToolbar(
                     )
                 }
 
-                // Direct Stylus Shortcut Settings Button
+                // Direct Stylus Settings Launcher
                 IconButton(
-                    onClick = onOpenStylusSettings,
+                    onClick = {
+                        setSettingsExpanded(false)
+                        onOpenStylusSettings()
+                    },
                     modifier = Modifier
                         .size(34.dp)
                         .testTag("pdf_open_stylus_settings_button")
@@ -307,8 +389,8 @@ fun PdfAnnotationToolbar(
                 }
             }
 
-            // Contextual Lasso Action Bar when annotations are selected
-            AnimatedVisibility(visible = hasActiveLassoSelection) {
+            // Contextual Lasso Action Bar (Move, Resize, Copy, Paste, Delete)
+            AnimatedVisibility(visible = hasActiveLassoSelection || (activeTool == PdfAnnotationTool.LASSO && hasLassoClipboard)) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -319,283 +401,94 @@ fun PdfAnnotationToolbar(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "اسحب لتحريك العناصر أو من الزاوية لتغيير الحجم",
+                        text = if (hasActiveLassoSelection) {
+                            "اسحب للتحريك أو من الزاوية لتغيير الحجم"
+                        } else {
+                            "جاهز للصق النسخة في الصفحة الحالية"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.weight(1f)
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(
-                            onClick = onDeleteLassoSelection,
-                            modifier = Modifier.testTag("pdf_lasso_delete_button")
-                        ) {
-                            Text("حذف", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (hasActiveLassoSelection) {
+                            TextButton(
+                                onClick = onCopyLassoSelection,
+                                modifier = Modifier.testTag("pdf_lasso_copy_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = "نسخ",
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Text("نسخ", fontSize = 11.sp)
+                            }
                         }
-                        TextButton(
-                            onClick = onClearLassoSelection,
-                            modifier = Modifier.testTag("pdf_lasso_clear_button")
-                        ) {
-                            Text("إلغاء", fontSize = 11.sp)
+                        if (hasLassoClipboard) {
+                            TextButton(
+                                onClick = onPasteLassoSelection,
+                                modifier = Modifier.testTag("pdf_lasso_paste_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentPaste,
+                                    contentDescription = "لصق",
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(3.dp))
+                                Text("لصق", fontSize = 11.sp)
+                            }
+                        }
+                        if (hasActiveLassoSelection) {
+                            TextButton(
+                                onClick = onDeleteLassoSelection,
+                                modifier = Modifier.testTag("pdf_lasso_delete_button")
+                            ) {
+                                Text("حذف", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                            }
+                            TextButton(
+                                onClick = onClearLassoSelection,
+                                modifier = Modifier.testTag("pdf_lasso_clear_button")
+                            ) {
+                                Text("إلغاء", fontSize = 11.sp)
+                            }
                         }
                     }
                 }
             }
 
-            // Expandable Settings Drawer (Colors, Width, Opacity, Pen Sensitivity, Eraser Sensitivity, Stylus)
-            AnimatedVisibility(visible = showSettingsPanel) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 2.dp)
-                        .testTag("pdf_pen_settings_panel")
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (activeTool == PdfAnnotationTool.ERASER && interactionMode == PdfInteractionMode.PEN) {
-                            // Eraser Mode + Clear Page
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    EraserBehaviorMode.entries.forEach { mode ->
-                                        FilterChip(
-                                            selected = eraserBehaviorMode == mode,
-                                            onClick = { onSelectEraserBehavior(mode) },
-                                            label = {
-                                                Text(mode.titleAr, style = MaterialTheme.typography.labelSmall)
-                                            },
-                                            modifier = Modifier.testTag("pdf_eraser_mode_${mode.name.lowercase()}")
-                                        )
-                                    }
-                                }
-
-                                AssistChip(
-                                    onClick = onClearCurrentPageAnnotations,
-                                    label = {
-                                        Text("مسح الصفحة", style = MaterialTheme.typography.labelSmall)
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Default.DeleteSweep,
-                                            contentDescription = "مسح كل شروح الصفحة",
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                    },
-                                    colors = AssistChipDefaults.assistChipColors(
-                                        labelColor = MaterialTheme.colorScheme.error
-                                    ),
-                                    modifier = Modifier.testTag("pdf_clear_page_annotations_button")
-                                )
-                            }
-
-                            // Live Eraser Sensitivity Slider
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "حساسية الممحاة (Eraser Sensitivity): ${(handwritingSettings.eraserSensitivity * 100f).roundToInt()}%",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    val dotDp = (10f + handwritingSettings.eraserSensitivity * 7f).coerceIn(11f, 24.dp.value).dp
-                                    Box(
-                                        modifier = Modifier
-                                            .size(dotDp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFFE53935).copy(alpha = 0.25f))
-                                    )
-                                }
-                                Slider(
-                                    value = handwritingSettings.eraserSensitivity,
-                                    onValueChange = { next ->
-                                        onUpdateHandwritingSettings(
-                                            handwritingSettings.copy(eraserSensitivity = next)
-                                        )
-                                    },
-                                    valueRange = HandwritingToolSettings.MIN_ERASER_SENSITIVITY..HandwritingToolSettings.MAX_ERASER_SENSITIVITY,
-                                    modifier = Modifier
-                                        .height(28.dp)
-                                        .testTag("toolbar_eraser_sensitivity_slider")
-                                )
-                            }
-                        } else if (activeTool.isDrawingTool || interactionMode == PdfInteractionMode.MARKUP) {
-                            // Color Picker Row
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "اللون:",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                colorPresets.forEach { argb ->
-                                    val isSelectedColor = activeToolSettings.colorArgb == argb
-                                    Box(
-                                        modifier = Modifier
-                                            .size(if (isSelectedColor) 26.dp else 22.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(argb))
-                                            .border(
-                                                width = if (isSelectedColor) 2.5.dp else 1.dp,
-                                                color = if (isSelectedColor) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.colorScheme.outlineVariant
-                                                },
-                                                shape = CircleShape
-                                            )
-                                            .clickable {
-                                                onUpdateToolSettings(
-                                                    activeToolSettings.copy(colorArgb = argb)
-                                                )
-                                            }
-                                            .semantics {
-                                                contentDescription = "Color swatch $argb"
-                                            }
-                                    )
-                                }
-                            }
-
-                            // Stroke Width & Opacity Sliders
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "السُمك: ${String.format("%.1f", activeToolSettings.strokeWidthDp)} pt",
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                    Slider(
-                                        value = activeToolSettings.strokeWidthDp,
-                                        onValueChange = { newW ->
-                                            onUpdateToolSettings(
-                                                activeToolSettings.copy(
-                                                    strokeWidthDp = newW.coerceIn(
-                                                        activeTool.minWidthDp,
-                                                        activeTool.maxWidthDp
-                                                    )
-                                                )
-                                            )
-                                        },
-                                        valueRange = activeTool.minWidthDp..activeTool.maxWidthDp,
-                                        modifier = Modifier
-                                            .height(28.dp)
-                                            .testTag("pdf_pen_width_slider")
-                                    )
-                                }
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "الشفافية: ${(activeToolSettings.opacity * 100).toInt()}%",
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                    Slider(
-                                        value = activeToolSettings.opacity,
-                                        onValueChange = { newOpacity ->
-                                            onUpdateToolSettings(
-                                                activeToolSettings.copy(
-                                                    opacity = newOpacity.coerceIn(0.12f, 1f)
-                                                )
-                                            )
-                                        },
-                                        valueRange = 0.12f..1f,
-                                        modifier = Modifier
-                                            .height(28.dp)
-                                            .testTag("pdf_pen_opacity_slider")
-                                    )
-                                }
-                            }
-
-                            // Live Pen Sensitivity Slider
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = "حساسية القلم (Pen Sensitivity): ${(handwritingSettings.penSensitivity * 100f).roundToInt()}%",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Slider(
-                                    value = handwritingSettings.penSensitivity,
-                                    onValueChange = { next ->
-                                        onUpdateHandwritingSettings(
-                                            handwritingSettings.copy(penSensitivity = next)
-                                        )
-                                    },
-                                    valueRange = HandwritingToolSettings.MIN_PEN_SENSITIVITY..HandwritingToolSettings.MAX_PEN_SENSITIVITY,
-                                    modifier = Modifier
-                                        .height(28.dp)
-                                        .testTag("toolbar_pen_sensitivity_slider")
-                                )
-                            }
-
-                            // Pressure Sensitivity Toggle
-                            if (activeTool.supportsPressure) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "حساسية ضغط القلم (Pressure)",
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                    Switch(
-                                        checked = activeToolSettings.pressureSensitive,
-                                        onCheckedChange = { enabled ->
-                                            onUpdateToolSettings(
-                                                activeToolSettings.copy(pressureSensitive = enabled)
-                                            )
-                                        },
-                                        modifier = Modifier.testTag("pdf_pen_pressure_switch")
-                                    )
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-                        // Quick link to full Handwriting & Stylus Settings Dialog
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "النقر المزدوج بالقلم: ${handwritingSettings.stylusDoubleTapAction.shortBadgeAr}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            TextButton(
-                                onClick = onOpenStylusSettings,
-                                modifier = Modifier.testTag("toolbar_open_full_stylus_settings")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Gesture,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("إعدادات الستيلس", style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                    }
-                }
+            // Expandable Auto-Closing Contextual Pen Settings Popover
+            AnimatedVisibility(visible = isSettingsExpanded) {
+                PdfPenSettingsPopover(
+                    interactionMode = interactionMode,
+                    activeTool = activeTool,
+                    activeToolSettings = activeToolSettings,
+                    activeShapeKind = activeShapeKind,
+                    handwritingSettings = handwritingSettings,
+                    eraserBehaviorMode = eraserBehaviorMode,
+                    customPenPresets = customPenPresets,
+                    favoritePenColors = favoritePenColors,
+                    onSelectShapeKind = onSelectShapeKind,
+                    onUpdateToolSettings = onUpdateToolSettings,
+                    onUpdateHandwritingSettings = onUpdateHandwritingSettings,
+                    onSelectEraserBehavior = onSelectEraserBehavior,
+                    onApplyCustomPenPreset = { preset ->
+                        onApplyCustomPenPreset(preset)
+                        setSettingsExpanded(false)
+                    },
+                    onSaveCustomPenPreset = onSaveCustomPenPreset,
+                    onDeleteCustomPenPreset = onDeleteCustomPenPreset,
+                    onToggleFavoriteColor = onToggleFavoriteColor,
+                    onClearCurrentPageAnnotations = onClearCurrentPageAnnotations,
+                    onOpenStylusSettings = {
+                        setSettingsExpanded(false)
+                        onOpenStylusSettings()
+                    },
+                    onDismiss = { setSettingsExpanded(false) }
+                )
             }
         }
     }
@@ -607,8 +500,11 @@ private fun iconForAnnotationTool(tool: PdfAnnotationTool): ImageVector {
         PdfAnnotationTool.STANDARD_PEN -> Icons.Default.Edit
         PdfAnnotationTool.BALLPOINT_PEN -> Icons.Default.Draw
         PdfAnnotationTool.TECHNICAL_PEN -> Icons.Default.AutoFixHigh
-        PdfAnnotationTool.PENCIL -> Icons.Default.Brush
+        PdfAnnotationTool.BRUSH_PEN -> Icons.Default.Brush
+        PdfAnnotationTool.PENCIL -> Icons.Default.ModeEdit
         PdfAnnotationTool.HIGHLIGHTER -> Icons.Default.Highlight
+        PdfAnnotationTool.MARKER -> Icons.Default.BorderColor
+        PdfAnnotationTool.SHAPE_TOOL -> Icons.Default.Category
         PdfAnnotationTool.ERASER -> Icons.Default.CleaningServices
         PdfAnnotationTool.LASSO -> Icons.Default.SelectAll
         PdfAnnotationTool.LASER_POINTER -> Icons.Default.RadioButtonChecked

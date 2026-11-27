@@ -14,13 +14,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import com.example.domain.pdf.HandwritingToolSettings
 import com.example.domain.pdf.NormalizedStrokePoint
 import com.example.domain.pdf.PdfInteractionMode
+import com.example.domain.pdf.StylusHardwareEventBus
+import com.example.domain.pdf.StylusHardwareTrigger
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -28,14 +32,14 @@ import kotlin.math.max
 /**
  * State holder for the PDF viewport zoom, horizontal pan, and active interaction mode.
  *
- * Non-Clipping Zoom Architecture:
+ * Non-Clipping Seamless Zoom Architecture:
  * - Each PDF page inside `LazyColumn` is laid out at its true zoomed width & height
  *   (`basePageWidth * zoomScale`, `zoomedWidth / aspectRatio`).
  * - Vertical navigation through the entire zoomed document is handled natively by `LazyColumn`
  *   so the top and bottom of every page are 100% reachable at ANY zoom level (zero clipping!).
  * - Horizontal panning (`panOffsetX`) is clamped strictly to the exact half-overflow of the zoomed
- *   page width relative to the viewport width, so the left and right edges of every page are 100%
- *   reachable at ANY zoom level (zero clipping!).
+ *   page width relative to the viewport width, so left & right edges are 100% reachable (zero clipping!).
+ * - Zoom level is preserved across page scrolls, tool switches, and panel resizes.
  */
 @Stable
 class PdfGestureState(
@@ -68,7 +72,7 @@ class PdfGestureState(
         if (targetZoom <= 1.005f || viewportWidthPx <= 0f) return 0f
         val effectiveBaseW = if (basePageWidthPx > 0f) basePageWidthPx else viewportWidthPx
         val zoomedW = effectiveBaseW * targetZoom
-        val edgeMargin = 16f
+        val edgeMargin = 12f
         return max(0f, (zoomedW - viewportWidthPx) * 0.5f + edgeMargin)
     }
 
@@ -93,7 +97,7 @@ class PdfGestureState(
         } else {
             val centerX = viewportWidthPx * 0.5f
             val focalOffsetFromCenter = focalViewportX - centerX
-            // Keep the page point under the pinch centroid anchored horizontally
+            // Keep the page point under the pinch centroid anchored horizontally with zero jump
             val anchoredPanX = panOffsetX * actualRatio + focalOffsetFromCenter * (1f - actualRatio) + panDeltaX
             panOffsetX = anchoredPanX
             clampPanOffsets()
@@ -110,7 +114,7 @@ class PdfGestureState(
     }
 
     /**
-     * Legacy compatibility helper used by unit tests and viewport resets.
+     * Compatibility helper used by unit tests and viewport resets.
      */
     fun applyZoomAndPan(zoomMultiplier: Float, panDeltaX: Float, panDeltaY: Float) {
         val centerX = viewportWidthPx * 0.5f
@@ -151,7 +155,7 @@ class PdfGestureState(
 
     companion object {
         const val MIN_ZOOM = 1.0f
-        const val MAX_ZOOM = 3.5f
+        const val MAX_ZOOM = 4.0f
     }
 }
 
@@ -162,27 +166,33 @@ fun rememberPdfGestureState(
     return remember { PdfGestureState(initialMode = initialMode) }
 }
 
+private class ReadDoubleTapTracker {
+    var lastTapTimeMs: Long = 0L
+    var lastTapPos: Offset = Offset.Unspecified
+}
+
 /**
  * Viewport-level gesture controller attached to the **non-scaled outer PDF viewport container**.
  *
- * Why viewport-level?
- * - Coordinates are ALWAYS in stable, unscaled viewport pixels (eliminates zoom/pan feedback loops).
- * - Uses `PointerEventPass.Initial` for 2+ non-stylus fingers so pinch-to-zoom & two-finger pan
- *   work identically and seamlessly in ALL modes (`READ`, `PEN`, `MARKUP`) without fighting
- *   `LazyColumn` or individual page canvases.
- * - Includes hardware **stylus palm rejection**: when any pointer is `PointerType.Stylus` or
- *   `PointerType.Eraser`, simultaneous `PointerType.Touch` palm events are ignored so resting a
- *   hand on the tablet never triggers accidental zoom or cancels handwriting.
- * - In `READ` mode when zoomed in (`zoomScale > 1.01f`), smoothly handles 1-finger horizontal
- *   panning simultaneously with `LazyColumn`'s native 1-finger vertical scrolling.
+ * Key Guarantees:
+ * - Coordinates are ALWAYS in stable, unscaled viewport pixels (zero feedback jitter!).
+ * - Uses `PointerEventPass.Initial` for 2+ non-stylus fingers so pinch-to-zoom & 2-finger pan
+ *   work identically in ALL modes (`READ`, `PEN`, `MARKUP`) without fighting `LazyColumn` or pen.
+ * - Preserves focal point (zooms around where the user's fingers touch, NOT screen center!).
+ * - Supports smooth 1-finger panning in all directions when zoomed in `READ` mode (and in `PEN`
+ *   mode when `palmRejectionStylusOnly == true`, so your finger scrolls/pans while M-Pencil writes!).
+ * - Supports quick Double-Tap Zoom toggle (1x <-> 2.1x around tap point) in `READ` mode.
  */
 fun Modifier.pdfViewportZoomPanRouter(
     gestureState: PdfGestureState,
+    palmRejectionStylusOnly: Boolean = false,
     onVerticalScrollDelta: (Float) -> Unit,
     getCurrentScrollOffsetPx: () -> Float
 ): Modifier = composed {
     val currentOnVerticalScroll by rememberUpdatedState(onVerticalScrollDelta)
     val currentGetScrollOffset by rememberUpdatedState(getCurrentScrollOffsetPx)
+    val currentPalmRejection by rememberUpdatedState(palmRejectionStylusOnly)
+    val readDoubleTapTracker = remember { ReadDoubleTapTracker() }
 
     this.pointerInput(gestureState) {
         awaitEachGesture {
@@ -190,12 +200,54 @@ fun Modifier.pdfViewportZoomPanRouter(
             var prevCentroid: Offset? = null
             var prevSpan: Float? = null
             var prevSingleTouchPos: Offset? = null
+            var singleTouchDownPos: Offset = Offset.Unspecified
+            var singleTouchDownTimeMs = 0L
+            var singleTouchMaxTravel = 0f
+            var singleTouchWasFinger = false
 
             try {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val pressed = event.changes.filter { it.pressed }
                     if (pressed.isEmpty()) {
+                        // Double-tap zoom in READ mode (quick finger tap)
+                        if (!inMultiTouch &&
+                            singleTouchWasFinger &&
+                            gestureState.interactionMode == PdfInteractionMode.READ &&
+                            singleTouchDownPos != Offset.Unspecified &&
+                            singleTouchMaxTravel <= 18f &&
+                            (System.currentTimeMillis() - singleTouchDownTimeMs) <= 230L
+                        ) {
+                            val now = System.currentTimeMillis()
+                            val prevTap = readDoubleTapTracker.lastTapPos
+                            val prevTime = readDoubleTapTracker.lastTapTimeMs
+                            if (prevTap != Offset.Unspecified &&
+                                (now - prevTime) in 45L..320L &&
+                                hypot(singleTouchDownPos.x - prevTap.x, singleTouchDownPos.y - prevTap.y) <= 64f
+                            ) {
+                                readDoubleTapTracker.lastTapTimeMs = 0L
+                                readDoubleTapTracker.lastTapPos = Offset.Unspecified
+                                val targetZoom = if (gestureState.zoomScale > 1.25f) 1.0f else 2.1f
+                                val mult = targetZoom / gestureState.zoomScale.coerceAtLeast(0.5f)
+                                val appliedRatio = gestureState.applyFocalZoomAndPanX(
+                                    zoomMultiplier = mult,
+                                    panDeltaX = 0f,
+                                    focalViewportX = singleTouchDownPos.x
+                                )
+                                if (targetZoom <= 1.01f) {
+                                    gestureState.resetZoomAndPan()
+                                } else {
+                                    val currentOffset = currentGetScrollOffset()
+                                    val focalYComp = (currentOffset + singleTouchDownPos.y) * (appliedRatio - 1f)
+                                    if (abs(focalYComp) > 0.5f) {
+                                        currentOnVerticalScroll(focalYComp)
+                                    }
+                                }
+                            } else {
+                                readDoubleTapTracker.lastTapTimeMs = now
+                                readDoubleTapTracker.lastTapPos = singleTouchDownPos
+                            }
+                        }
                         break
                     }
 
@@ -211,15 +263,17 @@ fun Modifier.pdfViewportZoomPanRouter(
                             prevSpan = null
                         }
                         prevSingleTouchPos = null
+                        singleTouchWasFinger = false
                         continue
                     }
 
-                    // 1. TWO OR MORE FINGERS -> PINCH-TO-ZOOM & 2-FINGER PAN IN ALL MODES
+                    // 1. TWO OR MORE FINGERS -> SMOOTH FOCAL-POINT PINCH-TO-ZOOM & 2-FINGER PAN IN ALL MODES
                     if (pressed.size >= 2) {
                         if (!inMultiTouch) {
                             inMultiTouch = true
                             gestureState.isMultiTouchActive = true
                             prevSingleTouchPos = null
+                            singleTouchWasFinger = false
                         }
 
                         val centroid = computeCentroid(pressed)
@@ -228,8 +282,8 @@ fun Modifier.pdfViewportZoomPanRouter(
                         val oldCentroid = prevCentroid
                         val oldSpan = prevSpan
                         if (oldCentroid != null && oldSpan != null && oldSpan > 12f && span > 12f) {
-                            val rawZoomDelta = (span / oldSpan).coerceIn(0.86f, 1.16f)
-                            val zoomDelta = if (abs(rawZoomDelta - 1f) < 0.002f) 1f else rawZoomDelta
+                            val rawZoomDelta = (span / oldSpan).coerceIn(0.84f, 1.18f)
+                            val zoomDelta = if (abs(rawZoomDelta - 1f) < 0.0018f) 1f else rawZoomDelta
                             val panDelta = centroid - oldCentroid
 
                             val appliedRatio = gestureState.applyFocalZoomAndPanX(
@@ -242,7 +296,7 @@ fun Modifier.pdfViewportZoomPanRouter(
                             val currentItemOffset = currentGetScrollOffset()
                             val focalYCompensation = (currentItemOffset + centroid.y) * (appliedRatio - 1f)
                             val verticalScrollPx = focalYCompensation - panDelta.y
-                            if (abs(verticalScrollPx) > 0.25f) {
+                            if (abs(verticalScrollPx) > 0.2f) {
                                 currentOnVerticalScroll(verticalScrollPx)
                             }
                         }
@@ -261,22 +315,43 @@ fun Modifier.pdfViewportZoomPanRouter(
                         continue
                     }
 
-                    // 2. SINGLE FINGER IN READ MODE WHEN ZOOMED IN -> HORIZONTAL PAN ALONGSIDE VERTICAL LAZYCOLUMN SCROLL
-                    if (gestureState.interactionMode == PdfInteractionMode.READ && gestureState.zoomScale > 1.01f) {
+                    // 2. SINGLE FINGER PAN:
+                    // Active in READ mode, OR in PEN mode when Palm Rejection (Stylus-Only Drawing) is enabled!
+                    val allowFingerNavigation = gestureState.interactionMode == PdfInteractionMode.READ ||
+                        (gestureState.interactionMode == PdfInteractionMode.PEN && currentPalmRejection)
+
+                    if (allowFingerNavigation) {
                         val primary = pressed.first()
-                        val prevPos = prevSingleTouchPos
-                        if (prevPos != null && primary.positionChanged()) {
-                            val dx = primary.position.x - prevPos.x
-                            val dy = primary.position.y - prevPos.y
-                            if (abs(dx) > 0.25f) {
-                                gestureState.applyHorizontalPan(dx)
-                                // Only consume if gesture is predominantly horizontal so LazyColumn keeps smooth vertical scroll!
-                                if (abs(dx) > abs(dy) * 1.35f) {
-                                    primary.consume()
+                        if (singleTouchDownPos == Offset.Unspecified) {
+                            singleTouchDownPos = primary.position
+                            singleTouchDownTimeMs = System.currentTimeMillis()
+                            singleTouchMaxTravel = 0f
+                            singleTouchWasFinger = primary.type == PointerType.Touch
+                        } else {
+                            val d = hypot(
+                                primary.position.x - singleTouchDownPos.x,
+                                primary.position.y - singleTouchDownPos.y
+                            )
+                            singleTouchMaxTravel = max(singleTouchMaxTravel, d)
+                        }
+
+                        if (gestureState.zoomScale > 1.01f) {
+                            val prevPos = prevSingleTouchPos
+                            if (prevPos != null && primary.positionChanged()) {
+                                val dx = primary.position.x - prevPos.x
+                                val dy = primary.position.y - prevPos.y
+                                if (abs(dx) > 0.25f) {
+                                    gestureState.applyHorizontalPan(dx)
+                                    // Consume only when predominantly horizontal so LazyColumn keeps smooth vertical scroll
+                                    if (abs(dx) > abs(dy) * 1.35f) {
+                                        primary.consume()
+                                    }
                                 }
                             }
+                            prevSingleTouchPos = primary.position
+                        } else {
+                            prevSingleTouchPos = null
                         }
-                        prevSingleTouchPos = primary.position
                     } else {
                         prevSingleTouchPos = null
                     }
@@ -296,268 +371,351 @@ private class StylusDoubleTapTracker {
 }
 
 /**
- * Single-page drawing, markup & stylus shortcut gesture router attached to each [PdfContinuousPageSurface].
+ * Single-page drawing, markup, hover cursor & stylus shortcut gesture router attached directly
+ * to the unbordered PDF page `Image` coordinate space (0px offset!).
  *
  * Key Guarantees:
- * 1. Uses `composed` + `rememberUpdatedState` for ALL callbacks — zero stale closures!
- * 2. Tracks the exact `activePointerId` from DOWN to UP so stray fingers/palms never hijack strokes.
- * 3. Hardware Stylus Palm Rejection: if a `Stylus` / `Eraser` pointer is active, ignores all
- *    simultaneous `Touch` palm pointers so handwriting stays 100% continuous.
- * 4. Applies user-configured `handwritingSettings.penSensitivity` to stylus pressure & responsiveness.
- * 5. Detects Stylus Double-Tap (on-canvas stylus double tap) and Stylus Barrel Buttons
- *    (primary/secondary click & long press) to fire user-configured [StylusHardwareTrigger] actions!
+ * 1. **Exact Dot / Period (`النقطة`) Precision**: Any quick tap with travel `<= 6.5px` collapses
+ *    cleanly to the exact `DOWN` nib coordinate via [onSingleTapDot], preventing unintended tiny
+ *    slashes from pen lift-off jitter and ensuring every Arabic diacritic/period renders reliably!
+ * 2. **Hardware Stylus Palm Rejection**:
+ *    - When a stylus is touching, simultaneous palm `Touch` pointers are ignored.
+ *    - When `handwritingSettings.palmRejectionStylusOnly == true`, finger touches never start ink
+ *      strokes at all (letting fingers scroll & pan while M-Pencil writes!).
+ * 3. **Automatic `PointerType.Eraser` Detection** (Huawei MatePad M-Pencil OS double-tap to eraser!):
+ *    Notifies [onHardwareEraserActive] when the stylus reports `PointerType.Eraser`.
+ * 4. **Stylus Tilt & Hover Cursor**: Reads hardware tilt from [StylusHardwareEventBus] and tracks
+ *    stylus hover moves (`PointerEventType.Move` while unpressed) via [onStylusHover].
  */
 @OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.pdfPageGestureRouter(
     gestureState: PdfGestureState,
     pageNumber: Int,
-    handwritingSettings: com.example.domain.pdf.HandwritingToolSettings =
-        com.example.domain.pdf.HandwritingToolSettings(),
+    handwritingSettings: HandwritingToolSettings = HandwritingToolSettings(),
     onPageActivated: (Int) -> Unit = {},
+    onHardwareEraserActive: (Boolean) -> Unit = {},
     onStrokeStart: (NormalizedStrokePoint) -> Unit = {},
     onStrokeMove: (NormalizedStrokePoint) -> Unit = {},
+    onSingleTapDot: (NormalizedStrokePoint) -> Unit = {},
     onStrokeEnd: () -> Unit = {},
     onStrokeCancel: () -> Unit = {},
+    onStylusHover: (NormalizedStrokePoint?) -> Unit = {},
     onMarkupStart: (NormalizedStrokePoint) -> Unit = {},
     onMarkupMove: (NormalizedStrokePoint) -> Unit = {},
     onMarkupEnd: (NormalizedStrokePoint, NormalizedStrokePoint) -> Unit = { _, _ -> },
-    onStylusTrigger: (com.example.domain.pdf.StylusHardwareTrigger) -> Unit = {}
+    onStylusTrigger: (StylusHardwareTrigger) -> Unit = {}
 ): Modifier = composed {
     val latestSettings by rememberUpdatedState(handwritingSettings)
     val latestOnPageActivated by rememberUpdatedState(onPageActivated)
+    val latestOnHardwareEraser by rememberUpdatedState(onHardwareEraserActive)
     val latestOnStrokeStart by rememberUpdatedState(onStrokeStart)
     val latestOnStrokeMove by rememberUpdatedState(onStrokeMove)
+    val latestOnSingleTapDot by rememberUpdatedState(onSingleTapDot)
     val latestOnStrokeEnd by rememberUpdatedState(onStrokeEnd)
     val latestOnStrokeCancel by rememberUpdatedState(onStrokeCancel)
+    val latestOnStylusHover by rememberUpdatedState(onStylusHover)
     val latestOnMarkupStart by rememberUpdatedState(onMarkupStart)
     val latestOnMarkupMove by rememberUpdatedState(onMarkupMove)
     val latestOnMarkupEnd by rememberUpdatedState(onMarkupEnd)
     val latestOnStylusTrigger by rememberUpdatedState(onStylusTrigger)
     val stylusTracker = remember(pageNumber) { StylusDoubleTapTracker() }
 
-    this.pointerInput(gestureState, pageNumber) {
-        awaitEachGesture {
-            var activePointerId: PointerId? = null
-            var activePointerIsStylus = false
-            var activeSingleStrokeStarted = false
-            var activeMarkupStarted = false
-            var pageActivatedDispatched = false
-            var gestureDownTimeMs = 0L
-            var startLocalPos = Offset.Zero
-            var startNormalizedPt = NormalizedStrokePoint(0f, 0f, 1f)
-            var lastNormalizedPt = NormalizedStrokePoint(0f, 0f, 1f)
-            var maxSingleFingerTravelPx = 0f
-
-            fun finishOrCancelStrokeOnMultiTouch() {
-                if (activeSingleStrokeStarted) {
-                    if (maxSingleFingerTravelPx <= MULTI_TOUCH_CANCEL_THRESHOLD_PX) {
-                        latestOnStrokeCancel()
-                    } else {
-                        latestOnStrokeEnd()
+    this
+        // Hover cursor tracking for Huawei M-Pencil / S-Pen (zero interference with strokes)
+        .pointerInput(pageNumber) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Main)
+                    val hoverChange = event.changes.firstOrNull {
+                        !it.pressed && (it.type == PointerType.Stylus || it.type == PointerType.Eraser)
                     }
-                    activeSingleStrokeStarted = false
-                }
-                if (activeMarkupStarted) {
-                    activeMarkupStarted = false
-                }
-                activePointerId = null
-            }
-
-            while (true) {
-                val event = awaitPointerEvent(PointerEventPass.Main)
-                val nowMs = System.currentTimeMillis()
-                val pressed = event.changes.filter { it.pressed }
-
-                if (pressed.isEmpty()) {
-                    // Check for On-Canvas Stylus Double Tap before finalizing a tiny tap dot
-                    val wasQuickStylusTap = activePointerIsStylus &&
-                        latestSettings.enableCanvasStylusDoubleTap &&
-                        gestureDownTimeMs > 0L &&
-                        (nowMs - gestureDownTimeMs) <= STYLUS_TAP_MAX_DURATION_MS &&
-                        maxSingleFingerTravelPx <= STYLUS_TAP_MAX_TRAVEL_PX
-
-                    if (wasQuickStylusTap) {
-                        val prevPos = stylusTracker.lastTapPos
-                        val prevTime = stylusTracker.lastTapTimeMs
-                        val isDoubleTap = prevPos != Offset.Unspecified &&
-                            (nowMs - prevTime) in 35L..STYLUS_DOUBLE_TAP_WINDOW_MS &&
-                            hypot(startLocalPos.x - prevPos.x, startLocalPos.y - prevPos.y) <= STYLUS_DOUBLE_TAP_SLOP_PX
-
-                        if (isDoubleTap) {
-                            stylusTracker.lastTapTimeMs = 0L
-                            stylusTracker.lastTapPos = Offset.Unspecified
-                            if (activeSingleStrokeStarted) {
-                                latestOnStrokeCancel()
-                                activeSingleStrokeStarted = false
+                    when (event.type) {
+                        PointerEventType.Move, PointerEventType.Enter -> {
+                            if (hoverChange != null) {
+                                val w = size.width.toFloat().coerceAtLeast(1f)
+                                val h = size.height.toFloat().coerceAtLeast(1f)
+                                latestOnStylusHover(
+                                    NormalizedStrokePoint(
+                                        x = (hoverChange.position.x / w).coerceIn(0f, 1f),
+                                        y = (hoverChange.position.y / h).coerceIn(0f, 1f),
+                                        pressure = 1f,
+                                        tilt = StylusHardwareEventBus.latestHardwareTilt
+                                    )
+                                )
+                            } else if (event.changes.any { it.pressed }) {
+                                latestOnStylusHover(null)
                             }
-                            activeMarkupStarted = false
-                            latestOnStylusTrigger(com.example.domain.pdf.StylusHardwareTrigger.DOUBLE_TAP)
-                            break
-                        } else {
-                            stylusTracker.lastTapTimeMs = nowMs
-                            stylusTracker.lastTapPos = startLocalPos
                         }
+                        PointerEventType.Exit, PointerEventType.Press -> {
+                            latestOnStylusHover(null)
+                        }
+                        else -> Unit
                     }
+                }
+            }
+        }
+        .pointerInput(gestureState, pageNumber) {
+            awaitEachGesture {
+                var activePointerId: PointerId? = null
+                var activePointerIsStylus = false
+                var activePointerIsHardwareEraser = false
+                var activeSingleStrokeStarted = false
+                var activeMarkupStarted = false
+                var pageActivatedDispatched = false
+                var gestureDownTimeMs = 0L
+                var startLocalPos = Offset.Zero
+                var startNormalizedPt = NormalizedStrokePoint(0f, 0f, 1f)
+                var lastNormalizedPt = NormalizedStrokePoint(0f, 0f, 1f)
+                var maxSingleFingerTravelPx = 0f
 
+                fun finishOrCancelStrokeOnMultiTouch() {
                     if (activeSingleStrokeStarted) {
-                        latestOnStrokeEnd()
+                        if (maxSingleFingerTravelPx <= MULTI_TOUCH_CANCEL_THRESHOLD_PX) {
+                            latestOnStrokeCancel()
+                        } else {
+                            latestOnStrokeEnd()
+                        }
                         activeSingleStrokeStarted = false
                     }
                     if (activeMarkupStarted) {
-                        latestOnMarkupEnd(startNormalizedPt, lastNormalizedPt)
                         activeMarkupStarted = false
                     }
-                    break
+                    if (activePointerIsHardwareEraser) {
+                        activePointerIsHardwareEraser = false
+                        latestOnHardwareEraser(false)
+                    }
+                    activePointerId = null
                 }
 
-                // Check for Stylus/Eraser priority (palm rejection!)
-                val stylusPointer = pressed.firstOrNull {
-                    it.type == PointerType.Stylus || it.type == PointerType.Eraser
-                }
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Main)
+                    val nowMs = System.currentTimeMillis()
+                    val pressed = event.changes.filter { it.pressed }
 
-                // In READ mode, still track quick stylus taps so stylus double-tap works even from Read mode!
-                if (gestureState.interactionMode == PdfInteractionMode.READ) {
+                    if (pressed.isEmpty()) {
+                        val tapDurationMs = if (gestureDownTimeMs > 0L) nowMs - gestureDownTimeMs else 9999L
+                        val wasQuickStylusTap = activePointerIsStylus &&
+                            latestSettings.enableCanvasStylusDoubleTap &&
+                            tapDurationMs <= STYLUS_TAP_MAX_DURATION_MS &&
+                            maxSingleFingerTravelPx <= STYLUS_TAP_MAX_TRAVEL_PX
+
+                        if (wasQuickStylusTap) {
+                            val prevPos = stylusTracker.lastTapPos
+                            val prevTime = stylusTracker.lastTapTimeMs
+                            val isDoubleTap = prevPos != Offset.Unspecified &&
+                                (nowMs - prevTime) in 35L..STYLUS_DOUBLE_TAP_WINDOW_MS &&
+                                hypot(startLocalPos.x - prevPos.x, startLocalPos.y - prevPos.y) <= STYLUS_DOUBLE_TAP_SLOP_PX
+
+                            if (isDoubleTap) {
+                                stylusTracker.lastTapTimeMs = 0L
+                                stylusTracker.lastTapPos = Offset.Unspecified
+                                if (activeSingleStrokeStarted) {
+                                    latestOnStrokeCancel()
+                                    activeSingleStrokeStarted = false
+                                }
+                                activeMarkupStarted = false
+                                if (activePointerIsHardwareEraser) {
+                                    activePointerIsHardwareEraser = false
+                                    latestOnHardwareEraser(false)
+                                }
+                                latestOnStylusTrigger(StylusHardwareTrigger.DOUBLE_TAP)
+                                break
+                            } else {
+                                stylusTracker.lastTapTimeMs = nowMs
+                                stylusTracker.lastTapPos = startLocalPos
+                            }
+                        }
+
+                        if (activeSingleStrokeStarted) {
+                            // DOT / PERIOD PRECISION FIX:
+                            // If total nib travel was tiny (quick dot/diacritic tap), snap cleanly
+                            // to the exact initial nib contact point to prevent lift-off micro-slashes!
+                            if (maxSingleFingerTravelPx <= DOT_TAP_SNAP_TRAVEL_PX && tapDurationMs <= DOT_TAP_MAX_DURATION_MS) {
+                                latestOnSingleTapDot(startNormalizedPt)
+                            }
+                            latestOnStrokeEnd()
+                            activeSingleStrokeStarted = false
+                        }
+                        if (activeMarkupStarted) {
+                            latestOnMarkupEnd(startNormalizedPt, lastNormalizedPt)
+                            activeMarkupStarted = false
+                        }
+                        if (activePointerIsHardwareEraser) {
+                            activePointerIsHardwareEraser = false
+                            latestOnHardwareEraser(false)
+                        }
+                        break
+                    }
+
+                    // Check for Stylus/Eraser priority (hardware palm rejection!)
+                    val stylusPointer = pressed.firstOrNull {
+                        it.type == PointerType.Stylus || it.type == PointerType.Eraser
+                    }
+
+                    // In READ mode, still track quick stylus taps so optional canvas double-tap works
+                    if (gestureState.interactionMode == PdfInteractionMode.READ) {
+                        if (!pageActivatedDispatched) {
+                            pageActivatedDispatched = true
+                            latestOnPageActivated(pageNumber)
+                        }
+                        if (stylusPointer != null) {
+                            if (activePointerId == null) {
+                                activePointerId = stylusPointer.id
+                                activePointerIsStylus = true
+                                gestureDownTimeMs = nowMs
+                                startLocalPos = stylusPointer.position
+                                maxSingleFingerTravelPx = 0f
+                            } else if (stylusPointer.id == activePointerId) {
+                                val travel = hypot(
+                                    stylusPointer.position.x - startLocalPos.x,
+                                    stylusPointer.position.y - startLocalPos.y
+                                )
+                                maxSingleFingerTravelPx = max(maxSingleFingerTravelPx, travel)
+                            }
+                        }
+                        continue
+                    }
+
+                    // If viewport router took over multi-touch pinch-to-zoom (and no stylus is actively writing), abort tentative finger stroke
+                    if (gestureState.isMultiTouchActive && !activePointerIsStylus) {
+                        finishOrCancelStrokeOnMultiTouch()
+                        continue
+                    }
+
+                    if (stylusPointer == null && pressed.size >= 2) {
+                        finishOrCancelStrokeOnMultiTouch()
+                        continue
+                    }
+
+                    // Stylus-Only Palm Rejection mode: in PEN mode, let fingers scroll/pan instead of drawing!
+                    if (gestureState.interactionMode == PdfInteractionMode.PEN &&
+                        latestSettings.palmRejectionStylusOnly &&
+                        stylusPointer == null &&
+                        !activePointerIsStylus
+                    ) {
+                        continue
+                    }
+
+                    // Pick the tracked pointer (preferring stylus if present)
+                    val primary: PointerInputChange = when {
+                        activePointerId != null -> {
+                            pressed.firstOrNull { it.id == activePointerId }
+                                ?: if (stylusPointer != null) {
+                                    activePointerId = stylusPointer.id
+                                    activePointerIsStylus = true
+                                    stylusPointer
+                                } else {
+                                    if (activeSingleStrokeStarted) {
+                                        latestOnStrokeEnd()
+                                        activeSingleStrokeStarted = false
+                                    }
+                                    if (activeMarkupStarted) {
+                                        latestOnMarkupEnd(startNormalizedPt, lastNormalizedPt)
+                                        activeMarkupStarted = false
+                                    }
+                                    if (activePointerIsHardwareEraser) {
+                                        activePointerIsHardwareEraser = false
+                                        latestOnHardwareEraser(false)
+                                    }
+                                    break
+                                }
+                        }
+                        stylusPointer != null -> {
+                            activePointerId = stylusPointer.id
+                            activePointerIsStylus = true
+                            gestureDownTimeMs = nowMs
+                            stylusPointer
+                        }
+                        else -> {
+                            val first = pressed.first()
+                            if (first.isConsumed) continue
+                            activePointerId = first.id
+                            activePointerIsStylus = false
+                            gestureDownTimeMs = nowMs
+                            first
+                        }
+                    }
+
                     if (!pageActivatedDispatched) {
                         pageActivatedDispatched = true
                         latestOnPageActivated(pageNumber)
                     }
-                    if (stylusPointer != null) {
-                        if (activePointerId == null) {
-                            activePointerId = stylusPointer.id
-                            activePointerIsStylus = true
-                            gestureDownTimeMs = nowMs
-                            startLocalPos = stylusPointer.position
-                            maxSingleFingerTravelPx = 0f
-                        } else if (stylusPointer.id == activePointerId) {
-                            val travel = hypot(
-                                stylusPointer.position.x - startLocalPos.x,
-                                stylusPointer.position.y - startLocalPos.y
-                            )
-                            maxSingleFingerTravelPx = max(maxSingleFingerTravelPx, travel)
-                        }
-                    }
-                    continue
-                }
 
-                // If viewport router took over multi-touch pinch-to-zoom (and no stylus is actively writing), abort tentative finger stroke
-                if (gestureState.isMultiTouchActive && !activePointerIsStylus) {
-                    finishOrCancelStrokeOnMultiTouch()
-                    continue
-                }
+                    val widthPx = size.width.toFloat().coerceAtLeast(1f)
+                    val heightPx = size.height.toFloat().coerceAtLeast(1f)
+                    val activeSettings = latestSettings
+                    val currentTilt = if (activePointerIsStylus) StylusHardwareEventBus.latestHardwareTilt else 0f
 
-                if (stylusPointer == null && pressed.size >= 2) {
-                    finishOrCancelStrokeOnMultiTouch()
-                    continue
-                }
+                    fun toNormalized(pos: Offset, pressureVal: Float): NormalizedStrokePoint =
+                        NormalizedStrokePoint(
+                            x = (pos.x / widthPx).coerceIn(0f, 1f),
+                            y = (pos.y / heightPx).coerceIn(0f, 1f),
+                            pressure = activeSettings.applyPenPressureSensitivity(pressureVal),
+                            tilt = currentTilt
+                        )
 
-                // Pick the tracked pointer (preferring stylus if present)
-                val primary: PointerInputChange = when {
-                    activePointerId != null -> {
-                        pressed.firstOrNull { it.id == activePointerId }
-                            ?: if (stylusPointer != null) {
-                                activePointerId = stylusPointer.id
-                                activePointerIsStylus = true
-                                stylusPointer
+                    val currentPressure = primary.pressure
+                    val normPoint = toNormalized(primary.position, currentPressure)
+
+                    when (gestureState.interactionMode) {
+                        PdfInteractionMode.PEN -> {
+                            if (!activeSingleStrokeStarted) {
+                                val isHwEraser = primary.type == PointerType.Eraser
+                                activePointerIsHardwareEraser = isHwEraser
+                                latestOnHardwareEraser(isHwEraser)
+
+                                activeSingleStrokeStarted = true
+                                startLocalPos = primary.position
+                                startNormalizedPt = normPoint
+                                maxSingleFingerTravelPx = 0f
+                                latestOnStylusHover(null)
+                                latestOnStrokeStart(normPoint)
                             } else {
-                                if (activeSingleStrokeStarted) {
-                                    latestOnStrokeEnd()
-                                    activeSingleStrokeStarted = false
+                                val historical = primary.historical
+                                for (h in historical) {
+                                    val hNorm = toNormalized(h.position, currentPressure)
+                                    val travel = hypot(
+                                        h.position.x - startLocalPos.x,
+                                        h.position.y - startLocalPos.y
+                                    )
+                                    maxSingleFingerTravelPx = max(maxSingleFingerTravelPx, travel)
+                                    latestOnStrokeMove(hNorm)
+                                    lastNormalizedPt = hNorm
                                 }
-                                if (activeMarkupStarted) {
-                                    latestOnMarkupEnd(startNormalizedPt, lastNormalizedPt)
-                                    activeMarkupStarted = false
-                                }
-                                break
-                            }
-                    }
-                    stylusPointer != null -> {
-                        activePointerId = stylusPointer.id
-                        activePointerIsStylus = true
-                        gestureDownTimeMs = nowMs
-                        stylusPointer
-                    }
-                    else -> {
-                        val first = pressed.first()
-                        if (first.isConsumed) continue
-                        activePointerId = first.id
-                        activePointerIsStylus = false
-                        gestureDownTimeMs = nowMs
-                        first
-                    }
-                }
-
-                if (!pageActivatedDispatched) {
-                    pageActivatedDispatched = true
-                    latestOnPageActivated(pageNumber)
-                }
-
-                val widthPx = size.width.toFloat().coerceAtLeast(1f)
-                val heightPx = size.height.toFloat().coerceAtLeast(1f)
-                val activeSettings = latestSettings
-
-                fun toNormalized(pos: Offset, pressureVal: Float): NormalizedStrokePoint =
-                    NormalizedStrokePoint(
-                        x = (pos.x / widthPx).coerceIn(0f, 1f),
-                        y = (pos.y / heightPx).coerceIn(0f, 1f),
-                        pressure = activeSettings.applyPenPressureSensitivity(pressureVal)
-                    )
-
-                val currentPressure = primary.pressure
-                val normPoint = toNormalized(primary.position, currentPressure)
-
-                when (gestureState.interactionMode) {
-                    PdfInteractionMode.PEN -> {
-                        if (!activeSingleStrokeStarted) {
-                            activeSingleStrokeStarted = true
-                            startLocalPos = primary.position
-                            maxSingleFingerTravelPx = 0f
-                            latestOnStrokeStart(normPoint)
-                        } else {
-                            val historical = primary.historical
-                            for (h in historical) {
-                                val hNorm = toNormalized(h.position, currentPressure)
                                 val travel = hypot(
-                                    h.position.x - startLocalPos.x,
-                                    h.position.y - startLocalPos.y
+                                    primary.position.x - startLocalPos.x,
+                                    primary.position.y - startLocalPos.y
                                 )
                                 maxSingleFingerTravelPx = max(maxSingleFingerTravelPx, travel)
-                                latestOnStrokeMove(hNorm)
-                                lastNormalizedPt = hNorm
+                                if (primary.positionChanged()) {
+                                    latestOnStrokeMove(normPoint)
+                                }
                             }
-                            val travel = hypot(
-                                primary.position.x - startLocalPos.x,
-                                primary.position.y - startLocalPos.y
-                            )
-                            maxSingleFingerTravelPx = max(maxSingleFingerTravelPx, travel)
-                            if (primary.positionChanged()) {
-                                latestOnStrokeMove(normPoint)
-                            }
-                        }
-                        lastNormalizedPt = normPoint
-                        primary.consume()
-                    }
-
-                    PdfInteractionMode.MARKUP -> {
-                        if (!activeMarkupStarted) {
-                            activeMarkupStarted = true
-                            startLocalPos = primary.position
-                            startNormalizedPt = normPoint
                             lastNormalizedPt = normPoint
-                            latestOnMarkupStart(normPoint)
-                        } else {
-                            lastNormalizedPt = normPoint
-                            if (primary.positionChanged()) {
-                                latestOnMarkupMove(normPoint)
-                            }
+                            primary.consume()
                         }
-                        primary.consume()
-                    }
 
-                    PdfInteractionMode.READ -> Unit
+                        PdfInteractionMode.MARKUP -> {
+                            if (!activeMarkupStarted) {
+                                activeMarkupStarted = true
+                                startLocalPos = primary.position
+                                startNormalizedPt = normPoint
+                                lastNormalizedPt = normPoint
+                                latestOnMarkupStart(normPoint)
+                            } else {
+                                lastNormalizedPt = normPoint
+                                if (primary.positionChanged()) {
+                                    latestOnMarkupMove(normPoint)
+                                }
+                            }
+                            primary.consume()
+                        }
+
+                        PdfInteractionMode.READ -> Unit
+                    }
                 }
             }
         }
-    }
 }
 
 private fun computeCentroid(changes: List<PointerInputChange>): Offset {
@@ -581,6 +739,8 @@ private fun computeAverageSpan(changes: List<PointerInputChange>, centroid: Offs
 }
 
 private const val MULTI_TOUCH_CANCEL_THRESHOLD_PX = 18f
+private const val DOT_TAP_SNAP_TRAVEL_PX = 7.5f
+private const val DOT_TAP_MAX_DURATION_MS = 280L
 private const val STYLUS_TAP_MAX_DURATION_MS = 230L
 private const val STYLUS_TAP_MAX_TRAVEL_PX = 14f
 private const val STYLUS_DOUBLE_TAP_WINDOW_MS = 340L

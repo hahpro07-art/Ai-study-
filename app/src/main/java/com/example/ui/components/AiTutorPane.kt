@@ -29,7 +29,10 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
@@ -108,6 +111,8 @@ fun AiTutorPane(
     onOpenAiEngineClick: (() -> Unit)? = null,
     onRetryLastQuestion: (() -> Unit)? = null,
     onClearChat: (() -> Unit)? = null,
+    hasActiveAiMemory: Boolean = false,
+    onOpenAiMemoryClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf("") }
@@ -327,6 +332,55 @@ fun AiTutorPane(
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             maxLines = 1
                         )
+                    }
+                }
+            }
+
+            // 3.5. Compact AI Memory & Custom Instructions Pill
+            if (onOpenAiMemoryClick != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (hasActiveAiMemory) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                    },
+                    border = if (hasActiveAiMemory) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                    } else {
+                        studioHairlineBorder(0.6f)
+                    },
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onOpenAiMemoryClick() }
+                        .testTag("tutor_open_ai_memory_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Psychology,
+                            contentDescription = if (isAr) "ذاكرة وتعليمات الذكاء الاصطناعي" else "AI Memory & Instructions",
+                            tint = if (hasActiveAiMemory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (isAr) "ذاكرة AI" else "Memory",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (hasActiveAiMemory) FontWeight.Bold else FontWeight.SemiBold,
+                            color = if (hasActiveAiMemory) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                        if (hasActiveAiMemory) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                        }
                     }
                 }
             }

@@ -53,12 +53,13 @@ enum class StylusHardwareTrigger {
 data class HandwritingToolSettings(
     val penSensitivity: Float = 1.0f,
     val eraserSensitivity: Float = 1.0f,
-    val stylusDoubleTapAction: StylusShortcutAction = StylusShortcutAction.UNDO,
+    val stylusDoubleTapAction: StylusShortcutAction = StylusShortcutAction.TOGGLE_ERASER,
     val stylusButtonLongPressAction: StylusShortcutAction = StylusShortcutAction.NONE,
     val stylusMainButtonAction: StylusShortcutAction = StylusShortcutAction.TOGGLE_ERASER,
     val stylusSecondaryButtonAction: StylusShortcutAction = StylusShortcutAction.NONE,
     val stylusSwipeAction: StylusShortcutAction = StylusShortcutAction.NONE,
-    val enableCanvasStylusDoubleTap: Boolean = false
+    val enableCanvasStylusDoubleTap: Boolean = false,
+    val palmRejectionStylusOnly: Boolean = false
 ) {
     /**
      * Normalized minimum distance between recorded stroke points based on [penSensitivity].
@@ -108,12 +109,84 @@ data class HandwritingToolSettings(
 }
 
 /**
- * Lightweight event bus delivering Android Activity hardware stylus barrel button / double-tap /
- * hover button events to the active PDF viewer.
+ * Honest runtime telemetry of the actual stylus hardware detected on this tablet
+ * (e.g., Huawei MatePad 11.5 + M-Pencil, Samsung S Pen, Xiaomi Smart Pen, Lenovo Pen).
+ * Never claims unsupported features are active!
+ */
+data class StylusHardwareCapabilities(
+    val isHuaweiDevice: Boolean = false,
+    val deviceModelLabel: String = "",
+    val stylusDetected: Boolean = false,
+    val pressureDetected: Boolean = false,
+    val tiltDetected: Boolean = false,
+    val hoverDetected: Boolean = false,
+    val hardwareEraserModeDetected: Boolean = false,
+    val hardwareButtonDetected: Boolean = false,
+    val latestTiltNormalized: Float = 0f
+)
+
+/**
+ * Lightweight event bus & hardware capability tracker delivering Android Activity
+ * stylus events (barrel buttons, hover, tilt, TOOL_TYPE_ERASER) to the active PDF viewer.
  */
 object StylusHardwareEventBus {
     private val _events = MutableSharedFlow<StylusHardwareTrigger>(extraBufferCapacity = 8)
     val events: SharedFlow<StylusHardwareTrigger> = _events.asSharedFlow()
+
+    private val _capabilities = kotlinx.coroutines.flow.MutableStateFlow(StylusHardwareCapabilities())
+    val capabilities: kotlinx.coroutines.flow.StateFlow<StylusHardwareCapabilities> = _capabilities
+
+    @Volatile
+    var latestHardwareTilt: Float = 0f
+        private set
+
+    fun initDeviceInfo(manufacturer: String, brand: String, model: String) {
+        val isHuawei = manufacturer.contains("huawei", ignoreCase = true) ||
+            brand.contains("huawei", ignoreCase = true) ||
+            manufacturer.contains("honor", ignoreCase = true)
+        val label = listOf(manufacturer, model).filter { it.isNotBlank() }.joinToString(" ")
+        _capabilities.value = _capabilities.value.copy(
+            isHuaweiDevice = isHuawei,
+            deviceModelLabel = label
+        )
+    }
+
+    fun reportStylusSample(
+        pressure: Float,
+        tiltRad: Float,
+        isHover: Boolean,
+        isEraserToolType: Boolean
+    ) {
+        val normTilt = (tiltRad / 1.15f).coerceIn(0f, 1f)
+        latestHardwareTilt = normTilt
+        val cur = _capabilities.value
+        val hasRealPressure = cur.pressureDetected || (pressure > 0.01f && pressure != 1.0f)
+        val hasRealTilt = cur.tiltDetected || normTilt > 0.06f
+        val hasHover = cur.hoverDetected || isHover
+        val hasEraser = cur.hardwareEraserModeDetected || isEraserToolType
+        if (!cur.stylusDetected ||
+            hasRealPressure != cur.pressureDetected ||
+            hasRealTilt != cur.tiltDetected ||
+            hasHover != cur.hoverDetected ||
+            hasEraser != cur.hardwareEraserModeDetected
+        ) {
+            _capabilities.value = cur.copy(
+                stylusDetected = true,
+                pressureDetected = hasRealPressure,
+                tiltDetected = hasRealTilt,
+                hoverDetected = hasHover,
+                hardwareEraserModeDetected = hasEraser,
+                latestTiltNormalized = normTilt
+            )
+        }
+    }
+
+    fun reportHardwareButtonEvent() {
+        val cur = _capabilities.value
+        if (!cur.hardwareButtonDetected) {
+            _capabilities.value = cur.copy(stylusDetected = true, hardwareButtonDetected = true)
+        }
+    }
 
     fun emit(trigger: StylusHardwareTrigger) {
         _events.tryEmit(trigger)

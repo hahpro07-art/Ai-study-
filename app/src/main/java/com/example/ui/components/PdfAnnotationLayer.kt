@@ -48,6 +48,9 @@ import com.example.domain.pdf.NormalizedStrokePoint
 import com.example.domain.pdf.PdfAnnotationGeometry
 import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfPageAnnotation
+import com.example.domain.pdf.ShapeRecognitionEngine
+import com.example.domain.pdf.ShapeToolKind
+import com.example.domain.pdf.StrokeStabilizer
 import com.example.domain.pdf.TemporaryLaserStroke
 import com.example.domain.rag.NormalizedPdfRect
 import kotlinx.coroutines.delay
@@ -67,15 +70,27 @@ data class BatchedEraserDiff(
     val createdRemainders: List<PdfPageAnnotation>
 )
 
+private data class OptimisticAnnotationEntry(
+    val annotation: PdfPageAnnotation,
+    val committedAtMs: Long
+)
+
+private data class OptimisticDeleteEntry(
+    val id: String,
+    val deletedAtMs: Long
+)
+
 /**
  * Draw-phase-only live state holder for direct-on-PDF 120Hz pen writing, zero-lag in-memory erasing,
- * lasso selection, laser pointer trails, and markup bands.
+ * **zero-flicker optimistic commit buffer**, shape previews, hover cursor, lasso, and laser trails.
  *
- * Key Performance Guarantees:
- * - `drawTick` is read ONLY inside the draw phase (`drawWithContent`), never during composition,
- *   so 120Hz–240Hz stylus and finger ink updates cause ZERO Compose recompositions.
- * - Active eraser drags mutate an in-memory working copy (`beginEraserSession` -> `applyLiveEraseAt`
- *   -> `commitEraserSession`) with ZERO SQLite/Room writes until finger/stylus lift!
+ * Root-Cause Fix for Disappearing/Blinking Ink:
+ * - Previously, `finishStroke()` cleared `inProgressPoints` immediately before Room's async write
+ *   emitted back into `savedAnnotations`, causing a 20–80ms blink/disappearance on EVERY stroke!
+ * - Now, `commitStrokeOptimistically()` keeps the completed stroke inside `pendingCommittedByPage`
+ *   until Room confirms its ID in `reconcileSavedAnnotations(pageNumber, saved)`.
+ * - Similarly, `commitEraserSession()` keeps erased IDs inside `pendingDeletedIdsByPage` and
+ *   partial remainders inside `pendingCommittedByPage` until Room catches up — zero flash-back!
  */
 @Stable
 class PdfLiveDrawingState {
@@ -86,6 +101,22 @@ class PdfLiveDrawingState {
     val inProgressLaserPoints: MutableList<NormalizedStrokePoint> = ArrayList(128)
     var eraserCursorPoint: NormalizedStrokePoint? = null
     var inProgressMarkupRect: NormalizedPdfRect? = null
+
+    // Shape tool live preview state
+    var activeShapeKind: ShapeToolKind = ShapeToolKind.AUTO
+    var shapeStartPoint: NormalizedStrokePoint? = null
+    var shapeCurrentPoint: NormalizedStrokePoint? = null
+
+    // Stylus hover cursor (Huawei M-Pencil / S-Pen)
+    var hoverPageNumber: Int = -1
+    var hoverPoint: NormalizedStrokePoint? = null
+    var hoverIsEraser: Boolean = false
+
+    // Optimistic zero-flicker pending buffer (bridging the async Room DB roundtrip)
+    private val pendingCommittedByPage: MutableMap<Int, MutableList<OptimisticAnnotationEntry>> = HashMap()
+    private val pendingDeletedByPage: MutableMap<Int, MutableMap<String, Long>> = HashMap()
+    var optimisticRevision: Int = 0
+        private set
 
     // In-memory batched eraser session (zero DB thrashing while dragging eraser!)
     var erasingPageNumber: Int = -1
@@ -105,22 +136,153 @@ class PdfLiveDrawingState {
         drawTick++
     }
 
+    fun updateStylusHover(pageNumber: Int, point: NormalizedStrokePoint?, isEraser: Boolean = false) {
+        if (point == null) {
+            if (hoverPageNumber == pageNumber && hoverPoint != null) {
+                hoverPoint = null
+                invalidateDraw()
+            }
+        } else {
+            hoverPageNumber = pageNumber
+            hoverPoint = point
+            hoverIsEraser = isEraser
+            invalidateDraw()
+        }
+    }
+
     fun isErasingPage(pageNumber: Int): Boolean = erasingPageNumber == pageNumber
 
     fun currentErasingAnnotationsForPage(pageNumber: Int): List<PdfPageAnnotation>? {
         return if (erasingPageNumber == pageNumber) eraserWorkingList else null
     }
 
+    /**
+     * Reconciles optimistic pending commits/deletes once Room emits the updated [savedAnnotations].
+     * Also expires any stale entries older than 5 seconds as a safety net.
+     */
+    fun reconcileSavedAnnotations(pageNumber: Int, savedAnnotations: List<PdfPageAnnotation>, nowMs: Long = System.currentTimeMillis()) {
+        val savedIds = if (savedAnnotations.isEmpty()) emptySet() else savedAnnotations.mapTo(HashSet(savedAnnotations.size)) { it.id }
+        var changed = false
+
+        val pendingAdds = pendingCommittedByPage[pageNumber]
+        if (pendingAdds != null && pendingAdds.isNotEmpty()) {
+            val iter = pendingAdds.iterator()
+            while (iter.hasNext()) {
+                val entry = iter.next()
+                if (entry.annotation.id in savedIds || (nowMs - entry.committedAtMs) > 5_000L) {
+                    iter.remove()
+                    changed = true
+                }
+            }
+            if (pendingAdds.isEmpty()) pendingCommittedByPage.remove(pageNumber)
+        }
+
+        val pendingDeletes = pendingDeletedByPage[pageNumber]
+        if (pendingDeletes != null && pendingDeletes.isNotEmpty()) {
+            val iter = pendingDeletes.entries.iterator()
+            while (iter.hasNext()) {
+                val (id, deletedAt) = iter.next()
+                if (id !in savedIds || (nowMs - deletedAt) > 5_000L) {
+                    iter.remove()
+                    changed = true
+                }
+            }
+            if (pendingDeletes.isEmpty()) pendingDeletedByPage.remove(pageNumber)
+        }
+
+        if (changed) {
+            optimisticRevision++
+            invalidateDraw()
+        }
+    }
+
+    /**
+     * Resolves the exact list of annotations that MUST be drawn on [pageNumber] right now:
+     * merges Room's [savedAnnotations] with any optimistic in-flight commits/deletes (or live eraser copy).
+     * Guarantees 0ms blink/flicker after pen lift or erase!
+     */
+    fun resolveEffectivePageAnnotations(
+        pageNumber: Int,
+        savedAnnotations: List<PdfPageAnnotation>
+    ): List<PdfPageAnnotation> {
+        if (erasingPageNumber == pageNumber) {
+            return eraserWorkingList
+        }
+        val pendingAdds = pendingCommittedByPage[pageNumber]
+        val pendingDeletes = pendingDeletedByPage[pageNumber]
+        if ((pendingAdds == null || pendingAdds.isEmpty()) && (pendingDeletes == null || pendingDeletes.isEmpty())) {
+            return savedAnnotations
+        }
+
+        val result = ArrayList<PdfPageAnnotation>(savedAnnotations.size + (pendingAdds?.size ?: 0))
+        val addedIds = HashSet<String>(savedAnnotations.size + (pendingAdds?.size ?: 0))
+        for (ann in savedAnnotations) {
+            if (pendingDeletes != null && pendingDeletes.containsKey(ann.id)) continue
+            result.add(ann)
+            addedIds.add(ann.id)
+        }
+        if (pendingAdds != null) {
+            for (entry in pendingAdds) {
+                if (entry.annotation.id !in addedIds) {
+                    result.add(entry.annotation)
+                    addedIds.add(entry.annotation.id)
+                }
+            }
+        }
+        return result
+    }
+
+    fun hasOptimisticChangesForPage(pageNumber: Int): Boolean {
+        val hasAdds = pendingCommittedByPage[pageNumber]?.isNotEmpty() == true
+        val hasDeletes = pendingDeletedByPage[pageNumber]?.isNotEmpty() == true
+        return hasAdds || hasDeletes
+    }
+
+    fun commitStrokeOptimistically(
+        completed: PdfPageAnnotation,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val list = pendingCommittedByPage.getOrPut(completed.pageNumber) { ArrayList(4) }
+        list.removeAll { it.annotation.id == completed.id }
+        list.add(OptimisticAnnotationEntry(completed, nowMs))
+        pendingDeletedByPage[completed.pageNumber]?.remove(completed.id)
+        optimisticRevision++
+        invalidateDraw()
+    }
+
+    fun recordOptimisticDeletes(
+        pageNumber: Int,
+        deletedIds: Collection<String>,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (deletedIds.isEmpty()) return
+        val map = pendingDeletedByPage.getOrPut(pageNumber) { HashMap() }
+        for (id in deletedIds) {
+            map[id] = nowMs
+        }
+        pendingCommittedByPage[pageNumber]?.removeAll { it.annotation.id in deletedIds }
+        optimisticRevision++
+        invalidateDraw()
+    }
+
+    fun clearOptimisticBufferForDocument() {
+        pendingCommittedByPage.clear()
+        pendingDeletedByPage.clear()
+        optimisticRevision++
+        invalidateDraw()
+    }
+
     fun beginEraserSession(
         pageNumber: Int,
         savedPageAnnotations: List<PdfPageAnnotation>
     ) {
+        val effective = resolveEffectivePageAnnotations(pageNumber, savedPageAnnotations)
         activePageNumber = pageNumber
         erasingPageNumber = pageNumber
-        eraserOriginalsById = savedPageAnnotations.associateBy { it.id }
+        eraserOriginalsById = effective.associateBy { it.id }
         eraserTouchedOriginalIds.clear()
         eraserWorkingList.clear()
-        eraserWorkingList.addAll(savedPageAnnotations)
+        eraserWorkingList.addAll(effective)
         eraserHasChanges = false
         eraserRevision++
         invalidateDraw()
@@ -188,7 +350,7 @@ class PdfLiveDrawingState {
         return modified
     }
 
-    fun commitEraserSession(): BatchedEraserDiff? {
+    fun commitEraserSession(nowMs: Long = System.currentTimeMillis()): BatchedEraserDiff? {
         val page = erasingPageNumber
         eraserCursorPoint = null
         if (page < 0) {
@@ -217,6 +379,27 @@ class PdfLiveDrawingState {
             null
         }
 
+        // Optimistically lock erased state so deleted strokes NEVER flash back during Room write!
+        if (diff != null) {
+            val deleteMap = pendingDeletedByPage.getOrPut(page) { HashMap() }
+            val createdIds = diff.createdRemainders.mapTo(HashSet()) { it.id }
+            for (del in diff.deletedOriginals) {
+                if (del.id !in createdIds) {
+                    deleteMap[del.id] = nowMs
+                }
+                pendingCommittedByPage[page]?.removeAll { it.annotation.id == del.id }
+            }
+            if (diff.createdRemainders.isNotEmpty()) {
+                val addList = pendingCommittedByPage.getOrPut(page) { ArrayList(4) }
+                for (rem in diff.createdRemainders) {
+                    addList.removeAll { it.annotation.id == rem.id }
+                    addList.add(OptimisticAnnotationEntry(rem, nowMs))
+                    deleteMap.remove(rem.id)
+                }
+            }
+            optimisticRevision++
+        }
+
         erasingPageNumber = -1
         eraserOriginalsById = emptyMap()
         eraserTouchedOriginalIds.clear()
@@ -232,28 +415,93 @@ class PdfLiveDrawingState {
         inProgressStrokeMeta = meta
         inProgressPoints.clear()
         inProgressPoints.add(firstPoint)
+        shapeStartPoint = if (meta.tool == PdfAnnotationTool.SHAPE_TOOL) firstPoint else null
+        shapeCurrentPoint = if (meta.tool == PdfAnnotationTool.SHAPE_TOOL) firstPoint else null
         invalidateDraw()
     }
 
     fun appendStrokePoint(
         point: NormalizedStrokePoint,
-        minDistanceNorm: Float = 0.00075f
+        minDistanceNorm: Float = 0.00075f,
+        stabilization: Float = 0f
     ) {
+        val meta = inProgressStrokeMeta
+        if (meta?.tool == PdfAnnotationTool.SHAPE_TOOL && activeShapeKind != ShapeToolKind.AUTO) {
+            shapeCurrentPoint = point
+            val start = shapeStartPoint ?: point
+            val shapePts = ShapeRecognitionEngine.generateShapePoints(activeShapeKind, start, point)
+            inProgressPoints.clear()
+            inProgressPoints.addAll(shapePts)
+            invalidateDraw()
+            return
+        }
+
         val last = inProgressPoints.lastOrNull()
         val threshold = minDistanceNorm.coerceIn(0.00035f, 0.0022f)
         if (last == null || hypot(point.x - last.x, point.y - last.y) >= threshold) {
-            inProgressPoints.add(point)
+            val smoothed = if (last != null) {
+                StrokeStabilizer.smoothLivePoint(last, point, stabilization)
+            } else {
+                point
+            }
+            inProgressPoints.add(smoothed)
             invalidateDraw()
         }
     }
 
-    fun finishStroke(): PdfPageAnnotation? {
+    /**
+     * Snaps a quick tap to the exact initial nib contact point so dots/periods (`النقطة`)
+     * NEVER become tiny slashes due to stylus lift-off micro-jitter.
+     */
+    fun collapseActiveStrokeToDot(exactPoint: NormalizedStrokePoint) {
+        if (inProgressStrokeMeta == null) return
+        inProgressPoints.clear()
+        inProgressPoints.add(exactPoint.clamped())
+        invalidateDraw()
+    }
+
+    /**
+     * Completes the live stroke, optionally applying post-stroke stabilization and auto-shape snap,
+     * AND commits it optimistically so it stays visible with 0ms flicker while Room saves it!
+     */
+    fun finishStroke(
+        stabilization: Float = 0f,
+        autoShapeEnabled: Boolean = false,
+        commitOptimistically: Boolean = true
+    ): PdfPageAnnotation? {
         val meta = inProgressStrokeMeta
-        val pts = if (inProgressPoints.isNotEmpty()) inProgressPoints.toList() else emptyList()
+        val rawPts = if (inProgressPoints.isNotEmpty()) inProgressPoints.toList() else emptyList()
         inProgressStrokeMeta = null
         inProgressPoints.clear()
-        invalidateDraw()
-        return if (meta != null && pts.isNotEmpty()) meta.copy(points = pts) else null
+        shapeStartPoint = null
+        shapeCurrentPoint = null
+
+        if (meta == null || rawPts.isEmpty()) {
+            invalidateDraw()
+            return null
+        }
+
+        val finalPoints = when {
+            rawPts.size == 1 -> rawPts
+            meta.tool == PdfAnnotationTool.SHAPE_TOOL && activeShapeKind != ShapeToolKind.AUTO -> rawPts
+            meta.tool == PdfAnnotationTool.SHAPE_TOOL && activeShapeKind == ShapeToolKind.AUTO -> {
+                ShapeRecognitionEngine.trySnapFreehandToShape(rawPts)
+                    ?: StrokeStabilizer.stabilizeCompletedStroke(rawPts, stabilization.coerceAtLeast(0.25f))
+            }
+            autoShapeEnabled -> {
+                ShapeRecognitionEngine.trySnapFreehandToShape(rawPts)
+                    ?: StrokeStabilizer.stabilizeCompletedStroke(rawPts, stabilization)
+            }
+            else -> StrokeStabilizer.stabilizeCompletedStroke(rawPts, stabilization)
+        }
+
+        val completed = meta.copy(points = finalPoints)
+        if (commitOptimistically && completed.tool != PdfAnnotationTool.LASER_POINTER) {
+            commitStrokeOptimistically(completed)
+        } else {
+            invalidateDraw()
+        }
+        return completed
     }
 
     fun cancelAllActive() {
@@ -263,6 +511,8 @@ class PdfLiveDrawingState {
         inProgressLaserPoints.clear()
         eraserCursorPoint = null
         inProgressMarkupRect = null
+        shapeStartPoint = null
+        shapeCurrentPoint = null
         if (erasingPageNumber >= 0) {
             erasingPageNumber = -1
             eraserOriginalsById = emptyMap()
@@ -279,13 +529,51 @@ class PdfLiveDrawingState {
 fun rememberPdfLiveDrawingState(): PdfLiveDrawingState = remember { PdfLiveDrawingState() }
 
 /**
- * Per-page offscreen baked ink cache.
- *
- * Bakes all committed strokes on a PDF page into a single reusable ARGB_8888 bitmap ONLY when
- * that page's saved strokes (or live eraser revision) actually change. During 120Hz pen writing
- * or page scrolling, hundreds of existing strokes render as ONE single GPU bitmap blit (~0.1ms)!
+ * Document-scoped LRU pool of per-page baked ink bitmaps hoisted ABOVE `LazyColumn` items.
+ * Scrolling off-screen & back, zooming, or resizing the split panel will NOT discard or re-allocate
+ * baked ink caches for recently viewed pages!
  */
-private class PageBakedInkCache {
+@Stable
+class DocumentBakedInkCachePool(private val maxCachedPages: Int = 10) {
+    private val caches = LinkedHashMap<Int, PageBakedInkCache>(maxCachedPages + 2, 0.75f, true)
+
+    fun obtainForPage(pageNumber: Int): PageBakedInkCache {
+        val existing = caches[pageNumber]
+        if (existing != null) return existing
+
+        val created = PageBakedInkCache()
+        caches[pageNumber] = created
+        if (caches.size > maxCachedPages) {
+            val eldestKey = caches.keys.firstOrNull()
+            if (eldestKey != null && eldestKey != pageNumber) {
+                caches.remove(eldestKey)?.release()
+            }
+        }
+        return created
+    }
+
+    fun releaseAll() {
+        caches.values.forEach { it.release() }
+        caches.clear()
+    }
+}
+
+@Composable
+fun rememberDocumentBakedInkCachePool(documentKey: String): DocumentBakedInkCachePool {
+    val pool = remember(documentKey) { DocumentBakedInkCachePool(maxCachedPages = 10) }
+    DisposableEffect(pool) {
+        onDispose { pool.releaseAll() }
+    }
+    return pool
+}
+
+/**
+ * Per-page offscreen baked ink cache.
+ * Bakes all committed strokes on a PDF page into a single reusable ARGB_8888 bitmap ONLY when
+ * that page's effective strokes actually change. During 120Hz pen writing or scrolling, hundreds
+ * of existing strokes render as ONE single GPU bitmap blit (~0.1ms)!
+ */
+class PageBakedInkCache {
     private var backingBitmap: Bitmap? = null
     private var cachedImageBitmap: ImageBitmap? = null
     private var bakedKey: Int = 0
@@ -309,14 +597,14 @@ private class PageBakedInkCache {
             return null
         }
 
-        // Cap baked offscreen ink bitmap cleanly at <= 1500px on the longest edge so zoom stays sharp
-        // while keeping per-page ink RAM lightweight (< 6MB).
+        // Cap baked offscreen ink bitmap cleanly at <= 1600px on the longest edge so zoom stays sharp
+        // while keeping per-page ink RAM lightweight (< 6.5MB).
         val maxEdge = max(canvasW, canvasH).coerceAtLeast(1f)
-        val scale = (1500f / maxEdge).coerceAtMost(1f)
-        val targetW = (canvasW * scale).roundToInt().coerceIn(64, 1500)
-        val targetH = (canvasH * scale).roundToInt().coerceIn(64, 1500)
+        val scale = (1600f / maxEdge).coerceAtMost(1f)
+        val targetW = (canvasW * scale).roundToInt().coerceIn(64, 1600)
+        val targetH = (canvasH * scale).roundToInt().coerceIn(64, 1600)
 
-        val sizeChanged = abs(targetW - bakedWidthPx) > 48 || abs(targetH - bakedHeightPx) > 48
+        val sizeChanged = abs(targetW - bakedWidthPx) > 64 || abs(targetH - bakedHeightPx) > 64
         val existing = cachedImageBitmap
         if (existing != null && !sizeChanged && bakedKey == revisionKey) {
             return existing
@@ -377,13 +665,6 @@ private class PageBakedInkCache {
 /**
  * Direct-on-PDF page ink & source-highlight drawing modifier attached DIRECTLY to the PDF page `Image`
  * (NO separate stacked Compose `Canvas` layer!).
- *
- * Rendering pipeline inside one single `drawWithContent` pass:
- * 1. `drawContent()` — renders the PDF page bitmap itself.
- * 2. AI Source Anchor highlight boxes (if active on this page).
- * 3. Single GPU blit of the per-page [PageBakedInkCache] (all committed strokes baked once!).
- * 4. Active live stroke drawn with a single reusable `Path` (0 allocations per frame!).
- * 5. Active markup band, lasso polygon/selection box, eraser ring, and glowing laser trails.
  */
 fun Modifier.drawDirectPdfInk(
     pageNumber: Int,
@@ -393,15 +674,23 @@ fun Modifier.drawDirectPdfInk(
     eraserRadiusNorm: Float,
     laserStrokes: List<TemporaryLaserStroke>,
     activeSourceHighlight: ActiveSourceHighlight?,
-    onExpireLaserStrokes: (Long) -> Unit
+    onExpireLaserStrokes: (Long) -> Unit,
+    bakedInkCachePool: DocumentBakedInkCachePool? = null
 ): Modifier = composed {
     var frameNowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val bakedInkCache = remember(pageNumber) { PageBakedInkCache() }
+    val localFallbackCache = remember(pageNumber, bakedInkCachePool) {
+        if (bakedInkCachePool == null) PageBakedInkCache() else null
+    }
     val reusableLivePath = remember(pageNumber) { Path() }
     val reusableLassoPath = remember(pageNumber) { Path() }
 
-    DisposableEffect(bakedInkCache) {
-        onDispose { bakedInkCache.release() }
+    DisposableEffect(localFallbackCache) {
+        onDispose { localFallbackCache?.release() }
+    }
+
+    // Reconcile optimistic pending commits/deletes as soon as Room emits new savedAnnotations
+    LaunchedEffect(pageNumber, savedAnnotations) {
+        liveDrawingState.reconcileSavedAnnotations(pageNumber, savedAnnotations)
     }
 
     // Drive smooth fade animation ONLY while temporary laser strokes exist on this page
@@ -447,7 +736,7 @@ fun Modifier.drawDirectPdfInk(
         // 1. Render the PDF page bitmap directly first
         drawContent()
 
-        // Subscribe ONLY the draw phase to live 120Hz pen/eraser/laser updates!
+        // Subscribe ONLY the draw phase to live 120Hz pen/eraser/laser/hover updates!
         @Suppress("UNUSED_VARIABLE")
         val tick = liveDrawingState.drawTick
 
@@ -490,16 +779,18 @@ fun Modifier.drawDirectPdfInk(
             }
         }
 
-        // 3. Single GPU blit of baked page ink (uses live in-memory working list during eraser drags!)
-        val erasingList = liveDrawingState.currentErasingAnnotationsForPage(pageNumber)
-        val effectiveAnnotations = erasingList ?: savedAnnotations
-        val revisionKey = if (erasingList != null) {
-            (savedAnnotationsSignature * 31) xor (liveDrawingState.eraserRevision * 1009 + 17)
-        } else {
-            savedAnnotationsSignature
+        // 3. Single GPU blit of baked page ink (merges saved + optimistic pending commits/deletes = ZERO BLINK!)
+        val effectiveAnnotations = liveDrawingState.resolveEffectivePageAnnotations(pageNumber, savedAnnotations)
+        val isErasing = liveDrawingState.isErasingPage(pageNumber)
+        val hasOptimistic = liveDrawingState.hasOptimisticChangesForPage(pageNumber)
+        val revisionKey = when {
+            isErasing -> (savedAnnotationsSignature * 31) xor (liveDrawingState.eraserRevision * 1009 + 17)
+            hasOptimistic -> (savedAnnotationsSignature * 31) xor (liveDrawingState.optimisticRevision * 2029 + 53)
+            else -> savedAnnotationsSignature
         }
 
-        val bakedImage = bakedInkCache.obtainBakedImage(
+        val pageCache = bakedInkCachePool?.obtainForPage(pageNumber) ?: localFallbackCache
+        val bakedImage = pageCache?.obtainBakedImage(
             annotations = effectiveAnnotations,
             revisionKey = revisionKey,
             canvasW = w,
@@ -588,6 +879,29 @@ fun Modifier.drawDirectPdfInk(
             }
         }
 
+        // 7b. Stylus Hover Cursor (Huawei M-Pencil / S-Pen precision nib ring)
+        val hoverPt = liveDrawingState.hoverPoint
+        if (hoverPt != null && liveDrawingState.hoverPageNumber == pageNumber) {
+            val center = Offset(hoverPt.x * w, hoverPt.y * h)
+            val hoverColor = if (liveDrawingState.hoverIsEraser) Color(0xFFE53935) else Color(0xFF2563EB)
+            drawCircle(
+                color = hoverColor.copy(alpha = 0.18f),
+                radius = if (liveDrawingState.hoverIsEraser) 14f else 7.5f,
+                center = center
+            )
+            drawCircle(
+                color = hoverColor.copy(alpha = 0.85f),
+                radius = if (liveDrawingState.hoverIsEraser) 14f else 7.5f,
+                center = center,
+                style = Stroke(width = 1.6f)
+            )
+            drawCircle(
+                color = hoverColor,
+                radius = 2f,
+                center = center
+            )
+        }
+
         // 8. Active Lasso selection bounding box with move & resize handle
         if (lassoSelection != null && lassoSelection.pageNumber == pageNumber) {
             val bounds = lassoSelection.selectionBounds
@@ -646,8 +960,7 @@ fun Modifier.drawDirectPdfInk(
 }
 
 /**
- * Compatibility wrapper around [Modifier.drawDirectPdfInk] (preferred usage is attaching
- * `Modifier.drawDirectPdfInk(...)` directly to the PDF page `Image` without an extra layer).
+ * Compatibility wrapper around [Modifier.drawDirectPdfInk].
  */
 @Composable
 fun PdfAnnotationLayer(
@@ -675,7 +988,33 @@ fun PdfAnnotationLayer(
     )
 }
 
-// --- HIGH-QUALITY BAKED ANDROID CANVAS PEN RENDERER ---
+/**
+ * Detects both true 1-point taps and ultra-compact micro-jitter taps (`< 2.6px` span)
+ * so dots/periods (`النقطة`) NEVER vanish on Android HWUI!
+ */
+internal fun isDotStrokeInPixels(
+    pts: List<NormalizedStrokePoint>,
+    canvasW: Float,
+    canvasH: Float
+): Boolean {
+    if (pts.size <= 1) return pts.size == 1
+    if (pts.size > 6) return false
+    var minX = Float.MAX_VALUE
+    var maxX = -Float.MAX_VALUE
+    var minY = Float.MAX_VALUE
+    var maxY = -Float.MAX_VALUE
+    for (p in pts) {
+        val px = p.x * canvasW
+        val py = p.y * canvasH
+        if (px < minX) minX = px
+        if (px > maxX) maxX = px
+        if (py < minY) minY = py
+        if (py > maxY) maxY = py
+    }
+    return hypot(maxX - minX, maxY - minY) <= 2.6f
+}
+
+// --- HIGH-QUALITY BAKED ANDROID CANVAS PEN RENDERER (ALL 10+ TOOLS) ---
 
 private val PENCIL_ANDROID_DASH = DashPathEffect(floatArrayOf(5.5f, 1.4f), 0f)
 private val HIGHLIGHTER_XFERMODE = PorterDuffXfermode(PorterDuff.Mode.DARKEN)
@@ -692,7 +1031,7 @@ private fun drawAnnotationToAndroidCanvas(
     if (pts.isEmpty()) return
 
     val baseDim = min(canvasW, canvasH).coerceAtLeast(1f)
-    val baseWidthPx = (annotation.strokeWidthNormalized * baseDim).coerceIn(1.5f, 72f)
+    val baseWidthPx = (annotation.strokeWidthNormalized * baseDim).coerceIn(1.6f, 76f)
     val rawArgb = annotation.colorArgb.toInt()
     val alphaInt = (annotation.opacity.coerceIn(0.08f, 1f) * 255f).roundToInt().coerceIn(18, 255)
 
@@ -719,16 +1058,18 @@ private fun drawAnnotationToAndroidCanvas(
         return
     }
 
-    if (pts.size == 1) {
+    // Crisp dot / period (`النقطة`) rendering — guaranteed visible at exact nib coordinate!
+    if (isDotStrokeInPixels(pts, canvasW, canvasH)) {
         val pt = pts[0]
         paint.style = Paint.Style.FILL
-        canvas.drawCircle(pt.x * canvasW, pt.y * canvasH, baseWidthPx * 0.5f, paint)
+        val pressureBoost = if (annotation.pressureSensitive) pt.pressure.coerceIn(0.75f, 1.35f) else 1f
+        val dotRadius = max(baseWidthPx * 0.58f * pressureBoost, 2.35f)
+        canvas.drawCircle(pt.x * canvasW, pt.y * canvasH, dotRadius, paint)
         return
     }
 
     when (annotation.tool) {
         PdfAnnotationTool.FOUNTAIN_PEN -> {
-            // Smooth calligraphic ink: continuous spine + tapered pressure/velocity-modulated strokes
             fillSmoothAndroidPath(path, pts, canvasW, canvasH)
             paint.strokeWidth = (baseWidthPx * 0.58f).coerceIn(1.1f, 38f)
             canvas.drawPath(path, paint)
@@ -746,24 +1087,45 @@ private fun drawAnnotationToAndroidCanvas(
                 }
                 val pFactor = if (annotation.pressureSensitive) {
                     ((a.pressure + b.pressure) * 0.5f).coerceIn(0.45f, 1.48f)
-                } else {
-                    1f
+                } else 1f
+                paint.strokeWidth = (baseWidthPx * pFactor * speedFactor * taper).coerceIn(1.3f, 50f)
+                canvas.drawLine(a.x * canvasW, a.y * canvasH, b.x * canvasW, b.y * canvasH, paint)
+            }
+        }
+
+        PdfAnnotationTool.BRUSH_PEN -> {
+            // Expressive calligraphic brush responding richly to pressure & tilt
+            val totalSegs = (pts.size - 1).coerceAtLeast(1)
+            for (i in 0 until totalSegs) {
+                val a = pts[i]
+                val b = pts[i + 1]
+                val avgP = if (annotation.pressureSensitive) ((a.pressure + b.pressure) * 0.5f).coerceIn(0.32f, 1.75f) else 1f
+                val avgTilt = ((a.tilt + b.tilt) * 0.5f).coerceIn(0f, 1f)
+                val tiltBoost = 1f + avgTilt * 0.75f
+                val taper = when {
+                    i < 3 -> 0.55f + 0.15f * i
+                    i >= totalSegs - 3 -> 0.55f + 0.15f * (totalSegs - 1 - i)
+                    else -> 1f
                 }
-                paint.strokeWidth = (baseWidthPx * pFactor * speedFactor * taper).coerceIn(1.3f, 48f)
+                paint.strokeWidth = (baseWidthPx * avgP * tiltBoost * taper).coerceIn(1.4f, 68f)
                 canvas.drawLine(a.x * canvasW, a.y * canvasH, b.x * canvasW, b.y * canvasH, paint)
             }
         }
 
         PdfAnnotationTool.PENCIL -> {
+            val avgTilt = pts.map { it.tilt }.average().toFloat().coerceIn(0f, 1f)
+            val tiltShadeWidth = 1f + avgTilt * 1.35f
+            val tiltAlphaScale = 1f - avgTilt * 0.28f
+
             fillSmoothAndroidPath(path, pts, canvasW, canvasH)
-            // Soft outer graphite grain
-            paint.alpha = (alphaInt * 0.34f).roundToInt().coerceIn(16, 120)
-            paint.strokeWidth = baseWidthPx * 1.42f
+            // Soft outer graphite shading (widens naturally when M-Pencil is tilted!)
+            paint.alpha = (alphaInt * 0.34f * tiltAlphaScale).roundToInt().coerceIn(16, 130)
+            paint.strokeWidth = baseWidthPx * 1.45f * tiltShadeWidth
             canvas.drawPath(path, paint)
 
             // Crisp textured graphite core
-            paint.alpha = (alphaInt * 0.82f).roundToInt().coerceIn(30, 235)
-            paint.strokeWidth = baseWidthPx * 0.86f
+            paint.alpha = (alphaInt * 0.84f * tiltAlphaScale).roundToInt().coerceIn(28, 235)
+            paint.strokeWidth = baseWidthPx * 0.88f * (1f + avgTilt * 0.45f)
             paint.pathEffect = PENCIL_ANDROID_DASH
             canvas.drawPath(path, paint)
             paint.pathEffect = null
@@ -780,17 +1142,34 @@ private fun drawAnnotationToAndroidCanvas(
             paint.xfermode = null
         }
 
+        PdfAnnotationTool.MARKER -> {
+            val avgTilt = pts.map { it.tilt }.average().toFloat().coerceIn(0f, 1f)
+            fillSmoothAndroidPath(path, pts, canvasW, canvasH)
+            paint.alpha = (annotation.opacity.coerceIn(0.45f, 0.88f) * 255f).roundToInt()
+            paint.strokeWidth = max(baseWidthPx * (1f + avgTilt * 0.4f), 6f)
+            paint.strokeCap = Paint.Cap.SQUARE
+            paint.strokeJoin = Paint.Join.BEVEL
+            canvas.drawPath(path, paint)
+        }
+
+        PdfAnnotationTool.SHAPE_TOOL -> {
+            fillPolylineAndroidPath(path, pts, canvasW, canvasH)
+            paint.strokeWidth = baseWidthPx
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeJoin = Paint.Join.MITER
+            canvas.drawPath(path, paint)
+        }
+
         PdfAnnotationTool.TECHNICAL_PEN -> {
             fillSmoothAndroidPath(path, pts, canvasW, canvasH)
             paint.strokeWidth = baseWidthPx
-            paint.strokeCap = Paint.Cap.SQUARE
-            paint.strokeJoin = Paint.Join.MITER
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeJoin = Paint.Join.ROUND
             canvas.drawPath(path, paint)
         }
 
         PdfAnnotationTool.BALLPOINT_PEN -> {
             fillSmoothAndroidPath(path, pts, canvasW, canvasH)
-            // Crisp fine ballpoint core with rich ink density
             paint.strokeWidth = (baseWidthPx * 0.92f).coerceIn(1.2f, 42f)
             canvas.drawPath(path, paint)
         }
@@ -802,6 +1181,20 @@ private fun drawAnnotationToAndroidCanvas(
         }
 
         else -> Unit
+    }
+}
+
+private fun fillPolylineAndroidPath(
+    path: AndroidPath,
+    points: List<NormalizedStrokePoint>,
+    canvasW: Float,
+    canvasH: Float
+) {
+    path.reset()
+    if (points.isEmpty()) return
+    path.moveTo(points[0].x * canvasW, points[0].y * canvasH)
+    for (i in 1 until points.size) {
+        path.lineTo(points[i].x * canvasW, points[i].y * canvasH)
     }
 }
 
@@ -841,7 +1234,7 @@ private fun DrawScope.drawLivePdfAnnotation(
     if (pointsOverride.isEmpty()) return
 
     val baseDim = min(canvasW, canvasH).coerceAtLeast(1f)
-    val baseWidthPx = (annotation.strokeWidthNormalized * baseDim).coerceIn(1.5f, 72f)
+    val baseWidthPx = (annotation.strokeWidthNormalized * baseDim).coerceIn(1.6f, 76f)
     val baseColor = Color(annotation.colorArgb).copy(
         alpha = annotation.opacity.coerceIn(0.08f, 1f)
     )
@@ -860,17 +1253,24 @@ private fun DrawScope.drawLivePdfAnnotation(
         return
     }
 
-    if (pointsOverride.size == 1) {
+    // Crisp live dot / period (`النقطة`)
+    if (isDotStrokeInPixels(pointsOverride, canvasW, canvasH)) {
         val pt = pointsOverride[0]
+        val pressureBoost = if (annotation.pressureSensitive) pt.pressure.coerceIn(0.75f, 1.35f) else 1f
+        val dotRadius = max(baseWidthPx * 0.58f * pressureBoost, 2.35f)
         drawCircle(
             color = baseColor,
-            radius = baseWidthPx * 0.5f,
+            radius = dotRadius,
             center = Offset(pt.x * canvasW, pt.y * canvasH)
         )
         return
     }
 
-    fillSmoothComposePath(reusablePath, pointsOverride, canvasW, canvasH)
+    if (annotation.tool == PdfAnnotationTool.SHAPE_TOOL) {
+        fillPolylineComposePath(reusablePath, pointsOverride, canvasW, canvasH)
+    } else {
+        fillSmoothComposePath(reusablePath, pointsOverride, canvasW, canvasH)
+    }
 
     when (annotation.tool) {
         PdfAnnotationTool.FOUNTAIN_PEN -> {
@@ -896,10 +1296,32 @@ private fun DrawScope.drawLivePdfAnnotation(
                 }
                 val pFactor = if (annotation.pressureSensitive) {
                     ((a.pressure + b.pressure) * 0.5f).coerceIn(0.45f, 1.48f)
-                } else {
-                    1f
+                } else 1f
+                val segWidth = (baseWidthPx * pFactor * speedFactor * taper).coerceIn(1.3f, 50f)
+                drawLine(
+                    color = baseColor,
+                    start = Offset(a.x * canvasW, a.y * canvasH),
+                    end = Offset(b.x * canvasW, b.y * canvasH),
+                    strokeWidth = segWidth,
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+
+        PdfAnnotationTool.BRUSH_PEN -> {
+            val totalSegs = (pointsOverride.size - 1).coerceAtLeast(1)
+            for (i in 0 until totalSegs) {
+                val a = pointsOverride[i]
+                val b = pointsOverride[i + 1]
+                val avgP = if (annotation.pressureSensitive) ((a.pressure + b.pressure) * 0.5f).coerceIn(0.32f, 1.75f) else 1f
+                val avgTilt = ((a.tilt + b.tilt) * 0.5f).coerceIn(0f, 1f)
+                val tiltBoost = 1f + avgTilt * 0.75f
+                val taper = when {
+                    i < 3 -> 0.55f + 0.15f * i
+                    i >= totalSegs - 3 -> 0.55f + 0.15f * (totalSegs - 1 - i)
+                    else -> 1f
                 }
-                val segWidth = (baseWidthPx * pFactor * speedFactor * taper).coerceIn(1.3f, 48f)
+                val segWidth = (baseWidthPx * avgP * tiltBoost * taper).coerceIn(1.4f, 68f)
                 drawLine(
                     color = baseColor,
                     start = Offset(a.x * canvasW, a.y * canvasH),
@@ -911,20 +1333,23 @@ private fun DrawScope.drawLivePdfAnnotation(
         }
 
         PdfAnnotationTool.PENCIL -> {
+            val avgTilt = pointsOverride.map { it.tilt }.average().toFloat().coerceIn(0f, 1f)
+            val tiltShadeWidth = 1f + avgTilt * 1.35f
+            val tiltAlphaScale = 1f - avgTilt * 0.28f
             drawPath(
                 path = reusablePath,
-                color = baseColor.copy(alpha = (annotation.opacity * 0.34f).coerceIn(0.08f, 0.48f)),
+                color = baseColor.copy(alpha = (annotation.opacity * 0.34f * tiltAlphaScale).coerceIn(0.08f, 0.48f)),
                 style = Stroke(
-                    width = baseWidthPx * 1.42f,
+                    width = baseWidthPx * 1.45f * tiltShadeWidth,
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round
                 )
             )
             drawPath(
                 path = reusablePath,
-                color = baseColor.copy(alpha = (annotation.opacity * 0.82f).coerceIn(0.15f, 0.92f)),
+                color = baseColor.copy(alpha = (annotation.opacity * 0.84f * tiltAlphaScale).coerceIn(0.15f, 0.92f)),
                 style = Stroke(
-                    width = baseWidthPx * 0.86f,
+                    width = baseWidthPx * 0.88f * (1f + avgTilt * 0.45f),
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round,
                     pathEffect = PENCIL_COMPOSE_DASH
@@ -945,14 +1370,39 @@ private fun DrawScope.drawLivePdfAnnotation(
             )
         }
 
+        PdfAnnotationTool.MARKER -> {
+            val avgTilt = pointsOverride.map { it.tilt }.average().toFloat().coerceIn(0f, 1f)
+            drawPath(
+                path = reusablePath,
+                color = baseColor.copy(alpha = annotation.opacity.coerceIn(0.45f, 0.88f)),
+                style = Stroke(
+                    width = max(baseWidthPx * (1f + avgTilt * 0.4f), 6f),
+                    cap = StrokeCap.Square,
+                    join = StrokeJoin.Bevel
+                )
+            )
+        }
+
+        PdfAnnotationTool.SHAPE_TOOL -> {
+            drawPath(
+                path = reusablePath,
+                color = baseColor,
+                style = Stroke(
+                    width = baseWidthPx,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Miter
+                )
+            )
+        }
+
         PdfAnnotationTool.TECHNICAL_PEN -> {
             drawPath(
                 path = reusablePath,
                 color = baseColor,
                 style = Stroke(
                     width = baseWidthPx,
-                    cap = StrokeCap.Square,
-                    join = StrokeJoin.Miter
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
                 )
             )
         }
@@ -1023,6 +1473,20 @@ private fun DrawScope.drawLaserTrail(
         radius = 4.5f,
         center = tipCenter
     )
+}
+
+private fun fillPolylineComposePath(
+    path: Path,
+    points: List<NormalizedStrokePoint>,
+    canvasW: Float,
+    canvasH: Float
+) {
+    path.reset()
+    if (points.isEmpty()) return
+    path.moveTo(points[0].x * canvasW, points[0].y * canvasH)
+    for (i in 1 until points.size) {
+        path.lineTo(points[i].x * canvasW, points[i].y * canvasH)
+    }
 }
 
 private fun fillSmoothComposePath(

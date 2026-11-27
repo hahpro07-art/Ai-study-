@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -138,6 +139,13 @@ class MainActivity : ComponentActivity() {
         // STEP 1: Mandatory App Check configuration with launch Intent before UI/ViewModels
         configureAppCheck(this, intent)
 
+        // Initialize honest stylus device telemetry (Huawei MatePad / Samsung / Xiaomi / etc.)
+        com.example.domain.pdf.StylusHardwareEventBus.initDeviceInfo(
+            manufacturer = Build.MANUFACTURER.orEmpty(),
+            brand = Build.BRAND.orEmpty(),
+            model = Build.MODEL.orEmpty()
+        )
+
         enableEdgeToEdge()
 
         setContent {
@@ -176,6 +184,7 @@ class MainActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         when (event.keyCode) {
             KeyEvent.KEYCODE_STYLUS_BUTTON_PRIMARY -> {
+                com.example.domain.pdf.StylusHardwareEventBus.reportHardwareButtonEvent()
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                     stylusButtonController.onPrimaryButtonDown(event.eventTime)
                     return true
@@ -188,6 +197,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             KeyEvent.KEYCODE_STYLUS_BUTTON_SECONDARY -> {
+                com.example.domain.pdf.StylusHardwareEventBus.reportHardwareButtonEvent()
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                     stylusButtonController.onSecondaryButtonDown(event.eventTime)
                     return true
@@ -203,6 +213,7 @@ class MainActivity : ComponentActivity() {
             KeyEvent.KEYCODE_STYLUS_BUTTON_TAIL,
             KeyEvent.KEYCODE_F20,
             KeyEvent.KEYCODE_F19 -> {
+                com.example.domain.pdf.StylusHardwareEventBus.reportHardwareButtonEvent()
                 if (event.action == KeyEvent.ACTION_UP) {
                     stylusButtonController.onDirectBarrelDoubleTap(event.eventTime)
                     return true
@@ -223,18 +234,33 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Inspects stylus hover & touch MotionEvents so pressing/double-tapping the physical stylus
-     * barrel button works reliably across Samsung S Pen, Xiaomi Pen, Huawei/Honor M-Pencil,
-     * OPPO Pencil, vivo Pencil, and Lenovo Precision Pen — EVEN while hovering above the screen!
+     * Inspects stylus hover & touch MotionEvents for real hardware pressure, tilt angle (AXIS_TILT),
+     * TOOL_TYPE_ERASER mode (used by Huawei M-Pencil OS double-tap-to-eraser), and physical barrel buttons.
      */
     private fun inspectStylusMotionButtons(ev: MotionEvent) {
         if (ev.pointerCount <= 0) return
         val toolType = ev.getToolType(0)
         if (toolType != MotionEvent.TOOL_TYPE_STYLUS && toolType != MotionEvent.TOOL_TYPE_ERASER) return
 
+        val actionMasked = ev.actionMasked
+        val isHover = actionMasked == MotionEvent.ACTION_HOVER_MOVE ||
+            actionMasked == MotionEvent.ACTION_HOVER_ENTER ||
+            actionMasked == MotionEvent.ACTION_HOVER_EXIT
+        val tiltRad = runCatching { ev.getAxisValue(MotionEvent.AXIS_TILT, 0) }.getOrDefault(0f)
+        com.example.domain.pdf.StylusHardwareEventBus.reportStylusSample(
+            pressure = ev.pressure,
+            tiltRad = tiltRad,
+            isHover = isHover,
+            isEraserToolType = toolType == MotionEvent.TOOL_TYPE_ERASER
+        )
+
         val nowMs = ev.eventTime
         val primaryPressed = (ev.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
         val secondaryPressed = (ev.buttonState and MotionEvent.BUTTON_STYLUS_SECONDARY) != 0
+
+        if (primaryPressed || secondaryPressed) {
+            com.example.domain.pdf.StylusHardwareEventBus.reportHardwareButtonEvent()
+        }
 
         if (primaryPressed && !motionStylusPrimaryDown) {
             motionStylusPrimaryDown = true
@@ -439,6 +465,7 @@ private fun StudyAppShell(
     val subjectPdfPages by viewModel.subjectPdfPages.collectAsStateWithLifecycle()
     val subjectPdfChunks by viewModel.subjectPdfChunks.collectAsStateWithLifecycle()
     val activeFileAnnotations by viewModel.activeFileAnnotations.collectAsStateWithLifecycle()
+    val activeDocumentAiMemory by viewModel.activeDocumentAiMemory.collectAsStateWithLifecycle()
     val penToolSettingsMap by viewModel.penToolSettingsMap.collectAsStateWithLifecycle()
     val annotationHistoryByFile by viewModel.annotationHistoryByFile.collectAsStateWithLifecycle()
     val subjectArtifacts by viewModel.subjectArtifacts.collectAsStateWithLifecycle()
@@ -617,6 +644,23 @@ private fun StudyAppShell(
             onSelectTutorStyle = { viewModel.setTutorTeachingStyle(it) },
             onSetSelectedSnippet = { viewModel.setSelectedSnippet(it) },
             onDismissBanner = { viewModel.dismissBanner() },
+            globalAiMemory = prefs.globalAiMemory,
+            activeDocumentAiMemory = activeDocumentAiMemory,
+            customPenPresets = prefs.customPenPresets,
+            favoritePenColors = prefs.favoritePenColors,
+            onUpdateGlobalAiMemory = { viewModel.updateGlobalAiMemory(it) },
+            onUpdateDocumentAiMemory = { instructions, enabled ->
+                viewModel.updateDocumentAiMemory(instructions, enabled)
+            },
+            onAddDocumentMemoryNote = { title, content, pageHint ->
+                viewModel.addDocumentMemoryNote(title, content, pageHint)
+            },
+            onDeleteDocumentMemoryNote = { noteId ->
+                viewModel.deleteDocumentMemoryNote(noteId)
+            },
+            onSaveCustomPenPreset = { viewModel.saveCustomPenPreset(it) },
+            onDeleteCustomPenPreset = { viewModel.deleteCustomPenPreset(it) },
+            onToggleFavoritePenColor = { viewModel.toggleFavoritePenColor(it) },
             classroomActions = com.example.ui.components.ClassroomActions(
                 onPrepareFullLesson = { force -> viewModel.prepareFullLessonForActiveTopic(force) },
                 onSwitchBoard = { boardId, speak -> viewModel.switchClassroomBoard(boardId, speak) },

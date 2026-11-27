@@ -1,0 +1,388 @@
+package com.example.domain.pdf
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+/**
+ * Geometric shape kinds supported by [PdfAnnotationTool.SHAPE_TOOL] and Auto-Shape Recognition.
+ */
+enum class ShapeToolKind(val titleAr: String, val titleEn: String) {
+    AUTO("تلقائي ذكي", "Auto Snap"),
+    LINE("خط مستقيم", "Line"),
+    ARROW("سهم", "Arrow"),
+    RECTANGLE("مستطيل", "Rectangle"),
+    ELLIPSE("دائرة / بيضاوي", "Circle / Oval"),
+    TRIANGLE("مثلث", "Triangle");
+
+    companion object {
+        fun fromRaw(raw: String?): ShapeToolKind =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: AUTO
+    }
+}
+
+/**
+ * Real-time stroke stabilization & weighted smoothing engine (inspired by Goodnotes & Samsung Notes).
+ *
+ * - At `stabilization = 0f`: raw 120Hz hardware input (zero smoothing).
+ * - At `stabilization = 0.5f..1.0f`: applies exponential weighted moving average + Chaikin corner softening
+ *   while preserving crisp start/end anchors and exact single-tap dots.
+ */
+object StrokeStabilizer {
+
+    /**
+     * Smooths an incoming live point against the previous point using exponential weighted smoothing.
+     * `stabilization` in `[0f..1f]`.
+     */
+    fun smoothLivePoint(
+        previous: NormalizedStrokePoint,
+        incoming: NormalizedStrokePoint,
+        stabilization: Float
+    ): NormalizedStrokePoint {
+        val s = stabilization.coerceIn(0f, 1f)
+        if (s <= 0.02f) return incoming
+        // Higher stabilization = lower alpha (more weight on previous trajectory, smoother line)
+        val alpha = (1f - s * 0.62f).coerceIn(0.32f, 1f)
+        return NormalizedStrokePoint(
+            x = (previous.x + (incoming.x - previous.x) * alpha).coerceIn(0f, 1f),
+            y = (previous.y + (incoming.y - previous.y) * alpha).coerceIn(0f, 1f),
+            pressure = (previous.pressure + (incoming.pressure - previous.pressure) * 0.55f).coerceIn(0.15f, 1.6f),
+            tilt = (previous.tilt + (incoming.tilt - previous.tilt) * 0.5f).coerceIn(0f, 1f)
+        )
+    }
+
+    /**
+     * Post-stroke lightweight Chaikin smoothing pass when `stabilization >= 0.25f`.
+     * Never distorts single-tap dots (`points.size <= 2`).
+     */
+    fun stabilizeCompletedStroke(
+        points: List<NormalizedStrokePoint>,
+        stabilization: Float
+    ): List<NormalizedStrokePoint> {
+        val s = stabilization.coerceIn(0f, 1f)
+        if (points.size < 4 || s < 0.22f) return points
+
+        val weight = (s * 0.35f).coerceIn(0.08f, 0.32f)
+        val out = ArrayList<NormalizedStrokePoint>(points.size)
+        out.add(points.first())
+        for (i in 1 until points.lastIndex) {
+            val prev = points[i - 1]
+            val curr = points[i]
+            val next = points[i + 1]
+            val avgX = (prev.x + next.x) * 0.5f
+            val avgY = (prev.y + next.y) * 0.5f
+            out.add(
+                NormalizedStrokePoint(
+                    x = (curr.x * (1f - weight) + avgX * weight).coerceIn(0f, 1f),
+                    y = (curr.y * (1f - weight) + avgY * weight).coerceIn(0f, 1f),
+                    pressure = curr.pressure,
+                    tilt = curr.tilt
+                )
+            )
+        }
+        out.add(points.last())
+        return out
+    }
+}
+
+/**
+ * Pure-Kotlin Geometric Shape Generator & Freehand-to-Shape Recognizer.
+ *
+ * Powers both:
+ * 1. Explicit [PdfAnnotationTool.SHAPE_TOOL] (Line, Arrow, Rectangle, Circle/Ellipse, Triangle).
+ * 2. Goodnotes/Apple-Notes-style **Auto-Shape Snap** (converts rough hand-drawn lines, arrows,
+ *    rectangles, triangles, and circles/ellipses into crisp geometric vectors!).
+ */
+object ShapeRecognitionEngine {
+
+    /**
+     * Generates clean normalized points for a shape dragged from [start] to [end].
+     */
+    fun generateShapePoints(
+        kind: ShapeToolKind,
+        start: NormalizedStrokePoint,
+        end: NormalizedStrokePoint,
+        pageAspectRatio: Float = 0.707f
+    ): List<NormalizedStrokePoint> {
+        val sx = start.x.coerceIn(0f, 1f)
+        val sy = start.y.coerceIn(0f, 1f)
+        val ex = end.x.coerceIn(0f, 1f)
+        val ey = end.y.coerceIn(0f, 1f)
+
+        return when (kind) {
+            ShapeToolKind.AUTO,
+            ShapeToolKind.LINE -> buildStraightLine(sx, sy, ex, ey)
+            ShapeToolKind.ARROW -> buildArrow(sx, sy, ex, ey, pageAspectRatio)
+            ShapeToolKind.RECTANGLE -> buildRectangle(
+                min(sx, ex), min(sy, ey),
+                max(sx, ex), max(sy, ey)
+            )
+            ShapeToolKind.ELLIPSE -> buildEllipse(
+                cx = (sx + ex) * 0.5f,
+                cy = (sy + ey) * 0.5f,
+                rx = abs(ex - sx) * 0.5f,
+                ry = abs(ey - sy) * 0.5f
+            )
+            ShapeToolKind.TRIANGLE -> buildTriangle(
+                min(sx, ex), min(sy, ey),
+                max(sx, ex), max(sy, ey)
+            )
+        }
+    }
+
+    /**
+     * Attempts to recognize a rough freehand stroke as a clean geometric shape
+     * (Straight Line, Circle/Ellipse, Rectangle, or Triangle).
+     * Returns `null` if the stroke looks like normal handwriting / cursive text so text is NEVER mangled!
+     */
+    fun trySnapFreehandToShape(
+        rawPoints: List<NormalizedStrokePoint>,
+        pageAspectRatio: Float = 0.707f
+    ): List<NormalizedStrokePoint>? {
+        if (rawPoints.size < 6) return null
+
+        var minX = 1f
+        var maxX = 0f
+        var minY = 1f
+        var maxY = 0f
+        var pathLen = 0f
+        for (i in rawPoints.indices) {
+            val p = rawPoints[i]
+            if (p.x < minX) minX = p.x
+            if (p.x > maxX) maxX = p.x
+            if (p.y < minY) minY = p.y
+            if (p.y > maxY) maxY = p.y
+            if (i > 0) {
+                pathLen += hypot(p.x - rawPoints[i - 1].x, p.y - rawPoints[i - 1].y)
+            }
+        }
+
+        val boxW = maxX - minX
+        val boxH = maxY - minY
+        val diag = hypot(boxW, boxH)
+        if (diag < 0.045f || pathLen < 0.05f) return null
+
+        val first = rawPoints.first()
+        val last = rawPoints.last()
+        val startEndDist = hypot(last.x - first.x, last.y - first.y)
+
+        // 1. STRAIGHT LINE CHECK: path length closely matches direct endpoint distance
+        if (startEndDist >= 0.045f && pathLen / startEndDist <= 1.11f) {
+            val maxPerp = maxDistanceFromLine(rawPoints, first, last)
+            if (maxPerp <= startEndDist * 0.075f) {
+                return buildStraightLine(first.x, first.y, last.x, last.y)
+            }
+        }
+
+        // 2. CLOSED SHAPE CHECK (Circle / Ellipse / Rectangle / Triangle)
+        val isClosed = startEndDist <= max(diag * 0.30f, 0.045f) && pathLen >= diag * 1.9f
+        if (!isClosed || boxW < 0.03f || boxH < 0.03f) return null
+
+        val cx = (minX + maxX) * 0.5f
+        val cy = (minY + maxY) * 0.5f
+        val rx = (boxW * 0.5f).coerceAtLeast(0.01f)
+        val ry = (boxH * 0.5f).coerceAtLeast(0.01f)
+
+        // Measure ellipse fit error: normalized radial distance from unit ellipse should hover near 1.0
+        var radialErrSum = 0f
+        for (p in rawPoints) {
+            val nx = (p.x - cx) / rx
+            val ny = (p.y - cy) / ry
+            val r = hypot(nx, ny)
+            radialErrSum += abs(r - 1f)
+        }
+        val avgEllipseErr = radialErrSum / rawPoints.size
+
+        // Measure rectangle perimeter fit error: distance of each point to nearest bounding-box edge
+        var rectErrSum = 0f
+        for (p in rawPoints) {
+            val dLeft = abs(p.x - minX) / boxW
+            val dRight = abs(p.x - maxX) / boxW
+            val dTop = abs(p.y - minY) / boxH
+            val dBottom = abs(p.y - maxY) / boxH
+            rectErrSum += min(min(dLeft, dRight), min(dTop, dBottom))
+        }
+        val avgRectErr = rectErrSum / rawPoints.size
+
+        // Check circle/ellipse vs rectangle
+        if (avgEllipseErr < 0.17f && avgEllipseErr < avgRectErr * 1.15f) {
+            // If nearly circular in physical page aspect ratio, snap to a true circle!
+            val physicalW = boxW * pageAspectRatio
+            val physicalH = boxH
+            val ratio = if (physicalH > 0f) physicalW / physicalH else 1f
+            return if (ratio in 0.80f..1.25f) {
+                val avgPhysRadius = (physicalW + physicalH) * 0.25f
+                buildEllipse(
+                    cx = cx,
+                    cy = cy,
+                    rx = (avgPhysRadius / pageAspectRatio).coerceAtMost(0.48f),
+                    ry = avgPhysRadius.coerceAtMost(0.48f)
+                )
+            } else {
+                buildEllipse(cx, cy, rx, ry)
+            }
+        }
+
+        if (avgRectErr < 0.12f) {
+            return buildRectangle(minX, minY, maxX, maxY)
+        }
+
+        // Check triangle fit (3 prominent corners / area ratio near 0.5 of bounding box)
+        val polyArea = abs(computePolygonArea(rawPoints))
+        val boxArea = (boxW * boxH).coerceAtLeast(1e-6f)
+        val fillRatio = polyArea / boxArea
+        if (fillRatio in 0.34f..0.60f) {
+            return buildTriangle(minX, minY, maxX, maxY)
+        }
+
+        return null
+    }
+
+    private fun buildStraightLine(
+        sx: Float,
+        sy: Float,
+        ex: Float,
+        ey: Float
+    ): List<NormalizedStrokePoint> {
+        val steps = 8
+        return (0..steps).map { i ->
+            val t = i.toFloat() / steps
+            NormalizedStrokePoint(
+                x = (sx + (ex - sx) * t).coerceIn(0f, 1f),
+                y = (sy + (ey - sy) * t).coerceIn(0f, 1f),
+                pressure = 1f
+            )
+        }
+    }
+
+    private fun buildArrow(
+        sx: Float,
+        sy: Float,
+        ex: Float,
+        ey: Float,
+        aspectRatio: Float
+    ): List<NormalizedStrokePoint> {
+        val dx = (ex - sx) * aspectRatio
+        val dy = ey - sy
+        val len = hypot(dx, dy).coerceAtLeast(0.01f)
+        val angle = atan2(dy, dx)
+        val headLen = (len * 0.22f).coerceIn(0.018f, 0.055f)
+        val spread = 0.52 // ~30 degrees
+
+        val wing1X = (ex - (headLen * cos(angle - spread).toFloat()) / aspectRatio).coerceIn(0f, 1f)
+        val wing1Y = (ey - headLen * sin(angle - spread).toFloat()).coerceIn(0f, 1f)
+        val wing2X = (ex - (headLen * cos(angle + spread).toFloat()) / aspectRatio).coerceIn(0f, 1f)
+        val wing2Y = (ey - headLen * sin(angle + spread).toFloat()).coerceIn(0f, 1f)
+
+        val out = ArrayList<NormalizedStrokePoint>(14)
+        out.addAll(buildStraightLine(sx, sy, ex, ey))
+        out.add(NormalizedStrokePoint(wing1X, wing1Y, 1f))
+        out.add(NormalizedStrokePoint(ex, ey, 1f))
+        out.add(NormalizedStrokePoint(wing2X, wing2Y, 1f))
+        return out
+    }
+
+    private fun buildRectangle(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float
+    ): List<NormalizedStrokePoint> {
+        val corners = listOf(
+            NormalizedStrokePoint(left, top, 1f),
+            NormalizedStrokePoint(right, top, 1f),
+            NormalizedStrokePoint(right, bottom, 1f),
+            NormalizedStrokePoint(left, bottom, 1f),
+            NormalizedStrokePoint(left, top, 1f)
+        )
+        return interpolatePolyline(corners, stepsPerEdge = 5)
+    }
+
+    private fun buildTriangle(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float
+    ): List<NormalizedStrokePoint> {
+        val midX = (left + right) * 0.5f
+        val corners = listOf(
+            NormalizedStrokePoint(midX, top, 1f),
+            NormalizedStrokePoint(right, bottom, 1f),
+            NormalizedStrokePoint(left, bottom, 1f),
+            NormalizedStrokePoint(midX, top, 1f)
+        )
+        return interpolatePolyline(corners, stepsPerEdge = 6)
+    }
+
+    private fun buildEllipse(
+        cx: Float,
+        cy: Float,
+        rx: Float,
+        ry: Float,
+        segments: Int = 44
+    ): List<NormalizedStrokePoint> {
+        val out = ArrayList<NormalizedStrokePoint>(segments + 1)
+        for (i in 0..segments) {
+            val theta = (2.0 * PI * i) / segments
+            val px = (cx + rx * cos(theta).toFloat()).coerceIn(0f, 1f)
+            val py = (cy + ry * sin(theta).toFloat()).coerceIn(0f, 1f)
+            out.add(NormalizedStrokePoint(px, py, 1f))
+        }
+        return out
+    }
+
+    private fun interpolatePolyline(
+        vertices: List<NormalizedStrokePoint>,
+        stepsPerEdge: Int
+    ): List<NormalizedStrokePoint> {
+        val out = ArrayList<NormalizedStrokePoint>(vertices.size * stepsPerEdge)
+        for (i in 0 until vertices.lastIndex) {
+            val a = vertices[i]
+            val b = vertices[i + 1]
+            for (s in 0 until stepsPerEdge) {
+                val t = s.toFloat() / stepsPerEdge
+                out.add(
+                    NormalizedStrokePoint(
+                        x = (a.x + (b.x - a.x) * t).coerceIn(0f, 1f),
+                        y = (a.y + (b.y - a.y) * t).coerceIn(0f, 1f),
+                        pressure = 1f
+                    )
+                )
+            }
+        }
+        out.add(vertices.last())
+        return out
+    }
+
+    private fun maxDistanceFromLine(
+        points: List<NormalizedStrokePoint>,
+        a: NormalizedStrokePoint,
+        b: NormalizedStrokePoint
+    ): Float {
+        val dx = b.x - a.x
+        val dy = b.y - a.y
+        val len = hypot(dx, dy).coerceAtLeast(1e-6f)
+        var maxDist = 0f
+        for (p in points) {
+            val cross = abs((p.x - a.x) * dy - (p.y - a.y) * dx) / len
+            if (cross > maxDist) maxDist = cross
+        }
+        return maxDist
+    }
+
+    private fun computePolygonArea(points: List<NormalizedStrokePoint>): Float {
+        if (points.size < 3) return 0f
+        var sum = 0f
+        for (i in points.indices) {
+            val a = points[i]
+            val b = points[(i + 1) % points.size]
+            sum += (a.x * b.y - b.x * a.y)
+        }
+        return sum * 0.5f
+    }
+}

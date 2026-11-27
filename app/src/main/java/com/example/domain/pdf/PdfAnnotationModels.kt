@@ -22,8 +22,12 @@ enum class PdfInteractionMode(val arLabel: String, val enLabel: String) {
 }
 
 /**
- * All 9 required professional annotation tools inspired by Samsung Notes, Flexcil, and Xodo,
- * plus Markup Underline/Highlight variants.
+ * Complete professional annotation toolset inspired by Goodnotes, Samsung Notes, Flexcil,
+ * Noteshelf, Apple Notes, and Xodo:
+ * 1. Fountain Pen    2. Ballpoint Pen   3. Fineliner (TECHNICAL_PEN for DB compat)
+ * 4. Brush Pen       5. Pencil          6. Highlighter
+ * 7. Marker          8. Eraser          9. Shape Tool
+ * 10. Laser Pointer  + Standard Pen & Lasso Selection.
  */
 enum class PdfAnnotationTool(
     val arLabel: String,
@@ -35,7 +39,8 @@ enum class PdfAnnotationTool(
     val maxWidthDp: Float,
     val defaultOpacity: Float,
     val isDrawingTool: Boolean,
-    val supportsPressure: Boolean
+    val supportsPressure: Boolean,
+    val supportsTilt: Boolean = false
 ) {
     FOUNTAIN_PEN(
         arLabel = "قلم حبر سائل",
@@ -43,47 +48,51 @@ enum class PdfAnnotationTool(
         defaultColorArgb = 0xFF1E3A8AL,
         defaultWidthNorm = 0.0048f,
         defaultWidthDp = 2.4f,
-        minWidthDp = 1.0f,
+        minWidthDp = 0.8f,
         maxWidthDp = 12.0f,
         defaultOpacity = 0.96f,
         isDrawingTool = true,
-        supportsPressure = true
-    ),
-    STANDARD_PEN(
-        arLabel = "قلم قياسي",
-        enLabel = "Standard Pen",
-        defaultColorArgb = 0xFF0F172AL,
-        defaultWidthNorm = 0.0038f,
-        defaultWidthDp = 2.0f,
-        minWidthDp = 0.8f,
-        maxWidthDp = 10.0f,
-        defaultOpacity = 1.0f,
-        isDrawingTool = true,
-        supportsPressure = true
+        supportsPressure = true,
+        supportsTilt = false
     ),
     BALLPOINT_PEN(
         arLabel = "قلم جاف",
         enLabel = "Ballpoint Pen",
-        defaultColorArgb = 0xFF1D4ED8L,
-        defaultWidthNorm = 0.0030f,
+        defaultColorArgb = 0xFF0F172AL,
+        defaultWidthNorm = 0.0032f,
         defaultWidthDp = 1.6f,
-        minWidthDp = 0.8f,
+        minWidthDp = 0.6f,
         maxWidthDp = 8.0f,
-        defaultOpacity = 0.94f,
+        defaultOpacity = 0.96f,
         isDrawingTool = true,
-        supportsPressure = false
+        supportsPressure = false,
+        supportsTilt = false
     ),
     TECHNICAL_PEN(
-        arLabel = "قلم هندسي",
-        enLabel = "Technical Pen",
+        arLabel = "فاين لاينر",
+        enLabel = "Fineliner",
         defaultColorArgb = 0xFF111827L,
         defaultWidthNorm = 0.0022f,
-        defaultWidthDp = 1.2f,
-        minWidthDp = 0.5f,
+        defaultWidthDp = 1.1f,
+        minWidthDp = 0.4f,
         maxWidthDp = 6.0f,
         defaultOpacity = 1.0f,
         isDrawingTool = true,
-        supportsPressure = false
+        supportsPressure = false,
+        supportsTilt = false
+    ),
+    BRUSH_PEN(
+        arLabel = "قلم فرشاة",
+        enLabel = "Brush Pen",
+        defaultColorArgb = 0xFF1D4ED8L,
+        defaultWidthNorm = 0.0072f,
+        defaultWidthDp = 3.8f,
+        minWidthDp = 1.5f,
+        maxWidthDp = 18.0f,
+        defaultOpacity = 0.94f,
+        isDrawingTool = true,
+        supportsPressure = true,
+        supportsTilt = true
     ),
     PENCIL(
         arLabel = "قلم رصاص",
@@ -91,14 +100,15 @@ enum class PdfAnnotationTool(
         defaultColorArgb = 0xFF475569L,
         defaultWidthNorm = 0.0042f,
         defaultWidthDp = 2.2f,
-        minWidthDp = 1.0f,
-        maxWidthDp = 10.0f,
-        defaultOpacity = 0.68f,
+        minWidthDp = 0.8f,
+        maxWidthDp = 12.0f,
+        defaultOpacity = 0.72f,
         isDrawingTool = true,
-        supportsPressure = true
+        supportsPressure = true,
+        supportsTilt = true
     ),
     HIGHLIGHTER(
-        arLabel = "قلم تظليل",
+        arLabel = "تظليل",
         enLabel = "Highlighter",
         defaultColorArgb = 0xFFFACC15L,
         defaultWidthNorm = 0.022f,
@@ -107,7 +117,34 @@ enum class PdfAnnotationTool(
         maxWidthDp = 28.0f,
         defaultOpacity = 0.36f,
         isDrawingTool = true,
-        supportsPressure = false
+        supportsPressure = false,
+        supportsTilt = false
+    ),
+    MARKER(
+        arLabel = "ماركر",
+        enLabel = "Marker",
+        defaultColorArgb = 0xFF00796BL,
+        defaultWidthNorm = 0.014f,
+        defaultWidthDp = 7.5f,
+        minWidthDp = 3.0f,
+        maxWidthDp = 22.0f,
+        defaultOpacity = 0.78f,
+        isDrawingTool = true,
+        supportsPressure = true,
+        supportsTilt = true
+    ),
+    SHAPE_TOOL(
+        arLabel = "أشكال هندسية",
+        enLabel = "Shape Tool",
+        defaultColorArgb = 0xFF1E3A8AL,
+        defaultWidthNorm = 0.0038f,
+        defaultWidthDp = 2.0f,
+        minWidthDp = 0.8f,
+        maxWidthDp = 10.0f,
+        defaultOpacity = 0.96f,
+        isDrawingTool = true,
+        supportsPressure = false,
+        supportsTilt = false
     ),
     ERASER(
         arLabel = "ممحاة",
@@ -119,11 +156,12 @@ enum class PdfAnnotationTool(
         maxWidthDp = 32.0f,
         defaultOpacity = 1.0f,
         isDrawingTool = false,
-        supportsPressure = false
+        supportsPressure = false,
+        supportsTilt = false
     ),
     LASSO(
-        arLabel = "تحديد حر Lasso",
-        enLabel = "Lasso Select",
+        arLabel = "تحديد حر",
+        enLabel = "Lasso",
         defaultColorArgb = 0xFF2563EBL,
         defaultWidthNorm = 0.003f,
         defaultWidthDp = 1.5f,
@@ -131,11 +169,12 @@ enum class PdfAnnotationTool(
         maxWidthDp = 4.0f,
         defaultOpacity = 1.0f,
         isDrawingTool = false,
-        supportsPressure = false
+        supportsPressure = false,
+        supportsTilt = false
     ),
     LASER_POINTER(
         arLabel = "مؤشر ليزر",
-        enLabel = "Laser Pointer",
+        enLabel = "Laser",
         defaultColorArgb = 0xFFEF4444L,
         defaultWidthNorm = 0.006f,
         defaultWidthDp = 3.0f,
@@ -143,18 +182,61 @@ enum class PdfAnnotationTool(
         maxWidthDp = 8.0f,
         defaultOpacity = 0.95f,
         isDrawingTool = false,
-        supportsPressure = false
+        supportsPressure = false,
+        supportsTilt = false
+    ),
+    STANDARD_PEN(
+        arLabel = "قلم قياسي",
+        enLabel = "Standard Pen",
+        defaultColorArgb = 0xFF0F172AL,
+        defaultWidthNorm = 0.0038f,
+        defaultWidthDp = 2.0f,
+        minWidthDp = 0.8f,
+        maxWidthDp = 10.0f,
+        defaultOpacity = 1.0f,
+        isDrawingTool = true,
+        supportsPressure = true,
+        supportsTilt = false
     );
 
     val titleAr: String get() = arLabel
     val titleEn: String get() = enLabel
 
     companion object {
-        val ALL_NINE_TOOLS: List<PdfAnnotationTool> = entries.toList()
+        val ALL_NINE_TOOLS: List<PdfAnnotationTool> = listOf(
+            FOUNTAIN_PEN,
+            BALLPOINT_PEN,
+            TECHNICAL_PEN,
+            BRUSH_PEN,
+            PENCIL,
+            HIGHLIGHTER,
+            MARKER,
+            SHAPE_TOOL,
+            ERASER,
+            LASSO,
+            LASER_POINTER
+        )
 
-        fun fromRaw(raw: String): PdfAnnotationTool =
-            entries.firstOrNull { it.name.equals(raw.trim(), ignoreCase = true) }
+        val PEN_FAMILY: List<PdfAnnotationTool> = listOf(
+            FOUNTAIN_PEN,
+            BALLPOINT_PEN,
+            TECHNICAL_PEN,
+            BRUSH_PEN,
+            PENCIL,
+            STANDARD_PEN
+        )
+
+        val HIGHLIGHT_FAMILY: List<PdfAnnotationTool> = listOf(
+            HIGHLIGHTER,
+            MARKER
+        )
+
+        fun fromRaw(raw: String): PdfAnnotationTool {
+            val clean = raw.trim()
+            if (clean.equals("FINELINER", ignoreCase = true)) return TECHNICAL_PEN
+            return entries.firstOrNull { it.name.equals(clean, ignoreCase = true) }
                 ?: STANDARD_PEN
+        }
     }
 }
 
@@ -176,16 +258,21 @@ enum class MarkupSubTool(val arLabel: String, val enLabel: String) {
 
 /**
  * Per-tool configurable pen settings persisted across sessions.
+ * Includes Goodnotes/Samsung Notes controls: color, thickness, opacity, pressure, tilt,
+ * real-time stabilization/smoothing, and auto-shape snapping.
  */
 data class PenToolSettings(
     val tool: PdfAnnotationTool,
     val colorArgb: Long = tool.defaultColorArgb,
     val strokeWidthDp: Float = tool.defaultWidthDp,
     val opacity: Float = tool.defaultOpacity,
-    val pressureSensitive: Boolean = tool.supportsPressure
+    val pressureSensitive: Boolean = tool.supportsPressure,
+    val tiltSensitive: Boolean = tool.supportsTilt,
+    val stabilization: Float = if (tool == PdfAnnotationTool.FOUNTAIN_PEN || tool == PdfAnnotationTool.BRUSH_PEN) 0.35f else 0.18f,
+    val autoShapeEnabled: Boolean = tool == PdfAnnotationTool.HIGHLIGHTER || tool == PdfAnnotationTool.SHAPE_TOOL
 ) {
     val strokeWidthNorm: Float
-        get() = (strokeWidthDp / 420f).coerceIn(0.0012f, 0.068f)
+        get() = (strokeWidthDp / 420f).coerceIn(0.0010f, 0.068f)
 
     val pressureSensitivityEnabled: Boolean
         get() = pressureSensitive
@@ -196,6 +283,9 @@ data class PenToolSettings(
         put("widthDp", strokeWidthDp.toDouble())
         put("opacity", opacity.toDouble())
         put("pressure", pressureSensitive)
+        put("tilt", tiltSensitive)
+        put("stabilization", stabilization.toDouble())
+        put("autoShape", autoShapeEnabled)
     }
 
     companion object {
@@ -215,6 +305,15 @@ data class PenToolSettings(
                 pressureSensitive = obj.optBoolean(
                     "pressure",
                     obj.optBoolean("pressureSensitive", tool.supportsPressure)
+                ),
+                tiltSensitive = obj.optBoolean("tilt", tool.supportsTilt),
+                stabilization = obj.optDouble(
+                    "stabilization",
+                    if (tool == PdfAnnotationTool.FOUNTAIN_PEN || tool == PdfAnnotationTool.BRUSH_PEN) 0.35 else 0.18
+                ).toFloat().coerceIn(0f, 1f),
+                autoShapeEnabled = obj.optBoolean(
+                    "autoShape",
+                    tool == PdfAnnotationTool.HIGHLIGHTER || tool == PdfAnnotationTool.SHAPE_TOOL
                 )
             )
         }
@@ -222,17 +321,108 @@ data class PenToolSettings(
 }
 
 /**
- * Normalized point `[0.0 .. 1.0]` relative to page width and height, with optional stylus pressure `[0.1 .. 1.5]`.
+ * User-created custom favorite pen preset (e.g. "Red Exam Fineliner 1.2pt", "Blue Lecture Fountain 2.4pt").
+ */
+data class CustomPenPreset(
+    val id: String = "preset_${UUID.randomUUID().toString().replace("-", "").take(8)}",
+    val name: String,
+    val settings: PenToolSettings
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("name", name)
+        put("settings", settings.toJsonObject())
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): CustomPenPreset? {
+            val settingsObj = obj.optJSONObject("settings") ?: return null
+            val settings = PenToolSettings.fromJsonObject(settingsObj)
+            val name = obj.optString("name", "").ifBlank { settings.tool.titleAr }
+            return CustomPenPreset(
+                id = obj.optString("id", "").ifBlank {
+                    "preset_${UUID.randomUUID().toString().replace("-", "").take(8)}"
+                },
+                name = name,
+                settings = settings
+            )
+        }
+
+        fun encodeList(presets: List<CustomPenPreset>): String {
+            val arr = JSONArray()
+            presets.forEach { arr.put(it.toJson()) }
+            return arr.toString()
+        }
+
+        fun decodeList(json: String): List<CustomPenPreset> {
+            if (json.isBlank()) return defaultPresets()
+            return runCatching {
+                val arr = JSONArray(json)
+                val out = ArrayList<CustomPenPreset>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    fromJson(obj)?.let { out.add(it) }
+                }
+                if (out.isEmpty()) defaultPresets() else out
+            }.getOrDefault(defaultPresets())
+        }
+
+        fun defaultPresets(): List<CustomPenPreset> = listOf(
+            CustomPenPreset(
+                id = "default_blue_fountain",
+                name = "حبر أزرق",
+                settings = PenToolSettings(
+                    tool = PdfAnnotationTool.FOUNTAIN_PEN,
+                    colorArgb = 0xFF1E3A8AL,
+                    strokeWidthDp = 2.2f,
+                    opacity = 0.96f,
+                    pressureSensitive = true,
+                    stabilization = 0.35f
+                )
+            ),
+            CustomPenPreset(
+                id = "default_red_fineliner",
+                name = "أحمر مهم",
+                settings = PenToolSettings(
+                    tool = PdfAnnotationTool.TECHNICAL_PEN,
+                    colorArgb = 0xFFD32F2FL,
+                    strokeWidthDp = 1.4f,
+                    opacity = 1.0f,
+                    pressureSensitive = false,
+                    stabilization = 0.25f
+                )
+            ),
+            CustomPenPreset(
+                id = "default_yellow_hl",
+                name = "تظليل أصفر",
+                settings = PenToolSettings(
+                    tool = PdfAnnotationTool.HIGHLIGHTER,
+                    colorArgb = 0xFFFACC15L,
+                    strokeWidthDp = 13.0f,
+                    opacity = 0.35f,
+                    pressureSensitive = false,
+                    autoShapeEnabled = true
+                )
+            )
+        )
+    }
+}
+
+/**
+ * Normalized point `[0.0 .. 1.0]` relative to page width and height, with optional stylus pressure
+ * `[0.15 .. 1.6]` and stylus tilt `[0.0 .. 1.0]` (`0` = vertical, `1` = strongly tilted for shading).
  */
 data class NormalizedStrokePoint(
     val x: Float,
     val y: Float,
-    val pressure: Float = 1.0f
+    val pressure: Float = 1.0f,
+    val tilt: Float = 0.0f
 ) {
     fun clamped(): NormalizedStrokePoint = NormalizedStrokePoint(
         x = x.coerceIn(0f, 1f),
         y = y.coerceIn(0f, 1f),
-        pressure = pressure.coerceIn(0.15f, 1.6f)
+        pressure = pressure.coerceIn(0.15f, 1.6f),
+        tilt = tilt.coerceIn(0f, 1f)
     )
 }
 
@@ -322,7 +512,8 @@ data class PdfPageAnnotation(
             NormalizedStrokePoint(
                 x = (p.x + dxNorm).coerceIn(0f, 1f),
                 y = (p.y + dyNorm).coerceIn(0f, 1f),
-                pressure = p.pressure
+                pressure = p.pressure,
+                tilt = p.tilt
             )
         },
         updatedAtMillis = System.currentTimeMillis()
@@ -340,7 +531,8 @@ data class PdfPageAnnotation(
                 NormalizedStrokePoint(
                     x = (pivot.x + (p.x - pivot.x) * scaleX).coerceIn(0f, 1f),
                     y = (pivot.y + (p.y - pivot.y) * scaleY).coerceIn(0f, 1f),
-                    pressure = p.pressure
+                    pressure = p.pressure,
+                    tilt = p.tilt
                 )
             },
             updatedAtMillis = System.currentTimeMillis()
@@ -362,7 +554,8 @@ data class PdfPageAnnotation(
                 NormalizedStrokePoint(
                     x = (newBounds.x + relX * newBounds.width).coerceIn(0f, 1f),
                     y = (newBounds.y + relY * newBounds.height).coerceIn(0f, 1f),
-                    pressure = p.pressure
+                    pressure = p.pressure,
+                    tilt = p.tilt
                 )
             },
             updatedAtMillis = System.currentTimeMillis()
@@ -372,12 +565,14 @@ data class PdfPageAnnotation(
     fun encodePointsJson(): String {
         val arr = JSONArray()
         for (pt in points) {
-            arr.put(
-                JSONArray()
-                    .put((pt.x * 10000f).toInt() / 10000.0)
-                    .put((pt.y * 10000f).toInt() / 10000.0)
-                    .put((pt.pressure * 100f).toInt() / 100.0)
-            )
+            val ptArr = JSONArray()
+                .put((pt.x * 10000f).toInt() / 10000.0)
+                .put((pt.y * 10000f).toInt() / 10000.0)
+                .put((pt.pressure * 100f).toInt() / 100.0)
+            if (pt.tilt > 0.01f) {
+                ptArr.put((pt.tilt * 100f).toInt() / 100.0)
+            }
+            arr.put(ptArr)
         }
         return arr.toString()
     }
@@ -395,7 +590,8 @@ data class PdfPageAnnotation(
                             NormalizedStrokePoint(
                                 x = item.optDouble(0, 0.0).toFloat(),
                                 y = item.optDouble(1, 0.0).toFloat(),
-                                pressure = item.optDouble(2, 1.0).toFloat()
+                                pressure = item.optDouble(2, 1.0).toFloat(),
+                                tilt = item.optDouble(3, 0.0).toFloat()
                             ).clamped()
                         )
                     } else {
@@ -405,7 +601,8 @@ data class PdfPageAnnotation(
                                 NormalizedStrokePoint(
                                     x = obj.optDouble("x", 0.0).toFloat(),
                                     y = obj.optDouble("y", 0.0).toFloat(),
-                                    pressure = obj.optDouble("p", 1.0).toFloat()
+                                    pressure = obj.optDouble("p", 1.0).toFloat(),
+                                    tilt = obj.optDouble("t", 0.0).toFloat()
                                 ).clamped()
                             )
                         }
@@ -567,7 +764,8 @@ object PdfAnnotationGeometry {
                         NormalizedStrokePoint(
                             x = a.x + (b.x - a.x) * t,
                             y = a.y + (b.y - a.y) * t,
-                            pressure = a.pressure + (b.pressure - a.pressure) * t
+                            pressure = a.pressure + (b.pressure - a.pressure) * t,
+                            tilt = a.tilt + (b.tilt - a.tilt) * t
                         )
                     )
                 }

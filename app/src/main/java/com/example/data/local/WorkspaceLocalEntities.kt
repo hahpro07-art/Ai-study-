@@ -242,6 +242,42 @@ data class AiUsageLogEntity(
     val createdAtMillis: Long = System.currentTimeMillis()
 )
 
+@Entity(
+    tableName = "document_ai_memory",
+    indices = [Index(value = ["subjectId"])]
+)
+data class DocumentAiMemoryEntity(
+    @PrimaryKey val pdfFileId: String,
+    val subjectId: String,
+    val documentInstructions: String = "",
+    val instructionsEnabled: Boolean = true,
+    val customNotesJson: String = "[]",
+    val notesEnabled: Boolean = true,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+) {
+    fun toDomain(): com.example.domain.ai.DocumentAiMemory = com.example.domain.ai.DocumentAiMemory(
+        pdfFileId = pdfFileId,
+        subjectId = subjectId,
+        documentInstructions = documentInstructions,
+        customNotes = com.example.domain.ai.CustomMemoryNote.decodeList(customNotesJson),
+        isEnabled = instructionsEnabled,
+        updatedAtMillis = updatedAtMillis
+    )
+
+    companion object {
+        fun fromDomain(memory: com.example.domain.ai.DocumentAiMemory): DocumentAiMemoryEntity =
+            DocumentAiMemoryEntity(
+                pdfFileId = memory.pdfFileId,
+                subjectId = memory.subjectId,
+                documentInstructions = memory.documentInstructions.trim().take(4000),
+                instructionsEnabled = memory.isEnabled,
+                customNotesJson = com.example.domain.ai.CustomMemoryNote.encodeList(memory.customNotes),
+                notesEnabled = memory.isEnabled,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+    }
+}
+
 private const val LOCAL_GUEST_UID = "local_guest"
 
 private fun Long.toFirebaseTimestamp(): Timestamp =

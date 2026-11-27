@@ -2028,7 +2028,8 @@ class StudyAiService(
         chunks: List<PdfChunkEntity>,
         language: AppLanguage,
         selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
-        lazyPageSnapshots: (suspend () -> List<PdfPageSnapshot>)? = null
+        lazyPageSnapshots: (suspend () -> List<PdfPageSnapshot>)? = null,
+        customMemoryPromptBlock: String = ""
     ): Flow<String> {
         val sources = formatOptionalSources(chunks, pdfSources)
         val langInstruction = languagePrompt(language)
@@ -2070,6 +2071,10 @@ class StudyAiService(
             else -> "Provide a comprehensive, clearly structured, complete academic study guide."
         }
 
+        val customMemorySection = if (customMemoryPromptBlock.isNotBlank()) {
+            "\n$customMemoryPromptBlock\n"
+        } else ""
+
         val prompt = """
             Subject: $subjectTitle
             Scope: $scopeLabel
@@ -2077,7 +2082,7 @@ class StudyAiService(
 
             Task:
             $modeDirective
-
+            $customMemorySection
             COMPLETENESS & GROUNDING RULES (MANDATORY):
             - Deliver a COMPLETE, self-contained academic response from opening to closing takeaway — NEVER stop after an introduction or 1–2 lines.
             - Read and explain the attached study documents, page images, and excerpts directly (text, tables, equations, figures).
@@ -2605,7 +2610,8 @@ class StudyAiService(
         selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
         teachingStyle: TutorTeachingStyle = TutorTeachingStyle.SIMPLE,
         subjectMemoryContext: String = "",
-        earlierConversationSummary: String = ""
+        earlierConversationSummary: String = "",
+        customMemoryPromptBlock: String = ""
     ): Flow<String> {
         val sources = formatOptionalSources(retrievedChunks, pdfSources)
         val hasSourcePdf = pdfSources.isNotEmpty()
@@ -2630,6 +2636,9 @@ class StudyAiService(
         val memoryBlock = if (subjectMemoryContext.isNotBlank()) {
             "\nSUBJECT MEMORY (RELEVANT SLICE):\n$subjectMemoryContext\n"
         } else ""
+        val customMemoryBlock = if (customMemoryPromptBlock.isNotBlank()) {
+            "\n$customMemoryPromptBlock\n"
+        } else ""
         val snippetBlock = if (!selectedSnippet.isNullOrBlank()) {
             "\nSELECTED EXCERPT:\n\"${selectedSnippet.take(600)}\"\n"
         } else ""
@@ -2651,7 +2660,7 @@ class StudyAiService(
             6. ${if (hasSourcePdf) "The original PDF file(s) are also attached for direct inspection. If the indexed excerpts do not answer the question, inspect the attached PDF before concluding the answer is missing." else "If no SOURCE excerpts are provided, do not claim to have checked the material. Ask the student to re-import/select the relevant pages or offer a clearly labelled general explanation."}
             7. Teach step by step at university level, explain technical terms, and preserve the scientific meaning. Put equations on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines.
             Citation format immediately after each supported claim: $citationFmt (include a 4-10 word exact quote from the referenced page so the PDF viewer can highlight the exact line).
-            $memoryBlock${if (historyBlock.isNotBlank()) "RECENT CHAT (conversation continuity only; NOT source evidence):\n$historyBlock\n" else ""}$snippetBlock
+            $customMemoryBlock$memoryBlock${if (historyBlock.isNotBlank()) "RECENT CHAT (conversation continuity only; NOT source evidence):\n$historyBlock\n" else ""}$snippetBlock
             QUESTION: $question
 
             VERIFIED RETRIEVED EXCERPTS:

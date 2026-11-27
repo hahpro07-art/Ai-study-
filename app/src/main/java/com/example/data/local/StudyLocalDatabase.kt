@@ -26,9 +26,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AiAnalysisCacheEntity::class,
         SubjectMemoryEntity::class,
         AiUsageLogEntity::class,
-        PdfAnnotationEntity::class
+        PdfAnnotationEntity::class,
+        DocumentAiMemoryEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class StudyLocalDatabase : RoomDatabase() {
@@ -339,13 +340,33 @@ abstract class StudyLocalDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `document_ai_memory` (
+                        `pdfFileId` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        `documentInstructions` TEXT NOT NULL DEFAULT '',
+                        `instructionsEnabled` INTEGER NOT NULL DEFAULT 1,
+                        `customNotesJson` TEXT NOT NULL DEFAULT '[]',
+                        `notesEnabled` INTEGER NOT NULL DEFAULT 1,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`pdfFileId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_ai_memory_subjectId` ON `document_ai_memory` (`subjectId`)")
+            }
+        }
+
         fun getInstance(context: Context): StudyLocalDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     StudyLocalDatabase::class.java,
                     "study_companion_local.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

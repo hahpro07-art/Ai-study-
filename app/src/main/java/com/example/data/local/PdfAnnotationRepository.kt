@@ -340,10 +340,14 @@ class PdfAnnotationRepository(
                 color = colorWithAlpha
                 style = Paint.Style.STROKE
                 strokeWidth = strokePx
-                strokeJoin = Paint.Join.ROUND
+                strokeJoin = when (annotation.tool) {
+                    PdfAnnotationTool.SHAPE_TOOL -> Paint.Join.MITER
+                    PdfAnnotationTool.HIGHLIGHTER, PdfAnnotationTool.MARKER -> Paint.Join.BEVEL
+                    else -> Paint.Join.ROUND
+                }
                 strokeCap = when (annotation.tool) {
                     PdfAnnotationTool.HIGHLIGHTER -> Paint.Cap.BUTT
-                    PdfAnnotationTool.TECHNICAL_PEN -> Paint.Cap.SQUARE
+                    PdfAnnotationTool.MARKER -> Paint.Cap.SQUARE
                     else -> Paint.Cap.ROUND
                 }
                 if (annotation.tool == PdfAnnotationTool.HIGHLIGHTER && !annotation.isUnderlineMarkup) {
@@ -365,40 +369,66 @@ class PdfAnnotationRepository(
                 continue
             }
 
-            if (pts.size == 1) {
+            val isDot = pts.size == 1 || (pts.size <= 6 && kotlin.math.hypot(
+                (pts.maxOf { it.x } - pts.minOf { it.x }) * widthPx,
+                (pts.maxOf { it.y } - pts.minOf { it.y }) * heightPx
+            ) <= 2.6f)
+            if (isDot) {
                 val pt = pts.first()
                 val dotPaint = Paint(paint).apply { style = Paint.Style.FILL }
-                canvas.drawCircle(pt.x * widthPx, pt.y * heightPx, strokePx * 0.5f, dotPaint)
+                val dotRadius = max(strokePx * 0.58f, 2.5f)
+                canvas.drawCircle(pt.x * widthPx, pt.y * heightPx, dotRadius, dotPaint)
                 continue
             }
 
-            if (annotation.tool == PdfAnnotationTool.FOUNTAIN_PEN && annotation.pressureSensitive) {
-                for (i in 0 until pts.size - 1) {
-                    val a = pts[i]
-                    val b = pts[i + 1]
-                    val pressureFactor = ((a.pressure + b.pressure) * 0.5f).coerceIn(0.35f, 1.45f)
-                    paint.strokeWidth = (strokePx * pressureFactor).coerceIn(1.5f, 64f)
-                    canvas.drawLine(
-                        a.x * widthPx,
-                        a.y * heightPx,
-                        b.x * widthPx,
-                        b.y * heightPx,
-                        paint
-                    )
+            when (annotation.tool) {
+                PdfAnnotationTool.FOUNTAIN_PEN, PdfAnnotationTool.BRUSH_PEN -> {
+                    val isBrush = annotation.tool == PdfAnnotationTool.BRUSH_PEN
+                    for (i in 0 until pts.size - 1) {
+                        val a = pts[i]
+                        val b = pts[i + 1]
+                        val pressureFactor = if (annotation.pressureSensitive) {
+                            ((a.pressure + b.pressure) * 0.5f).coerceIn(if (isBrush) 0.32f else 0.42f, if (isBrush) 1.72f else 1.48f)
+                        } else 1f
+                        val tiltBoost = if (isBrush) 1f + ((a.tilt + b.tilt) * 0.5f) * 0.72f else 1f
+                        paint.strokeWidth = (strokePx * pressureFactor * tiltBoost).coerceIn(1.5f, 74f)
+                        canvas.drawLine(
+                            a.x * widthPx,
+                            a.y * heightPx,
+                            b.x * widthPx,
+                            b.y * heightPx,
+                            paint
+                        )
+                    }
                 }
-            } else {
-                val path = Path()
-                path.moveTo(pts[0].x * widthPx, pts[0].y * heightPx)
-                for (i in 1 until pts.size) {
-                    val prev = pts[i - 1]
-                    val curr = pts[i]
-                    val midX = (prev.x + curr.x) * 0.5f * widthPx
-                    val midY = (prev.y + curr.y) * 0.5f * heightPx
-                    path.quadTo(prev.x * widthPx, prev.y * heightPx, midX, midY)
+                PdfAnnotationTool.SHAPE_TOOL -> {
+                    val path = Path()
+                    path.moveTo(pts[0].x * widthPx, pts[0].y * heightPx)
+                    for (i in 1 until pts.size) {
+                        path.lineTo(pts[i].x * widthPx, pts[i].y * heightPx)
+                    }
+                    canvas.drawPath(path, paint)
                 }
-                val last = pts.last()
-                path.lineTo(last.x * widthPx, last.y * heightPx)
-                canvas.drawPath(path, paint)
+                else -> {
+                    val avgTilt = pts.map { it.tilt }.average().toFloat().coerceIn(0f, 1f)
+                    if (annotation.tool == PdfAnnotationTool.PENCIL && avgTilt > 0.15f) {
+                        paint.strokeWidth = (strokePx * (1f + avgTilt * 1.2f)).coerceIn(1.5f, 70f)
+                    } else if (annotation.tool == PdfAnnotationTool.MARKER) {
+                        paint.strokeWidth = max(strokePx * (1f + avgTilt * 0.4f), 6f)
+                    }
+                    val path = Path()
+                    path.moveTo(pts[0].x * widthPx, pts[0].y * heightPx)
+                    for (i in 1 until pts.size) {
+                        val prev = pts[i - 1]
+                        val curr = pts[i]
+                        val midX = (prev.x + curr.x) * 0.5f * widthPx
+                        val midY = (prev.y + curr.y) * 0.5f * heightPx
+                        path.quadTo(prev.x * widthPx, prev.y * heightPx, midX, midY)
+                    }
+                    val last = pts.last()
+                    path.lineTo(last.x * widthPx, last.y * heightPx)
+                    canvas.drawPath(path, paint)
+                }
             }
         }
     }
@@ -433,13 +463,8 @@ class PdfAnnotationRepository(
             } else {
                 val parsed = runCatching {
                     val obj = JSONObject(raw)
-                    PenToolSettings(
-                        tool = tool,
-                        colorArgb = obj.optLong("colorArgb", def.colorArgb),
-                        strokeWidthDp = obj.optDouble("strokeWidthDp", def.strokeWidthDp.toDouble()).toFloat(),
-                        opacity = obj.optDouble("opacity", def.opacity.toDouble()).toFloat(),
-                        pressureSensitive = obj.optBoolean("pressureSensitive", def.pressureSensitive)
-                    )
+                    if (!obj.has("tool")) obj.put("tool", tool.name)
+                    PenToolSettings.fromJsonObject(obj)
                 }.getOrDefault(def)
                 result[tool] = parsed
             }
@@ -449,13 +474,7 @@ class PdfAnnotationRepository(
 
     private fun saveToolSettingsToPrefs(settings: PenToolSettings) {
         runCatching {
-            val obj = JSONObject().apply {
-                put("colorArgb", settings.colorArgb)
-                put("strokeWidthDp", settings.strokeWidthDp.toDouble())
-                put("opacity", settings.opacity.toDouble())
-                put("pressureSensitive", settings.pressureSensitive)
-            }
-            prefs.edit().putString("tool_${settings.tool.name}", obj.toString()).apply()
+            prefs.edit().putString("tool_${settings.tool.name}", settings.toJsonObject().toString()).apply()
         }
     }
 
@@ -467,6 +486,9 @@ class PdfAnnotationRepository(
                 item.put((pt.x * 10000f).toInt() / 10000.0)
                 item.put((pt.y * 10000f).toInt() / 10000.0)
                 item.put((pt.pressure * 100f).toInt() / 100.0)
+                if (pt.tilt > 0.01f) {
+                    item.put((pt.tilt * 100f).toInt() / 100.0)
+                }
                 arr.put(item)
             }
             return arr.toString()
@@ -482,14 +504,16 @@ class PdfAnnotationRepository(
                     if (item != null && item.length() >= 2) {
                         val x = item.optDouble(0, 0.0).toFloat().coerceIn(0f, 1f)
                         val y = item.optDouble(1, 0.0).toFloat().coerceIn(0f, 1f)
-                        val p = item.optDouble(2, 1.0).toFloat().coerceIn(0.1f, 2f)
-                        list.add(NormalizedStrokePoint(x = x, y = y, pressure = p))
+                        val p = item.optDouble(2, 1.0).toFloat().coerceIn(0.15f, 1.6f)
+                        val t = item.optDouble(3, 0.0).toFloat().coerceIn(0f, 1f)
+                        list.add(NormalizedStrokePoint(x = x, y = y, pressure = p, tilt = t))
                     } else {
                         val obj = arr.optJSONObject(i) ?: continue
                         val x = obj.optDouble("x", 0.0).toFloat().coerceIn(0f, 1f)
                         val y = obj.optDouble("y", 0.0).toFloat().coerceIn(0f, 1f)
-                        val p = obj.optDouble("p", 1.0).toFloat().coerceIn(0.1f, 2f)
-                        list.add(NormalizedStrokePoint(x = x, y = y, pressure = p))
+                        val p = obj.optDouble("p", 1.0).toFloat().coerceIn(0.15f, 1.6f)
+                        val t = obj.optDouble("t", 0.0).toFloat().coerceIn(0f, 1f)
+                        list.add(NormalizedStrokePoint(x = x, y = y, pressure = p, tilt = t))
                     }
                 }
                 list

@@ -75,13 +75,18 @@ import com.example.data.remote.StudyFlashcard
 import com.example.data.remote.StudyMode
 import com.example.data.remote.StudySubject
 import com.example.data.remote.TutorChatMessage
+import com.example.domain.ai.AiMemoryPromptComposer
 import com.example.domain.ai.ContentHashUtil
+import com.example.domain.ai.CustomMemoryNote
+import com.example.domain.ai.DocumentAiMemory
+import com.example.domain.ai.GlobalAiMemoryConfig
 import com.example.domain.ai.InFlightRequestCoordinator
 import com.example.domain.ai.SmartPdfPageFilter
 import com.example.domain.ai.SubjectMemoryData
 import com.example.domain.ai.SubjectMemoryEngine
 import com.example.domain.ai.TaskBudgetProfile
 import com.example.domain.pdf.ActiveSourceHighlight
+import com.example.domain.pdf.CustomPenPreset
 import com.example.domain.pdf.DocumentFormat
 import com.example.domain.pdf.IngestionProgress
 import com.example.domain.pdf.MaterialPipelineStage
@@ -389,6 +394,16 @@ class StudyAppViewModel(
             else repo.observeAnnotationsForFile(fid)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    /**
+     * Per-document AI Memory & Custom Notes strictly isolated to the active [selectedPdfFileId].
+     */
+    val activeDocumentAiMemory: StateFlow<DocumentAiMemory?> = selectedPdfFileIdFlow
+        .flatMapLatest { fid ->
+            if (fid.isNullOrBlank()) flowOf(null)
+            else cloudRepo.observeDocumentAiMemory(fid)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
     val penToolSettingsMap: StateFlow<Map<PdfAnnotationTool, PenToolSettings>> =
         annotationRepository?.toolSettings
@@ -1018,6 +1033,108 @@ class StudyAppViewModel(
         }
     }
 
+    // --- CUSTOM PEN PRESETS & FAVORITE COLORS ---
+    fun saveCustomPenPreset(preset: CustomPenPreset) {
+        viewModelScope.launch {
+            val current = preferences.value.customPenPresets.toMutableList()
+            val idx = current.indexOfFirst { it.id == preset.id }
+            if (idx >= 0) current[idx] = preset else current.add(0, preset)
+            prefsRepo.setCustomPenPresets(current.take(12))
+        }
+    }
+
+    fun deleteCustomPenPreset(presetId: String) {
+        viewModelScope.launch {
+            val updated = preferences.value.customPenPresets.filterNot { it.id == presetId }
+            prefsRepo.setCustomPenPresets(updated)
+        }
+    }
+
+    fun toggleFavoritePenColor(colorArgb: Long) {
+        viewModelScope.launch {
+            val current = preferences.value.favoritePenColors.toMutableList()
+            if (colorArgb in current) {
+                if (current.size > 2) current.remove(colorArgb)
+            } else {
+                current.add(0, colorArgb)
+            }
+            prefsRepo.setFavoritePenColors(current.take(12))
+        }
+    }
+
+    // --- 4-TIER AI MEMORY & CUSTOM INSTRUCTIONS ---
+    fun updateGlobalAiMemory(config: GlobalAiMemoryConfig) {
+        viewModelScope.launch {
+            prefsRepo.setGlobalAiMemory(config)
+        }
+    }
+
+    fun updateDocumentAiMemory(
+        instructions: String,
+        isEnabled: Boolean,
+        pdfFileId: String = _workspace.value.selectedPdfFileId.orEmpty()
+    ) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        if (pdfFileId.isBlank()) return
+        viewModelScope.launch {
+            val existing = cloudRepo.getDocumentAiMemory(pdfFileId)
+            val updated = DocumentAiMemory(
+                pdfFileId = pdfFileId,
+                subjectId = subjectId,
+                documentInstructions = instructions.trim().take(4000),
+                customNotes = existing?.customNotes.orEmpty(),
+                isEnabled = isEnabled,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+            cloudRepo.saveDocumentAiMemory(updated)
+        }
+    }
+
+    fun addDocumentMemoryNote(
+        title: String,
+        content: String,
+        pageHint: Int? = null,
+        pdfFileId: String = _workspace.value.selectedPdfFileId.orEmpty()
+    ) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val cleanContent = content.trim()
+        if (pdfFileId.isBlank() || cleanContent.isBlank()) return
+        viewModelScope.launch {
+            val existing = cloudRepo.getDocumentAiMemory(pdfFileId)
+            val newNote = CustomMemoryNote(
+                title = title.trim().ifBlank { "ملاحظة" }.take(120),
+                content = cleanContent.take(1000),
+                pageHint = pageHint
+            )
+            val updated = DocumentAiMemory(
+                pdfFileId = pdfFileId,
+                subjectId = subjectId,
+                documentInstructions = existing?.documentInstructions.orEmpty(),
+                customNotes = listOf(newNote) + existing?.customNotes.orEmpty().take(24),
+                isEnabled = existing?.isEnabled ?: true,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+            cloudRepo.saveDocumentAiMemory(updated)
+        }
+    }
+
+    fun deleteDocumentMemoryNote(
+        noteId: String,
+        pdfFileId: String = _workspace.value.selectedPdfFileId.orEmpty()
+    ) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        if (pdfFileId.isBlank() || noteId.isBlank()) return
+        viewModelScope.launch {
+            val existing = cloudRepo.getDocumentAiMemory(pdfFileId) ?: return@launch
+            val updated = existing.copy(
+                subjectId = subjectId,
+                customNotes = existing.customNotes.filterNot { it.id == noteId },
+                updatedAtMillis = System.currentTimeMillis()
+            )
+            cloudRepo.saveDocumentAiMemory(updated)
+        }
+    }
+
     fun exportCurrentAnnotatedPdf(onExportedFileReady: (File) -> Unit = {}) {
         val repo = annotationRepository ?: return
         val fileId = _workspace.value.selectedPdfFileId ?: return
@@ -1601,6 +1718,16 @@ class StudyAppViewModel(
                 when (mode) {
                     StudyMode.EXPLAIN, StudyMode.SUMMARY, StudyMode.SIMPLIFIED,
                     StudyMode.DETAILED, StudyMode.EXAM_REVIEW -> {
+                        val activeFileIdForMem = scopeId ?: _workspace.value.selectedPdfFileId
+                        val activeFileNameForMem = subjectPdfFiles.value.firstOrNull { it.id == activeFileIdForMem }?.displayName
+                        val docMem = activeFileIdForMem?.let { cloudRepo.getDocumentAiMemory(it) }
+                        val customMemoryPromptBlock = AiMemoryPromptComposer.composeMemoryPromptBlock(
+                            globalConfig = preferences.value.globalAiMemory,
+                            documentMemory = docMem,
+                            activePdfFileId = activeFileIdForMem,
+                            activePdfFileName = activeFileNameForMem,
+                            language = lang
+                        )
                         // Accumulate full AI response silently in the background so UI renders ONCE when complete (zero jank!)
                         var finalContent = ""
                         aiService.streamProseStudyMode(
@@ -1614,7 +1741,8 @@ class StudyAppViewModel(
                             selectedModel = activeModel,
                             lazyPageSnapshots = {
                                 renderCompactPageSnapshots(subjectId, scopeFileId = scopeId, maxPages = 4)
-                            }
+                            },
+                            customMemoryPromptBlock = customMemoryPromptBlock
                         ).collect { partial ->
                             finalContent = partial
                         }
@@ -2735,6 +2863,18 @@ class StudyAppViewModel(
                     question = cleanQuestion,
                     recentMessages = subjectChatMessages.value
                 )
+                val globalAiMem = preferences.value.globalAiMemory
+                val activeFileIdForMemory = scopeId ?: _workspace.value.selectedPdfFileId
+                val activeFileNameForMemory = subjectPdfFiles.value.firstOrNull { it.id == activeFileIdForMemory }?.displayName
+                val docAiMem = activeFileIdForMemory?.let { cloudRepo.getDocumentAiMemory(it) }
+                val customMemoryBlock = AiMemoryPromptComposer.composeMemoryPromptBlock(
+                    globalConfig = globalAiMem,
+                    documentMemory = docAiMem,
+                    activePdfFileId = activeFileIdForMemory,
+                    activePdfFileName = activeFileNameForMemory,
+                    language = preferences.value.language
+                )
+                val useSessionContext = globalAiMem.sessionContextEnabled
 
                 // Accumulate full Gemini reply silently in background so UI displays the formatted answer ONCE!
                 var fullReply = ""
@@ -2746,12 +2886,13 @@ class StudyAppViewModel(
                     pdfSources = pdfSources,
                     pageSnapshots = pageSnapshots,
                     retrievedChunks = relevantChunks,
-                    recentHistory = contextBundle.trimmedRecentHistory,
+                    recentHistory = if (useSessionContext) contextBundle.trimmedRecentHistory else emptyList(),
                     language = preferences.value.language,
                     selectedModel = preferences.value.selectedModel,
                     teachingStyle = _workspace.value.tutorTeachingStyle,
                     subjectMemoryContext = contextBundle.targetedMemoryBlock,
-                    earlierConversationSummary = contextBundle.earlierConversationSummary
+                    earlierConversationSummary = if (useSessionContext) contextBundle.earlierConversationSummary else "",
+                    customMemoryPromptBlock = customMemoryBlock
                 ).collect { partial ->
                     fullReply = partial
                 }

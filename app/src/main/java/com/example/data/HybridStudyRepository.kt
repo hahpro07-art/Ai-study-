@@ -640,5 +640,24 @@ class HybridStudyRepository(
     suspend fun clearAiUsageLogs() {
         localWorkspaceDao.clearAiUsageLogs()
     }
+
+    // --- PER-DOCUMENT AI MEMORY (ISOLATED PER PDF FILE) ---
+    fun observeDocumentAiMemory(pdfFileId: String): Flow<com.example.domain.ai.DocumentAiMemory?> =
+        localWorkspaceDao.observeDocumentAiMemory(pdfFileId).map { it?.toDomain() }
+
+    suspend fun getDocumentAiMemory(pdfFileId: String): com.example.domain.ai.DocumentAiMemory? =
+        localWorkspaceDao.getDocumentAiMemory(pdfFileId)?.toDomain()
+
+    suspend fun saveDocumentAiMemory(memory: com.example.domain.ai.DocumentAiMemory) {
+        if (memory.pdfFileId.isBlank()) return
+        localWorkspaceDao.upsertDocumentAiMemory(
+            com.example.data.local.DocumentAiMemoryEntity.fromDomain(memory)
+        )
+    }
+
+    suspend fun deleteDocumentAiMemory(pdfFileId: String) {
+        if (pdfFileId.isBlank()) return
+        localWorkspaceDao.deleteDocumentAiMemory(pdfFileId)
+    }
 }
 

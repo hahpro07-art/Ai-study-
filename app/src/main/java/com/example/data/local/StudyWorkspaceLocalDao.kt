@@ -227,5 +227,18 @@ interface StudyWorkspaceLocalDao {
 
     @Query("DELETE FROM ai_usage_logs")
     suspend fun clearAiUsageLogs()
+
+    // --- PER-DOCUMENT AI MEMORY & CUSTOM NOTES (STRICTLY ISOLATED BY pdfFileId) ---
+    @Query("SELECT * FROM document_ai_memory WHERE pdfFileId = :pdfFileId LIMIT 1")
+    fun observeDocumentAiMemory(pdfFileId: String): Flow<DocumentAiMemoryEntity?>
+
+    @Query("SELECT * FROM document_ai_memory WHERE pdfFileId = :pdfFileId LIMIT 1")
+    suspend fun getDocumentAiMemory(pdfFileId: String): DocumentAiMemoryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDocumentAiMemory(memory: DocumentAiMemoryEntity)
+
+    @Query("DELETE FROM document_ai_memory WHERE pdfFileId = :pdfFileId")
+    suspend fun deleteDocumentAiMemory(pdfFileId: String)
 }
 

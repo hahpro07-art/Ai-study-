@@ -94,6 +94,10 @@ import com.example.data.remote.StudyFlashcard
 import com.example.data.remote.StudyMode
 import com.example.data.remote.StudySubject
 import com.example.data.remote.TutorChatMessage
+import androidx.compose.material.icons.rounded.Psychology
+import com.example.domain.ai.DocumentAiMemory
+import com.example.domain.ai.GlobalAiMemoryConfig
+import com.example.domain.pdf.CustomPenPreset
 import com.example.domain.pdf.HandwritingToolSettings
 import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfPageAnnotation
@@ -102,6 +106,7 @@ import com.example.domain.pdf.PenToolSettings
 import com.example.domain.rag.PdfSourceAnchor
 import com.example.domain.voice.CloudTtsResult
 import com.example.ui.components.AiActionableErrorCard
+import com.example.ui.components.AiMemorySheetDialog
 import com.example.ui.components.AiTutorPane
 import com.example.ui.components.ClassroomActions
 import com.example.ui.components.GeminiModelUsageChip
@@ -206,9 +211,29 @@ fun SubjectWorkspaceScreen(
     onClearTutorChat: (() -> Unit)? = null,
     onSetSelectedSnippet: (String) -> Unit,
     onDismissBanner: () -> Unit,
+    globalAiMemory: GlobalAiMemoryConfig = GlobalAiMemoryConfig(),
+    activeDocumentAiMemory: DocumentAiMemory? = null,
+    customPenPresets: List<CustomPenPreset> = CustomPenPreset.defaultPresets(),
+    favoritePenColors: List<Long> = emptyList(),
+    onUpdateGlobalAiMemory: (GlobalAiMemoryConfig) -> Unit = {},
+    onUpdateDocumentAiMemory: (instructions: String, isEnabled: Boolean) -> Unit = { _, _ -> },
+    onAddDocumentMemoryNote: (title: String, content: String, pageHint: Int?) -> Unit = { _, _, _ -> },
+    onDeleteDocumentMemoryNote: (noteId: String) -> Unit = {},
+    onSaveCustomPenPreset: (CustomPenPreset) -> Unit = {},
+    onDeleteCustomPenPreset: (String) -> Unit = {},
+    onToggleFavoritePenColor: (Long) -> Unit = {},
     classroomActions: ClassroomActions = ClassroomActions()
 ) {
-    BackHandler(onBack = onBack)
+    var isPdfFullscreen by rememberSaveable { mutableStateOf(false) }
+    var showAiMemoryDialog by remember { mutableStateOf(false) }
+
+    BackHandler(onBack = {
+        if (isPdfFullscreen) {
+            isPdfFullscreen = false
+        } else {
+            onBack()
+        }
+    })
 
     var showFilesSidebar by rememberSaveable { mutableStateOf(false) }
     var splitDisplayMode by rememberSaveable { mutableStateOf(WorkspaceSplitDisplayMode.SPLIT) }
@@ -216,6 +241,12 @@ fun SubjectWorkspaceScreen(
     var rightTab by rememberSaveable { mutableStateOf(WorkspaceRightTab.STUDY) }
     var phoneTab by rememberSaveable { mutableStateOf(PhoneTab.SPLIT) }
     var pdfToRename by remember { mutableStateOf<PdfFileEntity?>(null) }
+
+    val hasActiveAiMemory = remember(globalAiMemory, activeDocumentAiMemory) {
+        (globalAiMemory.globalMemoryEnabled && globalAiMemory.globalInstructions.isNotBlank()) ||
+            (globalAiMemory.documentMemoryEnabled && activeDocumentAiMemory?.isEnabled == true && activeDocumentAiMemory.documentInstructions.isNotBlank()) ||
+            (globalAiMemory.customNotesEnabled && activeDocumentAiMemory?.isEnabled == true && !activeDocumentAiMemory.customNotes.isEmpty())
+    }
 
     val knowledgeBase = remember(artifacts) {
         artifacts.firstOrNull { it.mode == "KNOWLEDGE_BASE" }
@@ -317,6 +348,13 @@ fun SubjectWorkspaceScreen(
             onExportAnnotatedPdf = onExportAnnotatedPdf,
             onDismissSourceHighlight = onDismissSourceHighlight,
             onReturnToPreviousPosition = onReturnToPreviousPdfPosition,
+            customPenPresets = customPenPresets,
+            favoritePenColors = favoritePenColors,
+            isFullscreen = isPdfFullscreen,
+            onToggleFullscreen = { isPdfFullscreen = !isPdfFullscreen },
+            onSaveCustomPenPreset = onSaveCustomPenPreset,
+            onDeleteCustomPenPreset = onDeleteCustomPenPreset,
+            onToggleFavoritePenColor = onToggleFavoritePenColor,
             modifier = panelModifier
         )
     }
@@ -455,7 +493,9 @@ fun SubjectWorkspaceScreen(
                             onNavigateToSourceAnchor = handleSourceAnchorNavigation,
                             onOpenAiEngineClick = onOpenAiEngineClick,
                             onRetryLastQuestion = onRetryTutorQuestion,
-                            onClearChat = onClearTutorChat
+                            onClearChat = onClearTutorChat,
+                            hasActiveAiMemory = hasActiveAiMemory,
+                            onOpenAiMemoryClick = { showAiMemoryDialog = true }
                         )
                         WorkspaceRightTab.KNOWLEDGE -> KnowledgeBasePane(
                             strings = strings,
@@ -484,7 +524,8 @@ fun SubjectWorkspaceScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            if (!isPdfFullscreen) {
+                TopAppBar(
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
@@ -578,6 +619,16 @@ fun SubjectWorkspaceScreen(
                         onClick = onOpenAiEngineClick,
                         modifier = Modifier.padding(end = 6.dp)
                     )
+                    IconButton(
+                        onClick = { showAiMemoryDialog = true },
+                        modifier = Modifier.testTag("top_bar_ai_memory_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Psychology,
+                            contentDescription = if (language == AppLanguage.AR) "ذاكرة وتعليمات AI" else "AI Memory & Instructions",
+                            tint = if (hasActiveAiMemory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     FilledTonalButton(
                         onClick = onUploadPdfs,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -593,6 +644,7 @@ fun SubjectWorkspaceScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
             )
+            }
         }
     ) { innerPadding ->
         BoxWithConstraints(
@@ -637,9 +689,20 @@ fun SubjectWorkspaceScreen(
                     )
                 }
 
-                if (isTabletOrLandscape) {
+                if (isPdfFullscreen) {
+                    // TRUE FULLSCREEN READING & HANDWRITING MODE (hides TopAppBar, Sidebar & Split Chrome)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 4.dp, vertical = 4.dp)
+                    ) {
+                        pdfPanelComposable(Modifier.fillMaxSize())
+                    }
+                } else if (isTabletOrLandscape) {
                     // TABLET-FIRST PROFESSIONAL PDF + AI SPLIT-SCREEN WORKSPACE
-                    // Left Panel: Native PDF Viewer + 9-Tool Pen Canvas
+                    // Left Panel: Native PDF Viewer + 11-Tool Pen Canvas
                     // Right Panel: AI Study Assistant + Smart Citations
                     Row(
                         modifier = Modifier
@@ -798,6 +861,22 @@ fun SubjectWorkspaceScreen(
                 onRenamePdf(file.id, newName)
                 pdfToRename = null
             }
+        )
+    }
+
+    if (showAiMemoryDialog) {
+        AiMemorySheetDialog(
+            language = language,
+            globalMemory = globalAiMemory,
+            activePdfFileId = selectedPdf?.id,
+            activePdfFileName = selectedPdf?.displayName,
+            currentPdfPageNumber = workspace.currentPageNumber,
+            documentMemory = activeDocumentAiMemory,
+            onUpdateGlobalMemory = onUpdateGlobalAiMemory,
+            onUpdateDocumentMemory = onUpdateDocumentAiMemory,
+            onAddDocumentNote = onAddDocumentMemoryNote,
+            onDeleteDocumentNote = onDeleteDocumentMemoryNote,
+            onDismiss = { showAiMemoryDialog = false }
         )
     }
 }

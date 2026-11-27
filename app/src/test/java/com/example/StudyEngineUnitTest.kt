@@ -1871,15 +1871,18 @@ class StudyEngineUnitTest {
 
     @Test
     fun pdfAnnotationGeometrySupportsAllNineToolsPartialEraserSplittingAndFreeformLassoTransform() {
-        // 1. Verify all 9 required tools exist
+        // 1. Verify all 12 professional tools exist (original 9 + Brush Pen, Marker, Shape Tool)
         val tools = com.example.domain.pdf.PdfAnnotationTool.entries
-        assertEquals(9, tools.size)
+        assertEquals(12, tools.size)
         assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.FOUNTAIN_PEN))
         assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.STANDARD_PEN))
         assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.BALLPOINT_PEN))
         assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.TECHNICAL_PEN))
+        assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.BRUSH_PEN))
         assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.PENCIL))
         assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.HIGHLIGHTER))
+        assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.MARKER))
+        assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.SHAPE_TOOL))
         assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.ERASER))
         assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.LASSO))
         assertTrue(tools.contains(com.example.domain.pdf.PdfAnnotationTool.LASER_POINTER))
@@ -2126,7 +2129,7 @@ class StudyEngineUnitTest {
 
         // Stylus trigger mapping & key parsing
         assertEquals(
-            com.example.domain.pdf.StylusShortcutAction.UNDO,
+            com.example.domain.pdf.StylusShortcutAction.TOGGLE_ERASER,
             balanced.actionForTrigger(com.example.domain.pdf.StylusHardwareTrigger.DOUBLE_TAP)
         )
         assertEquals(
@@ -2283,7 +2286,184 @@ class StudyEngineUnitTest {
         assertEquals(listOf("stroke_b"), partialDiff!!.deletedOriginals.map { it.id })
         assertEquals(2, partialDiff.createdRemainders.size)
     }
+
+    @Test
+    fun aiMemoryPromptComposerEnforcesStrictPerPdfIsolationAndToggles() {
+        val global = com.example.domain.ai.GlobalAiMemoryConfig(
+            globalInstructions = "Explain simply with English scientific terms.",
+            globalMemoryEnabled = true,
+            documentMemoryEnabled = true,
+            sessionContextEnabled = true,
+            customNotesEnabled = true
+        )
+        val docAMemory = com.example.domain.ai.DocumentAiMemory(
+            pdfFileId = "pdf_bio_1",
+            subjectId = "sub_bio",
+            documentInstructions = "Focus on glycolysis enzymes in Week 2.",
+            customNotes = listOf(
+                com.example.domain.ai.CustomMemoryNote(
+                    id = "n1",
+                    title = "Prof Exam Tip",
+                    content = "PFK-1 is the rate-limiting step",
+                    pageHint = 4
+                )
+            ),
+            isEnabled = true
+        )
+
+        // 1. Active PDF matches Doc A -> includes Global + Doc A + Note
+        val promptA = com.example.domain.ai.AiMemoryPromptComposer.composeMemoryPromptBlock(
+            globalConfig = global,
+            documentMemory = docAMemory,
+            activePdfFileId = "pdf_bio_1",
+            activePdfFileName = "Biochemistry_Ch2.pdf",
+            language = com.example.core.AppLanguage.EN
+        )
+        assertTrue(promptA.contains("English scientific terms"))
+        assertTrue(promptA.contains("glycolysis enzymes"))
+        assertTrue(promptA.contains("PFK-1 is the rate-limiting step"))
+        assertTrue(promptA.contains("(p. 4)"))
+
+        // 2. Active PDF is Doc B -> Doc A memory & notes MUST NEVER leak into Doc B!
+        val promptB = com.example.domain.ai.AiMemoryPromptComposer.composeMemoryPromptBlock(
+            globalConfig = global,
+            documentMemory = docAMemory,
+            activePdfFileId = "pdf_anatomy_9",
+            activePdfFileName = "Anatomy_Heart.pdf",
+            language = com.example.core.AppLanguage.EN
+        )
+        assertTrue(promptB.contains("English scientific terms"))
+        assertFalse(promptB.contains("glycolysis enzymes"))
+        assertFalse(promptB.contains("PFK-1"))
+
+        // 3. Disabling all tiers produces empty block
+        val disabledPrompt = com.example.domain.ai.AiMemoryPromptComposer.composeMemoryPromptBlock(
+            globalConfig = global.copy(
+                globalMemoryEnabled = false,
+                documentMemoryEnabled = false,
+                customNotesEnabled = false
+            ),
+            documentMemory = docAMemory,
+            activePdfFileId = "pdf_bio_1",
+            activePdfFileName = "Biochemistry_Ch2.pdf",
+            language = com.example.core.AppLanguage.AR
+        )
+        assertTrue(disabledPrompt.isBlank())
+    }
+
+    @Test
+    fun shapeRecognitionAndStrokeStabilizerSnapGeometryAndPreserveDots() {
+        val start = com.example.domain.pdf.NormalizedStrokePoint(0.10f, 0.20f)
+        val end = com.example.domain.pdf.NormalizedStrokePoint(0.60f, 0.22f)
+
+        // 1. Explicit geometric shapes generate valid closed/structured polylines
+        val rectPts = com.example.domain.pdf.ShapeRecognitionEngine.generateShapePoints(
+            com.example.domain.pdf.ShapeToolKind.RECTANGLE,
+            start,
+            com.example.domain.pdf.NormalizedStrokePoint(0.50f, 0.60f)
+        )
+        assertTrue(rectPts.size >= 5)
+        assertEquals(rectPts.first().x, rectPts.last().x, 0.001f)
+        assertEquals(rectPts.first().y, rectPts.last().y, 0.001f)
+
+        val arrowPts = com.example.domain.pdf.ShapeRecognitionEngine.generateShapePoints(
+            com.example.domain.pdf.ShapeToolKind.ARROW,
+            start,
+            end
+        )
+        assertTrue(arrowPts.size >= 4)
+
+        val ellipsePts = com.example.domain.pdf.ShapeRecognitionEngine.generateShapePoints(
+            com.example.domain.pdf.ShapeToolKind.ELLIPSE,
+            start,
+            com.example.domain.pdf.NormalizedStrokePoint(0.50f, 0.60f)
+        )
+        assertTrue(ellipsePts.size >= 24)
+
+        // 2. Nearly straight freehand line snaps cleanly to a 2-point straight line
+        val nearlyStraight = (0..12).map { i ->
+            val t = i / 12f
+            com.example.domain.pdf.NormalizedStrokePoint(
+                x = 0.10f + t * 0.50f,
+                y = 0.30f + if (i % 2 == 0) 0.002f else -0.002f
+            )
+        }
+        val snappedLine = com.example.domain.pdf.ShapeRecognitionEngine.trySnapFreehandToShape(nearlyStraight)
+        assertNotNull(snappedLine)
+        assertTrue(snappedLine!!.size >= 2)
+        assertEquals(nearlyStraight.first().x, snappedLine.first().x, 0.001f)
+        assertEquals(nearlyStraight.last().x, snappedLine.last().x, 0.001f)
+        // All snapped points sit cleanly on the line connecting start to end (y ~ 0.302f)
+        assertTrue(snappedLine.all { kotlin.math.abs(it.y - snappedLine.first().y) < 0.001f })
+
+        // 3. Stabilizer preserves single-tap dots untouched and anchors endpoints
+        val singleDot = listOf(com.example.domain.pdf.NormalizedStrokePoint(0.42f, 0.51f))
+        assertEquals(singleDot, com.example.domain.pdf.StrokeStabilizer.stabilizeCompletedStroke(singleDot, 0.9f))
+    }
+
+    @Test
+    fun pdfLiveDrawingStateOptimisticCommitEliminatesFlickerAndSnapsExactDot() {
+        val liveState = com.example.ui.components.PdfLiveDrawingState()
+        val meta = com.example.domain.pdf.PdfPageAnnotation(
+            id = "dot_ann_1",
+            subjectId = "sub_1",
+            pdfFileId = "pdf_1",
+            pageNumber = 1,
+            tool = com.example.domain.pdf.PdfAnnotationTool.FOUNTAIN_PEN,
+            colorArgb = 0xFF1E3A8AL,
+            strokeWidthNormalized = 0.005f,
+            opacity = 1f,
+            points = emptyList()
+        )
+        val exactTap = com.example.domain.pdf.NormalizedStrokePoint(0.333f, 0.444f, pressure = 0.9f)
+        liveState.startStroke(meta, exactTap)
+        // Simulate accidental micro-jitter on nib lift-off
+        liveState.appendStrokePoint(
+            com.example.domain.pdf.NormalizedStrokePoint(0.339f, 0.449f, pressure = 0.4f),
+            minDistanceNorm = 0.0005f
+        )
+        // Single-tap dot snap collapses jitter back to exact initial nib coordinate!
+        liveState.collapseActiveStrokeToDot(exactTap)
+        val finished = liveState.finishStroke(stabilization = 0.5f, autoShapeEnabled = true, commitOptimistically = true)
+        assertNotNull(finished)
+        assertEquals(1, finished!!.points.size)
+        assertEquals(0.333f, finished.points.first().x, 0.0001f)
+        assertEquals(0.444f, finished.points.first().y, 0.0001f)
+
+        // Before Room emits savedAnnotations, optimistic buffer keeps stroke visible (ZERO flicker!)
+        val effectiveBeforeRoom = liveState.resolveEffectivePageAnnotations(1, emptyList())
+        assertEquals(1, effectiveBeforeRoom.size)
+        assertEquals("dot_ann_1", effectiveBeforeRoom.first().id)
+
+        // Once Room emits the saved stroke, reconciliation deduplicates cleanly
+        liveState.reconcileSavedAnnotations(1, listOf(finished))
+        val effectiveAfterRoom = liveState.resolveEffectivePageAnnotations(1, listOf(finished))
+        assertEquals(1, effectiveAfterRoom.size)
+        assertFalse(liveState.hasOptimisticChangesForPage(1))
+    }
+
+    @Test
+    fun pdfGestureStateSupportsFourXZoomFocalAnchoringAndBoundsClamping() {
+        val gestureState = com.example.ui.components.PdfGestureState()
+        gestureState.updateViewportSize(widthPx = 1000f, heightPx = 1400f, pageBaseWidthPx = 960f)
+
+        // Zoom in up to 4.0x
+        gestureState.applyFocalZoomAndPanX(
+            zoomMultiplier = 4.5f,
+            panDeltaX = 0f,
+            focalViewportX = 700f
+        )
+        assertEquals(4.0f, gestureState.zoomScale, 0.01f)
+        // Focal point right of center shifts page left (negative panOffsetX) to keep focal point anchored
+        assertTrue(gestureState.panOffsetX < 0f)
+
+        // Reset restores 1.0x and 0 pan cleanly
+        gestureState.resetZoomAndPan()
+        assertEquals(1.0f, gestureState.zoomScale, 0.001f)
+        assertEquals(0f, gestureState.panOffsetX, 0.001f)
+    }
 }
+
 
 
 

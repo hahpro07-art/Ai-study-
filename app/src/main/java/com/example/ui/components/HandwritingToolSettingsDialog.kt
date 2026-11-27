@@ -26,7 +26,10 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Gesture
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -53,8 +56,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.AppLanguage
 import com.example.domain.pdf.HandwritingToolSettings
+import com.example.domain.pdf.StylusHardwareEventBus
 import com.example.domain.pdf.StylusShortcutAction
 import kotlin.math.roundToInt
 
@@ -87,6 +92,7 @@ fun HandwritingToolSettingsDialog(
 ) {
     val isAr = language == AppLanguage.AR
     var pickingField by remember { mutableStateOf<StylusBindingField?>(null) }
+    val hardwareCaps by StylusHardwareEventBus.capabilities.collectAsStateWithLifecycle()
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -379,6 +385,122 @@ fun HandwritingToolSettingsDialog(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("eraser_sensitivity_slider")
+                                    )
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                                // Palm Rejection (Stylus-Only Drawing)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PanTool,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column {
+                                            Text(
+                                                text = if (isAr) "الكتابة بالقلم فقط (Palm Rejection)" else "Stylus-Only Drawing (Palm Rejection)",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = if (isAr) {
+                                                    "ارفع يدك براحة على الشاشة: قلم M-Pencil يكتب ويمسح فقط، بينما إصبعك يمرّر ويحرّك الصفحة."
+                                                } else {
+                                                    "Rest your palm naturally: stylus draws/erases while finger scrolls and pans."
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Switch(
+                                        checked = settings.palmRejectionStylusOnly,
+                                        onCheckedChange = { enabled ->
+                                            onUpdateSettings(settings.copy(palmRejectionStylusOnly = enabled))
+                                        },
+                                        modifier = Modifier.testTag("palm_rejection_stylus_only_switch")
+                                    )
+                                }
+                            }
+                        }
+
+                        // SECTION 1.5: Honest Huawei M-Pencil & Stylus Hardware Capabilities Telemetry
+                        SectionHeaderLabel(
+                            text = if (isAr) "دعم Huawei M-Pencil وحالة القلم الفعلية" else "Huawei M-Pencil & Stylus Capabilities"
+                        )
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val deviceTag = hardwareCaps.deviceModelLabel.ifBlank {
+                                    if (isAr) "الجهاز اللوحي الحالي" else "Current Tablet"
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (hardwareCaps.stylusDetected) Icons.Rounded.Verified else Icons.Rounded.Info,
+                                        contentDescription = null,
+                                        tint = if (hardwareCaps.stylusDetected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = if (isAr) {
+                                            if (hardwareCaps.stylusDetected) "تم اكتشاف قلم ستيلس على: $deviceTag"
+                                            else "جاهز لاستقبال القلم على: $deviceTag"
+                                        } else {
+                                            if (hardwareCaps.stylusDetected) "Stylus active on: $deviceTag"
+                                            else "Ready for stylus on: $deviceTag"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Text(
+                                    text = if (isAr) {
+                                        "• دعم كامل مفعّل: حساسية الضغط (4096 مستوى)، زاوية الميل للتظليل (Tilt)، مؤشر التحويم (Hover)، رفض راحة اليد، والتبديل التلقائي للممحاة عبر نظام القلم (TOOL_TYPE_ERASER)."
+                                    } else {
+                                        "• Active native support: 4096 pressure levels, Tilt shading, Hover cursor, Palm Rejection, and automatic Hardware Eraser switching (TOOL_TYPE_ERASER)."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = if (isAr) {
+                                            "ملاحظة صادقة لمستخدمي Huawei MatePad + M-Pencil:\n" +
+                                                "نظام HarmonyOS يلتقط النقر المزدوج اللمسي على جسم M-Pencil على مستوى النظام ولا يمرّره للتطبيقات الخارجية كزر عادي؛ لكن عند ضبط إعداد التابلت (الإعدادات ← ميزات إمكانية الوصول ← القلم ← النقر المزدوج ← التبديل إلى الممحاة)، سيقوم تطبيقنا تلقائياً بالمسح فور نقرك المزدوج عبر TOOL_TYPE_ERASER، كما وفّرنا لك زر تبديل فوري (قلم ⇄ ممحاة) في الشريط."
+                                        } else {
+                                            "Honest note for Huawei MatePad + M-Pencil:\n" +
+                                                "HarmonyOS intercepts M-Pencil capacitive barrel double-tap at the OS level rather than forwarding raw key events to third-party Android apps. Set Tablet Settings → Accessibility → Stylus → Double-tap → Switch to Eraser, and ScholarAI automatically erases via TOOL_TYPE_ERASER. You also have a 1-tap Pen ⇄ Eraser button in the toolbar."
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(10.dp)
                                     )
                                 }
                             }

@@ -36,8 +36,24 @@ data class AppPreferences(
     val customGeminiApiKey: String = "",
     val keepScreenOn: Boolean = false,
     val handwritingSettings: com.example.domain.pdf.HandwritingToolSettings =
-        com.example.domain.pdf.HandwritingToolSettings()
-)
+        com.example.domain.pdf.HandwritingToolSettings(),
+    val globalAiMemory: com.example.domain.ai.GlobalAiMemoryConfig =
+        com.example.domain.ai.GlobalAiMemoryConfig(),
+    val customPenPresets: List<com.example.domain.pdf.CustomPenPreset> =
+        com.example.domain.pdf.CustomPenPreset.defaultPresets(),
+    val favoritePenColors: List<Long> = DEFAULT_FAVORITE_PEN_COLORS
+) {
+    companion object {
+        val DEFAULT_FAVORITE_PEN_COLORS: List<Long> = listOf(
+            0xFF0F172AL,
+            0xFF1E3A8AL,
+            0xFFD32F2FL,
+            0xFF00796BL,
+            0xFF7C3AEDL,
+            0xFFFACC15L
+        )
+    }
+}
 
 class PreferencesRepository(private val context: Context) {
     private object Keys {
@@ -55,6 +71,16 @@ class PreferencesRepository(private val context: Context) {
         val STYLUS_SECONDARY_BTN = stringPreferencesKey("hw_stylus_secondary_btn")
         val STYLUS_SWIPE = stringPreferencesKey("hw_stylus_swipe")
         val STYLUS_CANVAS_DOUBLE_TAP = booleanPreferencesKey("hw_stylus_canvas_double_tap")
+        val PALM_REJECTION_STYLUS_ONLY = booleanPreferencesKey("hw_palm_rejection_stylus_only")
+
+        val GLOBAL_AI_INSTRUCTIONS = stringPreferencesKey("ai_global_instructions")
+        val GLOBAL_AI_MEMORY_ENABLED = booleanPreferencesKey("ai_global_memory_enabled")
+        val DOCUMENT_AI_MEMORY_ENABLED = booleanPreferencesKey("ai_document_memory_enabled")
+        val SESSION_CONTEXT_ENABLED = booleanPreferencesKey("ai_session_context_enabled")
+        val CUSTOM_NOTES_ENABLED = booleanPreferencesKey("ai_custom_notes_enabled")
+
+        val CUSTOM_PEN_PRESETS_JSON = stringPreferencesKey("pdf_custom_pen_presets_json")
+        val FAVORITE_PEN_COLORS_CSV = stringPreferencesKey("pdf_favorite_pen_colors_csv")
 
         val TOTAL_REQUESTS = longPreferencesKey("ai_total_requests")
         val TOTAL_PROMPT_TOKENS = longPreferencesKey("ai_total_prompt_tokens")
@@ -94,7 +120,7 @@ class PreferencesRepository(private val context: Context) {
             ),
             stylusDoubleTapAction = com.example.domain.pdf.StylusShortcutAction.fromKey(
                 prefs[Keys.STYLUS_DOUBLE_TAP],
-                com.example.domain.pdf.StylusShortcutAction.UNDO
+                com.example.domain.pdf.StylusShortcutAction.TOGGLE_ERASER
             ),
             stylusButtonLongPressAction = com.example.domain.pdf.StylusShortcutAction.fromKey(
                 prefs[Keys.STYLUS_LONG_PRESS],
@@ -112,15 +138,36 @@ class PreferencesRepository(private val context: Context) {
                 prefs[Keys.STYLUS_SWIPE],
                 com.example.domain.pdf.StylusShortcutAction.NONE
             ),
-            enableCanvasStylusDoubleTap = prefs[Keys.STYLUS_CANVAS_DOUBLE_TAP] ?: false
+            enableCanvasStylusDoubleTap = prefs[Keys.STYLUS_CANVAS_DOUBLE_TAP] ?: false,
+            palmRejectionStylusOnly = prefs[Keys.PALM_REJECTION_STYLUS_ONLY] ?: false
         )
+        val globalMem = com.example.domain.ai.GlobalAiMemoryConfig(
+            globalInstructions = prefs[Keys.GLOBAL_AI_INSTRUCTIONS].orEmpty(),
+            globalMemoryEnabled = prefs[Keys.GLOBAL_AI_MEMORY_ENABLED] ?: true,
+            documentMemoryEnabled = prefs[Keys.DOCUMENT_AI_MEMORY_ENABLED] ?: true,
+            sessionContextEnabled = prefs[Keys.SESSION_CONTEXT_ENABLED] ?: true,
+            customNotesEnabled = prefs[Keys.CUSTOM_NOTES_ENABLED] ?: true
+        )
+        val penPresets = com.example.domain.pdf.CustomPenPreset.decodeList(
+            prefs[Keys.CUSTOM_PEN_PRESETS_JSON].orEmpty()
+        )
+        val favColorsRaw = prefs[Keys.FAVORITE_PEN_COLORS_CSV].orEmpty()
+        val favColors = if (favColorsRaw.isBlank()) {
+            AppPreferences.DEFAULT_FAVORITE_PEN_COLORS
+        } else {
+            favColorsRaw.split(",").mapNotNull { it.trim().toLongOrNull() }
+                .ifEmpty { AppPreferences.DEFAULT_FAVORITE_PEN_COLORS }
+        }
         AppPreferences(
             language = lang,
             theme = theme,
             selectedModel = model,
             customGeminiApiKey = customKey,
             keepScreenOn = keepOn,
-            handwritingSettings = hwSettings
+            handwritingSettings = hwSettings,
+            globalAiMemory = globalMem,
+            customPenPresets = penPresets,
+            favoritePenColors = favColors
         )
     }
 
@@ -186,6 +233,31 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.STYLUS_SECONDARY_BTN] = settings.stylusSecondaryButtonAction.name
             prefs[Keys.STYLUS_SWIPE] = settings.stylusSwipeAction.name
             prefs[Keys.STYLUS_CANVAS_DOUBLE_TAP] = settings.enableCanvasStylusDoubleTap
+            prefs[Keys.PALM_REJECTION_STYLUS_ONLY] = settings.palmRejectionStylusOnly
+        }
+    }
+
+    suspend fun setGlobalAiMemory(config: com.example.domain.ai.GlobalAiMemoryConfig) {
+        context.studyPrefsDataStore.edit { prefs ->
+            prefs[Keys.GLOBAL_AI_INSTRUCTIONS] = config.globalInstructions.trim().take(4000)
+            prefs[Keys.GLOBAL_AI_MEMORY_ENABLED] = config.globalMemoryEnabled
+            prefs[Keys.DOCUMENT_AI_MEMORY_ENABLED] = config.documentMemoryEnabled
+            prefs[Keys.SESSION_CONTEXT_ENABLED] = config.sessionContextEnabled
+            prefs[Keys.CUSTOM_NOTES_ENABLED] = config.customNotesEnabled
+        }
+    }
+
+    suspend fun setCustomPenPresets(presets: List<com.example.domain.pdf.CustomPenPreset>) {
+        val safe = presets.take(12)
+        context.studyPrefsDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_PEN_PRESETS_JSON] = com.example.domain.pdf.CustomPenPreset.encodeList(safe)
+        }
+    }
+
+    suspend fun setFavoritePenColors(colors: List<Long>) {
+        val safe = colors.distinct().take(12)
+        context.studyPrefsDataStore.edit { prefs ->
+            prefs[Keys.FAVORITE_PEN_COLORS_CSV] = safe.joinToString(",")
         }
     }
 
