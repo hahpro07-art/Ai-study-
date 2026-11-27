@@ -845,8 +845,8 @@ class StudyAppViewModel(
             val files = subjectPdfFiles.value.ifEmpty { localDao.getPdfFiles(subjectId) }
             if (files.isEmpty()) return@launch
 
-            val pages = localDao.getPagesForSubject(subjectId)
-            val chunks = localDao.getChunksForSubject(subjectId)
+            val pages = withContext(Dispatchers.IO) { localDao.getPagesForSubject(subjectId) }
+            val chunks = withContext(Dispatchers.IO) { localDao.getChunksForSubject(subjectId) }
             val resolvedAnchor = PdfSourceNavigator.resolveAnchorAgainstMaterial(
                 anchor = anchor,
                 files = files,
@@ -887,8 +887,13 @@ class StudyAppViewModel(
 
             _workspace.update {
                 it.copy(
+                    selectedPdfFileId = matchedFile.id,
+                    currentPageNumber = finalAnchor.pageNumber,
                     previousReadingPosition = previousEntry,
-                    activeSourceHighlight = ActiveSourceHighlight(anchor = finalAnchor)
+                    activeSourceHighlight = ActiveSourceHighlight(
+                        anchor = finalAnchor,
+                        previousPosition = previousEntry
+                    )
                 )
             }
 

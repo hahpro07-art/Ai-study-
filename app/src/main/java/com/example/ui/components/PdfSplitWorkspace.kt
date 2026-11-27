@@ -3,12 +3,13 @@ package com.example.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,12 +17,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.VerticalSplit
@@ -34,17 +34,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -57,17 +61,14 @@ enum class WorkspaceSplitDisplayMode {
 /**
  * Professional Tablet-First PDF + AI Split-Screen Workspace Container.
  *
- * Features:
- * - Both panels (LEFT: Native PDF Reader + Annotations, RIGHT: AI Study Assistant) remain
- *   active simultaneously in side-by-side split-screen mode.
- * - Draggable divider between panels (`splitRatio` 0.25f..0.75f, double-tap divider to reset to 50/50).
- * - Quick actions in a compact control bar to:
- *   - Maximize PDF panel (`MAXIMIZE_PDF`)
- *   - Maximize AI panel (`MAXIMIZE_AI`)
- *   - Restore 50/50 Split-Screen mode (`SPLIT`)
- * - Adaptive layout on portrait / compact screens:
- *   - Allows switching between PDF panel, AI panel, or enabling simultaneous vertical split-screen.
- * - Preserves current PDF page, zoom/pan state, and AI conversation across all layout resizes.
+ * Upgraded Reliability & Ergonomics:
+ * - Uses `movableContentOf` for both PDF and AI panels so switching between `SPLIT`,
+ *   `MAXIMIZE_PDF`, and `MAXIMIZE_AI` preserves live PDF zoom, scroll position, active pen tools,
+ *   and AI conversation state without recreating either panel.
+ * - Uses `rememberUpdatedState` + RTL/LTR-aware drag direction inside the draggable divider
+ *   so resizing tracks the finger 1:1 smoothly without snapping back or jittering.
+ * - Supports smooth draggable resizing in BOTH landscape side-by-side split and portrait vertical split.
+ * - Top control bar scrolls horizontally on narrow screens so chips never clip or wrap awkwardly.
  */
 @Composable
 fun PdfSplitWorkspace(
@@ -80,6 +81,30 @@ fun PdfSplitWorkspace(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val isRtl = layoutDirection == LayoutDirection.Rtl
+
+    // Keep live references so divider gestures NEVER read stale closures
+    val currentSplitRatio by rememberUpdatedState(splitRatio)
+    val currentOnSplitRatioChange by rememberUpdatedState(onSplitRatioChange)
+    val currentIsRtl by rememberUpdatedState(isRtl)
+
+    val latestPdfPanelContent by rememberUpdatedState(pdfPanelContent)
+    val latestAiPanelContent by rememberUpdatedState(aiPanelContent)
+
+    // Preserve panel Compose state (PDF scroll, zoom, active pen tool, AI chat scroll) across mode transitions
+    val movablePdfPanel = remember {
+        movableContentOf<Modifier> { panelMod ->
+            latestPdfPanelContent(panelMod)
+        }
+    }
+    val movableAiPanel = remember {
+        movableContentOf<Modifier> { panelMod ->
+            latestAiPanelContent(panelMod)
+        }
+    }
+
+    var isDraggingDivider by remember { mutableStateOf(false) }
 
     BoxWithConstraints(
         modifier = modifier
@@ -87,10 +112,11 @@ fun PdfSplitWorkspace(
             .testTag("pdf_split_workspace_root")
     ) {
         val totalWidthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
-        val isWideTabletOrLandscape = maxWidth >= 720.dp || maxWidth > maxHeight
+        val totalHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
+        val isWideTabletOrLandscape = maxWidth >= 680.dp || maxWidth > maxHeight
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Compact Split-Screen Quick Control Bar
+            // Compact Horizontally-Scrollable Split-Screen Quick Control Bar
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -103,11 +129,14 @@ fun PdfSplitWorkspace(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -118,9 +147,11 @@ fun PdfSplitWorkspace(
                             },
                             label = {
                                 Text(
-                                    text = "شاشة مقسمة (PDF + AI)",
+                                    text = "شاشة مقسمة",
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             },
                             leadingIcon = {
@@ -149,7 +180,9 @@ fun PdfSplitWorkspace(
                             label = {
                                 Text(
                                     text = "تكبير PDF",
-                                    style = MaterialTheme.typography.labelSmall
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             },
                             leadingIcon = {
@@ -173,8 +206,10 @@ fun PdfSplitWorkspace(
                             },
                             label = {
                                 Text(
-                                    text = "تكبير المساعد الذكي",
-                                    style = MaterialTheme.typography.labelSmall
+                                    text = "تكبير المساعد",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             },
                             leadingIcon = {
@@ -191,21 +226,25 @@ fun PdfSplitWorkspace(
                     if (splitDisplayMode == WorkspaceSplitDisplayMode.SPLIT) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(start = 6.dp)
                         ) {
-                            val pdfPct = (splitRatio * 100).toInt()
+                            val pdfPct = (splitRatio.coerceIn(0.25f, 0.75f) * 100).toInt()
                             val aiPct = 100 - pdfPct
                             Text(
                                 text = "PDF $pdfPct% • AI $aiPct%",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 11.sp
+                                color = if (isDraggingDivider) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = if (isDraggingDivider) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 11.sp,
+                                maxLines = 1
                             )
                             if (kotlin.math.abs(splitRatio - 0.50f) > 0.02f) {
                                 IconButton(
                                     onClick = { onSplitRatioChange(0.50f) },
                                     modifier = Modifier
-                                        .size(28.dp)
+                                        .size(32.dp)
                                         .testTag("split_ratio_reset_button")
                                 ) {
                                     Icon(
@@ -220,7 +259,7 @@ fun PdfSplitWorkspace(
                         IconButton(
                             onClick = { onSplitDisplayModeChange(WorkspaceSplitDisplayMode.SPLIT) },
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(32.dp)
                                 .testTag("split_quick_restore_icon_button")
                         ) {
                             Icon(
@@ -237,57 +276,63 @@ fun PdfSplitWorkspace(
             // Main Workspace Body
             when (splitDisplayMode) {
                 WorkspaceSplitDisplayMode.MAXIMIZE_PDF -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        pdfPanelContent(Modifier.fillMaxSize())
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        movablePdfPanel(Modifier.fillMaxSize())
                     }
                 }
 
                 WorkspaceSplitDisplayMode.MAXIMIZE_AI -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        aiPanelContent(Modifier.fillMaxSize())
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        movableAiPanel(Modifier.fillMaxSize())
                     }
                 }
 
                 WorkspaceSplitDisplayMode.SPLIT -> {
                     if (isWideTabletOrLandscape) {
-                        // Side-by-Side Split-Screen with Draggable Divider
-                        // Note: LEFT panel is PDF Viewer, RIGHT panel is AI Study Assistant
                         val clampedRatio = splitRatio.coerceIn(0.25f, 0.75f)
                         Row(
                             modifier = Modifier
-                                .fillMaxSize()
+                                .weight(1f)
+                                .fillMaxWidth()
                                 .testTag("split_workspace_side_by_side_row"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // LEFT PANEL: PDF Document Viewer
+                            // PDF PANEL
                             Box(
                                 modifier = Modifier
                                     .weight(clampedRatio)
                                     .fillMaxHeight()
                             ) {
-                                pdfPanelContent(Modifier.fillMaxSize())
+                                movablePdfPanel(Modifier.fillMaxSize())
                             }
 
-                            // DRAGGABLE DIVIDER HANDLE
+                            // ERGONOMIC 24dp DRAGGABLE DIVIDER HANDLE (RTL/LTR Aware, Live State)
                             Box(
                                 modifier = Modifier
-                                    .width(16.dp)
+                                    .width(24.dp)
                                     .fillMaxHeight()
-                                    .pointerInput(totalWidthPx) {
+                                    .pointerInput(Unit) {
                                         detectTapGestures(
                                             onDoubleTap = {
-                                                onSplitRatioChange(0.50f)
+                                                currentOnSplitRatioChange(0.50f)
                                             }
                                         )
                                     }
                                     .pointerInput(totalWidthPx) {
-                                        detectHorizontalDragGestures { change, dragAmount ->
-                                            change.consume()
-                                            val deltaRatio = dragAmount / totalWidthPx
-                                            // Adjust ratio safely (respecting RTL/LTR layout visual feel)
-                                            val next = (splitRatio - deltaRatio).coerceIn(0.25f, 0.75f)
-                                            onSplitRatioChange(next)
-                                        }
+                                        detectHorizontalDragGestures(
+                                            onDragStart = { isDraggingDivider = true },
+                                            onDragEnd = { isDraggingDivider = false },
+                                            onDragCancel = { isDraggingDivider = false },
+                                            onHorizontalDrag = { change, dragAmount ->
+                                                change.consume()
+                                                val deltaRatio = dragAmount / totalWidthPx
+                                                // In RTL, PDF is on the right side of the Row so dragging left (negative) widens PDF.
+                                                // In LTR, PDF is on the left side of the Row so dragging right (positive) widens PDF.
+                                                val signedDelta = if (currentIsRtl) -deltaRatio else deltaRatio
+                                                val next = (currentSplitRatio + signedDelta).coerceIn(0.25f, 0.75f)
+                                                currentOnSplitRatioChange(next)
+                                            }
+                                        )
                                     }
                                     .testTag("split_workspace_draggable_divider"),
                                 contentAlignment = Alignment.Center
@@ -295,25 +340,118 @@ fun PdfSplitWorkspace(
                                 // Vertical track line
                                 Box(
                                     modifier = Modifier
-                                        .width(2.dp)
-                                        .fillMaxHeight(0.92f)
+                                        .width(if (isDraggingDivider) 3.dp else 2.dp)
+                                        .fillMaxHeight(0.94f)
                                         .clip(RoundedCornerShape(2.dp))
-                                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                        .background(
+                                            if (isDraggingDivider) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                        )
                                 )
                                 // Center pill grip handle
                                 Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    tonalElevation = 4.dp,
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isDraggingDivider) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.secondaryContainer,
+                                    tonalElevation = if (isDraggingDivider) 6.dp else 3.dp,
                                     modifier = Modifier
-                                        .width(12.dp)
-                                        .height(48.dp)
+                                        .width(14.dp)
+                                        .height(54.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Column(
                                             verticalArrangement = Arrangement.spacedBy(3.dp),
                                             horizontalAlignment = Alignment.CenterHorizontally
                                         ) {
+                                            repeat(3) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(4.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (isDraggingDivider) MaterialTheme.colorScheme.primary
+                                                            else MaterialTheme.colorScheme.onSecondaryContainer
+                                                        )
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // AI ASSISTANT PANEL
+                            Box(
+                                modifier = Modifier
+                                    .weight((1f - clampedRatio).coerceIn(0.25f, 0.75f))
+                                    .fillMaxHeight()
+                            ) {
+                                movableAiPanel(Modifier.fillMaxSize())
+                            }
+                        }
+                    } else {
+                        // Portrait / Narrow Adaptive Vertical Split-Screen with Draggable Horizontal Divider
+                        val clampedRatio = splitRatio.coerceIn(0.28f, 0.72f)
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .testTag("split_workspace_portrait_column")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(clampedRatio)
+                                    .fillMaxWidth()
+                            ) {
+                                movablePdfPanel(Modifier.fillMaxSize())
+                            }
+
+                            // Draggable horizontal divider for portrait split-screen
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(22.dp)
+                                    .pointerInput(Unit) {
+                                        detectTapGestures(
+                                            onDoubleTap = { currentOnSplitRatioChange(0.50f) }
+                                        )
+                                    }
+                                    .pointerInput(totalHeightPx) {
+                                        detectVerticalDragGestures(
+                                            onDragStart = { isDraggingDivider = true },
+                                            onDragEnd = { isDraggingDivider = false },
+                                            onDragCancel = { isDraggingDivider = false },
+                                            onVerticalDrag = { change, dragAmount ->
+                                                change.consume()
+                                                val deltaRatio = dragAmount / totalHeightPx
+                                                val next = (currentSplitRatio + deltaRatio).coerceIn(0.28f, 0.72f)
+                                                currentOnSplitRatioChange(next)
+                                            }
+                                        )
+                                    }
+                                    .testTag("split_workspace_portrait_divider"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.92f)
+                                        .height(if (isDraggingDivider) 3.dp else 2.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(
+                                            if (isDraggingDivider) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                        )
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isDraggingDivider) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.secondaryContainer,
+                                    tonalElevation = 3.dp,
+                                    modifier = Modifier
+                                        .width(52.dp)
+                                        .height(12.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                             repeat(3) {
                                                 Box(
                                                     modifier = Modifier
@@ -327,37 +465,12 @@ fun PdfSplitWorkspace(
                                 }
                             }
 
-                            // RIGHT PANEL: AI Study Assistant
                             Box(
                                 modifier = Modifier
-                                    .weight((1f - clampedRatio).coerceIn(0.25f, 0.75f))
-                                    .fillMaxHeight()
-                            ) {
-                                aiPanelContent(Modifier.fillMaxSize())
-                            }
-                        }
-                    } else {
-                        // Portrait / Narrow Adaptive Split-Screen (Top: PDF Viewer, Bottom: AI Study Assistant)
-                        val clampedRatio = splitRatio.coerceIn(0.30f, 0.70f)
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag("split_workspace_portrait_column")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(clampedRatio)
+                                    .weight((1f - clampedRatio).coerceIn(0.28f, 0.72f))
                                     .fillMaxWidth()
                             ) {
-                                pdfPanelContent(Modifier.fillMaxSize())
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Box(
-                                modifier = Modifier
-                                    .weight((1f - clampedRatio).coerceIn(0.30f, 0.70f))
-                                    .fillMaxWidth()
-                            ) {
-                                aiPanelContent(Modifier.fillMaxSize())
+                                movableAiPanel(Modifier.fillMaxSize())
                             }
                         }
                     }

@@ -328,13 +328,13 @@ fun BilingualEducationalText(
     }
 }
 
-private val inlineDotTokenRegex = Regex("""⟪SRC_DOT:(\d+)⟫""")
+private val inlineDotTokenRegex = Regex("""⟪\u2066?SRC_DOT:(\d+)\u2069?⟫""")
 
 private fun extractBlockAnchors(
     blockText: String,
     allAnchors: List<PdfSourceAnchor>
 ): Pair<String, List<PdfSourceAnchor>> {
-    if (allAnchors.isEmpty() || !blockText.contains(PdfSourceNavigator.INLINE_DOT_TOKEN_PREFIX)) {
+    if (allAnchors.isEmpty() || !blockText.contains("SRC_DOT:")) {
         return blockText to emptyList()
     }
     val found = mutableListOf<PdfSourceAnchor>()

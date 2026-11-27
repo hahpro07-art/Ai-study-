@@ -7,10 +7,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import com.example.domain.pdf.NormalizedStrokePoint
@@ -20,14 +26,16 @@ import kotlin.math.hypot
 import kotlin.math.max
 
 /**
- * State holder for the PDF viewport zoom, pan, and active interaction mode.
+ * State holder for the PDF viewport zoom, horizontal pan, and active interaction mode.
  *
- * Designed so that:
- * - READ mode uses 1-finger to scroll/pan and 2-finger pinch to zoom & pan.
- * - PEN mode uses 1-finger / stylus exclusively for drawing/erasing/lasso/laser
- *   while 2 fingers simultaneously pinch-to-zoom & pan without mode-switching.
- * - MARKUP mode uses 1-finger drag to select text / apply highlight or underline
- *   while 2 fingers pinch-to-zoom & pan.
+ * Non-Clipping Zoom Architecture:
+ * - Each PDF page inside `LazyColumn` is laid out at its true zoomed width & height
+ *   (`basePageWidth * zoomScale`, `zoomedWidth / aspectRatio`).
+ * - Vertical navigation through the entire zoomed document is handled natively by `LazyColumn`
+ *   so the top and bottom of every page are 100% reachable at ANY zoom level (zero clipping!).
+ * - Horizontal panning (`panOffsetX`) is clamped strictly to the exact half-overflow of the zoomed
+ *   page width relative to the viewport width, so the left and right edges of every page are 100%
+ *   reachable at ANY zoom level (zero clipping!).
  */
 @Stable
 class PdfGestureState(
@@ -40,32 +48,87 @@ class PdfGestureState(
     var panOffsetY by mutableFloatStateOf(0f)
     var viewportWidthPx by mutableFloatStateOf(0f)
     var viewportHeightPx by mutableFloatStateOf(0f)
+    var basePageWidthPx by mutableFloatStateOf(0f)
+    var isMultiTouchActive by mutableStateOf(false)
 
-    fun updateViewportSize(widthPx: Float, heightPx: Float) {
+    fun updateViewportSize(widthPx: Float, heightPx: Float, pageBaseWidthPx: Float = widthPx) {
         if (widthPx > 0f && heightPx > 0f) {
             viewportWidthPx = widthPx
             viewportHeightPx = heightPx
+            basePageWidthPx = pageBaseWidthPx.coerceAtLeast(1f)
             clampPanOffsets()
         }
     }
 
-    fun applyZoomAndPan(zoomMultiplier: Float, panDeltaX: Float, panDeltaY: Float) {
-        val nextZoom = (zoomScale * zoomMultiplier).coerceIn(MIN_ZOOM, MAX_ZOOM)
-        zoomScale = nextZoom
-        if (nextZoom <= 1.02f) {
+    /**
+     * Exact maximum horizontal pan distance so both the left-most and right-most pixels of the
+     * zoomed PDF page remain completely reachable inside the viewport with zero cut-off.
+     */
+    fun computeMaxPanX(targetZoom: Float = zoomScale): Float {
+        if (targetZoom <= 1.005f || viewportWidthPx <= 0f) return 0f
+        val effectiveBaseW = if (basePageWidthPx > 0f) basePageWidthPx else viewportWidthPx
+        val zoomedW = effectiveBaseW * targetZoom
+        val edgeMargin = 16f
+        return max(0f, (zoomedW - viewportWidthPx) * 0.5f + edgeMargin)
+    }
+
+    /**
+     * Applies a focal-point-anchored zoom multiplier and horizontal pan delta.
+     * Returns the actual applied zoom ratio (`newZoom / oldZoom`) so the caller can compensate
+     * vertical `LazyColumn` scroll offset around the pinch centroid.
+     */
+    fun applyFocalZoomAndPanX(
+        zoomMultiplier: Float,
+        panDeltaX: Float,
+        focalViewportX: Float
+    ): Float {
+        val oldZoom = zoomScale
+        val newZoom = (oldZoom * zoomMultiplier).coerceIn(MIN_ZOOM, MAX_ZOOM)
+        val actualRatio = if (oldZoom > 0f) newZoom / oldZoom else 1f
+        zoomScale = newZoom
+
+        if (newZoom <= 1.01f) {
             panOffsetX = 0f
             panOffsetY = 0f
         } else {
-            panOffsetX += panDeltaX
-            panOffsetY += panDeltaY
+            val centerX = viewportWidthPx * 0.5f
+            val focalOffsetFromCenter = focalViewportX - centerX
+            // Keep the page point under the pinch centroid anchored horizontally
+            val anchoredPanX = panOffsetX * actualRatio + focalOffsetFromCenter * (1f - actualRatio) + panDeltaX
+            panOffsetX = anchoredPanX
             clampPanOffsets()
+        }
+        return actualRatio
+    }
+
+    fun applyHorizontalPan(panDeltaX: Float): Float {
+        if (zoomScale <= 1.01f) return 0f
+        val oldX = panOffsetX
+        panOffsetX += panDeltaX
+        clampPanOffsets()
+        return panOffsetX - oldX
+    }
+
+    /**
+     * Legacy compatibility helper used by unit tests and viewport resets.
+     */
+    fun applyZoomAndPan(zoomMultiplier: Float, panDeltaX: Float, panDeltaY: Float) {
+        val centerX = viewportWidthPx * 0.5f
+        applyFocalZoomAndPanX(zoomMultiplier, panDeltaX, centerX)
+        if (zoomScale <= 1.01f) {
+            panOffsetY = 0f
+        } else {
+            panOffsetY = (panOffsetY + panDeltaY).coerceIn(
+                -viewportHeightPx * (zoomScale - 1f) * 0.5f,
+                viewportHeightPx * (zoomScale - 1f) * 0.5f
+            )
         }
     }
 
-    fun setViewportTransform(targetZoom: Float, targetPanX: Float, targetPanY: Float) {
+    fun setViewportTransform(targetZoom: Float, targetPanX: Float, targetPanY: Float = 0f) {
         zoomScale = targetZoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
         panOffsetX = targetPanX
-        panOffsetY = targetPanY
+        panOffsetY = 0f
         clampPanOffsets()
     }
 
@@ -76,20 +139,19 @@ class PdfGestureState(
     }
 
     fun clampPanOffsets() {
-        if (zoomScale <= 1.01f || viewportWidthPx <= 0f || viewportHeightPx <= 0f) {
+        if (zoomScale <= 1.005f || viewportWidthPx <= 0f) {
             panOffsetX = 0f
             panOffsetY = 0f
             return
         }
-        val maxPanX = (viewportWidthPx * (zoomScale - 1f)) * 0.55f
-        val maxPanY = (viewportHeightPx * (zoomScale - 1f)) * 0.55f
+        val maxPanX = computeMaxPanX(zoomScale)
         panOffsetX = panOffsetX.coerceIn(-maxPanX, maxPanX)
-        panOffsetY = panOffsetY.coerceIn(-maxPanY, maxPanY)
+        panOffsetY = 0f
     }
 
     companion object {
         const val MIN_ZOOM = 1.0f
-        const val MAX_ZOOM = 3.2f
+        const val MAX_ZOOM = 3.5f
     }
 }
 
@@ -101,23 +163,147 @@ fun rememberPdfGestureState(
 }
 
 /**
- * Multi-touch gesture router for a single rendered PDF page surface.
+ * Viewport-level gesture controller attached to the **non-scaled outer PDF viewport container**.
  *
- * Rules enforced:
- * 1. Whenever 2 or more pointers are down, ANY mode (`READ`, `PEN`, `MARKUP`) routes immediately to
- *    smooth pinch-to-zoom and two-finger pan. If a tentative single-finger stroke was just started
- *    and moved less than [MULTI_TOUCH_CANCEL_THRESHOLD_PX], `onStrokeCancel()` is invoked so no
- *    accidental dot is left behind when placing two fingers on the screen.
- * 2. When 1 pointer is down:
- *    - `PEN` mode: consumes pointer changes so the parent vertical `LazyColumn` never scrolls while
- *      writing, converts pointer coordinates into normalized page coordinates `[0..1]`, and fires
- *      `onStrokeStart`, `onStrokeMove`, `onStrokeEnd`.
- *    - `MARKUP` mode: consumes pointer changes and fires `onMarkupStart`, `onMarkupMove`, `onMarkupEnd`
- *      in normalized page coordinates `[0..1]`.
- *    - `READ` mode: if zoomed in (`zoomScale > 1.04f`), pans horizontally and vertically within
- *      the zoomed page bounds (releasing vertical events at top/bottom boundary so page list can scroll);
- *      if at 1x zoom, does not consume vertical drag so `LazyColumn` scrolls naturally with 1 finger.
+ * Why viewport-level?
+ * - Coordinates are ALWAYS in stable, unscaled viewport pixels (eliminates zoom/pan feedback loops).
+ * - Uses `PointerEventPass.Initial` for 2+ non-stylus fingers so pinch-to-zoom & two-finger pan
+ *   work identically and seamlessly in ALL modes (`READ`, `PEN`, `MARKUP`) without fighting
+ *   `LazyColumn` or individual page canvases.
+ * - Includes hardware **stylus palm rejection**: when any pointer is `PointerType.Stylus` or
+ *   `PointerType.Eraser`, simultaneous `PointerType.Touch` palm events are ignored so resting a
+ *   hand on the tablet never triggers accidental zoom or cancels handwriting.
+ * - In `READ` mode when zoomed in (`zoomScale > 1.01f`), smoothly handles 1-finger horizontal
+ *   panning simultaneously with `LazyColumn`'s native 1-finger vertical scrolling.
  */
+fun Modifier.pdfViewportZoomPanRouter(
+    gestureState: PdfGestureState,
+    onVerticalScrollDelta: (Float) -> Unit,
+    getCurrentScrollOffsetPx: () -> Float
+): Modifier = composed {
+    val currentOnVerticalScroll by rememberUpdatedState(onVerticalScrollDelta)
+    val currentGetScrollOffset by rememberUpdatedState(getCurrentScrollOffsetPx)
+
+    this.pointerInput(gestureState) {
+        awaitEachGesture {
+            var inMultiTouch = false
+            var prevCentroid: Offset? = null
+            var prevSpan: Float? = null
+            var prevSingleTouchPos: Offset? = null
+
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val pressed = event.changes.filter { it.pressed }
+                    if (pressed.isEmpty()) {
+                        break
+                    }
+
+                    // Stylus palm rejection: if a stylus/eraser is active, never treat palm touches as multi-touch zoom
+                    val hasStylus = pressed.any {
+                        it.type == PointerType.Stylus || it.type == PointerType.Eraser
+                    }
+                    if (hasStylus) {
+                        if (inMultiTouch) {
+                            inMultiTouch = false
+                            gestureState.isMultiTouchActive = false
+                            prevCentroid = null
+                            prevSpan = null
+                        }
+                        prevSingleTouchPos = null
+                        continue
+                    }
+
+                    // 1. TWO OR MORE FINGERS -> PINCH-TO-ZOOM & 2-FINGER PAN IN ALL MODES
+                    if (pressed.size >= 2) {
+                        if (!inMultiTouch) {
+                            inMultiTouch = true
+                            gestureState.isMultiTouchActive = true
+                            prevSingleTouchPos = null
+                        }
+
+                        val centroid = computeCentroid(pressed)
+                        val span = computeAverageSpan(pressed, centroid)
+
+                        val oldCentroid = prevCentroid
+                        val oldSpan = prevSpan
+                        if (oldCentroid != null && oldSpan != null && oldSpan > 12f && span > 12f) {
+                            val rawZoomDelta = (span / oldSpan).coerceIn(0.86f, 1.16f)
+                            val zoomDelta = if (abs(rawZoomDelta - 1f) < 0.002f) 1f else rawZoomDelta
+                            val panDelta = centroid - oldCentroid
+
+                            val appliedRatio = gestureState.applyFocalZoomAndPanX(
+                                zoomMultiplier = zoomDelta,
+                                panDeltaX = panDelta.x,
+                                focalViewportX = centroid.x
+                            )
+
+                            // Keep the vertical content under the pinch centroid anchored + apply 2-finger vertical pan
+                            val currentItemOffset = currentGetScrollOffset()
+                            val focalYCompensation = (currentItemOffset + centroid.y) * (appliedRatio - 1f)
+                            val verticalScrollPx = focalYCompensation - panDelta.y
+                            if (abs(verticalScrollPx) > 0.25f) {
+                                currentOnVerticalScroll(verticalScrollPx)
+                            }
+                        }
+
+                        prevCentroid = centroid
+                        prevSpan = span
+                        pressed.forEach { it.consume() }
+                        continue
+                    }
+
+                    // After multi-touch started, swallow remaining single finger until all fingers lift
+                    if (inMultiTouch) {
+                        prevCentroid = null
+                        prevSpan = null
+                        pressed.forEach { it.consume() }
+                        continue
+                    }
+
+                    // 2. SINGLE FINGER IN READ MODE WHEN ZOOMED IN -> HORIZONTAL PAN ALONGSIDE VERTICAL LAZYCOLUMN SCROLL
+                    if (gestureState.interactionMode == PdfInteractionMode.READ && gestureState.zoomScale > 1.01f) {
+                        val primary = pressed.first()
+                        val prevPos = prevSingleTouchPos
+                        if (prevPos != null && primary.positionChanged()) {
+                            val dx = primary.position.x - prevPos.x
+                            val dy = primary.position.y - prevPos.y
+                            if (abs(dx) > 0.25f) {
+                                gestureState.applyHorizontalPan(dx)
+                                // Only consume if gesture is predominantly horizontal so LazyColumn keeps smooth vertical scroll!
+                                if (abs(dx) > abs(dy) * 1.35f) {
+                                    primary.consume()
+                                }
+                            }
+                        }
+                        prevSingleTouchPos = primary.position
+                    } else {
+                        prevSingleTouchPos = null
+                    }
+                }
+            } finally {
+                if (inMultiTouch || gestureState.isMultiTouchActive) {
+                    gestureState.isMultiTouchActive = false
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Single-page drawing & markup gesture router attached to each [PdfContinuousPageSurface].
+ *
+ * Key Anti-Stutter & Anti-Choppiness Guarantees:
+ * 1. Uses `composed` + `rememberUpdatedState` for ALL callbacks — eliminates stale closures that
+ *    previously dropped or restarted pen strokes!
+ * 2. Tracks the exact `activePointerId` from DOWN to UP so stray fingers/palms never hijack strokes.
+ * 3. Hardware Stylus Palm Rejection: if a `Stylus` / `Eraser` pointer is active, ignores all
+ *    simultaneous `Touch` palm pointers so handwriting stays 100% continuous.
+ * 4. Reads Android coalesced `change.historical` high-frequency touch samples (120Hz–240Hz) so
+ *    fast cursive/Arabic handwriting has zero jagged gaps or missing curves.
+ * 5. Calls `onPageActivated(pageNumber)` ONLY ONCE on pointer down (never per move frame!).
+ */
+@OptIn(ExperimentalComposeUiApi::class)
 fun Modifier.pdfPageGestureRouter(
     gestureState: PdfGestureState,
     pageNumber: Int,
@@ -129,149 +315,189 @@ fun Modifier.pdfPageGestureRouter(
     onMarkupStart: (NormalizedStrokePoint) -> Unit = {},
     onMarkupMove: (NormalizedStrokePoint) -> Unit = {},
     onMarkupEnd: (NormalizedStrokePoint, NormalizedStrokePoint) -> Unit = { _, _ -> }
-): Modifier = this.pointerInput(gestureState.interactionMode, pageNumber) {
-    awaitEachGesture {
-        var isMultiTouchGesture = false
-        var activeSingleStrokeStarted = false
-        var activeMarkupStarted = false
-        var startScreenPos = Offset.Zero
-        var startNormalizedPt = NormalizedStrokePoint(0f, 0f, 1f)
-        var lastNormalizedPt = NormalizedStrokePoint(0f, 0f, 1f)
-        var maxSingleFingerTravelPx = 0f
+): Modifier = composed {
+    val latestOnPageActivated by rememberUpdatedState(onPageActivated)
+    val latestOnStrokeStart by rememberUpdatedState(onStrokeStart)
+    val latestOnStrokeMove by rememberUpdatedState(onStrokeMove)
+    val latestOnStrokeEnd by rememberUpdatedState(onStrokeEnd)
+    val latestOnStrokeCancel by rememberUpdatedState(onStrokeCancel)
+    val latestOnMarkupStart by rememberUpdatedState(onMarkupStart)
+    val latestOnMarkupMove by rememberUpdatedState(onMarkupMove)
+    val latestOnMarkupEnd by rememberUpdatedState(onMarkupEnd)
 
-        var prevCentroid: Offset? = null
-        var prevSpan: Float? = null
+    this.pointerInput(gestureState, pageNumber) {
+        awaitEachGesture {
+            var activePointerId: PointerId? = null
+            var activePointerIsStylus = false
+            var activeSingleStrokeStarted = false
+            var activeMarkupStarted = false
+            var pageActivatedDispatched = false
+            var startLocalPos = Offset.Zero
+            var startNormalizedPt = NormalizedStrokePoint(0f, 0f, 1f)
+            var lastNormalizedPt = NormalizedStrokePoint(0f, 0f, 1f)
+            var maxSingleFingerTravelPx = 0f
 
-        while (true) {
-            val event = awaitPointerEvent()
-            val pressedChanges = event.changes.filter { it.pressed }
-            if (pressedChanges.isEmpty()) {
+            fun finishOrCancelStrokeOnMultiTouch() {
                 if (activeSingleStrokeStarted) {
-                    onStrokeEnd()
+                    if (maxSingleFingerTravelPx <= MULTI_TOUCH_CANCEL_THRESHOLD_PX) {
+                        latestOnStrokeCancel()
+                    } else {
+                        latestOnStrokeEnd()
+                    }
                     activeSingleStrokeStarted = false
                 }
                 if (activeMarkupStarted) {
-                    onMarkupEnd(startNormalizedPt, lastNormalizedPt)
                     activeMarkupStarted = false
                 }
-                break
+                activePointerId = null
             }
 
-            onPageActivated(pageNumber)
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Main)
+                val pressed = event.changes.filter { it.pressed }
 
-            // 1. TWO OR MORE FINGERS -> PINCH TO ZOOM & 2-FINGER PAN IN ALL MODES
-            if (pressedChanges.size >= 2) {
-                if (!isMultiTouchGesture) {
-                    isMultiTouchGesture = true
+                if (pressed.isEmpty()) {
                     if (activeSingleStrokeStarted) {
-                        if (maxSingleFingerTravelPx <= MULTI_TOUCH_CANCEL_THRESHOLD_PX) {
-                            onStrokeCancel()
-                        } else {
-                            onStrokeEnd()
-                        }
+                        latestOnStrokeEnd()
                         activeSingleStrokeStarted = false
                     }
                     if (activeMarkupStarted) {
+                        latestOnMarkupEnd(startNormalizedPt, lastNormalizedPt)
                         activeMarkupStarted = false
                     }
+                    break
                 }
 
-                val centroid = computeCentroid(pressedChanges)
-                val span = computeAverageSpan(pressedChanges, centroid)
+                // In READ mode, do not intercept single-finger scrolling (viewport router handles 2-finger zoom & 1-finger X-pan)
+                if (gestureState.interactionMode == PdfInteractionMode.READ) {
+                    if (!pageActivatedDispatched) {
+                        pageActivatedDispatched = true
+                        latestOnPageActivated(pageNumber)
+                    }
+                    continue
+                }
 
-                val oldCentroid = prevCentroid
-                val oldSpan = prevSpan
-                if (oldCentroid != null && oldSpan != null && oldSpan > 8f && span > 8f) {
-                    val zoomDelta = (span / oldSpan).coerceIn(0.85f, 1.18f)
-                    val panDelta = centroid - oldCentroid
-                    gestureState.applyZoomAndPan(
-                        zoomMultiplier = zoomDelta,
-                        panDeltaX = panDelta.x,
-                        panDeltaY = panDelta.y
+                // If viewport router took over multi-touch pinch-to-zoom (and no stylus is actively writing), abort tentative finger stroke
+                if (gestureState.isMultiTouchActive && !activePointerIsStylus) {
+                    finishOrCancelStrokeOnMultiTouch()
+                    continue
+                }
+
+                // Check for Stylus/Eraser priority (palm rejection!)
+                val stylusPointer = pressed.firstOrNull {
+                    it.type == PointerType.Stylus || it.type == PointerType.Eraser
+                }
+
+                if (stylusPointer == null && pressed.size >= 2) {
+                    // Two touch fingers without stylus -> let viewport pinch/pan handle it cleanly
+                    finishOrCancelStrokeOnMultiTouch()
+                    continue
+                }
+
+                // Pick the tracked pointer (preferring stylus if present)
+                val primary: PointerInputChange = when {
+                    activePointerId != null -> {
+                        pressed.firstOrNull { it.id == activePointerId }
+                            ?: if (stylusPointer != null) {
+                                activePointerId = stylusPointer.id
+                                activePointerIsStylus = true
+                                stylusPointer
+                            } else {
+                                // Original stroke finger lifted while another finger remained
+                                if (activeSingleStrokeStarted) {
+                                    latestOnStrokeEnd()
+                                    activeSingleStrokeStarted = false
+                                }
+                                if (activeMarkupStarted) {
+                                    latestOnMarkupEnd(startNormalizedPt, lastNormalizedPt)
+                                    activeMarkupStarted = false
+                                }
+                                break
+                            }
+                    }
+                    stylusPointer != null -> {
+                        activePointerId = stylusPointer.id
+                        activePointerIsStylus = true
+                        stylusPointer
+                    }
+                    else -> {
+                        val first = pressed.first()
+                        // If already consumed by viewport multi-touch, skip
+                        if (first.isConsumed) continue
+                        activePointerId = first.id
+                        activePointerIsStylus = false
+                        first
+                    }
+                }
+
+                if (!pageActivatedDispatched) {
+                    pageActivatedDispatched = true
+                    latestOnPageActivated(pageNumber)
+                }
+
+                val widthPx = size.width.toFloat().coerceAtLeast(1f)
+                val heightPx = size.height.toFloat().coerceAtLeast(1f)
+
+                fun toNormalized(pos: Offset, pressureVal: Float): NormalizedStrokePoint =
+                    NormalizedStrokePoint(
+                        x = (pos.x / widthPx).coerceIn(0f, 1f),
+                        y = (pos.y / heightPx).coerceIn(0f, 1f),
+                        pressure = pressureVal.takeIf { it > 0f }?.coerceIn(0.15f, 1.6f) ?: 1f
                     )
-                }
-                prevCentroid = centroid
-                prevSpan = span
-                pressedChanges.forEach { it.consume() }
-                continue
-            }
 
-            // If we already transitioned to multi-touch during this gesture, wait until all fingers lift
-            if (isMultiTouchGesture) {
-                prevCentroid = null
-                prevSpan = null
-                pressedChanges.forEach { it.consume() }
-                continue
-            }
+                val currentPressure = primary.pressure
+                val normPoint = toNormalized(primary.position, currentPressure)
 
-            // 2. SINGLE FINGER / STYLUS INTERACTION
-            val primary = pressedChanges.first()
-            val widthPx = size.width.toFloat().coerceAtLeast(1f)
-            val heightPx = size.height.toFloat().coerceAtLeast(1f)
-            gestureState.updateViewportSize(widthPx, heightPx)
-
-            val normX = (primary.position.x / widthPx).coerceIn(0f, 1f)
-            val normY = (primary.position.y / heightPx).coerceIn(0f, 1f)
-            val pressure = primary.pressure.takeIf { it > 0f }?.coerceIn(0.15f, 1.6f) ?: 1f
-            val normPoint = NormalizedStrokePoint(x = normX, y = normY, pressure = pressure)
-
-            when (gestureState.interactionMode) {
-                PdfInteractionMode.PEN -> {
-                    if (!activeSingleStrokeStarted) {
-                        activeSingleStrokeStarted = true
-                        startScreenPos = primary.position
-                        maxSingleFingerTravelPx = 0f
-                        onStrokeStart(normPoint)
-                    } else {
-                        val travel = hypot(
-                            primary.position.x - startScreenPos.x,
-                            primary.position.y - startScreenPos.y
-                        )
-                        maxSingleFingerTravelPx = max(maxSingleFingerTravelPx, travel)
-                        if (primary.positionChanged()) {
-                            onStrokeMove(normPoint)
+                when (gestureState.interactionMode) {
+                    PdfInteractionMode.PEN -> {
+                        if (!activeSingleStrokeStarted) {
+                            activeSingleStrokeStarted = true
+                            startLocalPos = primary.position
+                            maxSingleFingerTravelPx = 0f
+                            latestOnStrokeStart(normPoint)
+                        } else {
+                            // Emit all high-frequency historical points first for 120Hz–240Hz silky curves
+                            val historical = primary.historical
+                            for (h in historical) {
+                                val hNorm = toNormalized(h.position, currentPressure)
+                                val travel = hypot(
+                                    h.position.x - startLocalPos.x,
+                                    h.position.y - startLocalPos.y
+                                )
+                                maxSingleFingerTravelPx = max(maxSingleFingerTravelPx, travel)
+                                latestOnStrokeMove(hNorm)
+                                lastNormalizedPt = hNorm
+                            }
+                            val travel = hypot(
+                                primary.position.x - startLocalPos.x,
+                                primary.position.y - startLocalPos.y
+                            )
+                            maxSingleFingerTravelPx = max(maxSingleFingerTravelPx, travel)
+                            if (primary.positionChanged()) {
+                                latestOnStrokeMove(normPoint)
+                            }
                         }
-                    }
-                    lastNormalizedPt = normPoint
-                    primary.consume()
-                }
-
-                PdfInteractionMode.MARKUP -> {
-                    if (!activeMarkupStarted) {
-                        activeMarkupStarted = true
-                        startScreenPos = primary.position
-                        startNormalizedPt = normPoint
                         lastNormalizedPt = normPoint
-                        onMarkupStart(normPoint)
-                    } else {
-                        lastNormalizedPt = normPoint
-                        if (primary.positionChanged()) {
-                            onMarkupMove(normPoint)
-                        }
+                        primary.consume()
                     }
-                    primary.consume()
-                }
 
-                PdfInteractionMode.READ -> {
-                    // In READ mode:
-                    // - When zoomed in (> 1.04x), allow 1-finger panning across the zoomed canvas.
-                    //   Only consume vertical delta if panOffsetY hasn't hit the top/bottom clamp,
-                    //   allowing seamless scroll to the next/previous page at page edges.
-                    if (gestureState.zoomScale > 1.04f && primary.positionChanged()) {
-                        val delta = primary.position - primary.previousPosition
-                        val oldPanX = gestureState.panOffsetX
-                        val oldPanY = gestureState.panOffsetY
-                        gestureState.applyZoomAndPan(
-                            zoomMultiplier = 1f,
-                            panDeltaX = delta.x,
-                            panDeltaY = delta.y
-                        )
-                        val consumedX = abs(gestureState.panOffsetX - oldPanX) > 0.5f
-                        val consumedY = abs(gestureState.panOffsetY - oldPanY) > 0.5f
-                        if (consumedX || consumedY) {
-                            primary.consume()
+                    PdfInteractionMode.MARKUP -> {
+                        if (!activeMarkupStarted) {
+                            activeMarkupStarted = true
+                            startLocalPos = primary.position
+                            startNormalizedPt = normPoint
+                            lastNormalizedPt = normPoint
+                            latestOnMarkupStart(normPoint)
+                        } else {
+                            lastNormalizedPt = normPoint
+                            if (primary.positionChanged()) {
+                                latestOnMarkupMove(normPoint)
+                            }
                         }
+                        primary.consume()
                     }
+
+                    PdfInteractionMode.READ -> Unit
                 }
             }
         }
@@ -298,4 +524,4 @@ private fun computeAverageSpan(changes: List<PointerInputChange>, centroid: Offs
     return sumDist / changes.size
 }
 
-private const val MULTI_TOUCH_CANCEL_THRESHOLD_PX = 16f
+private const val MULTI_TOUCH_CANCEL_THRESHOLD_PX = 18f

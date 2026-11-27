@@ -114,7 +114,7 @@ fun AiSourceDot(
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
-            .sizeIn(minWidth = 34.dp, minHeight = 30.dp)
+            .sizeIn(minWidth = 40.dp, minHeight = 36.dp)
             .clip(RoundedCornerShape(999.dp))
             .combinedClickable(
                 role = Role.Button,
@@ -127,10 +127,10 @@ fun AiSourceDot(
         Surface(
             color = containerColor,
             shape = RoundedCornerShape(999.dp),
-            border = BorderStroke(1.dp, dotColor.copy(alpha = 0.45f))
+            border = BorderStroke(1.dp, dotColor.copy(alpha = 0.55f))
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -141,14 +141,17 @@ fun AiSourceDot(
                         .clip(CircleShape)
                         .background(dotColor)
                 )
-                if (indexBadge != null) {
-                    Text(
-                        text = indexBadge.toString(),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                        fontWeight = FontWeight.Bold,
-                        color = dotColor
-                    )
+                val badgeText = when {
+                    indexBadge != null -> "$indexBadge·${anchor.pageNumber}"
+                    else -> if (language == AppLanguage.AR) "ص ${anchor.pageNumber}" else "p.${anchor.pageNumber}"
                 }
+                Text(
+                    text = badgeText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = dotColor,
+                    maxLines = 1
+                )
             }
         }
     }

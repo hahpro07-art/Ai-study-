@@ -126,6 +126,10 @@ object EducationalTextFormatter {
 
         return embeddedLtrSpanRegex.replace(text) { match ->
             val token = match.value
+            // Preserve internal inline source dot placeholders untouched (e.g. ⟪SRC_DOT:0⟫)
+            if (token.startsWith("SRC_DOT", ignoreCase = false)) {
+                return@replace token
+            }
             // Do not isolate tiny single-letter noise unless it's a parenthetical or scientific unit
             if (token.length == 1 && !token[0].isUpperCase()) {
                 token

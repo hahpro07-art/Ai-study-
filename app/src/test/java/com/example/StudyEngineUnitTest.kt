@@ -2000,5 +2000,111 @@ class StudyEngineUnitTest {
         assertEquals(1, slide.motionScenes[0].callouts.size)
         assertEquals(2, slide.motionScenes[1].callouts.size)
     }
+
+    @Test
+    fun bilingualArabicExplanationLocalizesExactLineOnEnglishPdfPage() {
+        val bioFile = com.example.data.local.PdfFileEntity(
+            id = "pdf_bio_1",
+            subjectId = "sub_bio",
+            displayName = "jpg6d images total.pdf.(1) 5.1",
+            localPath = "/tmp/bio.pdf",
+            pageCount = 6,
+            fileSizeBytes = 1024L,
+            sortOrder = 0
+        )
+        val bioPage3 = com.example.data.local.PdfPageEntity(
+            pdfFileId = "pdf_bio_1",
+            subjectId = "sub_bio",
+            fileName = bioFile.displayName,
+            pageNumber = 3,
+            extractedText = """
+                Lipids Overview
+                Hydrophobic organic molecules
+                Saturated fatty acids: All single bonds (Solid at room temp)
+                Unsaturated fatty acids: Double bond present (Liquid oils)
+                Phospholipids form cell membranes
+            """.trimIndent()
+        )
+
+        val aiText = """
+            دهون مشبعة (Saturated): تحتوي على روابط أحادية فقط [jpg6d images total.pdf.(1) 5.1 - صفحة [3]].
+            دهون غير مشبعة (Unsaturated): تحتوي على رابطة مزدوجة واحدة على الأقل (Double bond) [jpg6d images total.pdf.(1) 5.1 - صفحة ٣].
+        """.trimIndent()
+
+        val parsed = com.example.domain.pdf.PdfSourceNavigator.parseTextWithInlineSourceAnchors(
+            rawText = aiText,
+            files = listOf(bioFile),
+            pages = listOf(bioPage3)
+        )
+
+        assertEquals(2, parsed.anchors.size)
+        val saturatedAnchor = parsed.anchors[0]
+        val unsaturatedAnchor = parsed.anchors[1]
+
+        assertEquals(3, saturatedAnchor.pageNumber)
+        assertEquals(com.example.domain.rag.SourceAnchorType.QUOTE_RESOLVED, saturatedAnchor.anchorType)
+        assertTrue(saturatedAnchor.exactQuote.contains("Saturated", ignoreCase = true))
+        assertNotNull(saturatedAnchor.primaryBoundingBox)
+
+        assertEquals(3, unsaturatedAnchor.pageNumber)
+        assertEquals(com.example.domain.rag.SourceAnchorType.QUOTE_RESOLVED, unsaturatedAnchor.anchorType)
+        assertTrue(unsaturatedAnchor.exactQuote.contains("Unsaturated", ignoreCase = true))
+        assertNotNull(unsaturatedAnchor.primaryBoundingBox)
+        // Unsaturated line is BELOW Saturated line on the page
+        assertTrue(unsaturatedAnchor.primaryBoundingBox!!.centerY > saturatedAnchor.primaryBoundingBox!!.centerY)
+
+        // Verify EducationalTextFormatter preserves inline dot tokens without Unicode LRI corruption
+        val blocks = com.example.domain.text.EducationalTextFormatter.parseEducationalBlocks(
+            parsed.textWithInlineTokens,
+            com.example.core.AppLanguage.AR
+        )
+        val joinedBlocks = blocks.joinToString("\n") {
+            when (it) {
+                is com.example.domain.text.EducationalBlock.Paragraph -> it.text
+                is com.example.domain.text.EducationalBlock.BulletItem -> it.text
+                is com.example.domain.text.EducationalBlock.Heading -> it.text
+                else -> ""
+            }
+        }
+        assertTrue(joinedBlocks.contains("⟪SRC_DOT:0⟫"))
+        assertTrue(joinedBlocks.contains("⟪SRC_DOT:1⟫"))
+    }
+
+    @Test
+    fun nonClippingPdfZoomPanBoundsAndVerticalAnchorScrollOffset() {
+        val gesture = com.example.ui.components.PdfGestureState()
+        gesture.updateViewportSize(widthPx = 800f, heightPx = 1000f, pageBaseWidthPx = 768f)
+        assertEquals(0f, gesture.computeMaxPanX(1.0f), 0.01f)
+
+        // At 2.0x zoom, zoomedWidth = 1536px vs viewport 800px -> overflow half = 368px + 16px margin = 384px
+        val maxPanAt2x = gesture.computeMaxPanX(2.0f)
+        assertTrue(maxPanAt2x >= 368f)
+
+        gesture.applyFocalZoomAndPanX(zoomMultiplier = 2.0f, panDeltaX = 1200f, focalViewportX = 400f)
+        assertEquals(2.0f, gesture.zoomScale, 0.01f)
+        assertEquals(maxPanAt2x, gesture.panOffsetX, 0.01f)
+
+        // Vertical anchor scroll centers lower-page bounding boxes cleanly without clipping
+        val lowerAnchor = com.example.domain.rag.PdfSourceAnchor(
+            documentId = "doc_1",
+            documentName = "bio.pdf",
+            pageNumber = 2,
+            normalizedBoundingBox = com.example.domain.rag.NormalizedPdfRect(0.1f, 0.72f, 0.7f, 0.06f),
+            anchorType = com.example.domain.rag.SourceAnchorType.QUOTE_RESOLVED
+        )
+        val scrollOffset = com.example.domain.pdf.PdfSourceNavigator.computeVerticalScrollOffsetForAnchor(
+            anchor = lowerAnchor,
+            zoomedPageHeightPx = 2200f,
+            viewportHeightPx = 1000f
+        )
+        // centerY = 0.75 * 2200 = 1650; desiredTop = 1650 - 420 = 1230px
+        assertTrue(scrollOffset in 1150..1300)
+
+        // Repeated ActiveSourceHighlight creations produce strictly increasing eventIds
+        val h1 = com.example.domain.pdf.ActiveSourceHighlight(anchor = lowerAnchor)
+        val h2 = com.example.domain.pdf.ActiveSourceHighlight(anchor = lowerAnchor)
+        assertTrue(h2.eventId > h1.eventId)
+    }
 }
+
 

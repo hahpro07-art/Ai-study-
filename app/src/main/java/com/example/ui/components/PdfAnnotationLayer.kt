@@ -9,7 +9,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,32 +35,95 @@ import com.example.domain.pdf.PdfPageAnnotation
 import com.example.domain.pdf.TemporaryLaserStroke
 import com.example.domain.rag.NormalizedPdfRect
 import kotlinx.coroutines.delay
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
 /**
- * High-precision Compose Canvas overlay synchronized with a PDF page's exact bounds.
+ * Draw-phase-only live state holder for active pen writing, erasing, lasso selection,
+ * laser pointer trails, and markup bands.
+ *
+ * Because `drawTick` is read ONLY inside the `Canvas { ... }` draw lambda (not during composition),
+ * 120Hz–240Hz stylus and finger ink updates trigger ZERO Compose recompositions on `PdfViewerPane`
+ * or `LazyColumn` — eliminating stroke stuttering, dropped samples, and choppy restarts.
+ */
+@Stable
+class PdfLiveDrawingState {
+    var activePageNumber: Int = -1
+    var inProgressStrokeMeta: PdfPageAnnotation? = null
+    val inProgressPoints: MutableList<NormalizedStrokePoint> = ArrayList(256)
+    val inProgressLassoPoints: MutableList<NormalizedStrokePoint> = ArrayList(128)
+    val inProgressLaserPoints: MutableList<NormalizedStrokePoint> = ArrayList(128)
+    var eraserCursorPoint: NormalizedStrokePoint? = null
+    var inProgressMarkupRect: NormalizedPdfRect? = null
+
+    // Monotonic draw invalidation counter read inside Canvas draw scope ONLY
+    var drawTick by mutableIntStateOf(0)
+        private set
+
+    fun invalidateDraw() {
+        drawTick++
+    }
+
+    fun startStroke(meta: PdfPageAnnotation, firstPoint: NormalizedStrokePoint) {
+        activePageNumber = meta.pageNumber
+        inProgressStrokeMeta = meta
+        inProgressPoints.clear()
+        inProgressPoints.add(firstPoint)
+        invalidateDraw()
+    }
+
+    fun appendStrokePoint(point: NormalizedStrokePoint) {
+        val last = inProgressPoints.lastOrNull()
+        // Fine 0.00075 threshold preserves small Arabic letter dots/curves smoothly without noise
+        if (last == null || hypot(point.x - last.x, point.y - last.y) >= 0.00075f) {
+            inProgressPoints.add(point)
+            invalidateDraw()
+        }
+    }
+
+    fun finishStroke(): PdfPageAnnotation? {
+        val meta = inProgressStrokeMeta
+        val pts = if (inProgressPoints.isNotEmpty()) inProgressPoints.toList() else emptyList()
+        inProgressStrokeMeta = null
+        inProgressPoints.clear()
+        invalidateDraw()
+        return if (meta != null && pts.isNotEmpty()) meta.copy(points = pts) else null
+    }
+
+    fun cancelAllActive() {
+        inProgressStrokeMeta = null
+        inProgressPoints.clear()
+        inProgressLassoPoints.clear()
+        inProgressLaserPoints.clear()
+        eraserCursorPoint = null
+        inProgressMarkupRect = null
+        invalidateDraw()
+    }
+}
+
+@Composable
+fun rememberPdfLiveDrawingState(): PdfLiveDrawingState = remember { PdfLiveDrawingState() }
+
+/**
+ * High-precision Compose Canvas overlay synchronized with a PDF page's exact zoomed bounds.
  *
  * Renders:
- * 1. Saved and in-progress vector annotations for all 6 drawing tools (`FOUNTAIN_PEN`,
+ * 1. Active AI Source Anchor highlight boxes when the user taps a `[●]` source dot.
+ * 2. Saved and in-progress vector annotations for all 6 drawing tools (`FOUNTAIN_PEN`,
  *    `STANDARD_PEN`, `BALLPOINT_PEN`, `TECHNICAL_PEN`, `PENCIL`, `HIGHLIGHTER`, plus underline markup).
- * 2. Active freeform Lasso polygon trail and selection bounding box with move & resize handles.
- * 3. Active Eraser cursor ring during erasing.
- * 4. Temporary glowing Laser Pointer trails that fade automatically over 1.4 seconds.
- * 5. Active AI Source Anchor highlight boxes when the user taps a `[●]` source dot.
+ * 3. Active freeform Lasso polygon trail and selection bounding box with move & resize handles.
+ * 4. Active Eraser cursor ring during erasing.
+ * 5. Temporary glowing Laser Pointer trails that fade automatically over 1.4 seconds.
  */
 @Composable
 fun PdfAnnotationLayer(
     pageNumber: Int,
     savedAnnotations: List<PdfPageAnnotation>,
-    inProgressAnnotation: PdfPageAnnotation?,
+    liveDrawingState: PdfLiveDrawingState,
     lassoSelection: LassoSelectionState?,
-    inProgressLassoPoints: List<NormalizedStrokePoint>,
-    eraserCursorPoint: NormalizedStrokePoint?,
     eraserRadiusNorm: Float,
     laserStrokes: List<TemporaryLaserStroke>,
-    inProgressLaserPoints: List<NormalizedStrokePoint>,
-    inProgressMarkupRect: NormalizedPdfRect?,
     activeSourceHighlight: ActiveSourceHighlight?,
     onExpireLaserStrokes: (Long) -> Unit,
     modifier: Modifier = Modifier
@@ -75,45 +140,67 @@ fun PdfAnnotationLayer(
         }
     }
 
-    val pulseTransition = rememberInfiniteTransition(label = "pdf_source_highlight_pulse")
-    val highlightPulseAlpha by pulseTransition.animateFloat(
-        initialValue = 0.22f,
-        targetValue = 0.46f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 850),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "source_highlight_alpha"
-    )
+    val hasActiveHighlightOnThisPage =
+        activeSourceHighlight != null && activeSourceHighlight.anchor.pageNumber == pageNumber
+
+    val highlightPulseAlpha = if (hasActiveHighlightOnThisPage) {
+        val pulseTransition = rememberInfiniteTransition(label = "pdf_source_highlight_pulse")
+        pulseTransition.animateFloat(
+            initialValue = 0.24f,
+            targetValue = 0.48f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 820),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "source_highlight_alpha"
+        ).value
+    } else {
+        0.3f
+    }
 
     Canvas(modifier = modifier.fillMaxSize()) {
+        // Subscribe ONLY the Canvas draw phase to live 120Hz pen/laser/eraser updates!
+        @Suppress("UNUSED_VARIABLE")
+        val tick = liveDrawingState.drawTick
+
         val w = size.width
         val h = size.height
         if (w <= 1f || h <= 1f) return@Canvas
 
         // 1. Draw AI Source Anchor highlight regions (below ink so ink remains crisp)
-        if (activeSourceHighlight != null && activeSourceHighlight.anchor.pageNumber == pageNumber) {
+        if (hasActiveHighlightOnThisPage && activeSourceHighlight != null) {
             val boxes = activeSourceHighlight.anchor.effectiveBoundingBoxes
-            for (rect in boxes) {
-                val left = (rect.x * w).coerceIn(0f, w)
-                val top = (rect.y * h).coerceIn(0f, h)
-                val boxW = (rect.width * w).coerceIn(12f, w - left)
-                val boxH = (rect.height * h).coerceIn(12f, h - top)
+            if (boxes.isNotEmpty()) {
+                for (rect in boxes) {
+                    val left = (rect.x * w).coerceIn(0f, w)
+                    val top = (rect.y * h).coerceIn(0f, h)
+                    val boxW = (rect.width * w).coerceIn(16f, (w - left).coerceAtLeast(16f))
+                    val boxH = (rect.height * h).coerceIn(14f, (h - top).coerceAtLeast(14f))
 
-                // Soft glowing gold/amber fill
+                    // Soft glowing gold/amber fill
+                    drawRoundRect(
+                        color = Color(0xFFFFC107).copy(alpha = highlightPulseAlpha),
+                        topLeft = Offset(left, top),
+                        size = Size(boxW, boxH),
+                        cornerRadius = CornerRadius(6f, 6f)
+                    )
+                    // Crisp outer border
+                    drawRoundRect(
+                        color = Color(0xFFFF8F00).copy(alpha = 0.94f),
+                        topLeft = Offset(left, top),
+                        size = Size(boxW, boxH),
+                        cornerRadius = CornerRadius(6f, 6f),
+                        style = Stroke(width = 2.8f)
+                    )
+                }
+            } else {
+                // Honest page-level focus border when exact coordinates are unavailable (no fabricated box)
                 drawRoundRect(
-                    color = Color(0xFFFFC107).copy(alpha = highlightPulseAlpha),
-                    topLeft = Offset(left, top),
-                    size = Size(boxW, boxH),
-                    cornerRadius = CornerRadius(6f, 6f)
-                )
-                // Crisp outer border
-                drawRoundRect(
-                    color = Color(0xFFFF8F00).copy(alpha = 0.92f),
-                    topLeft = Offset(left, top),
-                    size = Size(boxW, boxH),
-                    cornerRadius = CornerRadius(6f, 6f),
-                    style = Stroke(width = 2.6f)
+                    color = Color(0xFFFF8F00).copy(alpha = (highlightPulseAlpha + 0.35f).coerceAtMost(0.85f)),
+                    topLeft = Offset(4f, 4f),
+                    size = Size((w - 8f).coerceAtLeast(1f), (h - 8f).coerceAtLeast(1f)),
+                    cornerRadius = CornerRadius(8f, 8f),
+                    style = Stroke(width = 4f)
                 )
             }
         }
@@ -121,55 +208,91 @@ fun PdfAnnotationLayer(
         // 2. Draw all saved annotations for this page
         for (annotation in savedAnnotations) {
             if (annotation.pageNumber == pageNumber) {
-                drawPdfAnnotation(annotation = annotation, canvasW = w, canvasH = h)
-            }
-        }
-
-        // 3. Draw in-progress stroke if on this page
-        if (inProgressAnnotation != null && inProgressAnnotation.pageNumber == pageNumber) {
-            drawPdfAnnotation(annotation = inProgressAnnotation, canvasW = w, canvasH = h)
-        }
-
-        // 4. Draw in-progress markup selection band
-        if (inProgressMarkupRect != null) {
-            val left = inProgressMarkupRect.x * w
-            val top = inProgressMarkupRect.y * h
-            val rw = inProgressMarkupRect.width * w
-            val rh = inProgressMarkupRect.height * h
-            drawRoundRect(
-                color = Color(0xFF00796B).copy(alpha = 0.22f),
-                topLeft = Offset(left, top),
-                size = Size(rw, rh),
-                cornerRadius = CornerRadius(4f, 4f)
-            )
-            drawRoundRect(
-                color = Color(0xFF00796B).copy(alpha = 0.85f),
-                topLeft = Offset(left, top),
-                size = Size(rw, rh),
-                cornerRadius = CornerRadius(4f, 4f),
-                style = Stroke(width = 2f)
-            )
-        }
-
-        // 5. Draw active Lasso freeform trail or selected bounding box
-        if (inProgressLassoPoints.size >= 2) {
-            val lassoPath = Path().apply {
-                moveTo(inProgressLassoPoints[0].x * w, inProgressLassoPoints[0].y * h)
-                for (i in 1 until inProgressLassoPoints.size) {
-                    lineTo(inProgressLassoPoints[i].x * w, inProgressLassoPoints[i].y * h)
-                }
-            }
-            drawPath(
-                path = lassoPath,
-                color = Color(0xFF1E88E5).copy(alpha = 0.88f),
-                style = Stroke(
-                    width = 2.8f,
-                    cap = StrokeCap.Round,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+                drawPdfAnnotation(
+                    annotation = annotation,
+                    pointsOverride = annotation.points,
+                    canvasW = w,
+                    canvasH = h
                 )
-            )
+            }
         }
 
+        // 3. Draw live in-progress stroke directly from mutable buffer (zero allocation)
+        val isActivePage = liveDrawingState.activePageNumber == pageNumber
+        if (isActivePage) {
+            val meta = liveDrawingState.inProgressStrokeMeta
+            if (meta != null && meta.pageNumber == pageNumber && liveDrawingState.inProgressPoints.isNotEmpty()) {
+                drawPdfAnnotation(
+                    annotation = meta,
+                    pointsOverride = liveDrawingState.inProgressPoints,
+                    canvasW = w,
+                    canvasH = h
+                )
+            }
+
+            // 4. Draw in-progress markup selection band
+            val markupRect = liveDrawingState.inProgressMarkupRect
+            if (markupRect != null) {
+                val left = markupRect.x * w
+                val top = markupRect.y * h
+                val rw = markupRect.width * w
+                val rh = markupRect.height * h
+                drawRoundRect(
+                    color = Color(0xFF00796B).copy(alpha = 0.22f),
+                    topLeft = Offset(left, top),
+                    size = Size(rw, rh),
+                    cornerRadius = CornerRadius(4f, 4f)
+                )
+                drawRoundRect(
+                    color = Color(0xFF00796B).copy(alpha = 0.85f),
+                    topLeft = Offset(left, top),
+                    size = Size(rw, rh),
+                    cornerRadius = CornerRadius(4f, 4f),
+                    style = Stroke(width = 2f)
+                )
+            }
+
+            // 5. Draw active Lasso freeform trail
+            val lassoPts = liveDrawingState.inProgressLassoPoints
+            if (lassoPts.size >= 2) {
+                val lassoPath = Path().apply {
+                    moveTo(lassoPts[0].x * w, lassoPts[0].y * h)
+                    for (i in 1 until lassoPts.size) {
+                        lineTo(lassoPts[i].x * w, lassoPts[i].y * h)
+                    }
+                }
+                drawPath(
+                    path = lassoPath,
+                    color = Color(0xFF1E88E5).copy(alpha = 0.88f),
+                    style = Stroke(
+                        width = 2.8f,
+                        cap = StrokeCap.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+                    )
+                )
+            }
+
+            // 6. Draw active Eraser cursor ring
+            val eraserPt = liveDrawingState.eraserCursorPoint
+            if (eraserPt != null) {
+                val baseDim = min(w, h)
+                val radiusPx = (eraserRadiusNorm * baseDim).coerceIn(10f, 52f)
+                val center = Offset(eraserPt.x * w, eraserPt.y * h)
+                drawCircle(
+                    color = Color(0xFFE53935).copy(alpha = 0.16f),
+                    radius = radiusPx,
+                    center = center
+                )
+                drawCircle(
+                    color = Color(0xFFE53935).copy(alpha = 0.85f),
+                    radius = radiusPx,
+                    center = center,
+                    style = Stroke(width = 2f)
+                )
+            }
+        }
+
+        // 5b. Draw active Lasso selection bounding box with move & resize handle
         if (lassoSelection != null && lassoSelection.pageNumber == pageNumber) {
             val bounds = lassoSelection.selectionBounds
             if (bounds != null) {
@@ -196,37 +319,10 @@ fun PdfAnnotationLayer(
                     )
                 )
 
-                // Draw corner resize handle at bottom-right
                 val handleCenter = Offset(left + boxW, top + boxH)
-                drawCircle(
-                    color = Color.White,
-                    radius = 10f,
-                    center = handleCenter
-                )
-                drawCircle(
-                    color = Color(0xFF1E88E5),
-                    radius = 8f,
-                    center = handleCenter
-                )
+                drawCircle(color = Color.White, radius = 10f, center = handleCenter)
+                drawCircle(color = Color(0xFF1E88E5), radius = 8f, center = handleCenter)
             }
-        }
-
-        // 6. Draw active Eraser cursor ring
-        if (eraserCursorPoint != null) {
-            val baseDim = min(w, h)
-            val radiusPx = (eraserRadiusNorm * baseDim).coerceIn(10f, 52f)
-            val center = Offset(eraserCursorPoint.x * w, eraserCursorPoint.y * h)
-            drawCircle(
-                color = Color(0xFFE53935).copy(alpha = 0.16f),
-                radius = radiusPx,
-                center = center
-            )
-            drawCircle(
-                color = Color(0xFFE53935).copy(alpha = 0.85f),
-                radius = radiusPx,
-                center = center,
-                style = Stroke(width = 2f)
-            )
         }
 
         // 7. Draw temporary glowing Laser Pointer trails
@@ -238,19 +334,24 @@ fun PdfAnnotationLayer(
                 }
             }
         }
-        if (inProgressLaserPoints.isNotEmpty()) {
-            drawLaserTrail(points = inProgressLaserPoints, alpha = 1f, canvasW = w, canvasH = h)
+        if (isActivePage && liveDrawingState.inProgressLaserPoints.isNotEmpty()) {
+            drawLaserTrail(
+                points = liveDrawingState.inProgressLaserPoints,
+                alpha = 1f,
+                canvasW = w,
+                canvasH = h
+            )
         }
     }
 }
 
 private fun DrawScope.drawPdfAnnotation(
     annotation: PdfPageAnnotation,
+    pointsOverride: List<NormalizedStrokePoint>,
     canvasW: Float,
     canvasH: Float
 ) {
-    val pts = annotation.points
-    if (pts.isEmpty()) return
+    if (pointsOverride.isEmpty()) return
 
     val baseDim = min(canvasW, canvasH).coerceAtLeast(1f)
     val baseWidthPx = (annotation.strokeWidthNormalized * baseDim).coerceIn(1.5f, 72f)
@@ -259,9 +360,9 @@ private fun DrawScope.drawPdfAnnotation(
     )
 
     // Underline markup rendering
-    if (annotation.isUnderlineMarkup && pts.size >= 2) {
-        val first = pts.first()
-        val last = pts.last()
+    if (annotation.isUnderlineMarkup && pointsOverride.size >= 2) {
+        val first = pointsOverride.first()
+        val last = pointsOverride.last()
         val y = ((first.y + last.y) * 0.5f) * canvasH
         drawLine(
             color = baseColor.copy(alpha = 0.92f),
@@ -273,8 +374,8 @@ private fun DrawScope.drawPdfAnnotation(
         return
     }
 
-    if (pts.size == 1) {
-        val pt = pts.first()
+    if (pointsOverride.size == 1) {
+        val pt = pointsOverride[0]
         drawCircle(
             color = baseColor,
             radius = baseWidthPx * 0.5f,
@@ -285,29 +386,36 @@ private fun DrawScope.drawPdfAnnotation(
 
     when (annotation.tool) {
         PdfAnnotationTool.FOUNTAIN_PEN -> {
-            // Expressive calligraphic stroke with pressure & velocity width variation
-            for (i in 0 until pts.size - 1) {
-                val a = pts[i]
-                val b = pts[i + 1]
-                val pFactor = if (annotation.pressureSensitive) {
-                    ((a.pressure + b.pressure) * 0.5f).coerceIn(0.35f, 1.45f)
-                } else {
-                    1f
-                }
-                val segWidth = (baseWidthPx * pFactor).coerceIn(1.4f, 48f)
-                drawLine(
-                    color = baseColor,
-                    start = Offset(a.x * canvasW, a.y * canvasH),
-                    end = Offset(b.x * canvasW, b.y * canvasH),
-                    strokeWidth = segWidth,
-                    cap = StrokeCap.Round
+            // Smooth calligraphic stroke: draw continuous base path + smooth variable-pressure taper
+            val smoothBase = buildSmoothPath(pointsOverride, canvasW, canvasH)
+            drawPath(
+                path = smoothBase,
+                color = baseColor,
+                style = Stroke(
+                    width = (baseWidthPx * 0.72f).coerceIn(1.2f, 44f),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
                 )
+            )
+            if (annotation.pressureSensitive) {
+                for (i in 0 until pointsOverride.size - 1) {
+                    val a = pointsOverride[i]
+                    val b = pointsOverride[i + 1]
+                    val pFactor = ((a.pressure + b.pressure) * 0.5f).coerceIn(0.45f, 1.45f)
+                    val segWidth = (baseWidthPx * pFactor).coerceIn(1.4f, 48f)
+                    drawLine(
+                        color = baseColor,
+                        start = Offset(a.x * canvasW, a.y * canvasH),
+                        end = Offset(b.x * canvasW, b.y * canvasH),
+                        strokeWidth = segWidth,
+                        cap = StrokeCap.Round
+                    )
+                }
             }
         }
 
         PdfAnnotationTool.PENCIL -> {
-            // Textured graphite look: soft broader under-stroke + crisp core stroke
-            val path = buildSmoothPath(pts, canvasW, canvasH)
+            val path = buildSmoothPath(pointsOverride, canvasW, canvasH)
             drawPath(
                 path = path,
                 color = baseColor.copy(alpha = (annotation.opacity * 0.35f).coerceIn(0.08f, 0.5f)),
@@ -330,7 +438,7 @@ private fun DrawScope.drawPdfAnnotation(
         }
 
         PdfAnnotationTool.HIGHLIGHTER -> {
-            val path = buildSmoothPath(pts, canvasW, canvasH)
+            val path = buildSmoothPath(pointsOverride, canvasW, canvasH)
             drawPath(
                 path = path,
                 color = baseColor.copy(alpha = annotation.opacity.coerceIn(0.15f, 0.48f)),
@@ -344,7 +452,7 @@ private fun DrawScope.drawPdfAnnotation(
         }
 
         PdfAnnotationTool.TECHNICAL_PEN -> {
-            val path = buildSmoothPath(pts, canvasW, canvasH)
+            val path = buildSmoothPath(pointsOverride, canvasW, canvasH)
             drawPath(
                 path = path,
                 color = baseColor,
@@ -358,7 +466,7 @@ private fun DrawScope.drawPdfAnnotation(
 
         PdfAnnotationTool.BALLPOINT_PEN,
         PdfAnnotationTool.STANDARD_PEN -> {
-            val path = buildSmoothPath(pts, canvasW, canvasH)
+            val path = buildSmoothPath(pointsOverride, canvasW, canvasH)
             drawPath(
                 path = path,
                 color = baseColor,
@@ -383,26 +491,22 @@ private fun DrawScope.drawLaserTrail(
     if (points.isEmpty()) return
     val path = buildSmoothPath(points, canvasW, canvasH)
 
-    // Outer crimson glow halo
     drawPath(
         path = path,
         color = Color(0xFFFF1744).copy(alpha = 0.28f * alpha),
         style = Stroke(width = 18f, cap = StrokeCap.Round, join = StrokeJoin.Round)
     )
-    // Mid bright red beam
     drawPath(
         path = path,
         color = Color(0xFFFF5252).copy(alpha = 0.65f * alpha),
         style = Stroke(width = 9f, cap = StrokeCap.Round, join = StrokeJoin.Round)
     )
-    // Inner hot white-pink core
     drawPath(
         path = path,
         color = Color(0xFFFFEBEE).copy(alpha = 0.95f * alpha),
         style = Stroke(width = 3.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
     )
 
-    // Glowing tip dot at the latest pointer location
     val tip = points.last()
     val tipCenter = Offset(tip.x * canvasW, tip.y * canvasH)
     drawCircle(
