@@ -23,8 +23,11 @@ import androidx.compose.ui.input.pointer.positionChanged
 import com.example.domain.pdf.HandwritingToolSettings
 import com.example.domain.pdf.NormalizedStrokePoint
 import com.example.domain.pdf.PdfInteractionMode
+import com.example.domain.pdf.PdfZoomAnchorMath
+import com.example.domain.pdf.PdfZoomPinchAnchor
 import com.example.domain.pdf.StylusHardwareEventBus
 import com.example.domain.pdf.StylusHardwareTrigger
+import com.example.domain.pdf.VisiblePageSnapshot
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -186,12 +189,14 @@ private class ReadDoubleTapTracker {
 fun Modifier.pdfViewportZoomPanRouter(
     gestureState: PdfGestureState,
     palmRejectionStylusOnly: Boolean = false,
-    onVerticalScrollDelta: (Float) -> Unit,
-    getCurrentScrollOffsetPx: () -> Float
+    itemSpacingPx: Float = 4f,
+    getVisiblePages: () -> List<VisiblePageSnapshot>,
+    onApplyAnchoredScroll: (index: Int, scrollOffsetPx: Int) -> Unit
 ): Modifier = composed {
-    val currentOnVerticalScroll by rememberUpdatedState(onVerticalScrollDelta)
-    val currentGetScrollOffset by rememberUpdatedState(getCurrentScrollOffsetPx)
+    val currentGetVisiblePages by rememberUpdatedState(getVisiblePages)
+    val currentOnApplyAnchoredScroll by rememberUpdatedState(onApplyAnchoredScroll)
     val currentPalmRejection by rememberUpdatedState(palmRejectionStylusOnly)
+    val currentItemSpacingPx by rememberUpdatedState(itemSpacingPx)
     val readDoubleTapTracker = remember { ReadDoubleTapTracker() }
 
     this.pointerInput(gestureState) {
@@ -199,6 +204,7 @@ fun Modifier.pdfViewportZoomPanRouter(
             var inMultiTouch = false
             var prevCentroid: Offset? = null
             var prevSpan: Float? = null
+            var lockedPinchAnchor: PdfZoomPinchAnchor? = null
             var prevSingleTouchPos: Offset? = null
             var singleTouchDownPos: Offset = Offset.Unspecified
             var singleTouchDownTimeMs = 0L
@@ -210,7 +216,7 @@ fun Modifier.pdfViewportZoomPanRouter(
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val pressed = event.changes.filter { it.pressed }
                     if (pressed.isEmpty()) {
-                        // Double-tap zoom in READ mode (quick finger tap)
+                        // Double-tap zoom in READ mode (quick finger tap — anchored to exact page & tap point!)
                         if (!inMultiTouch &&
                             singleTouchWasFinger &&
                             gestureState.interactionMode == PdfInteractionMode.READ &&
@@ -227,21 +233,32 @@ fun Modifier.pdfViewportZoomPanRouter(
                             ) {
                                 readDoubleTapTracker.lastTapTimeMs = 0L
                                 readDoubleTapTracker.lastTapPos = Offset.Unspecified
+                                val tapAnchor = PdfZoomAnchorMath.captureAnchor(
+                                    visibleItems = currentGetVisiblePages(),
+                                    centroidY = singleTouchDownPos.y,
+                                    currentZoom = gestureState.zoomScale
+                                )
                                 val targetZoom = if (gestureState.zoomScale > 1.25f) 1.0f else 2.1f
                                 val mult = targetZoom / gestureState.zoomScale.coerceAtLeast(0.5f)
-                                val appliedRatio = gestureState.applyFocalZoomAndPanX(
+                                gestureState.applyFocalZoomAndPanX(
                                     zoomMultiplier = mult,
                                     panDeltaX = 0f,
                                     focalViewportX = singleTouchDownPos.x
                                 )
                                 if (targetZoom <= 1.01f) {
                                     gestureState.resetZoomAndPan()
-                                } else {
-                                    val currentOffset = currentGetScrollOffset()
-                                    val focalYComp = (currentOffset + singleTouchDownPos.y) * (appliedRatio - 1f)
-                                    if (abs(focalYComp) > 0.5f) {
-                                        currentOnVerticalScroll(focalYComp)
-                                    }
+                                }
+                                if (tapAnchor != null) {
+                                    val anchored = PdfZoomAnchorMath.computeAnchoredScrollPosition(
+                                        anchor = tapAnchor,
+                                        newZoom = gestureState.zoomScale,
+                                        targetViewportY = singleTouchDownPos.y,
+                                        itemSpacingPx = currentItemSpacingPx
+                                    )
+                                    currentOnApplyAnchoredScroll(
+                                        anchored.firstVisibleItemIndex,
+                                        anchored.firstVisibleItemScrollOffset
+                                    )
                                 }
                             } else {
                                 readDoubleTapTracker.lastTapTimeMs = now
@@ -261,23 +278,30 @@ fun Modifier.pdfViewportZoomPanRouter(
                             gestureState.isMultiTouchActive = false
                             prevCentroid = null
                             prevSpan = null
+                            lockedPinchAnchor = null
                         }
                         prevSingleTouchPos = null
                         singleTouchWasFinger = false
                         continue
                     }
 
-                    // 1. TWO OR MORE FINGERS -> SMOOTH FOCAL-POINT PINCH-TO-ZOOM & 2-FINGER PAN IN ALL MODES
+                    // 1. TWO OR MORE FINGERS -> SMOOTH MULTI-PAGE FOCAL-POINT PINCH-TO-ZOOM & 2-FINGER PAN
                     if (pressed.size >= 2) {
+                        val centroid = computeCentroid(pressed)
+                        val span = computeAverageSpan(pressed, centroid)
+
                         if (!inMultiTouch) {
                             inMultiTouch = true
                             gestureState.isMultiTouchActive = true
                             prevSingleTouchPos = null
                             singleTouchWasFinger = false
+                            // Lock exact page & vertical fraction under the fingers at pinch start!
+                            lockedPinchAnchor = PdfZoomAnchorMath.captureAnchor(
+                                visibleItems = currentGetVisiblePages(),
+                                centroidY = centroid.y,
+                                currentZoom = gestureState.zoomScale
+                            )
                         }
-
-                        val centroid = computeCentroid(pressed)
-                        val span = computeAverageSpan(pressed, centroid)
 
                         val oldCentroid = prevCentroid
                         val oldSpan = prevSpan
@@ -286,18 +310,29 @@ fun Modifier.pdfViewportZoomPanRouter(
                             val zoomDelta = if (abs(rawZoomDelta - 1f) < 0.0018f) 1f else rawZoomDelta
                             val panDelta = centroid - oldCentroid
 
-                            val appliedRatio = gestureState.applyFocalZoomAndPanX(
+                            gestureState.applyFocalZoomAndPanX(
                                 zoomMultiplier = zoomDelta,
                                 panDeltaX = panDelta.x,
                                 focalViewportX = centroid.x
                             )
 
-                            // Keep the vertical content under the pinch centroid anchored + apply 2-finger vertical pan
-                            val currentItemOffset = currentGetScrollOffset()
-                            val focalYCompensation = (currentItemOffset + centroid.y) * (appliedRatio - 1f)
-                            val verticalScrollPx = focalYCompensation - panDelta.y
-                            if (abs(verticalScrollPx) > 0.2f) {
-                                currentOnVerticalScroll(verticalScrollPx)
+                            val anchor = lockedPinchAnchor ?: PdfZoomAnchorMath.captureAnchor(
+                                visibleItems = currentGetVisiblePages(),
+                                centroidY = centroid.y,
+                                currentZoom = gestureState.zoomScale
+                            ).also { lockedPinchAnchor = it }
+
+                            if (anchor != null) {
+                                val anchored = PdfZoomAnchorMath.computeAnchoredScrollPosition(
+                                    anchor = anchor,
+                                    newZoom = gestureState.zoomScale,
+                                    targetViewportY = centroid.y,
+                                    itemSpacingPx = currentItemSpacingPx
+                                )
+                                currentOnApplyAnchoredScroll(
+                                    anchored.firstVisibleItemIndex,
+                                    anchored.firstVisibleItemScrollOffset
+                                )
                             }
                         }
 
@@ -311,6 +346,7 @@ fun Modifier.pdfViewportZoomPanRouter(
                     if (inMultiTouch) {
                         prevCentroid = null
                         prevSpan = null
+                        lockedPinchAnchor = null
                         pressed.forEach { it.consume() }
                         continue
                     }

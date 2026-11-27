@@ -286,6 +286,7 @@ data class WorkspaceUiState(
     val activeSubjectId: String? = null,
     val selectedPdfFileId: String? = null,
     val currentPageNumber: Int = 1,
+    val explicitPageNavNonce: Long = 0L,
     val renderedBitmap: Bitmap? = null,
     val isRenderingPage: Boolean = false,
     val currentPageEntity: PdfPageEntity? = null,
@@ -817,10 +818,13 @@ class StudyAppViewModel(
     }
 
     private var selectPdfPageJob: Job? = null
+    private var scrollPageSettleJob: Job? = null
+    private var lastCloudProgressSyncMs: Long = 0L
 
     // --- PDF VIEWER & PAGE RENDERING ---
-    fun selectPdfFile(pdfFileId: String, pageNumber: Int = 1) {
+    fun selectPdfFile(pdfFileId: String, pageNumber: Int = 1, isExplicitNavigation: Boolean = true) {
         selectPdfPageJob?.cancel()
+        scrollPageSettleJob?.cancel()
         selectPdfPageJob = viewModelScope.launch {
             val file = withContext(Dispatchers.IO) { localDao.getPdfFileById(pdfFileId) } ?: return@launch
             val clampedPage = pageNumber.coerceIn(1, file.pageCount.coerceAtLeast(1))
@@ -835,6 +839,7 @@ class StudyAppViewModel(
                 it.copy(
                     selectedPdfFileId = pdfFileId,
                     currentPageNumber = clampedPage,
+                    explicitPageNavNonce = if (isExplicitNavigation || !isSameFile) it.explicitPageNavNonce + 1L else it.explicitPageNavNonce,
                     isRenderingPage = needsFallbackBitmap,
                     renderedBitmap = if (isSameFile) it.renderedBitmap else null
                 )
@@ -861,24 +866,86 @@ class StudyAppViewModel(
                 )
             }
 
-            // Persist last read file & page + reading progress asynchronously
-            val sid = file.subjectId
-            val allFiles = withContext(Dispatchers.IO) { localDao.getPdfFiles(sid) }
-            val currentSubject = currentSubjectsList().firstOrNull { it.id == sid }
-            val updatedPct = computeSubjectProgress(allFiles, currentSubject?.progressPercent ?: 0)
-            cloudRepo.updateSubjectProgress(
-                subjectId = sid,
-                lastFileName = file.displayName,
-                lastPageRead = clampedPage,
-                progressPercent = updatedPct
-            )
+            // Persist last read file & page + reading progress asynchronously (throttled when same file)
+            val nowMs = System.currentTimeMillis()
+            if (!isSameFile || nowMs - lastCloudProgressSyncMs >= 10_000L) {
+                lastCloudProgressSyncMs = nowMs
+                val sid = file.subjectId
+                val allFiles = withContext(Dispatchers.IO) { localDao.getPdfFiles(sid) }
+                val currentSubject = currentSubjectsList().firstOrNull { it.id == sid }
+                val updatedPct = computeSubjectProgress(allFiles, currentSubject?.progressPercent ?: 0)
+                cloudRepo.updateSubjectProgress(
+                    subjectId = sid,
+                    lastFileName = file.displayName,
+                    lastPageRead = clampedPage,
+                    progressPercent = updatedPct
+                )
+            }
         }
     }
 
+    /**
+     * Explicit page navigation (Next/Prev buttons, sidebar, citation jump):
+     * increments `explicitPageNavNonce` so the PDF LazyColumn scrolls to the requested page.
+     */
     fun goToPage(pageNumber: Int) {
         val currentFileId = _workspace.value.selectedPdfFileId ?: return
-        if (_workspace.value.currentPageNumber == pageNumber) return
-        selectPdfFile(currentFileId, pageNumber)
+        val clamped = pageNumber.coerceAtLeast(1)
+        _workspace.update {
+            it.copy(
+                currentPageNumber = clamped,
+                explicitPageNavNonce = it.explicitPageNavNonce + 1L
+            )
+        }
+        scheduleSettledPageSync(currentFileId, clamped, debounceMs = 180L)
+    }
+
+    /**
+     * Lightweight passive scroll synchronization when the user scrolls the continuous PDF viewer.
+     * NEVER triggers immediate Room writes, Firestore cloud syncs, or LazyColumn echo-scrolls!
+     * Eliminates page-transition stutter and zoom jump-back bugs.
+     */
+    fun onVisiblePageScrolled(pageNumber: Int) {
+        val currentFileId = _workspace.value.selectedPdfFileId ?: return
+        val clamped = pageNumber.coerceAtLeast(1)
+        if (_workspace.value.currentPageNumber == clamped) return
+        _workspace.update { it.copy(currentPageNumber = clamped) }
+        scheduleSettledPageSync(currentFileId, clamped, debounceMs = 650L)
+    }
+
+    private fun scheduleSettledPageSync(pdfFileId: String, pageNumber: Int, debounceMs: Long) {
+        scrollPageSettleJob?.cancel()
+        scrollPageSettleJob = viewModelScope.launch {
+            delay(debounceMs)
+            if (_workspace.value.selectedPdfFileId != pdfFileId) return@launch
+            val file = withContext(Dispatchers.IO) { localDao.getPdfFileById(pdfFileId) } ?: return@launch
+            val clamped = pageNumber.coerceIn(1, file.pageCount.coerceAtLeast(1))
+            val pageEntity = withContext(Dispatchers.IO) {
+                if (file.lastReadPage != clamped) {
+                    localDao.updateLastReadPage(pdfFileId, clamped)
+                }
+                localDao.getPage(pdfFileId, clamped)
+            }
+            if (_workspace.value.selectedPdfFileId == pdfFileId && _workspace.value.currentPageNumber == clamped) {
+                _workspace.update { it.copy(currentPageEntity = pageEntity) }
+            }
+
+            // Throttle Firestore subject progress writes to at most once every 12 seconds during reading
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastCloudProgressSyncMs >= 12_000L) {
+                lastCloudProgressSyncMs = nowMs
+                val sid = file.subjectId
+                val allFiles = withContext(Dispatchers.IO) { localDao.getPdfFiles(sid) }
+                val currentSubject = currentSubjectsList().firstOrNull { it.id == sid }
+                val updatedPct = computeSubjectProgress(allFiles, currentSubject?.progressPercent ?: 0)
+                cloudRepo.updateSubjectProgress(
+                    subjectId = sid,
+                    lastFileName = file.displayName,
+                    lastPageRead = clamped,
+                    progressPercent = updatedPct
+                )
+            }
+        }
     }
 
     fun jumpToCitation(fileName: String, pageNumber: Int) {

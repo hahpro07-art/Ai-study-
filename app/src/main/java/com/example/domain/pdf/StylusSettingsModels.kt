@@ -59,7 +59,8 @@ data class HandwritingToolSettings(
     val stylusSecondaryButtonAction: StylusShortcutAction = StylusShortcutAction.NONE,
     val stylusSwipeAction: StylusShortcutAction = StylusShortcutAction.NONE,
     val enableCanvasStylusDoubleTap: Boolean = false,
-    val palmRejectionStylusOnly: Boolean = false
+    val palmRejectionStylusOnly: Boolean = false,
+    val customDoubleTapKeyCode: Int = 0
 ) {
     /**
      * Normalized minimum distance between recorded stroke points based on [penSensitivity].
@@ -108,6 +109,12 @@ data class HandwritingToolSettings(
     }
 }
 
+data class StylusCapturedEvent(
+    val summary: String,
+    val keyCode: Int = 0,
+    val timestampMs: Long = System.currentTimeMillis()
+)
+
 /**
  * Honest runtime telemetry of the actual stylus hardware detected on this tablet
  * (e.g., Huawei MatePad 11.5 + M-Pencil, Samsung S Pen, Xiaomi Smart Pen, Lenovo Pen).
@@ -116,22 +123,31 @@ data class HandwritingToolSettings(
 data class StylusHardwareCapabilities(
     val isHuaweiDevice: Boolean = false,
     val deviceModelLabel: String = "",
+    val connectedStylusDeviceNames: List<String> = emptyList(),
     val stylusDetected: Boolean = false,
     val pressureDetected: Boolean = false,
     val tiltDetected: Boolean = false,
     val hoverDetected: Boolean = false,
     val hardwareEraserModeDetected: Boolean = false,
     val hardwareButtonDetected: Boolean = false,
+    val huaweiBroadcastRegistered: Boolean = false,
+    val huaweiSystemDoubleClickMode: Int = -1,
+    val huaweiBroadcastReceivedCount: Int = 0,
+    val lastRawEventSummary: String = "",
     val latestTiltNormalized: Float = 0f
 )
 
 /**
  * Lightweight event bus & hardware capability tracker delivering Android Activity
- * stylus events (barrel buttons, hover, tilt, TOOL_TYPE_ERASER) to the active PDF viewer.
+ * stylus events (Huawei M-Pencil system broadcasts, barrel buttons, hover, tilt, TOOL_TYPE_ERASER)
+ * to the active PDF viewer.
  */
 object StylusHardwareEventBus {
     private val _events = MutableSharedFlow<StylusHardwareTrigger>(extraBufferCapacity = 8)
     val events: SharedFlow<StylusHardwareTrigger> = _events.asSharedFlow()
+
+    private val _capturedEvents = MutableSharedFlow<StylusCapturedEvent>(extraBufferCapacity = 8)
+    val capturedEvents: SharedFlow<StylusCapturedEvent> = _capturedEvents.asSharedFlow()
 
     private val _capabilities = kotlinx.coroutines.flow.MutableStateFlow(StylusHardwareCapabilities())
     val capabilities: kotlinx.coroutines.flow.StateFlow<StylusHardwareCapabilities> = _capabilities
@@ -140,15 +156,63 @@ object StylusHardwareEventBus {
     var latestHardwareTilt: Float = 0f
         private set
 
+    @Volatile
+    var isCapturingCustomBinding: Boolean = false
+
     fun initDeviceInfo(manufacturer: String, brand: String, model: String) {
         val isHuawei = manufacturer.contains("huawei", ignoreCase = true) ||
             brand.contains("huawei", ignoreCase = true) ||
-            manufacturer.contains("honor", ignoreCase = true)
+            manufacturer.contains("honor", ignoreCase = true) ||
+            brand.contains("honor", ignoreCase = true)
         val label = listOf(manufacturer, model).filter { it.isNotBlank() }.joinToString(" ")
         _capabilities.value = _capabilities.value.copy(
             isHuaweiDevice = isHuawei,
             deviceModelLabel = label
         )
+    }
+
+    fun reportConnectedStylusDevices(deviceNames: List<String>) {
+        val cleaned = deviceNames.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        val cur = _capabilities.value
+        if (cleaned != cur.connectedStylusDeviceNames) {
+            _capabilities.value = cur.copy(
+                connectedStylusDeviceNames = cleaned,
+                stylusDetected = cur.stylusDetected || cleaned.isNotEmpty()
+            )
+        }
+    }
+
+    fun reportHuaweiBroadcastStatus(registered: Boolean, systemDoubleClickMode: Int) {
+        val cur = _capabilities.value
+        if (cur.huaweiBroadcastRegistered != registered || cur.huaweiSystemDoubleClickMode != systemDoubleClickMode) {
+            _capabilities.value = cur.copy(
+                huaweiBroadcastRegistered = registered,
+                huaweiSystemDoubleClickMode = systemDoubleClickMode
+            )
+        }
+    }
+
+    fun reportHuaweiBroadcastReceived(action: String) {
+        val cur = _capabilities.value
+        val summary = "Broadcast: $action"
+        _capabilities.value = cur.copy(
+            stylusDetected = true,
+            hardwareButtonDetected = true,
+            huaweiBroadcastReceivedCount = cur.huaweiBroadcastReceivedCount + 1,
+            lastRawEventSummary = summary
+        )
+        _capturedEvents.tryEmit(StylusCapturedEvent(summary = summary, keyCode = 0))
+    }
+
+    fun reportRawHardwareSignal(summary: String, keyCode: Int = 0) {
+        val cur = _capabilities.value
+        _capabilities.value = cur.copy(
+            stylusDetected = true,
+            lastRawEventSummary = summary
+        )
+        if (isCapturingCustomBinding || keyCode != 0) {
+            _capturedEvents.tryEmit(StylusCapturedEvent(summary = summary, keyCode = keyCode))
+        }
     }
 
     fun reportStylusSample(
@@ -181,10 +245,14 @@ object StylusHardwareEventBus {
         }
     }
 
-    fun reportHardwareButtonEvent() {
+    fun reportHardwareButtonEvent(summary: String = "") {
         val cur = _capabilities.value
-        if (!cur.hardwareButtonDetected) {
-            _capabilities.value = cur.copy(stylusDetected = true, hardwareButtonDetected = true)
+        if (!cur.hardwareButtonDetected || (summary.isNotBlank() && summary != cur.lastRawEventSummary)) {
+            _capabilities.value = cur.copy(
+                stylusDetected = true,
+                hardwareButtonDetected = true,
+                lastRawEventSummary = summary.ifBlank { cur.lastRawEventSummary }
+            )
         }
     }
 

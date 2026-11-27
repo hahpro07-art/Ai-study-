@@ -1,13 +1,19 @@
 package com.example
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -162,8 +168,10 @@ class MainActivity : ComponentActivity() {
     private val stylusUiHandler = Handler(Looper.getMainLooper())
     internal var stylusDoubleTapEnabled: Boolean = true
     internal var stylusSecondaryUnbound: Boolean = true
+    internal var customStylusDoubleTapKeyCode: Int = 0
     private var motionStylusPrimaryDown: Boolean = false
     private var motionStylusSecondaryDown: Boolean = false
+    private var oemStylusBroadcastReceiver: BroadcastReceiver? = null
 
     private val stylusButtonController = com.example.domain.pdf.StylusHardwareButtonController(
         onEmitTrigger = { trigger ->
@@ -176,15 +184,133 @@ class MainActivity : ComponentActivity() {
         }
     )
 
+    override fun onResume() {
+        super.onResume()
+        registerOemStylusBroadcastReceiver()
+        scanConnectedStylusDevices()
+    }
+
+    override fun onPause() {
+        unregisterOemStylusBroadcastReceiver()
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            registerOemStylusBroadcastReceiver()
+            scanConnectedStylusDevices()
+        }
+    }
+
     override fun onDestroy() {
+        unregisterOemStylusBroadcastReceiver()
         stylusButtonController.reset()
         super.onDestroy()
     }
 
+    /**
+     * Registers Huawei M-Pencil (`com.huawei.stylus.action.BUTTON_DOUBLE_PRESSED`) & OEM stylus
+     * double-tap system broadcast listeners using `RECEIVER_EXPORTED` so HarmonyOS / EMUI / MagicOS
+     * system stylus events reach our active study canvas immediately!
+     */
+    private fun registerOemStylusBroadcastReceiver() {
+        val hwSystemMode = runCatching {
+            Settings.Global.getInt(applicationContext.contentResolver, "double_click_switch_mode", -1)
+        }.getOrDefault(-1)
+
+        if (oemStylusBroadcastReceiver != null) {
+            com.example.domain.pdf.StylusHardwareEventBus.reportHuaweiBroadcastStatus(true, hwSystemMode)
+            return
+        }
+
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                val action = intent?.action ?: return
+                com.example.domain.pdf.StylusHardwareEventBus.reportHuaweiBroadcastReceived(action)
+                if (stylusDoubleTapEnabled) {
+                    stylusButtonController.onDirectBarrelDoubleTap(android.os.SystemClock.uptimeMillis())
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction("com.huawei.stylus.action.BUTTON_DOUBLE_PRESSED")
+            addAction("com.huawei.stylus.action.DOUBLE_CLICK")
+            addAction("com.huawei.android.stylus.action.DOUBLE_CLICK")
+            addAction("com.hihonor.stylus.action.BUTTON_DOUBLE_PRESSED")
+            addAction("com.hihonor.stylus.action.DOUBLE_CLICK")
+            addAction("com.oppo.stylus.action.DOUBLE_CLICK")
+            addAction("com.xiaomi.stylus.action.DOUBLE_CLICK")
+            addAction("com.samsung.android.sdk.pen.action.PEN_BUTTON_DOUBLE_CLICK")
+        }
+        val registered = runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            oemStylusBroadcastReceiver = receiver
+            true
+        }.getOrDefault(false)
+        com.example.domain.pdf.StylusHardwareEventBus.reportHuaweiBroadcastStatus(registered, hwSystemMode)
+    }
+
+    private fun unregisterOemStylusBroadcastReceiver() {
+        val receiver = oemStylusBroadcastReceiver ?: return
+        runCatching { unregisterReceiver(receiver) }
+        oemStylusBroadcastReceiver = null
+    }
+
+    private fun scanConnectedStylusDevices() {
+        val stylusNames = runCatching {
+            InputDevice.getDeviceIds().toList().mapNotNull { id ->
+                val dev = InputDevice.getDevice(id) ?: return@mapNotNull null
+                val src = dev.sources
+                val isStylusSource = (src and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS ||
+                    (src and InputDevice.SOURCE_BLUETOOTH_STYLUS) == InputDevice.SOURCE_BLUETOOTH_STYLUS
+                val name = dev.name.orEmpty()
+                val looksLikePen = name.contains("pencil", ignoreCase = true) ||
+                    name.contains("stylus", ignoreCase = true) ||
+                    name.contains("m-pen", ignoreCase = true) ||
+                    name.contains("s-pen", ignoreCase = true) ||
+                    name.contains("spen", ignoreCase = true)
+                if (isStylusSource || looksLikePen) name.ifBlank { "Stylus #$id" } else null
+            }
+        }.getOrDefault(emptyList())
+        com.example.domain.pdf.StylusHardwareEventBus.reportConnectedStylusDevices(stylusNames)
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        when (event.keyCode) {
+        val code = event.keyCode
+        // Live Stylus Auto-Bind Capture Mode (learns ANY hardware stylus button keyCode emitted by tablet!)
+        if (com.example.domain.pdf.StylusHardwareEventBus.isCapturingCustomBinding &&
+            event.action == KeyEvent.ACTION_UP &&
+            code != KeyEvent.KEYCODE_BACK &&
+            code != KeyEvent.KEYCODE_HOME &&
+            code != KeyEvent.KEYCODE_VOLUME_UP &&
+            code != KeyEvent.KEYCODE_VOLUME_DOWN &&
+            code != KeyEvent.KEYCODE_POWER
+        ) {
+            val label = "KeyEvent: ${KeyEvent.keyCodeToString(code)} (code=$code, scan=${event.scanCode})"
+            com.example.domain.pdf.StylusHardwareEventBus.reportRawHardwareSignal(label, keyCode = code)
+            return true
+        }
+
+        // User-learned custom stylus double-tap keyCode
+        if (customStylusDoubleTapKeyCode > 0 && code == customStylusDoubleTapKeyCode) {
+            com.example.domain.pdf.StylusHardwareEventBus.reportHardwareButtonEvent(
+                "Custom KeyCode $code (${KeyEvent.keyCodeToString(code)})"
+            )
+            if (event.action == KeyEvent.ACTION_UP && stylusDoubleTapEnabled) {
+                stylusButtonController.onDirectBarrelDoubleTap(event.eventTime)
+            }
+            return true
+        }
+
+        when (code) {
             KeyEvent.KEYCODE_STYLUS_BUTTON_PRIMARY -> {
-                com.example.domain.pdf.StylusHardwareEventBus.reportHardwareButtonEvent()
+                com.example.domain.pdf.StylusHardwareEventBus.reportHardwareButtonEvent("KEYCODE_STYLUS_BUTTON_PRIMARY")
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                     stylusButtonController.onPrimaryButtonDown(event.eventTime)
                     return true
@@ -197,7 +323,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             KeyEvent.KEYCODE_STYLUS_BUTTON_SECONDARY -> {
-                com.example.domain.pdf.StylusHardwareEventBus.reportHardwareButtonEvent()
+                com.example.domain.pdf.StylusHardwareEventBus.reportHardwareButtonEvent("KEYCODE_STYLUS_BUTTON_SECONDARY")
                 if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                     stylusButtonController.onSecondaryButtonDown(event.eventTime)
                     return true
@@ -213,7 +339,7 @@ class MainActivity : ComponentActivity() {
             KeyEvent.KEYCODE_STYLUS_BUTTON_TAIL,
             KeyEvent.KEYCODE_F20,
             KeyEvent.KEYCODE_F19 -> {
-                com.example.domain.pdf.StylusHardwareEventBus.reportHardwareButtonEvent()
+                com.example.domain.pdf.StylusHardwareEventBus.reportHardwareButtonEvent(KeyEvent.keyCodeToString(code))
                 if (event.action == KeyEvent.ACTION_UP) {
                     stylusButtonController.onDirectBarrelDoubleTap(event.eventTime)
                     return true
@@ -235,7 +361,8 @@ class MainActivity : ComponentActivity() {
 
     /**
      * Inspects stylus hover & touch MotionEvents for real hardware pressure, tilt angle (AXIS_TILT),
-     * TOOL_TYPE_ERASER mode (used by Huawei M-Pencil OS double-tap-to-eraser), and physical barrel buttons.
+     * TOOL_TYPE_ERASER mode (used by Huawei M-Pencil OS double-tap-to-eraser), ACTION_BUTTON_PRESS/RELEASE,
+     * and physical barrel buttons.
      */
     private fun inspectStylusMotionButtons(ev: MotionEvent) {
         if (ev.pointerCount <= 0) return
@@ -255,11 +382,38 @@ class MainActivity : ComponentActivity() {
         )
 
         val nowMs = ev.eventTime
+        // Explicitly catch API 23+ ACTION_BUTTON_PRESS / ACTION_BUTTON_RELEASE (some OEM pens clear buttonState early)
+        if (actionMasked == MotionEvent.ACTION_BUTTON_PRESS || actionMasked == MotionEvent.ACTION_BUTTON_RELEASE) {
+            val actionBtn = ev.actionButton
+            val isPress = actionMasked == MotionEvent.ACTION_BUTTON_PRESS
+            if (actionBtn == MotionEvent.BUTTON_STYLUS_PRIMARY) {
+                com.example.domain.pdf.StylusHardwareEventBus.reportHardwareButtonEvent("MotionEvent.BUTTON_STYLUS_PRIMARY")
+                if (isPress) {
+                    motionStylusPrimaryDown = true
+                    stylusButtonController.onPrimaryButtonDown(nowMs)
+                } else {
+                    motionStylusPrimaryDown = false
+                    stylusButtonController.onPrimaryButtonUp(nowMs, stylusDoubleTapEnabled)
+                }
+                return
+            } else if (actionBtn == MotionEvent.BUTTON_STYLUS_SECONDARY) {
+                com.example.domain.pdf.StylusHardwareEventBus.reportHardwareButtonEvent("MotionEvent.BUTTON_STYLUS_SECONDARY")
+                if (isPress) {
+                    motionStylusSecondaryDown = true
+                    stylusButtonController.onSecondaryButtonDown(nowMs)
+                } else {
+                    motionStylusSecondaryDown = false
+                    stylusButtonController.onSecondaryButtonUp(nowMs, stylusSecondaryUnbound && stylusDoubleTapEnabled)
+                }
+                return
+            }
+        }
+
         val primaryPressed = (ev.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY) != 0
         val secondaryPressed = (ev.buttonState and MotionEvent.BUTTON_STYLUS_SECONDARY) != 0
 
         if (primaryPressed || secondaryPressed) {
-            com.example.domain.pdf.StylusHardwareEventBus.reportHardwareButtonEvent()
+            com.example.domain.pdf.StylusHardwareEventBus.reportHardwareButtonEvent("MotionEvent.buttonState=${ev.buttonState}")
         }
 
         if (primaryPressed && !motionStylusPrimaryDown) {
@@ -293,13 +447,14 @@ private fun StudyCompanionRoot() {
     val prefsRepo = remember { PreferencesRepository(context.applicationContext) }
     val prefs by prefsRepo.preferencesFlow.collectAsStateWithLifecycle(initialValue = AppPreferences())
 
-    // Sync live stylus double-tap / secondary button settings to MainActivity hardware button processor
+    // Sync live stylus double-tap / secondary button / learned custom keyCode to MainActivity
     DisposableEffect(activity, prefs.handwritingSettings) {
         (activity as? MainActivity)?.let { mainAct ->
             mainAct.stylusDoubleTapEnabled =
                 prefs.handwritingSettings.stylusDoubleTapAction != com.example.domain.pdf.StylusShortcutAction.NONE
             mainAct.stylusSecondaryUnbound =
                 prefs.handwritingSettings.stylusSecondaryButtonAction == com.example.domain.pdf.StylusShortcutAction.NONE
+            mainAct.customStylusDoubleTapKeyCode = prefs.handwritingSettings.customDoubleTapKeyCode
         }
         onDispose {}
     }
@@ -584,6 +739,7 @@ private fun StudyAppShell(
             onDeletePdf = { file -> viewModel.deletePdfFile(activeSubject.id, file) },
             onSelectPdf = { id, page -> viewModel.selectPdfFile(id, page) },
             onPageChange = { page -> viewModel.goToPage(page) },
+            onVisiblePageScrolled = { page -> viewModel.onVisiblePageScrolled(page) },
             onJumpToCitation = { fileName, page -> viewModel.jumpToCitation(fileName, page) },
             onNavigateToSourceAnchor = { anchor -> viewModel.navigateToSourceAnchor(anchor) },
             onDismissSourceHighlight = { viewModel.dismissSourceHighlight() },

@@ -534,7 +534,7 @@ fun rememberPdfLiveDrawingState(): PdfLiveDrawingState = remember { PdfLiveDrawi
  * baked ink caches for recently viewed pages!
  */
 @Stable
-class DocumentBakedInkCachePool(private val maxCachedPages: Int = 10) {
+class DocumentBakedInkCachePool(private val maxCachedPages: Int = 6) {
     private val caches = LinkedHashMap<Int, PageBakedInkCache>(maxCachedPages + 2, 0.75f, true)
 
     fun obtainForPage(pageNumber: Int): PageBakedInkCache {
@@ -552,6 +552,10 @@ class DocumentBakedInkCachePool(private val maxCachedPages: Int = 10) {
         return created
     }
 
+    fun releaseForPage(pageNumber: Int) {
+        caches.remove(pageNumber)?.release()
+    }
+
     fun releaseAll() {
         caches.values.forEach { it.release() }
         caches.clear()
@@ -560,7 +564,7 @@ class DocumentBakedInkCachePool(private val maxCachedPages: Int = 10) {
 
 @Composable
 fun rememberDocumentBakedInkCachePool(documentKey: String): DocumentBakedInkCachePool {
-    val pool = remember(documentKey) { DocumentBakedInkCachePool(maxCachedPages = 10) }
+    val pool = remember(documentKey) { DocumentBakedInkCachePool(maxCachedPages = 6) }
     DisposableEffect(pool) {
         onDispose { pool.releaseAll() }
     }
@@ -597,14 +601,14 @@ class PageBakedInkCache {
             return null
         }
 
-        // Cap baked offscreen ink bitmap cleanly at <= 1600px on the longest edge so zoom stays sharp
-        // while keeping per-page ink RAM lightweight (< 6.5MB).
+        // Cap baked offscreen ink bitmap cleanly at <= 1120px on the longest edge (~3.2MB max)
+        // so scrolling & zooming never trigger UI-thread GC pauses.
         val maxEdge = max(canvasW, canvasH).coerceAtLeast(1f)
-        val scale = (1600f / maxEdge).coerceAtMost(1f)
-        val targetW = (canvasW * scale).roundToInt().coerceIn(64, 1600)
-        val targetH = (canvasH * scale).roundToInt().coerceIn(64, 1600)
+        val scale = (1120f / maxEdge).coerceAtMost(1f)
+        val targetW = (canvasW * scale).roundToInt().coerceIn(64, 1120)
+        val targetH = (canvasH * scale).roundToInt().coerceAtLeast(64).coerceAtMost(1120)
 
-        val sizeChanged = abs(targetW - bakedWidthPx) > 64 || abs(targetH - bakedHeightPx) > 64
+        val sizeChanged = abs(targetW - bakedWidthPx) > 96 || abs(targetH - bakedHeightPx) > 96
         val existing = cachedImageBitmap
         if (existing != null && !sizeChanged && bakedKey == revisionKey) {
             return existing
@@ -779,29 +783,50 @@ fun Modifier.drawDirectPdfInk(
             }
         }
 
-        // 3. Single GPU blit of baked page ink (merges saved + optimistic pending commits/deletes = ZERO BLINK!)
+        // 3. Committed & optimistic page ink (zero-allocation direct vector draw for < 14 strokes;
+        //    baked GPU bitmap blit only for dense handwritten pages >= 14 strokes!)
         val effectiveAnnotations = liveDrawingState.resolveEffectivePageAnnotations(pageNumber, savedAnnotations)
-        val isErasing = liveDrawingState.isErasingPage(pageNumber)
-        val hasOptimistic = liveDrawingState.hasOptimisticChangesForPage(pageNumber)
-        val revisionKey = when {
-            isErasing -> (savedAnnotationsSignature * 31) xor (liveDrawingState.eraserRevision * 1009 + 17)
-            hasOptimistic -> (savedAnnotationsSignature * 31) xor (liveDrawingState.optimisticRevision * 2029 + 53)
-            else -> savedAnnotationsSignature
-        }
+        if (effectiveAnnotations.isNotEmpty()) {
+            if (effectiveAnnotations.size < 14) {
+                // Zero bitmap allocation, zero GC pause, 100% vector-sharp at any zoom!
+                bakedInkCachePool?.releaseForPage(pageNumber)
+                localFallbackCache?.release()
+                for (ann in effectiveAnnotations) {
+                    drawLivePdfAnnotation(
+                        annotation = ann,
+                        pointsOverride = ann.points,
+                        canvasW = w,
+                        canvasH = h,
+                        reusablePath = reusableLivePath
+                    )
+                }
+            } else {
+                val isErasing = liveDrawingState.isErasingPage(pageNumber)
+                val hasOptimistic = liveDrawingState.hasOptimisticChangesForPage(pageNumber)
+                val revisionKey = when {
+                    isErasing -> (savedAnnotationsSignature * 31) xor (liveDrawingState.eraserRevision * 1009 + 17)
+                    hasOptimistic -> (savedAnnotationsSignature * 31) xor (liveDrawingState.optimisticRevision * 2029 + 53)
+                    else -> savedAnnotationsSignature
+                }
 
-        val pageCache = bakedInkCachePool?.obtainForPage(pageNumber) ?: localFallbackCache
-        val bakedImage = pageCache?.obtainBakedImage(
-            annotations = effectiveAnnotations,
-            revisionKey = revisionKey,
-            canvasW = w,
-            canvasH = h
-        )
-        if (bakedImage != null) {
-            drawImage(
-                image = bakedImage,
-                dstOffset = IntOffset.Zero,
-                dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1))
-            )
+                val pageCache = bakedInkCachePool?.obtainForPage(pageNumber) ?: localFallbackCache
+                val bakedImage = pageCache?.obtainBakedImage(
+                    annotations = effectiveAnnotations,
+                    revisionKey = revisionKey,
+                    canvasW = w,
+                    canvasH = h
+                )
+                if (bakedImage != null) {
+                    drawImage(
+                        image = bakedImage,
+                        dstOffset = IntOffset.Zero,
+                        dstSize = IntSize(w.roundToInt().coerceAtLeast(1), h.roundToInt().coerceAtLeast(1))
+                    )
+                }
+            }
+        } else {
+            bakedInkCachePool?.releaseForPage(pageNumber)
+            localFallbackCache?.release()
         }
 
         // 4. Live in-progress stroke drawn directly using reusable Path (zero allocations per frame!)

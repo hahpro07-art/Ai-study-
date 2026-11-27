@@ -79,6 +79,7 @@ fun PdfSplitWorkspace(
     onSplitRatioChange: (Float) -> Unit,
     pdfPanelContent: @Composable (Modifier) -> Unit,
     aiPanelContent: @Composable (Modifier) -> Unit,
+    showTopControlBar: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -117,7 +118,8 @@ fun PdfSplitWorkspace(
         val isWideTabletOrLandscape = maxWidth >= 680.dp || maxWidth > maxHeight
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Sleek Slim Split-Screen Control Bar (maximizes reading area)
+            // Optional Split-Screen Control Bar (hidden when merged into the slim unified workspace bar!)
+            if (showTopControlBar) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -232,6 +234,7 @@ fun PdfSplitWorkspace(
                     }
                 }
             }
+            }
 
             // Main Workspace Body
             when (splitDisplayMode) {
@@ -266,10 +269,10 @@ fun PdfSplitWorkspace(
                                 movablePdfPanel(Modifier.fillMaxSize())
                             }
 
-                            // ERGONOMIC 24dp DRAGGABLE DIVIDER HANDLE (RTL/LTR Aware, Live State)
+                            // SLEEK 16dp DRAGGABLE DIVIDER HANDLE (RTL/LTR Aware, Live State — more width for PDF + AI!)
                             Box(
                                 modifier = Modifier
-                                    .width(24.dp)
+                                    .width(16.dp)
                                     .fillMaxHeight()
                                     .pointerInput(Unit) {
                                         detectTapGestures(

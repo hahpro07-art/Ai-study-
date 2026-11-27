@@ -72,6 +72,7 @@ class PreferencesRepository(private val context: Context) {
         val STYLUS_SWIPE = stringPreferencesKey("hw_stylus_swipe")
         val STYLUS_CANVAS_DOUBLE_TAP = booleanPreferencesKey("hw_stylus_canvas_double_tap")
         val PALM_REJECTION_STYLUS_ONLY = booleanPreferencesKey("hw_palm_rejection_stylus_only")
+        val STYLUS_CUSTOM_DOUBLE_TAP_KEYCODE = intPreferencesKey("hw_stylus_custom_double_tap_keycode")
 
         val GLOBAL_AI_INSTRUCTIONS = stringPreferencesKey("ai_global_instructions")
         val GLOBAL_AI_MEMORY_ENABLED = booleanPreferencesKey("ai_global_memory_enabled")
@@ -139,7 +140,8 @@ class PreferencesRepository(private val context: Context) {
                 com.example.domain.pdf.StylusShortcutAction.NONE
             ),
             enableCanvasStylusDoubleTap = prefs[Keys.STYLUS_CANVAS_DOUBLE_TAP] ?: false,
-            palmRejectionStylusOnly = prefs[Keys.PALM_REJECTION_STYLUS_ONLY] ?: false
+            palmRejectionStylusOnly = prefs[Keys.PALM_REJECTION_STYLUS_ONLY] ?: false,
+            customDoubleTapKeyCode = prefs[Keys.STYLUS_CUSTOM_DOUBLE_TAP_KEYCODE] ?: 0
         )
         val globalMem = com.example.domain.ai.GlobalAiMemoryConfig(
             globalInstructions = prefs[Keys.GLOBAL_AI_INSTRUCTIONS].orEmpty(),
@@ -234,6 +236,7 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.STYLUS_SWIPE] = settings.stylusSwipeAction.name
             prefs[Keys.STYLUS_CANVAS_DOUBLE_TAP] = settings.enableCanvasStylusDoubleTap
             prefs[Keys.PALM_REJECTION_STYLUS_ONLY] = settings.palmRejectionStylusOnly
+            prefs[Keys.STYLUS_CUSTOM_DOUBLE_TAP_KEYCODE] = settings.customDoubleTapKeyCode
         }
     }
 

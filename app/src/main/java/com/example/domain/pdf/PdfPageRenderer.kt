@@ -48,9 +48,23 @@ class PdfPageRenderer(
         val pfd: ParcelFileDescriptor,
         val renderer: PdfRenderer,
         val pageMutex: Mutex = Mutex(),
-        val dimensionsByPage: MutableMap<Int, PdfPageDimensions> = HashMap()
+        val dimensionsByPage: MutableMap<Int, PdfPageDimensions> = HashMap(),
+        var scratchArgbBitmap: Bitmap? = null
     ) {
+        fun obtainScratchBitmap(width: Int, height: Int): Bitmap {
+            val existing = scratchArgbBitmap
+            if (existing != null && !existing.isRecycled && existing.width == width && existing.height == height) {
+                return existing
+            }
+            existing?.let { if (!it.isRecycled) it.recycle() }
+            val created = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            scratchArgbBitmap = created
+            return created
+        }
+
         fun closeQuietly() {
+            scratchArgbBitmap?.let { if (!it.isRecycled) runCatching { it.recycle() } }
+            scratchArgbBitmap = null
             runCatching { renderer.close() }
             runCatching { pfd.close() }
         }
@@ -240,36 +254,32 @@ class PdfPageRenderer(
                     session.dimensionsByPage[pageIndexZeroBased] = PdfPageDimensions(rawW, rawH)
                     val aspect = rawH.toFloat() / rawW.toFloat()
 
-                    var width = bucketWidth.coerceIn(480, 2160)
+                    var width = bucketWidth.coerceIn(480, 1760)
                     var height = (width * aspect).toInt().coerceAtLeast(320)
-                    if (height > 2880) {
-                        val clampScale = 2880f / height.toFloat()
-                        height = 2880
+                    if (height > 2360) {
+                        val clampScale = 2360f / height.toFloat()
+                        height = 2360
                         width = (width * clampScale).toInt().coerceAtLeast(320)
                     }
 
                     val rawBitmap = try {
-                        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                        session.obtainScratchBitmap(width, height)
                     } catch (_: OutOfMemoryError) {
                         renderCache.clear()
                         val halfW = (width / 2).coerceAtLeast(360)
                         val halfH = (height / 2).coerceAtLeast(240)
-                        Bitmap.createBitmap(halfW, halfH, Bitmap.Config.ARGB_8888)
+                        session.obtainScratchBitmap(halfW, halfH)
                     }
                     val canvas = Canvas(rawBitmap)
                     canvas.drawColor(Color.WHITE)
                     page.render(rawBitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
 
-                    // PDF pages are opaque white: convert to RGB_565 to cut RAM & GPU upload cost by 50%
-                    val compact = runCatching {
+                    // PDF pages are opaque white: copy from reusable scratch buffer into compact RGB_565 (50% less RAM & GPU upload)
+                    runCatching {
                         rawBitmap.copy(Bitmap.Config.RGB_565, false)
+                    }.getOrNull() ?: runCatching {
+                        rawBitmap.copy(Bitmap.Config.ARGB_8888, false)
                     }.getOrNull()
-                    if (compact != null) {
-                        rawBitmap.recycle()
-                        compact
-                    } else {
-                        rawBitmap
-                    }
                 }
             } catch (_: Exception) {
                 null

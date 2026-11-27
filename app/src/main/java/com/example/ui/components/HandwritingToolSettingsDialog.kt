@@ -30,18 +30,22 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PanTool
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,7 +96,37 @@ fun HandwritingToolSettingsDialog(
 ) {
     val isAr = language == AppLanguage.AR
     var pickingField by remember { mutableStateOf<StylusBindingField?>(null) }
+    var isListeningForHardwareBind by remember { mutableStateOf(false) }
+    var lastCapturedMessage by remember { mutableStateOf<String?>(null) }
     val hardwareCaps by StylusHardwareEventBus.capabilities.collectAsStateWithLifecycle()
+
+    DisposableEffect(isListeningForHardwareBind) {
+        StylusHardwareEventBus.isCapturingCustomBinding = isListeningForHardwareBind
+        onDispose {
+            StylusHardwareEventBus.isCapturingCustomBinding = false
+        }
+    }
+
+    LaunchedEffect(isListeningForHardwareBind, settings) {
+        if (!isListeningForHardwareBind) return@LaunchedEffect
+        StylusHardwareEventBus.capturedEvents.collect { captured ->
+            if (captured.keyCode > 0) {
+                onUpdateSettings(settings.copy(customDoubleTapKeyCode = captured.keyCode))
+                lastCapturedMessage = if (isAr) {
+                    "✓ تم ربط القلم بنجاح (${captured.summary})"
+                } else {
+                    "✓ Bound stylus automatically (${captured.summary})"
+                }
+            } else {
+                lastCapturedMessage = if (isAr) {
+                    "✓ تم استقبال إشارة القلم بنجاح (${captured.summary})"
+                } else {
+                    "✓ Stylus signal received (${captured.summary})"
+                }
+            }
+            isListeningForHardwareBind = false
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -436,9 +470,9 @@ fun HandwritingToolSettingsDialog(
                             }
                         }
 
-                        // SECTION 1.5: Honest Huawei M-Pencil & Stylus Hardware Capabilities Telemetry
+                        // SECTION 1.5: Real Huawei M-Pencil & Universal Stylus Connection + Live Auto-Bind
                         SectionHeaderLabel(
-                            text = if (isAr) "دعم Huawei M-Pencil وحالة القلم الفعلية" else "Huawei M-Pencil & Stylus Capabilities"
+                            text = if (isAr) "ربط Huawei M-Pencil والأقلام الذكية (اتصال مباشر)" else "Huawei M-Pencil & Stylus Connection"
                         )
                         Card(
                             shape = RoundedCornerShape(16.dp),
@@ -459,32 +493,124 @@ fun HandwritingToolSettingsDialog(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(
-                                        imageVector = if (hardwareCaps.stylusDetected) Icons.Rounded.Verified else Icons.Rounded.Info,
+                                        imageVector = if (hardwareCaps.stylusDetected || hardwareCaps.connectedStylusDeviceNames.isNotEmpty()) {
+                                            Icons.Rounded.Verified
+                                        } else {
+                                            Icons.Rounded.Info
+                                        },
                                         contentDescription = null,
-                                        tint = if (hardwareCaps.stylusDetected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                                        tint = if (hardwareCaps.stylusDetected || hardwareCaps.connectedStylusDeviceNames.isNotEmpty()) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.secondary
+                                        },
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
                                         text = if (isAr) {
-                                            if (hardwareCaps.stylusDetected) "تم اكتشاف قلم ستيلس على: $deviceTag"
-                                            else "جاهز لاستقبال القلم على: $deviceTag"
+                                            if (hardwareCaps.connectedStylusDeviceNames.isNotEmpty()) {
+                                                "الأقلام المتصلة: ${hardwareCaps.connectedStylusDeviceNames.joinToString(" • ")}"
+                                            } else if (hardwareCaps.stylusDetected) {
+                                                "تم اكتشاف القلم على: $deviceTag"
+                                            } else {
+                                                "مستمع الأقلام جاهز على: $deviceTag"
+                                            }
                                         } else {
-                                            if (hardwareCaps.stylusDetected) "Stylus active on: $deviceTag"
-                                            else "Ready for stylus on: $deviceTag"
+                                            if (hardwareCaps.connectedStylusDeviceNames.isNotEmpty()) {
+                                                "Connected Stylus: ${hardwareCaps.connectedStylusDeviceNames.joinToString(" • ")}"
+                                            } else {
+                                                "Stylus listener ready on: $deviceTag"
+                                            }
                                         },
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
+
+                                val hwBroadcastStatus = if (hardwareCaps.huaweiBroadcastRegistered) {
+                                    if (isAr) "مفعّل (com.huawei.stylus.action.BUTTON_DOUBLE_PRESSED)" else "Active (Huawei/OEM Broadcast)"
+                                } else {
+                                    if (isAr) "غير متاح" else "Unavailable"
+                                }
+                                val hwSysSettingLabel = when (hardwareCaps.huaweiSystemDoubleClickMode) {
+                                    0 -> if (isAr) "التبديل للممحاة" else "Switch to Eraser"
+                                    1 -> if (isAr) "الأداة السابقة" else "Previous Tool"
+                                    2 -> if (isAr) "لوحة الألوان" else "Color Palette"
+                                    else -> if (isAr) "مُدار بواسطة النظام" else "System Managed"
+                                }
+
                                 Text(
                                     text = if (isAr) {
-                                        "• دعم كامل مفعّل: حساسية الضغط (4096 مستوى)، زاوية الميل للتظليل (Tilt)، مؤشر التحويم (Hover)، رفض راحة اليد، والتبديل التلقائي للممحاة عبر نظام القلم (TOOL_TYPE_ERASER)."
+                                        "• مستمع Huawei M-Pencil & OEM: $hwBroadcastStatus\n" +
+                                            "• وضع النقر المزدوج في نظام التابلت: $hwSysSettingLabel" +
+                                            (if (hardwareCaps.huaweiBroadcastReceivedCount > 0) "\n• تم استلام ${hardwareCaps.huaweiBroadcastReceivedCount} نقرة مزدوجة من القلم ✓" else "") +
+                                            (if (settings.customDoubleTapKeyCode > 0) "\n• زر مخصص مربوط: KeyCode ${settings.customDoubleTapKeyCode} ✓" else "") +
+                                            (if (hardwareCaps.lastRawEventSummary.isNotBlank()) "\n• آخر إشارة مستلمة: ${hardwareCaps.lastRawEventSummary}" else "")
                                     } else {
-                                        "• Active native support: 4096 pressure levels, Tilt shading, Hover cursor, Palm Rejection, and automatic Hardware Eraser switching (TOOL_TYPE_ERASER)."
+                                        "• Huawei M-Pencil / OEM Receiver: $hwBroadcastStatus\n" +
+                                            "• Tablet double-tap system mode: $hwSysSettingLabel" +
+                                            (if (hardwareCaps.huaweiBroadcastReceivedCount > 0) "\n• Received ${hardwareCaps.huaweiBroadcastReceivedCount} M-Pencil double-tap(s) ✓" else "") +
+                                            (if (settings.customDoubleTapKeyCode > 0) "\n• Learned custom binding: KeyCode ${settings.customDoubleTapKeyCode} ✓" else "") +
+                                            (if (hardwareCaps.lastRawEventSummary.isNotBlank()) "\n• Last hardware signal: ${hardwareCaps.lastRawEventSummary}" else "")
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
+
+                                // Interactive Auto-Detect & Bind Button
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            lastCapturedMessage = null
+                                            isListeningForHardwareBind = !isListeningForHardwareBind
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("stylus_auto_bind_button")
+                                    ) {
+                                        Text(
+                                            text = if (isListeningForHardwareBind) {
+                                                if (isAr) "انقر مرتين على القلم الآن... (إلغاء)" else "Double-tap stylus now... (Cancel)"
+                                            } else {
+                                                if (isAr) "اختبار وربط زر القلم تلقائياً" else "Test & Auto-Bind Stylus"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    if (settings.customDoubleTapKeyCode > 0) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                onUpdateSettings(settings.copy(customDoubleTapKeyCode = 0))
+                                                lastCapturedMessage = null
+                                            },
+                                            modifier = Modifier.testTag("stylus_clear_custom_bind_button")
+                                        ) {
+                                            Text(if (isAr) "إلغاء الربط" else "Clear", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
+
+                                if (!lastCapturedMessage.isNullOrBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = lastCapturedMessage.orEmpty(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(10.dp)
+                                        )
+                                    }
+                                }
+
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
@@ -492,11 +618,13 @@ fun HandwritingToolSettingsDialog(
                                 ) {
                                     Text(
                                         text = if (isAr) {
-                                            "ملاحظة صادقة لمستخدمي Huawei MatePad + M-Pencil:\n" +
-                                                "نظام HarmonyOS يلتقط النقر المزدوج اللمسي على جسم M-Pencil على مستوى النظام ولا يمرّره للتطبيقات الخارجية كزر عادي؛ لكن عند ضبط إعداد التابلت (الإعدادات ← ميزات إمكانية الوصول ← القلم ← النقر المزدوج ← التبديل إلى الممحاة)، سيقوم تطبيقنا تلقائياً بالمسح فور نقرك المزدوج عبر TOOL_TYPE_ERASER، كما وفّرنا لك زر تبديل فوري (قلم ⇄ ممحاة) في الشريط."
+                                            "نصيحة لتشغيل M-Pencil بأفضل شكل على Huawei MatePad:\n" +
+                                                "1) تأكد من تفعيل النقر المزدوج من: الإعدادات ← ميزات إمكانية الوصول ← القلم ← النقر المزدوج.\n" +
+                                                "2) يدعم التطبيق الآن مستمع بث Huawei M-Pencil الرسمي (BUTTON_DOUBLE_PRESSED) + التبديل التلقائي للممحاة (TOOL_TYPE_ERASER) + الربط المباشر للأزرار الجانبية."
                                         } else {
-                                            "Honest note for Huawei MatePad + M-Pencil:\n" +
-                                                "HarmonyOS intercepts M-Pencil capacitive barrel double-tap at the OS level rather than forwarding raw key events to third-party Android apps. Set Tablet Settings → Accessibility → Stylus → Double-tap → Switch to Eraser, and ScholarAI automatically erases via TOOL_TYPE_ERASER. You also have a 1-tap Pen ⇄ Eraser button in the toolbar."
+                                            "Best setup for Huawei MatePad + M-Pencil:\n" +
+                                                "1) Enable Double-tap in Tablet Settings → Accessibility → Stylus → Double-tap.\n" +
+                                                "2) ScholarAI now listens to Huawei's M-Pencil double-tap broadcast (BUTTON_DOUBLE_PRESSED), automatic TOOL_TYPE_ERASER switching, and custom stylus keycodes."
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer,

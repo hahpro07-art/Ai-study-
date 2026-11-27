@@ -114,12 +114,14 @@ import com.example.domain.pdf.PdfNavigationUndoEntry
 import com.example.domain.pdf.PdfPageAnnotation
 import com.example.domain.pdf.PdfPageRenderer
 import com.example.domain.pdf.PdfSourceNavigator
+import com.example.domain.pdf.PdfZoomAnchorMath
 import com.example.domain.pdf.PenToolSettings
 import com.example.domain.pdf.ShapeToolKind
 import com.example.domain.pdf.StylusHardwareEventBus
 import com.example.domain.pdf.StylusHardwareTrigger
 import com.example.domain.pdf.StylusShortcutAction
 import com.example.domain.pdf.TemporaryLaserStroke
+import com.example.domain.pdf.VisiblePageSnapshot
 import com.example.domain.rag.NormalizedPdfRect
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -154,6 +156,7 @@ import kotlin.math.min
 fun PdfViewerPane(
     selectedFile: PdfFileEntity?,
     currentPageNumber: Int,
+    explicitPageNavNonce: Long = 0L,
     totalPages: Int,
     currentPageEntity: PdfPageEntity?,
     renderedBitmap: Bitmap?,
@@ -173,6 +176,7 @@ fun PdfViewerPane(
     onPreviousPage: () -> Unit,
     onNextPage: () -> Unit,
     onSelectPage: (Int) -> Unit = {},
+    onVisiblePageScrolled: (Int) -> Unit = onSelectPage,
     onExplainThisPage: () -> Unit,
     onExplainSelectedSnippet: (String) -> Unit,
     onAnalyzePageOcr: () -> Unit = {},
@@ -203,6 +207,7 @@ fun PdfViewerPane(
     var showToolsOverflowMenu by remember { mutableStateOf(false) }
     var showStylusSettingsDialog by remember { mutableStateOf(false) }
     var showToolSettingsPopover by remember { mutableStateOf(false) }
+    var showPenStripExpanded by remember { mutableStateOf(true) }
     var stylusToastMessage by remember { mutableStateOf<String?>(null) }
 
     // Gesture, Drawing & Document-Scoped LRU Ink Cache State
@@ -352,36 +357,67 @@ fun PdfViewerPane(
         }
     }
 
-    // Scroll LazyColumn when currentPageNumber changes externally (Next/Prev buttons or file switch)
-    LaunchedEffect(selectedFile?.id, currentPageNumber, safeTotalPages) {
-        // If a precision source highlight is actively navigating right now, let the highlight effect handle exact scroll offset
+    val latestCurrentPageNumber by rememberUpdatedState(currentPageNumber)
+    val latestOnVisiblePageScrolled by rememberUpdatedState(onVisiblePageScrolled)
+    val isListScrolling by remember { derivedStateOf { listState.isScrollInProgress } }
+
+    // Scroll LazyColumn ONLY on explicit user/AI navigation (file switch, Prev/Next, Sidebar, Citation).
+    // NEVER re-scroll on passive `currentPageNumber` echoes during zoom or scroll (fixes zoom jump-back!).
+    LaunchedEffect(selectedFile?.id, explicitPageNavNonce) {
         val pendingHighlight = activeSourceHighlight
         if (pendingHighlight != null &&
             pendingHighlight.eventId != lastHandledHighlightEventId &&
-            pendingHighlight.anchor.pageNumber == currentPageNumber
+            pendingHighlight.anchor.pageNumber == latestCurrentPageNumber
         ) {
             return@LaunchedEffect
         }
-        val targetIdx = (currentPageNumber - 1).coerceIn(0, (safeTotalPages - 1).coerceAtLeast(0))
+        val targetIdx = (latestCurrentPageNumber - 1).coerceIn(0, (safeTotalPages - 1).coerceAtLeast(0))
         if (listState.firstVisibleItemIndex != targetIdx) {
-            programmaticScrollTarget = currentPageNumber
+            programmaticScrollTarget = latestCurrentPageNumber
             runCatching { listState.scrollToItem(targetIdx) }
             programmaticScrollTarget = -1
         }
     }
 
-    // Synchronize visible page changes back to ViewModel (AI & PDF Context Synchronization)
+    // Synchronize the true dominant center page back to ViewModel (lightweight, zero Room/Firestore spam!)
     LaunchedEffect(listState, safeTotalPages, selectedFile?.id) {
-        snapshotFlow { listState.firstVisibleItemIndex + 1 }
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val items = layout.visibleItemsInfo
+            if (items.isEmpty()) {
+                listState.firstVisibleItemIndex + 1
+            } else {
+                PdfZoomAnchorMath.findDominantVisiblePage(
+                    visibleItems = items.map { VisiblePageSnapshot(it.index, it.offset, it.size) },
+                    viewportHeightPx = layout.viewportSize.height.toFloat().coerceAtLeast(1f)
+                )
+            }
+        }
             .distinctUntilChanged()
             .collect { visiblePage ->
                 if (programmaticScrollTarget == -1 &&
                     visiblePage in 1..safeTotalPages &&
-                    visiblePage != currentPageNumber
+                    visiblePage != latestCurrentPageNumber
                 ) {
-                    onSelectPage(visiblePage)
+                    latestOnVisiblePageScrolled(visiblePage)
                 }
             }
+    }
+
+    // Settled background neighbor prefetch (runs ONLY when scrolling stops so pageMutex never stalls scroll!)
+    LaunchedEffect(selectedFile?.id, currentPageNumber, isListScrolling, safeTotalPages) {
+        if (isListScrolling) return@LaunchedEffect
+        val file = pdfLocalFile ?: return@LaunchedEffect
+        val renderer = pdfPageRenderer ?: return@LaunchedEffect
+        if (!file.exists() || safeTotalPages <= 1) return@LaunchedEffect
+        delay(140L)
+        renderer.prefetchNearbyPages(
+            file = file,
+            centerPageNumber = currentPageNumber,
+            totalPages = safeTotalPages,
+            baseDimension = 960,
+            radius = 1
+        )
     }
 
     // Precision AI Source Anchor Navigation:
@@ -452,7 +488,7 @@ fun PdfViewerPane(
         modifier = modifier
             .fillMaxSize()
             .testTag("pdf_viewer_pane"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow
         )
@@ -460,36 +496,90 @@ fun PdfViewerPane(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 8.dp, vertical = 6.dp)
+                .padding(horizontal = 4.dp, vertical = 3.dp)
         ) {
-            // 1. UNIFIED SLIM DOCUMENT HEADER BAR
-            // Consolidates File Title + Zoom Reset + Read/Pen/Markup Mode Switch + Single Overflow Menu (⋮)
+            // 1. ULTRA-SLIM SINGLE PDF BAR (~36dp — maximizes simultaneous PDF + AI surface area!)
+            // Houses compact < page/total > pill + Read/Pen pill + Zoom reset + ONE grouped Tools menu (▾)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("pdf_main_header_bar"),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PictureAsPdf,
-                        contentDescription = "PDF Document",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = selectedFile?.displayName ?: "لم يتم اختيار ملف PDF",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                // Compact Page Navigator Pill (< 3 / 42 >) — replaces the old 48dp bottom bar!
+                if (selectedFile != null) {
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(1.dp),
+                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    val prev = (currentPageNumber - 1).coerceAtLeast(1)
+                                    coroutineScope.launch {
+                                        programmaticScrollTarget = prev
+                                        runCatching { listState.animateScrollToItem(prev - 1) }
+                                        programmaticScrollTarget = -1
+                                    }
+                                    onPreviousPage()
+                                },
+                                enabled = currentPageNumber > 1,
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .testTag("pdf_prev_page_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = "الصفحة السابقة",
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                            Text(
+                                text = "$currentPageNumber/$safeTotalPages",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 2.dp)
+                            )
+                            IconButton(
+                                onClick = {
+                                    val next = (currentPageNumber + 1).coerceAtMost(safeTotalPages)
+                                    coroutineScope.launch {
+                                        programmaticScrollTarget = next
+                                        runCatching { listState.animateScrollToItem(next - 1) }
+                                        programmaticScrollTarget = -1
+                                    }
+                                    onNextPage()
+                                },
+                                enabled = currentPageNumber < safeTotalPages,
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .testTag("pdf_next_page_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                    contentDescription = "الصفحة التالية",
+                                    modifier = Modifier.size(17.dp)
+                                )
+                            }
+                        }
+                    }
                 }
+
+                Text(
+                    text = selectedFile?.displayName ?: "اختر ملف PDF",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
 
                 // Subtle gesture zoom reset pill (only visible when zoomed in)
                 if (gestureState.zoomScale > 1.05f) {
@@ -506,15 +596,15 @@ fun PdfViewerPane(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                         )
                     }
                 }
 
                 if (selectedFile != null) {
-                    // Compact Read | Pen | Markup Segmented Pill
+                    // Compact Read | Pen Quick Toggle Pill (Markup lives cleanly in Tools menu)
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(9.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh
                     ) {
                         Row(
@@ -522,30 +612,32 @@ fun PdfViewerPane(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            PdfInteractionMode.entries.forEach { mode ->
+                            listOf(PdfInteractionMode.READ, PdfInteractionMode.PEN).forEach { mode ->
                                 val selected = gestureState.interactionMode == mode
-                                val modeIcon = when (mode) {
-                                    PdfInteractionMode.READ -> Icons.Default.PanTool
-                                    PdfInteractionMode.PEN -> Icons.Default.Draw
-                                    PdfInteractionMode.MARKUP -> Icons.Default.BorderColor
-                                }
+                                val modeIcon = if (mode == PdfInteractionMode.READ) Icons.Default.PanTool else Icons.Default.Draw
                                 Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (selected) MaterialTheme.colorScheme.primary
-                                    else Color.Transparent,
+                                    shape = RoundedCornerShape(7.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(7.dp))
                                         .clickable {
-                                            gestureState.interactionMode = mode
-                                            if (mode != PdfInteractionMode.PEN) {
-                                                lassoSelection = null
-                                                liveDrawingState.cancelAllActive()
+                                            if (mode == PdfInteractionMode.PEN && gestureState.interactionMode == PdfInteractionMode.PEN) {
+                                                // Tapping Pen again cleanly toggles the pen drawer open/closed!
+                                                showPenStripExpanded = !showPenStripExpanded
+                                            } else {
+                                                gestureState.interactionMode = mode
+                                                if (mode == PdfInteractionMode.PEN) {
+                                                    showPenStripExpanded = true
+                                                } else {
+                                                    lassoSelection = null
+                                                    liveDrawingState.cancelAllActive()
+                                                }
                                             }
                                         }
                                         .testTag("pdf_mode_${mode.name.lowercase()}")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
@@ -554,10 +646,14 @@ fun PdfViewerPane(
                                             contentDescription = mode.titleEn,
                                             tint = if (selected) MaterialTheme.colorScheme.onPrimary
                                             else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(14.dp)
+                                            modifier = Modifier.size(13.dp)
                                         )
                                         Text(
-                                            text = mode.titleAr,
+                                            text = if (mode == PdfInteractionMode.PEN && selected) {
+                                                if (showPenStripExpanded) "قلم ▴" else "قلم ▾"
+                                            } else {
+                                                mode.titleAr
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                             color = if (selected) MaterialTheme.colorScheme.onPrimary
@@ -570,44 +666,40 @@ fun PdfViewerPane(
                         }
                     }
 
-                    // Compact Fullscreen Mode Toggle Button
-                    if (onToggleFullscreen != null) {
-                        IconButton(
-                            onClick = {
-                                showToolSettingsPopover = false
-                                onToggleFullscreen()
-                            },
-                            modifier = Modifier
-                                .size(34.dp)
-                                .testTag("pdf_fullscreen_toggle_button")
-                        ) {
-                            Icon(
-                                imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                                contentDescription = if (isFullscreen) "إنهاء ملء الشاشة" else "ملء الشاشة للقراءة والكتابة",
-                                tint = if (isFullscreen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
-
-                    // Single Clean Overflow Menu (⋮) housing OCR, Extracted Text, Stylus Settings, Export, Clear Page
+                    // ONE Unified Grouped "أدوات" Button housing Explain Page, Markup, Text, OCR, M-Pencil Settings, Export, Fullscreen, Clear
                     Box {
-                        IconButton(
-                            onClick = { showToolsOverflowMenu = true },
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
                             modifier = Modifier
-                                .size(34.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .clickable { showToolsOverflowMenu = true }
                                 .testTag("pdf_tools_overflow_button")
                         ) {
-                            if (isOcrRunning || isExportingAnnotatedPdf) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.MoreVert,
-                                    contentDescription = "أدوات الصفحة والستيلس",
-                                    modifier = Modifier.size(19.dp)
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                if (isOcrRunning || isExportingAnnotatedPdf) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(13.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.MoreVert,
+                                        contentDescription = "أدوات الصفحة والستيلس",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                                Text(
+                                    text = if (isAr) "أدوات" else "Tools",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -616,6 +708,77 @@ fun PdfViewerPane(
                             expanded = showToolsOverflowMenu,
                             onDismissRequest = { showToolsOverflowMenu = false }
                         ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (isAr) "✨ اشرح الصفحة $currentPageNumber بالذكاء الاصطناعي" else "✨ Explain Page $currentPageNumber",
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showToolsOverflowMenu = false
+                                    onExplainThisPage()
+                                },
+                                modifier = Modifier.testTag("explain_current_pdf_page_button")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (gestureState.interactionMode == PdfInteractionMode.MARKUP) {
+                                            "✓ وضع التحديد والتظليل (مفعّل)"
+                                        } else {
+                                            "وضع التحديد والتظليل (Markup)"
+                                        }
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.BorderColor, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    showToolsOverflowMenu = false
+                                    gestureState.interactionMode = if (gestureState.interactionMode == PdfInteractionMode.MARKUP) {
+                                        PdfInteractionMode.READ
+                                    } else {
+                                        PdfInteractionMode.MARKUP
+                                    }
+                                    showPenStripExpanded = true
+                                },
+                                modifier = Modifier.testTag("pdf_mode_markup")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(if (isAr) "إعدادات القلم و Huawei M-Pencil" else "Handwriting & Stylus Settings")
+                                        Text(
+                                            text = if (isAr) {
+                                                "النقر المزدوج: ${handwritingSettings.stylusDoubleTapAction.shortBadgeAr}"
+                                            } else {
+                                                "Double Tap: ${handwritingSettings.stylusDoubleTapAction.shortBadgeEn}"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Gesture, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    showToolsOverflowMenu = false
+                                    showStylusSettingsDialog = true
+                                },
+                                modifier = Modifier.testTag("pdf_menu_stylus_settings_item")
+                            )
+                            HorizontalDivider()
                             DropdownMenuItem(
                                 text = {
                                     Text(if (showTextOverlay) "عرض صفحات PDF" else "النص المستخرج (Extracted Text)")
@@ -643,30 +806,26 @@ fun PdfViewerPane(
                                 },
                                 modifier = Modifier.testTag("analyze_page_ocr_button")
                             )
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        Text(if (isAr) "إعدادات القلم والستيلس" else "Handwriting & Stylus Settings")
-                                        Text(
-                                            text = if (isAr) {
-                                                "النقر المزدوج: ${handwritingSettings.stylusDoubleTapAction.shortBadgeAr}"
-                                            } else {
-                                                "Double Tap: ${handwritingSettings.stylusDoubleTapAction.shortBadgeEn}"
-                                            },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
+                            if (onToggleFullscreen != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(if (isFullscreen) "إنهاء ملء الشاشة" else "تكبير PDF (ملء الشاشة)")
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
                                         )
-                                    }
-                                },
-                                leadingIcon = {
-                                    Icon(Icons.Default.Gesture, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                                },
-                                onClick = {
-                                    showToolsOverflowMenu = false
-                                    showStylusSettingsDialog = true
-                                },
-                                modifier = Modifier.testTag("pdf_menu_stylus_settings_item")
-                            )
+                                    },
+                                    onClick = {
+                                        showToolsOverflowMenu = false
+                                        showToolSettingsPopover = false
+                                        onToggleFullscreen()
+                                    },
+                                    modifier = Modifier.testTag("pdf_fullscreen_toggle_button")
+                                )
+                            }
                             HorizontalDivider()
                             DropdownMenuItem(
                                 text = {
@@ -705,9 +864,9 @@ fun PdfViewerPane(
                 }
             }
 
-            // 2. CONTEXTUAL ANNOTATION STRIP (completely hidden in READ mode for unobstructed reading!)
-            if (selectedFile != null && gestureState.interactionMode != PdfInteractionMode.READ) {
-                Spacer(modifier = Modifier.height(5.dp))
+            // 2. CONTEXTUAL ANNOTATION STRIP (completely hidden in READ mode, and collapsible in PEN mode!)
+            if (selectedFile != null && gestureState.interactionMode != PdfInteractionMode.READ && showPenStripExpanded) {
+                Spacer(modifier = Modifier.height(3.dp))
                 PdfAnnotationToolbar(
                     interactionMode = gestureState.interactionMode,
                     activeTool = activeTool,
@@ -909,28 +1068,40 @@ fun PdfViewerPane(
                 Spacer(modifier = Modifier.height(6.dp))
             }
 
-            // 4. Main PDF Viewport (Non-Clipping Zoom Architecture + Viewport-Level Multi-Touch Router)
+            // 4. Main PDF Viewport (Non-Clipping Zoom Architecture + Exact Multi-Page Focal Anchoring)
             val density = LocalDensity.current
+            val pageSpacingPx = with(density) { 4.dp.toPx() }
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surface)
                     .border(
-                        width = 1.dp,
+                        width = 0.5.dp,
                         color = MaterialTheme.colorScheme.outlineVariant,
-                        shape = RoundedCornerShape(12.dp)
+                        shape = RoundedCornerShape(10.dp)
                     )
                     .clipToBounds()
                     .pdfViewportZoomPanRouter(
                         gestureState = gestureState,
                         palmRejectionStylusOnly = handwritingSettings.palmRejectionStylusOnly,
-                        onVerticalScrollDelta = { deltaPx ->
-                            listState.dispatchRawDelta(deltaPx)
+                        itemSpacingPx = pageSpacingPx,
+                        getVisiblePages = {
+                            listState.layoutInfo.visibleItemsInfo.map { item ->
+                                VisiblePageSnapshot(
+                                    index = item.index,
+                                    offsetPx = item.offset,
+                                    sizePx = item.size
+                                )
+                            }
                         },
-                        getCurrentScrollOffsetPx = {
-                            listState.firstVisibleItemScrollOffset.toFloat()
+                        onApplyAnchoredScroll = { targetIdx, targetOffsetPx ->
+                            val clampedIdx = targetIdx.coerceIn(0, (safeTotalPages - 1).coerceAtLeast(0))
+                            listState.requestScrollToItem(
+                                index = clampedIdx,
+                                scrollOffset = targetOffsetPx.coerceAtLeast(0)
+                            )
                         }
                     ),
                 contentAlignment = Alignment.Center
@@ -1071,7 +1242,7 @@ fun PdfViewerPane(
                                     pageNumber = pageNum,
                                     totalPages = safeTotalPages,
                                     basePageWidthDp = basePageWidthDp,
-                                    isCurrentFocusedPage = pageNum == currentPageNumber,
+                                    isListScrolling = isListScrolling,
                                     pdfLocalFile = pdfLocalFile,
                                     pdfPageRenderer = pdfPageRenderer,
                                     fallbackCurrentPageBitmap = if (pageNum == currentPageNumber) renderedBitmap else null,
@@ -1093,8 +1264,8 @@ fun PdfViewerPane(
                                     },
                                     onPageActivated = { activatedPage ->
                                         liveDrawingState.activePageNumber = activatedPage
-                                        if (activatedPage != currentPageNumber) {
-                                            onSelectPage(activatedPage)
+                                        if (activatedPage != latestCurrentPageNumber) {
+                                            latestOnVisiblePageScrolled(activatedPage)
                                         }
                                     },
                                     onStylusTrigger = executeStylusTrigger,
@@ -1304,84 +1475,6 @@ fun PdfViewerPane(
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // 5. Bottom Page Navigation & Context Explain Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("pdf_bottom_navigation_bar"),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    IconButton(
-                        onClick = {
-                            val prev = (currentPageNumber - 1).coerceAtLeast(1)
-                            coroutineScope.launch {
-                                programmaticScrollTarget = prev
-                                runCatching { listState.animateScrollToItem(prev - 1) }
-                                programmaticScrollTarget = -1
-                            }
-                            onPreviousPage()
-                        },
-                        enabled = selectedFile != null && currentPageNumber > 1,
-                        modifier = Modifier.testTag("pdf_prev_page_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = "الصفحة السابقة"
-                        )
-                    }
-
-                    Text(
-                        text = if (selectedFile != null) {
-                            "صفحة $currentPageNumber من $safeTotalPages"
-                        } else {
-                            "0 / 0"
-                        },
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-
-                    IconButton(
-                        onClick = {
-                            val next = (currentPageNumber + 1).coerceAtMost(safeTotalPages)
-                            coroutineScope.launch {
-                                programmaticScrollTarget = next
-                                runCatching { listState.animateScrollToItem(next - 1) }
-                                programmaticScrollTarget = -1
-                            }
-                            onNextPage()
-                        },
-                        enabled = selectedFile != null && currentPageNumber < safeTotalPages,
-                        modifier = Modifier.testTag("pdf_next_page_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                            contentDescription = "الصفحة التالية"
-                        )
-                    }
-                }
-
-                FilledTonalButton(
-                    onClick = onExplainThisPage,
-                    enabled = selectedFile != null,
-                    modifier = Modifier.testTag("explain_current_pdf_page_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.AutoAwesome,
-                        contentDescription = "اشرح هذه الصفحة",
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("اشرح ص $currentPageNumber")
-                }
-            }
         }
     }
 
@@ -1446,7 +1539,7 @@ private fun PdfContinuousPageSurface(
     pageNumber: Int,
     totalPages: Int,
     basePageWidthDp: Dp,
-    isCurrentFocusedPage: Boolean,
+    isListScrolling: Boolean,
     pdfLocalFile: File?,
     pdfPageRenderer: PdfPageRenderer?,
     fallbackCurrentPageBitmap: Bitmap?,
@@ -1475,14 +1568,19 @@ private fun PdfContinuousPageSurface(
     onMarkupMove: (NormalizedStrokePoint) -> Unit,
     onMarkupEnd: (NormalizedStrokePoint, NormalizedStrokePoint) -> Unit
 ) {
-    // Quantize zoom scale into discrete resolution buckets so small pinch changes do not thrash rendering
-    val zoomBucket by remember {
+    // Quantize zoom scale into discrete resolution buckets so pinch changes reuse cached bitmaps smoothly.
+    // While actively flinging, stay on fast 1.0f bucket so page transitions NEVER stutter!
+    val zoomBucket by remember(isListScrolling) {
         derivedStateOf {
-            when {
-                gestureState.zoomScale < 1.25f -> 1.0f
-                gestureState.zoomScale < 1.85f -> 1.5f
-                gestureState.zoomScale < 2.65f -> 2.1f
-                else -> 2.8f
+            if (isListScrolling) {
+                1.0f
+            } else {
+                when {
+                    gestureState.zoomScale < 1.30f -> 1.0f
+                    gestureState.zoomScale < 1.90f -> 1.45f
+                    gestureState.zoomScale < 2.65f -> 1.90f
+                    else -> 2.35f
+                }
             }
         }
     }
@@ -1491,14 +1589,14 @@ private fun PdfContinuousPageSurface(
     var lastValidBitmap by remember(pdfFileId, pageNumber) {
         mutableStateOf(
             pdfLocalFile?.let { file ->
-                pdfPageRenderer?.getCachedPageBitmap(file, pageNumber, 1080, 1.0f)
+                pdfPageRenderer?.getCachedPageBitmap(file, pageNumber, 960, 1.0f)
             } ?: fallbackCurrentPageBitmap
         )
     }
 
     val pageBitmap by produceState<Bitmap?>(
         initialValue = lastValidBitmap ?: pdfLocalFile?.let { file ->
-            pdfPageRenderer?.getCachedPageBitmap(file, pageNumber, 1080, zoomBucket)
+            pdfPageRenderer?.getCachedPageBitmap(file, pageNumber, 960, zoomBucket)
         } ?: fallbackCurrentPageBitmap,
         key1 = pdfFileId,
         key2 = pageNumber,
@@ -1507,32 +1605,23 @@ private fun PdfContinuousPageSurface(
         val file = pdfLocalFile
         val renderer = pdfPageRenderer
         if (file != null && renderer != null && file.exists()) {
-            val cached = renderer.getCachedPageBitmap(file, pageNumber, 1080, zoomBucket)
+            val cached = renderer.getCachedPageBitmap(file, pageNumber, 960, zoomBucket)
             if (cached != null && !cached.isRecycled) {
                 lastValidBitmap = cached
                 value = cached
             }
             if (zoomBucket > 1.0f) {
-                delay(90L)
+                delay(110L)
             }
             val rendered = renderer.renderPageToBitmap(
                 file = file,
                 pageNumber = pageNumber,
-                maxDimension = 1080,
+                maxDimension = 960,
                 zoomScale = zoomBucket
             )
             if (rendered != null && !rendered.isRecycled) {
                 lastValidBitmap = rendered
                 value = rendered
-            }
-            if (isCurrentFocusedPage) {
-                renderer.prefetchNearbyPages(
-                    file = file,
-                    centerPageNumber = pageNumber,
-                    totalPages = totalPages,
-                    baseDimension = 1080,
-                    radius = 1
-                )
             }
         } else {
             value = fallbackCurrentPageBitmap

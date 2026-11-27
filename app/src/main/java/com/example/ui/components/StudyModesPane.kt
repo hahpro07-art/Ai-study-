@@ -40,11 +40,16 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Summarize
 import androidx.compose.material.icons.rounded.ViewInAr
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -200,59 +205,184 @@ fun StudyModesPane(
     }
     val hasFiles = pdfFiles.isNotEmpty()
 
+    var showModePickerMenu by remember { mutableStateOf(false) }
+    var showScopePickerMenu by remember { mutableStateOf(false) }
+    val activeModeLabel = remember(activeMode, modeLabels) {
+        modeLabels.firstOrNull { it.first == activeMode }?.second ?: strings.modeExplain
+    }
+    val activeScopeLabel = remember(scopeFileId, pdfFiles, strings.allFilesUnified) {
+        if (scopeFileId == null) strings.allFilesUnified
+        else pdfFiles.firstOrNull { it.id == scopeFileId }?.displayName ?: strings.allFilesUnified
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
-        // 11 Study Modes Horizontal Selector (including Interactive Professor Smartboard & 3D Explanation)
+        // ULTRA-SLIM 36dp GROUPED STUDY MODE + FILE SCOPE BAR (replaces 2 tall chip rows!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            modeLabels.forEach { (mode, label) ->
-                FilterChip(
-                    selected = activeMode == mode,
-                    onClick = { onSelectMode(mode) },
-                    leadingIcon = when (mode) {
-                        StudyMode.WHITEBOARD -> {
-                            { Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, modifier = Modifier.size(16.dp)) }
+            // 1. Grouped 11-Study-Modes Selector Button
+            Box(modifier = Modifier.weight(1f)) {
+                Surface(
+                    shape = RoundedCornerShape(9.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f),
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable { showModePickerMenu = true }
+                        .testTag("study_mode_grouped_picker_button")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = when (activeMode) {
+                                    StudyMode.WHITEBOARD -> Icons.Rounded.RecordVoiceOver
+                                    StudyMode.EXPLAIN_3D -> Icons.Rounded.ViewInAr
+                                    else -> Icons.Rounded.AutoAwesome
+                                },
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = activeModeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1
+                            )
                         }
-                        StudyMode.EXPLAIN_3D -> {
-                            { Icon(Icons.Rounded.ViewInAr, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                        }
-                        else -> null
-                    },
-                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
-                    modifier = Modifier.testTag("study_mode_${mode.key.lowercase()}")
-                )
-            }
-        }
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
 
-        // Scope filter (All Files vs single PDF)
-        if (pdfFiles.size > 1) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                FilterChip(
-                    selected = scopeFileId == null,
-                    onClick = { onSelectScopeFile(null) },
-                    label = { Text(strings.allFilesUnified, style = MaterialTheme.typography.labelSmall) }
-                )
-                pdfFiles.forEach { file ->
-                    FilterChip(
-                        selected = scopeFileId == file.id,
-                        onClick = { onSelectScopeFile(file.id) },
-                        label = { Text(file.displayName.take(24), style = MaterialTheme.typography.labelSmall) }
-                    )
+                DropdownMenu(
+                    expanded = showModePickerMenu,
+                    onDismissRequest = { showModePickerMenu = false }
+                ) {
+                    modeLabels.forEach { (mode, label) ->
+                        val isSelected = activeMode == mode
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = label,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                )
+                            },
+                            trailingIcon = if (isSelected) {
+                                { Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp)) }
+                            } else null,
+                            onClick = {
+                                onSelectMode(mode)
+                                showModePickerMenu = false
+                            },
+                            modifier = Modifier.testTag("study_mode_${mode.key.lowercase()}")
+                        )
+                    }
+                }
+            }
+
+            // 2. Compact File Scope Selector Button (when > 1 PDF)
+            if (pdfFiles.size > 1) {
+                Box {
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = studioHairlineBorder(0.6f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .clickable { showScopePickerMenu = true }
+                            .testTag("study_scope_grouped_picker_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderOpen,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = activeScopeLabel.take(14),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = showScopePickerMenu,
+                        onDismissRequest = { showScopePickerMenu = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    strings.allFilesUnified,
+                                    fontWeight = if (scopeFileId == null) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            trailingIcon = if (scopeFileId == null) {
+                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            } else null,
+                            onClick = {
+                                onSelectScopeFile(null)
+                                showScopePickerMenu = false
+                            }
+                        )
+                        pdfFiles.forEach { file ->
+                            val isSelected = scopeFileId == file.id
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        file.displayName,
+                                        maxLines = 1,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                trailingIcon = if (isSelected) {
+                                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                } else null,
+                                onClick = {
+                                    onSelectScopeFile(file.id)
+                                    showScopePickerMenu = false
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        HorizontalDivider(modifier = Modifier.padding(top = 6.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
         // Main Mode Content
         LazyColumn(

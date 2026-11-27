@@ -1936,10 +1936,10 @@ class StudyEngineUnitTest {
 
     @Test
     fun pdfRenderCacheQuantizesZoomBucketsStably() {
-        assertEquals(1080, com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(1000, 1.0f))
-        assertEquals(1440, com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(1000, 1.38f))
-        assertEquals(1920, com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(1000, 1.85f))
-        assertEquals(2400, com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(1000, 3.0f))
+        assertEquals(720, com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(680, 1.0f))
+        assertEquals(960, com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(900, 1.0f))
+        assertEquals(1320, com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(1000, 1.30f))
+        assertEquals(1760, com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(1000, 3.0f))
     }
 
     @Test
@@ -2461,6 +2461,68 @@ class StudyEngineUnitTest {
         gestureState.resetZoomAndPan()
         assertEquals(1.0f, gestureState.zoomScale, 0.001f)
         assertEquals(0f, gestureState.panOffsetX, 0.001f)
+    }
+
+    @Test
+    fun pdfZoomAnchorMathPreventsPageJumpWhenZoomingOnLaterPageAndFindsDominantPage() {
+        // Scenario: User already zoomed to 1.8x on Page 1, then scrolled down to Page 5 (index 4).
+        // Now Page 4 (index 3) has a tiny bottom sliver visible at the top, and Page 5 fills the viewport.
+        val visibleAtPage5 = listOf(
+            com.example.domain.pdf.VisiblePageSnapshot(index = 3, offsetPx = -1700, sizePx = 1800),
+            com.example.domain.pdf.VisiblePageSnapshot(index = 4, offsetPx = 104, sizePx = 1800)
+        )
+
+        // 1. Dominant page MUST be Page 5 (1-based), NOT Page 4 (tiny 100px sliver at top)
+        val dominant = com.example.domain.pdf.PdfZoomAnchorMath.findDominantVisiblePage(
+            visibleItems = visibleAtPage5,
+            viewportHeightPx = 1200f
+        )
+        assertEquals(5, dominant)
+
+        // 2. Capture anchor when user pinches at center of viewport (y = 600px, inside Page 5)
+        val anchor = com.example.domain.pdf.PdfZoomAnchorMath.captureAnchor(
+            visibleItems = visibleAtPage5,
+            centroidY = 600f,
+            currentZoom = 1.8f
+        )
+        assertNotNull(anchor)
+        assertEquals(4, anchor!!.pageIndex)
+        assertEquals((600f - 104f) / 1800f, anchor.pointFractionY, 0.001f)
+
+        // 3. Zoom in FURTHER from 1.8x to 3.0x on Page 5 -> MUST stay pinned on Page 5 (index 4), NEVER jump back to Page 1!
+        val anchoredPos = com.example.domain.pdf.PdfZoomAnchorMath.computeAnchoredScrollPosition(
+            anchor = anchor,
+            newZoom = 3.0f,
+            targetViewportY = 600f,
+            itemSpacingPx = 4f
+        )
+        assertEquals(4, anchoredPos.firstVisibleItemIndex)
+        val expectedPointInPage5At3x = anchor.pointFractionY * (anchor.pageHeightAt1xPx * 3.0f)
+        val expectedScrollOffset = kotlin.math.round(expectedPointInPage5At3x - 600f).toInt()
+        assertEquals(expectedScrollOffset, anchoredPos.firstVisibleItemScrollOffset)
+    }
+
+    @Test
+    fun stylusHardwareEventBusTracksHuaweiBroadcastConnectedDevicesAndCustomKeyCode() {
+        val bus = com.example.domain.pdf.StylusHardwareEventBus
+        bus.initDeviceInfo("HUAWEI", "HUAWEI", "MatePad 11.5")
+        bus.reportConnectedStylusDevices(listOf("HUAWEI M-Pencil (3rd gen)"))
+        bus.reportHuaweiBroadcastStatus(registered = true, systemDoubleClickMode = 1)
+        bus.reportHuaweiBroadcastReceived("com.huawei.stylus.action.BUTTON_DOUBLE_PRESSED")
+
+        val caps = bus.capabilities.value
+        assertTrue(caps.isHuaweiDevice)
+        assertTrue(caps.stylusDetected)
+        assertTrue(caps.hardwareButtonDetected)
+        assertTrue(caps.huaweiBroadcastRegistered)
+        assertEquals(1, caps.huaweiSystemDoubleClickMode)
+        assertTrue(caps.huaweiBroadcastReceivedCount >= 1)
+        assertTrue(caps.connectedStylusDeviceNames.contains("HUAWEI M-Pencil (3rd gen)"))
+
+        val settings = com.example.domain.pdf.HandwritingToolSettings(
+            customDoubleTapKeyCode = 308
+        )
+        assertEquals(308, settings.customDoubleTapKeyCode)
     }
 }
 

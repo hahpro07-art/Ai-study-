@@ -154,52 +154,156 @@ fun AiTutorPane(
         }
     }
 
+    var showAiOptionsMenu by remember { mutableStateOf(false) }
+
     Column(modifier = modifier.fillMaxSize()) {
-        // SINGLE SLIM COMPACT CONTEXT BAR (Scope dropdown + Style dropdown + 1-tap Page Explain)
+        // ULTRA-SLIM AI CONTEXT BAR (ONE grouped Options button + 1-tap Explain Page pill!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 1. Scope Picker Dropdown Pill
+            // Grouped AI Options Button (Scope + Teaching Style + AI Memory + Clear Chat)
             Box {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(9.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     border = studioHairlineBorder(0.6f),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { showScopeMenu = true }
-                        .testTag("tutor_scope_dropdown_button")
+                        .clip(RoundedCornerShape(9.dp))
+                        .clickable { showAiOptionsMenu = true }
+                        .testTag("tutor_options_menu_button")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.FolderOpen,
-                            contentDescription = null,
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = if (isAr) "خيارات المساعد الذكي" else "AI Options",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = selectedScopeName.take(18),
+                            text = if (isAr) {
+                                "خيارات AI • ${teachingStyle.arLabel}"
+                            } else {
+                                "AI Options • ${teachingStyle.enLabel}"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (hasActiveAiMemory) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary)
+                            )
+                        }
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = null,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 }
+
+                DropdownMenu(
+                    expanded = showAiOptionsMenu,
+                    onDismissRequest = { showAiOptionsMenu = false }
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(if (isAr) "نطاق الملفات" else "File Scope", fontWeight = FontWeight.SemiBold)
+                                Text(selectedScopeName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            showAiOptionsMenu = false
+                            showScopeMenu = true
+                        },
+                        modifier = Modifier.testTag("tutor_scope_dropdown_button")
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(if (isAr) "أسلوب الشرح" else "Teaching Style", fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    if (isAr) teachingStyle.arLabel else teachingStyle.enLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = {
+                            showAiOptionsMenu = false
+                            showStyleMenu = true
+                        },
+                        modifier = Modifier.testTag("tutor_style_dropdown_button")
+                    )
+                    if (onOpenAiMemoryClick != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (isAr) {
+                                        if (hasActiveAiMemory) "ذاكرة وتعليمات AI (مفعّلة ●)" else "ذاكرة وتعليمات AI"
+                                    } else {
+                                        if (hasActiveAiMemory) "AI Memory (Active ●)" else "AI Memory"
+                                    }
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.Psychology,
+                                    contentDescription = null,
+                                    tint = if (hasActiveAiMemory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                showAiOptionsMenu = false
+                                onOpenAiMemoryClick()
+                            },
+                            modifier = Modifier.testTag("tutor_open_ai_memory_button")
+                        )
+                    }
+                    if (messages.isNotEmpty() && onClearChat != null) {
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (isAr) "مسح المحادثة الحالية" else "Clear Chat",
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.DeleteSweep,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            enabled = !isResponding,
+                            onClick = {
+                                showAiOptionsMenu = false
+                                showClearChatDialog = true
+                            },
+                            modifier = Modifier.testTag("tutor_clear_chat_button")
+                        )
+                    }
+                }
+
+                // Sub-menus for Scope & Teaching Style anchored cleanly to the same button
                 DropdownMenu(
                     expanded = showScopeMenu,
                     onDismissRequest = { showScopeMenu = false }
@@ -240,43 +344,7 @@ fun AiTutorPane(
                         )
                     }
                 }
-            }
 
-            // 2. Teaching Style Dropdown Pill
-            Box {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = studioHairlineBorder(0.6f),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { showStyleMenu = true }
-                        .testTag("tutor_style_dropdown_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = if (isAr) teachingStyle.arLabel else teachingStyle.enLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                }
                 DropdownMenu(
                     expanded = showStyleMenu,
                     onDismissRequest = { showStyleMenu = false }
@@ -303,19 +371,19 @@ fun AiTutorPane(
                 }
             }
 
-            // 3. Compact 1-tap Explain Current Visible PDF Page Pill
+            // 1-Tap Explain Visible PDF Page Pill
             if (activePdfFile != null) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(9.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(9.dp))
                         .clickable(enabled = !isResponding) { onAskAboutVisiblePdfPage() }
                         .testTag("tutor_ask_visible_pdf_page_chip")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
@@ -323,94 +391,13 @@ fun AiTutorPane(
                             imageVector = Icons.Rounded.Visibility,
                             contentDescription = "Visible PDF Page Context",
                             tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(13.dp)
                         )
                         Text(
                             text = if (isAr) "اشرح ص $currentPdfPageNumber" else "Explain p.$currentPdfPageNumber",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-
-            // 3.5. Compact AI Memory & Custom Instructions Pill
-            if (onOpenAiMemoryClick != null) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (hasActiveAiMemory) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    },
-                    border = if (hasActiveAiMemory) {
-                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
-                    } else {
-                        studioHairlineBorder(0.6f)
-                    },
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onOpenAiMemoryClick() }
-                        .testTag("tutor_open_ai_memory_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Psychology,
-                            contentDescription = if (isAr) "ذاكرة وتعليمات الذكاء الاصطناعي" else "AI Memory & Instructions",
-                            tint = if (hasActiveAiMemory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = if (isAr) "ذاكرة AI" else "Memory",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (hasActiveAiMemory) FontWeight.Bold else FontWeight.SemiBold,
-                            color = if (hasActiveAiMemory) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1
-                        )
-                        if (hasActiveAiMemory) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primary)
-                            )
-                        }
-                    }
-                }
-            }
-            // 4. Compact Clear Chat Pill (keeps long page-by-page study sessions light & clutter-free)
-            if (messages.isNotEmpty() && onClearChat != null) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = studioHairlineBorder(0.6f),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(enabled = !isResponding) { showClearChatDialog = true }
-                        .testTag("tutor_clear_chat_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteSweep,
-                            contentDescription = if (isAr) "مسح المحادثة" else "Clear Chat",
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = if (isAr) "مسح" else "Clear",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.error,
                             maxLines = 1
                         )
                     }
