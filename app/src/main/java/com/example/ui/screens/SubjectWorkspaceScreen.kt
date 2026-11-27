@@ -3,6 +3,8 @@ package com.example.ui.screens
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -28,6 +31,7 @@ import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Delete
@@ -39,6 +43,7 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.VerticalSplit
 import androidx.compose.material.icons.rounded.ViewSidebar
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,6 +71,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,6 +94,7 @@ import com.example.data.remote.StudyFlashcard
 import com.example.data.remote.StudyMode
 import com.example.data.remote.StudySubject
 import com.example.data.remote.TutorChatMessage
+import com.example.domain.pdf.HandwritingToolSettings
 import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfPageAnnotation
 import com.example.domain.pdf.PdfPageRenderer
@@ -137,6 +144,10 @@ fun SubjectWorkspaceScreen(
     isOnline: Boolean,
     selectedModel: GeminiModelOption,
     aiUsageStats: AiUsageStats,
+    keepScreenOn: Boolean = false,
+    handwritingSettings: HandwritingToolSettings = HandwritingToolSettings(),
+    onToggleKeepScreenOn: () -> Unit = {},
+    onUpdateHandwritingSettings: (HandwritingToolSettings) -> Unit = {},
     onOpenAiEngineClick: () -> Unit,
     onBack: () -> Unit,
     onUploadPdfs: () -> Unit,
@@ -271,10 +282,12 @@ fun SubjectWorkspaceScreen(
             renderedBitmap = workspace.renderedBitmap,
             isRendering = workspace.isRenderingPage,
             isOcrRunning = workspace.isRunningPageOcr,
+            language = language,
             pdfLocalFile = selectedPdfLocalFile,
             pdfPageRenderer = pdfPageRenderer,
             fileAnnotations = fileAnnotations,
             toolSettingsMap = penToolSettingsMap,
+            handwritingSettings = handwritingSettings,
             canUndoAnnotation = canUndoAnnotation,
             canRedoAnnotation = canRedoAnnotation,
             isExportingAnnotatedPdf = workspace.isExportingAnnotatedPdf,
@@ -297,6 +310,7 @@ fun SubjectWorkspaceScreen(
             onReplaceAnnotations = onReplaceAnnotations,
             onClearPageAnnotations = onClearPageAnnotations,
             onUpdateToolSettings = onUpdatePenToolSettings,
+            onUpdateHandwritingSettings = onUpdateHandwritingSettings,
             onUndoAnnotation = onUndoAnnotation,
             onRedoAnnotation = onRedoAnnotation,
             onExportAnnotatedPdf = onExportAnnotatedPdf,
@@ -314,22 +328,15 @@ fun SubjectWorkspaceScreen(
             modifier = panelModifier
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Studio top switcher
+                // Clean Studio Top Switcher (removed duplicate sidebar button — lives in TopAppBar)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    IconButton(
-                        onClick = { showFilesSidebar = !showFilesSidebar },
-                        modifier = Modifier.testTag("toggle_sidebar_button")
-                    ) {
-                        Icon(Icons.Rounded.ViewSidebar, contentDescription = strings.filesAndChapters)
-                    }
-
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.weight(1f)) {
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         SegmentedButton(
                             selected = rightTab == WorkspaceRightTab.STUDY,
                             onClick = { rightTab = WorkspaceRightTab.STUDY },
@@ -501,6 +508,58 @@ fun SubjectWorkspaceScreen(
                     }
                 },
                 actions = {
+                    // Dedicated Standalone "Don't Turn Off Screen" Toggle Button
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (keepScreenOn) MaterialTheme.colorScheme.tertiaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            width = if (keepScreenOn) 1.5.dp else 1.dp,
+                            color = if (keepScreenOn) MaterialTheme.colorScheme.tertiary
+                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        ),
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .heightIn(min = 40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onToggleKeepScreenOn)
+                            .testTag("keep_screen_on_toggle_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (keepScreenOn) Icons.Rounded.WbSunny else Icons.Rounded.Bedtime,
+                                contentDescription = if (language == AppLanguage.AR) "منع إطفاء الشاشة" else "Don't Turn Off Screen",
+                                tint = if (keepScreenOn) MaterialTheme.colorScheme.tertiary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (language == AppLanguage.AR) {
+                                    if (keepScreenOn) "الشاشة مضاءة" else "منع الإطفاء"
+                                } else {
+                                    if (keepScreenOn) "Screen On" else "Keep Awake"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (keepScreenOn) FontWeight.Bold else FontWeight.Medium,
+                                color = if (keepScreenOn) MaterialTheme.colorScheme.onTertiaryContainer
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                            if (keepScreenOn) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.tertiary)
+                                )
+                            }
+                        }
+                    }
+
                     IconButton(
                         onClick = { showFilesSidebar = !showFilesSidebar },
                         modifier = Modifier.testTag("top_bar_toggle_files_sidebar_button")
@@ -519,14 +578,14 @@ fun SubjectWorkspaceScreen(
                     )
                     FilledTonalButton(
                         onClick = onUploadPdfs,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 40.dp)
                             .padding(end = 6.dp)
                             .testTag("workspace_upload_pdfs_button")
                     ) {
-                        Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(5.dp))
                         Text(strings.uploadPdfs, style = MaterialTheme.typography.labelMedium)
                     }
                 },

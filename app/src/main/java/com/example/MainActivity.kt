@@ -2,6 +2,8 @@ package com.example
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -145,13 +147,71 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         configureAppCheck(this, intent)
     }
+
+    private var stylusPrimaryDownMs: Long = 0L
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        when (code) {
+            KeyEvent.KEYCODE_STYLUS_BUTTON_PRIMARY -> {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                    stylusPrimaryDownMs = event.eventTime
+                } else if (event.action == KeyEvent.ACTION_UP) {
+                    val held = event.eventTime - stylusPrimaryDownMs
+                    val trigger = if (held >= 430L) {
+                        com.example.domain.pdf.StylusHardwareTrigger.BUTTON_LONG_PRESS
+                    } else {
+                        com.example.domain.pdf.StylusHardwareTrigger.MAIN_BUTTON_SINGLE_CLICK
+                    }
+                    com.example.domain.pdf.StylusHardwareEventBus.emit(trigger)
+                    return true
+                }
+            }
+            KeyEvent.KEYCODE_STYLUS_BUTTON_SECONDARY -> {
+                if (event.action == KeyEvent.ACTION_UP) {
+                    com.example.domain.pdf.StylusHardwareEventBus.emit(
+                        com.example.domain.pdf.StylusHardwareTrigger.SECONDARY_BUTTON_SINGLE_CLICK
+                    )
+                    return true
+                }
+            }
+            KeyEvent.KEYCODE_STYLUS_BUTTON_TERTIARY,
+            KeyEvent.KEYCODE_STYLUS_BUTTON_TAIL,
+            KeyEvent.KEYCODE_F20,
+            KeyEvent.KEYCODE_F19 -> {
+                if (event.action == KeyEvent.ACTION_UP) {
+                    com.example.domain.pdf.StylusHardwareEventBus.emit(
+                        com.example.domain.pdf.StylusHardwareTrigger.DOUBLE_TAP
+                    )
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
 }
 
 @Composable
 private fun StudyCompanionRoot() {
     val context = LocalContext.current
+    val activity = context as? ComponentActivity
     val prefsRepo = remember { PreferencesRepository(context.applicationContext) }
     val prefs by prefsRepo.preferencesFlow.collectAsStateWithLifecycle(initialValue = AppPreferences())
+
+    // Apply "Don't Turn Off Screen" (FLAG_KEEP_SCREEN_ON) cleanly at Activity Window level
+    DisposableEffect(activity, prefs.keepScreenOn) {
+        val window = activity?.window
+        if (window != null) {
+            if (prefs.keepScreenOn) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+        onDispose {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
 
     val isDark = when (prefs.theme) {
         ThemePreference.DARK -> true
@@ -398,6 +458,10 @@ private fun StudyAppShell(
             isOnline = isOnline,
             selectedModel = prefs.selectedModel,
             aiUsageStats = aiUsageStats,
+            keepScreenOn = prefs.keepScreenOn,
+            handwritingSettings = prefs.handwritingSettings,
+            onToggleKeepScreenOn = { viewModel.toggleKeepScreenOn() },
+            onUpdateHandwritingSettings = { viewModel.updateHandwritingSettings(it) },
             onOpenAiEngineClick = { showAiEngineDialog = true },
             onBack = { viewModel.closeSubject() },
             onUploadPdfs = {
@@ -766,6 +830,8 @@ private fun StudyAppShell(
                                     strings = strings,
                                     language = prefs.language,
                                     isDarkTheme = isDarkTheme,
+                                    keepScreenOn = prefs.keepScreenOn,
+                                    handwritingSettings = prefs.handwritingSettings,
                                     isSignedIn = currentUser != null,
                                     userEmail = currentUser?.email ?: currentUser?.displayName,
                                     selectedModel = prefs.selectedModel,
@@ -777,7 +843,9 @@ private fun StudyAppShell(
                                     onOpenAccountClick = { showAccountDialog = true },
                                     onOpenAiEngineClick = { showAiEngineDialog = true },
                                     onToggleTheme = { viewModel.toggleTheme(isDarkTheme) },
-                                    onToggleLanguage = { viewModel.toggleLanguage() }
+                                    onToggleLanguage = { viewModel.toggleLanguage() },
+                                    onToggleKeepScreenOn = { viewModel.toggleKeepScreenOn() },
+                                    onUpdateHandwritingSettings = { viewModel.updateHandwritingSettings(it) }
                                 )
                             }
                         }

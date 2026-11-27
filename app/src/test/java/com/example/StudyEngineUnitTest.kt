@@ -2105,6 +2105,55 @@ class StudyEngineUnitTest {
         val h2 = com.example.domain.pdf.ActiveSourceHighlight(anchor = lowerAnchor)
         assertTrue(h2.eventId > h1.eventId)
     }
+
+    @Test
+    fun handwritingToolSettingsSensitivityAndStylusShortcutMapping() {
+        val balanced = com.example.domain.pdf.HandwritingToolSettings()
+        val highPen = balanced.copy(penSensitivity = 1.8f)
+        val lowPen = balanced.copy(penSensitivity = 0.4f)
+
+        // Higher pen sensitivity records finer strokes (smaller min distance) and amplifies light stylus pressure
+        assertTrue(highPen.effectiveStrokeMinDistanceNorm < balanced.effectiveStrokeMinDistanceNorm)
+        assertTrue(lowPen.effectiveStrokeMinDistanceNorm > balanced.effectiveStrokeMinDistanceNorm)
+        assertTrue(highPen.applyPenPressureSensitivity(0.45f) > balanced.applyPenPressureSensitivity(0.45f))
+        assertTrue(lowPen.applyPenPressureSensitivity(0.45f) < balanced.applyPenPressureSensitivity(0.45f))
+
+        // Higher eraser sensitivity expands effective hit radius; lower sensitivity tightens it for precision
+        val highEraser = balanced.copy(eraserSensitivity = 2.0f)
+        val lowEraser = balanced.copy(eraserSensitivity = 0.5f)
+        assertTrue(highEraser.effectiveEraserRadiusNorm > balanced.effectiveEraserRadiusNorm)
+        assertTrue(lowEraser.effectiveEraserRadiusNorm < balanced.effectiveEraserRadiusNorm)
+
+        // Stylus trigger mapping & key parsing
+        assertEquals(
+            com.example.domain.pdf.StylusShortcutAction.UNDO,
+            balanced.actionForTrigger(com.example.domain.pdf.StylusHardwareTrigger.DOUBLE_TAP)
+        )
+        assertEquals(
+            com.example.domain.pdf.StylusShortcutAction.TOGGLE_ERASER,
+            balanced.actionForTrigger(com.example.domain.pdf.StylusHardwareTrigger.MAIN_BUTTON_SINGLE_CLICK)
+        )
+        val custom = balanced.copy(
+            stylusDoubleTapAction = com.example.domain.pdf.StylusShortcutAction.SWITCH_HIGHLIGHTER,
+            stylusSwipeAction = com.example.domain.pdf.StylusShortcutAction.REDO
+        )
+        assertEquals(
+            com.example.domain.pdf.StylusShortcutAction.SWITCH_HIGHLIGHTER,
+            custom.actionForTrigger(com.example.domain.pdf.StylusHardwareTrigger.DOUBLE_TAP)
+        )
+        assertEquals(
+            com.example.domain.pdf.StylusShortcutAction.REDO,
+            custom.actionForTrigger(com.example.domain.pdf.StylusHardwareTrigger.SWIPE_UP_DOWN)
+        )
+        assertEquals(
+            com.example.domain.pdf.StylusShortcutAction.TOGGLE_READ_PEN,
+            com.example.domain.pdf.StylusShortcutAction.fromKey("TOGGLE_READ_PEN")
+        )
+        assertEquals(
+            com.example.domain.pdf.StylusShortcutAction.UNDO,
+            com.example.domain.pdf.StylusShortcutAction.fromKey("invalid_key", com.example.domain.pdf.StylusShortcutAction.UNDO)
+        )
+    }
 }
 
 

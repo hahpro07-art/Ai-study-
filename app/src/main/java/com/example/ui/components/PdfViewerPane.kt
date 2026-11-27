@@ -2,11 +2,13 @@ package com.example.ui.components
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,20 +35,27 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.Draw
+import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.LocationSearching
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -68,6 +77,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -85,10 +95,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.AppLanguage
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
 import com.example.domain.pdf.ActiveSourceHighlight
 import com.example.domain.pdf.EraserBehaviorMode
+import com.example.domain.pdf.HandwritingToolSettings
 import com.example.domain.pdf.LassoSelectionState
 import com.example.domain.pdf.MarkupSubTool
 import com.example.domain.pdf.NormalizedStrokePoint
@@ -100,6 +112,9 @@ import com.example.domain.pdf.PdfPageAnnotation
 import com.example.domain.pdf.PdfPageRenderer
 import com.example.domain.pdf.PdfSourceNavigator
 import com.example.domain.pdf.PenToolSettings
+import com.example.domain.pdf.StylusHardwareEventBus
+import com.example.domain.pdf.StylusHardwareTrigger
+import com.example.domain.pdf.StylusShortcutAction
 import com.example.domain.pdf.TemporaryLaserStroke
 import com.example.domain.rag.NormalizedPdfRect
 import kotlinx.coroutines.delay
@@ -139,10 +154,12 @@ fun PdfViewerPane(
     renderedBitmap: Bitmap?,
     isRendering: Boolean,
     isOcrRunning: Boolean = false,
+    language: AppLanguage = AppLanguage.AR,
     pdfLocalFile: File? = null,
     pdfPageRenderer: PdfPageRenderer? = null,
     fileAnnotations: List<PdfPageAnnotation> = emptyList(),
     toolSettingsMap: Map<PdfAnnotationTool, PenToolSettings> = emptyMap(),
+    handwritingSettings: HandwritingToolSettings = HandwritingToolSettings(),
     canUndoAnnotation: Boolean = false,
     canRedoAnnotation: Boolean = false,
     isExportingAnnotatedPdf: Boolean = false,
@@ -159,6 +176,7 @@ fun PdfViewerPane(
     onReplaceAnnotations: (List<PdfPageAnnotation>, List<PdfPageAnnotation>) -> Unit = { _, _ -> },
     onClearPageAnnotations: (Int) -> Unit = {},
     onUpdateToolSettings: (PenToolSettings) -> Unit = {},
+    onUpdateHandwritingSettings: (HandwritingToolSettings) -> Unit = {},
     onUndoAnnotation: () -> Unit = {},
     onRedoAnnotation: () -> Unit = {},
     onExportAnnotatedPdf: () -> Unit = {},
@@ -166,17 +184,23 @@ fun PdfViewerPane(
     onReturnToPreviousPosition: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val isAr = language == AppLanguage.AR
     var showTextOverlay by remember { mutableStateOf(false) }
     var selectedTextSnippet by remember { mutableStateOf("") }
     var showSnippetDialog by remember { mutableStateOf(false) }
+    var showToolsOverflowMenu by remember { mutableStateOf(false) }
+    var showStylusSettingsDialog by remember { mutableStateOf(false) }
+    var stylusToastMessage by remember { mutableStateOf<String?>(null) }
 
     // Gesture & Interaction Mode State
     val gestureState = rememberPdfGestureState(initialMode = PdfInteractionMode.READ)
     val liveDrawingState = rememberPdfLiveDrawingState()
 
     var activeTool by remember { mutableStateOf(PdfAnnotationTool.STANDARD_PEN) }
+    var previousTool by remember { mutableStateOf(PdfAnnotationTool.STANDARD_PEN) }
     var eraserBehaviorMode by remember { mutableStateOf(EraserBehaviorMode.PARTIAL_SPLIT) }
     var markupSubTool by remember { mutableStateOf(MarkupSubTool.TEXT_HIGHLIGHT) }
+    var lastTinyDotAddedAtMs by remember { mutableLongStateOf(0L) }
 
     val activeToolSettings = remember(activeTool, toolSettingsMap) {
         toolSettingsMap[activeTool] ?: PenToolSettings.defaultFor(activeTool)
@@ -202,6 +226,103 @@ fun PdfViewerPane(
     val coroutineScope = rememberCoroutineScope()
     var programmaticScrollTarget by remember { mutableIntStateOf(-1) }
     var lastHandledHighlightEventId by remember { mutableLongStateOf(-1L) }
+
+    // Auto-hide Stylus shortcut feedback pill after 1.6s
+    LaunchedEffect(stylusToastMessage) {
+        if (stylusToastMessage != null) {
+            delay(1600L)
+            stylusToastMessage = null
+        }
+    }
+
+    // Execute user-configured Stylus Shortcut Action (Double Tap, Barrel Button, Long Press, Swipe)
+    val executeStylusTrigger: (StylusHardwareTrigger) -> Unit = { trigger ->
+        val action = handwritingSettings.actionForTrigger(trigger)
+        if (action != StylusShortcutAction.NONE) {
+            // If an on-canvas double-tap left a stray 1-2 point dot < 480ms ago, remove it cleanly first
+            val nowMs = System.currentTimeMillis()
+            if (trigger == StylusHardwareTrigger.DOUBLE_TAP &&
+                nowMs - lastTinyDotAddedAtMs in 1..480L
+            ) {
+                lastTinyDotAddedAtMs = 0L
+                onUndoAnnotation()
+            }
+
+            when (action) {
+                StylusShortcutAction.NONE -> Unit
+                StylusShortcutAction.UNDO -> {
+                    onUndoAnnotation()
+                    stylusToastMessage = if (isAr) "تراجع (Undo)" else "Undo"
+                }
+                StylusShortcutAction.REDO -> {
+                    onRedoAnnotation()
+                    stylusToastMessage = if (isAr) "إعادة (Redo)" else "Redo"
+                }
+                StylusShortcutAction.TOGGLE_ERASER -> {
+                    gestureState.interactionMode = PdfInteractionMode.PEN
+                    if (activeTool == PdfAnnotationTool.ERASER) {
+                        val restore = previousTool.takeIf { it != PdfAnnotationTool.ERASER }
+                            ?: PdfAnnotationTool.STANDARD_PEN
+                        activeTool = restore
+                        stylusToastMessage = if (isAr) "القلم: ${restore.titleAr}" else restore.titleEn
+                    } else {
+                        previousTool = activeTool
+                        activeTool = PdfAnnotationTool.ERASER
+                        lassoSelection = null
+                        stylusToastMessage = if (isAr) "الممحاة (Eraser)" else "Eraser"
+                    }
+                }
+                StylusShortcutAction.SWITCH_HIGHLIGHTER -> {
+                    gestureState.interactionMode = PdfInteractionMode.PEN
+                    if (activeTool != PdfAnnotationTool.HIGHLIGHTER) previousTool = activeTool
+                    activeTool = PdfAnnotationTool.HIGHLIGHTER
+                    lassoSelection = null
+                    stylusToastMessage = if (isAr) "المظلّل (Highlighter)" else "Highlighter"
+                }
+                StylusShortcutAction.SWITCH_LASSO -> {
+                    gestureState.interactionMode = PdfInteractionMode.PEN
+                    if (activeTool != PdfAnnotationTool.LASSO) previousTool = activeTool
+                    activeTool = PdfAnnotationTool.LASSO
+                    stylusToastMessage = if (isAr) "التحديد الحر (Lasso)" else "Lasso"
+                }
+                StylusShortcutAction.SWITCH_LASER -> {
+                    gestureState.interactionMode = PdfInteractionMode.PEN
+                    if (activeTool != PdfAnnotationTool.LASER_POINTER) previousTool = activeTool
+                    activeTool = PdfAnnotationTool.LASER_POINTER
+                    lassoSelection = null
+                    stylusToastMessage = if (isAr) "مؤشر الليزر" else "Laser Pointer"
+                }
+                StylusShortcutAction.TOGGLE_READ_PEN -> {
+                    val nextMode = if (gestureState.interactionMode == PdfInteractionMode.PEN) {
+                        PdfInteractionMode.READ
+                    } else {
+                        PdfInteractionMode.PEN
+                    }
+                    gestureState.interactionMode = nextMode
+                    if (nextMode != PdfInteractionMode.PEN) {
+                        lassoSelection = null
+                        liveDrawingState.cancelAllActive()
+                    }
+                    stylusToastMessage = if (isAr) "وضع: ${nextMode.titleAr}" else "Mode: ${nextMode.titleEn}"
+                }
+                StylusShortcutAction.PREVIOUS_TOOL -> {
+                    gestureState.interactionMode = PdfInteractionMode.PEN
+                    val prev = previousTool
+                    previousTool = activeTool
+                    activeTool = prev
+                    stylusToastMessage = if (isAr) "الأداة: ${prev.titleAr}" else prev.titleEn
+                }
+            }
+        }
+    }
+    val latestExecuteStylusTrigger by rememberUpdatedState(executeStylusTrigger)
+
+    // Listen to Android Activity hardware stylus barrel button / double-tap / swipe events
+    LaunchedEffect(Unit) {
+        StylusHardwareEventBus.events.collect { trigger ->
+            latestExecuteStylusTrigger(trigger)
+        }
+    }
 
     // Scroll LazyColumn when currentPageNumber changes externally (Next/Prev buttons or file switch)
     LaunchedEffect(selectedFile?.id, currentPageNumber, safeTotalPages) {
@@ -311,72 +432,246 @@ fun PdfViewerPane(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(10.dp)
+                .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
-            // 1. Top Document Header Bar (NO manual ZoomIn / ZoomOut / 100% buttons!)
+            // 1. UNIFIED SLIM DOCUMENT HEADER BAR
+            // Consolidates File Title + Zoom Reset + Read/Pen/Markup Mode Switch + Single Overflow Menu (⋮)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("pdf_main_header_bar"),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         imageVector = Icons.Default.PictureAsPdf,
                         contentDescription = "PDF Document",
-                        tint = MaterialTheme.colorScheme.primary
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = selectedFile?.displayName ?: "لم يتم اختيار ملف PDF",
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
 
-                // Subtle gesture zoom indicator (tap to reset to 1x when zoomed in)
+                // Subtle gesture zoom reset pill (only visible when zoomed in)
                 if (gestureState.zoomScale > 1.05f) {
-                    AssistChip(
-                        onClick = { gestureState.resetZoomAndPan() },
-                        label = {
-                            Text(
-                                text = "إعادة الضبط ${(gestureState.zoomScale * 100).toInt()}%",
-                                style = MaterialTheme.typography.labelSmall
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { gestureState.resetZoomAndPan() }
+                            .testTag("pdf_gesture_zoom_reset_chip")
+                    ) {
+                        Text(
+                            text = "${(gestureState.zoomScale * 100).toInt()}% ↺",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                if (selectedFile != null) {
+                    // Compact Read | Pen | Markup Segmented Pill
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            PdfInteractionMode.entries.forEach { mode ->
+                                val selected = gestureState.interactionMode == mode
+                                val modeIcon = when (mode) {
+                                    PdfInteractionMode.READ -> Icons.Default.PanTool
+                                    PdfInteractionMode.PEN -> Icons.Default.Draw
+                                    PdfInteractionMode.MARKUP -> Icons.Default.BorderColor
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primary
+                                    else Color.Transparent,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            gestureState.interactionMode = mode
+                                            if (mode != PdfInteractionMode.PEN) {
+                                                lassoSelection = null
+                                                liveDrawingState.cancelAllActive()
+                                            }
+                                        }
+                                        .testTag("pdf_mode_${mode.name.lowercase()}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = modeIcon,
+                                            contentDescription = mode.titleEn,
+                                            tint = if (selected) MaterialTheme.colorScheme.onPrimary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = mode.titleAr,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) MaterialTheme.colorScheme.onPrimary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Single Clean Overflow Menu (⋮) housing OCR, Extracted Text, Stylus Settings, Export, Clear Page
+                    Box {
+                        IconButton(
+                            onClick = { showToolsOverflowMenu = true },
+                            modifier = Modifier
+                                .size(34.dp)
+                                .testTag("pdf_tools_overflow_button")
+                        ) {
+                            if (isOcrRunning || isExportingAnnotatedPdf) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = "أدوات الصفحة والستيلس",
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+
+                        DropdownMenu(
+                            expanded = showToolsOverflowMenu,
+                            onDismissRequest = { showToolsOverflowMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (showTextOverlay) "عرض صفحات PDF" else "النص المستخرج (Extracted Text)")
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.TextFields, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    showTextOverlay = !showTextOverlay
+                                    showToolsOverflowMenu = false
+                                },
+                                modifier = Modifier.testTag("toggle_pdf_text_overlay_button")
                             )
-                        },
-                        modifier = Modifier.testTag("pdf_gesture_zoom_reset_chip")
-                    )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (isOcrRunning) "جارٍ فحص OCR..." else "تحليل بصري OCR للصفحة")
+                                },
+                                enabled = !isOcrRunning,
+                                leadingIcon = {
+                                    Icon(Icons.Default.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    showToolsOverflowMenu = false
+                                    onAnalyzePageOcr()
+                                },
+                                modifier = Modifier.testTag("analyze_page_ocr_button")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(if (isAr) "إعدادات القلم والستيلس" else "Handwriting & Stylus Settings")
+                                        Text(
+                                            text = if (isAr) {
+                                                "النقر المزدوج: ${handwritingSettings.stylusDoubleTapAction.shortBadgeAr}"
+                                            } else {
+                                                "Double Tap: ${handwritingSettings.stylusDoubleTapAction.shortBadgeEn}"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Gesture, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    showToolsOverflowMenu = false
+                                    showStylusSettingsDialog = true
+                                },
+                                modifier = Modifier.testTag("pdf_menu_stylus_settings_item")
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (isExportingAnnotatedPdf) "جارٍ التصدير..." else "تصدير PDF مع الشروح")
+                                },
+                                enabled = !isExportingAnnotatedPdf,
+                                leadingIcon = {
+                                    Icon(Icons.Default.IosShare, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    showToolsOverflowMenu = false
+                                    onExportAnnotatedPdf()
+                                },
+                                modifier = Modifier.testTag("pdf_export_annotated_button")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text("مسح شروح الصفحة الحالية", color = MaterialTheme.colorScheme.error)
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.DeleteSweep,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showToolsOverflowMenu = false
+                                    onClearPageAnnotations(currentPageNumber)
+                                },
+                                modifier = Modifier.testTag("pdf_menu_clear_page_annotations")
+                            )
+                        }
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // 2. Pen & Annotation Mode Toolbar (Read | Pen [9 tools] | Markup)
-            if (selectedFile != null) {
+            // 2. CONTEXTUAL ANNOTATION STRIP (completely hidden in READ mode for unobstructed reading!)
+            if (selectedFile != null && gestureState.interactionMode != PdfInteractionMode.READ) {
+                Spacer(modifier = Modifier.height(5.dp))
                 PdfAnnotationToolbar(
                     interactionMode = gestureState.interactionMode,
                     activeTool = activeTool,
                     activeToolSettings = activeToolSettings,
+                    handwritingSettings = handwritingSettings,
                     eraserBehaviorMode = eraserBehaviorMode,
                     markupSubTool = markupSubTool,
                     hasActiveLassoSelection = lassoSelection != null,
                     canUndo = canUndoAnnotation,
                     canRedo = canRedoAnnotation,
-                    isExportingPdf = isExportingAnnotatedPdf,
-                    onSelectInteractionMode = { mode ->
-                        gestureState.interactionMode = mode
-                        if (mode != PdfInteractionMode.PEN) {
-                            lassoSelection = null
-                            liveDrawingState.cancelAllActive()
-                        }
-                    },
                     onSelectTool = { tool ->
+                        if (activeTool != tool) previousTool = activeTool
                         activeTool = tool
                         gestureState.interactionMode = PdfInteractionMode.PEN
                         if (tool != PdfAnnotationTool.LASSO) {
@@ -384,6 +679,7 @@ fun PdfViewerPane(
                         }
                     },
                     onUpdateToolSettings = onUpdateToolSettings,
+                    onUpdateHandwritingSettings = onUpdateHandwritingSettings,
                     onSelectEraserBehavior = { eraserBehaviorMode = it },
                     onSelectMarkupSubTool = { markupSubTool = it },
                     onClearCurrentPageAnnotations = {
@@ -402,104 +698,12 @@ fun PdfViewerPane(
                     },
                     onUndo = onUndoAnnotation,
                     onRedo = onRedoAnnotation,
-                    onExportAnnotatedPdf = onExportAnnotatedPdf
+                    onOpenStylusSettings = { showStylusSettingsDialog = true }
                 )
-
-                Spacer(modifier = Modifier.height(6.dp))
             }
 
-            // 3. Horizontally-Scrollable Page Context Actions Row (OCR, Extracted Text, Return to Previous Position)
+            // 3. Active AI Source Highlight Banner + Return to Previous Position Pill (only when active)
             if (selectedFile != null) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (currentPageEntity != null) {
-                        val contentBadge = when {
-                            currentPageEntity.hasDiagramOrImage -> "مخطط / صورة علمية"
-                            currentPageEntity.ocrProcessed -> "صفحة ممسوحة OCR"
-                            else -> "نص أكاديمي"
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.DocumentScanner,
-                                    contentDescription = contentBadge,
-                                    modifier = Modifier.size(13.dp),
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                                Text(
-                                    text = contentBadge,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-
-                    AssistChip(
-                        onClick = { showTextOverlay = !showTextOverlay },
-                        label = {
-                            Text(
-                                text = if (showTextOverlay) "عرض PDF" else "النص المستخرج",
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.TextFields,
-                                contentDescription = "تبديل عرض النص المستخرج",
-                                modifier = Modifier.size(15.dp)
-                            )
-                        },
-                        modifier = Modifier.testTag("toggle_pdf_text_overlay_button")
-                    )
-
-                    AssistChip(
-                        onClick = onAnalyzePageOcr,
-                        enabled = !isOcrRunning,
-                        label = {
-                            Text(
-                                text = if (isOcrRunning) "جارٍ فحص OCR..." else "تحليل بصري OCR",
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1
-                            )
-                        },
-                        leadingIcon = {
-                            if (isOcrRunning) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(13.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.DocumentScanner,
-                                    contentDescription = "تحليل بصري OCR للصفحة",
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        },
-                        colors = AssistChipDefaults.assistChipColors(
-                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
-                            labelColor = MaterialTheme.colorScheme.onTertiaryContainer
-                        ),
-                        modifier = Modifier.testTag("analyze_page_ocr_button")
-                    )
-                }
-
-                // Active AI Source Highlight Banner + Return to Previous Position Pill
                 AnimatedVisibility(
                     visible = activeSourceHighlight != null || previousReadingPosition != null
                 ) {
@@ -754,9 +958,10 @@ fun PdfViewerPane(
                                     isFallbackRendering = if (pageNum == currentPageNumber) isRendering else false,
                                     gestureState = gestureState,
                                     liveDrawingState = liveDrawingState,
+                                    handwritingSettings = handwritingSettings,
                                     pageAnnotations = pageAnnotations,
                                     lassoSelection = lassoSelection?.takeIf { it.pageNumber == pageNum },
-                                    eraserRadiusNorm = 0.028f,
+                                    eraserRadiusNorm = handwritingSettings.effectiveEraserRadiusNorm,
                                     laserStrokes = laserStrokes.filter { it.pageNumber == pageNum },
                                     activeSourceHighlight = activeSourceHighlight?.takeIf { it.anchor.pageNumber == pageNum },
                                     onAspectRatioMeasured = { ratio ->
@@ -771,6 +976,7 @@ fun PdfViewerPane(
                                             onSelectPage(activatedPage)
                                         }
                                     },
+                                    onStylusTrigger = executeStylusTrigger,
                                     onStrokeStart = { pt ->
                                         handlePenStrokeStart(
                                             pageNumber = pageNum,
@@ -779,6 +985,7 @@ fun PdfViewerPane(
                                             point = pt,
                                             activeTool = activeTool,
                                             toolSettings = activeToolSettings,
+                                            eraserRadiusNorm = handwritingSettings.effectiveEraserRadiusNorm,
                                             eraserMode = eraserBehaviorMode,
                                             pageAnnotations = pageAnnotations,
                                             currentLasso = lassoSelection,
@@ -798,6 +1005,8 @@ fun PdfViewerPane(
                                             pageNumber = pageNum,
                                             point = pt,
                                             activeTool = activeTool,
+                                            strokeMinDistanceNorm = handwritingSettings.effectiveStrokeMinDistanceNorm,
+                                            eraserRadiusNorm = handwritingSettings.effectiveEraserRadiusNorm,
                                             eraserMode = eraserBehaviorMode,
                                             pageAnnotations = pageAnnotations,
                                             currentLasso = lassoSelection,
@@ -824,7 +1033,15 @@ fun PdfViewerPane(
                                                 isDraggingLassoResize = false
                                                 lassoDragLastPoint = null
                                             },
-                                            onAddAnnotation = onAddAnnotation
+                                            onAddAnnotation = { annotation ->
+                                                if (annotation.points.size <= 3 &&
+                                                    annotation.boundingBox.width < 0.012f &&
+                                                    annotation.boundingBox.height < 0.012f
+                                                ) {
+                                                    lastTinyDotAddedAtMs = System.currentTimeMillis()
+                                                }
+                                                onAddAnnotation(annotation)
+                                            }
                                         )
                                     },
                                     onStrokeCancel = {
@@ -910,6 +1127,42 @@ fun PdfViewerPane(
                                     }
                                 )
                             }
+                        }
+                    }
+                }
+
+                // Floating Stylus Shortcut Action Toast (brief confirmation on Double Tap / Barrel Button)
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = stylusToastMessage != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.90f),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier.testTag("stylus_shortcut_feedback_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Gesture,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = stylusToastMessage.orEmpty(),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.inverseOnSurface
+                            )
                         }
                     }
                 }
@@ -1039,6 +1292,15 @@ fun PdfViewerPane(
             }
         )
     }
+
+    if (showStylusSettingsDialog) {
+        HandwritingToolSettingsDialog(
+            settings = handwritingSettings,
+            language = language,
+            onUpdateSettings = onUpdateHandwritingSettings,
+            onDismiss = { showStylusSettingsDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -1054,6 +1316,7 @@ private fun PdfContinuousPageSurface(
     isFallbackRendering: Boolean,
     gestureState: PdfGestureState,
     liveDrawingState: PdfLiveDrawingState,
+    handwritingSettings: HandwritingToolSettings,
     pageAnnotations: List<PdfPageAnnotation>,
     lassoSelection: LassoSelectionState?,
     eraserRadiusNorm: Float,
@@ -1062,6 +1325,7 @@ private fun PdfContinuousPageSurface(
     onAspectRatioMeasured: (Float) -> Unit,
     onExpireLaserStrokes: (Long) -> Unit,
     onPageActivated: (Int) -> Unit,
+    onStylusTrigger: (StylusHardwareTrigger) -> Unit,
     onStrokeStart: (NormalizedStrokePoint) -> Unit,
     onStrokeMove: (NormalizedStrokePoint) -> Unit,
     onStrokeEnd: () -> Unit,
@@ -1168,7 +1432,9 @@ private fun PdfContinuousPageSurface(
                 .pdfPageGestureRouter(
                     gestureState = gestureState,
                     pageNumber = pageNumber,
+                    handwritingSettings = handwritingSettings,
                     onPageActivated = onPageActivated,
+                    onStylusTrigger = onStylusTrigger,
                     onStrokeStart = onStrokeStart,
                     onStrokeMove = onStrokeMove,
                     onStrokeEnd = onStrokeEnd,
@@ -1243,6 +1509,7 @@ private fun handlePenStrokeStart(
     point: NormalizedStrokePoint,
     activeTool: PdfAnnotationTool,
     toolSettings: PenToolSettings,
+    eraserRadiusNorm: Float,
     eraserMode: EraserBehaviorMode,
     pageAnnotations: List<PdfPageAnnotation>,
     currentLasso: LassoSelectionState?,
@@ -1277,7 +1544,7 @@ private fun handlePenStrokeStart(
             liveDrawingState.invalidateDraw()
             applyEraserAtPoint(
                 point = point,
-                eraserRadiusNorm = 0.028f,
+                eraserRadiusNorm = eraserRadiusNorm,
                 eraserMode = eraserMode,
                 pageAnnotations = pageAnnotations,
                 onDeleteAnnotations = onDeleteAnnotations,
@@ -1325,6 +1592,8 @@ private fun handlePenStrokeMove(
     pageNumber: Int,
     point: NormalizedStrokePoint,
     activeTool: PdfAnnotationTool,
+    strokeMinDistanceNorm: Float,
+    eraserRadiusNorm: Float,
     eraserMode: EraserBehaviorMode,
     pageAnnotations: List<PdfPageAnnotation>,
     currentLasso: LassoSelectionState?,
@@ -1339,7 +1608,7 @@ private fun handlePenStrokeMove(
 ) {
     when {
         activeTool.isDrawingTool -> {
-            liveDrawingState.appendStrokePoint(point)
+            liveDrawingState.appendStrokePoint(point, minDistanceNorm = strokeMinDistanceNorm)
         }
 
         activeTool == PdfAnnotationTool.ERASER -> {
@@ -1347,7 +1616,7 @@ private fun handlePenStrokeMove(
             liveDrawingState.invalidateDraw()
             applyEraserAtPoint(
                 point = point,
-                eraserRadiusNorm = 0.028f,
+                eraserRadiusNorm = eraserRadiusNorm,
                 eraserMode = eraserMode,
                 pageAnnotations = pageAnnotations,
                 onDeleteAnnotations = onDeleteAnnotations,

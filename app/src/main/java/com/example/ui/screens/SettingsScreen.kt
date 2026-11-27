@@ -19,18 +19,27 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Draw
+import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -40,16 +49,21 @@ import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.ai.AiUsageStats
 import com.example.data.ai.GeminiModelOption
+import com.example.domain.pdf.HandwritingToolSettings
+import com.example.ui.components.HandwritingToolSettingsDialog
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.PlusJakartaSansFontFamily
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.studioHairlineBorder
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
     strings: StudyStrings,
     language: AppLanguage,
     isDarkTheme: Boolean,
+    keepScreenOn: Boolean = false,
+    handwritingSettings: HandwritingToolSettings = HandwritingToolSettings(),
     isSignedIn: Boolean,
     userEmail: String?,
     selectedModel: GeminiModelOption,
@@ -62,8 +76,13 @@ fun SettingsScreen(
     onOpenAiEngineClick: () -> Unit,
     onToggleTheme: () -> Unit,
     onToggleLanguage: () -> Unit,
+    onToggleKeepScreenOn: () -> Unit = {},
+    onUpdateHandwritingSettings: (HandwritingToolSettings) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val isAr = language == AppLanguage.AR
+    var showHandwritingDialog by remember { mutableStateOf(false) }
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -95,7 +114,112 @@ fun SettingsScreen(
                 }
             }
 
-            // 1. Optional Google Account & Cloud Sync
+            // 1. Reading, Display & Stylus Handwriting Settings
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    border = studioHairlineBorder(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Draw, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                text = if (isAr) "القراءة والقلم (Display & Stylus)" else "Reading, Display & Stylus",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        // Keep Screen On Switch
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WbSunny,
+                                    contentDescription = null,
+                                    tint = if (keepScreenOn) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = if (isAr) "منع إطفاء الشاشة (Don't Turn Off Screen)" else "Don't Turn Off Screen",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = if (isAr) "إبقاء الشاشة مضاءة أثناء الدراسة وقراءة ملفات PDF" else "Keep screen awake while reading PDFs and studying",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = keepScreenOn,
+                                onCheckedChange = { onToggleKeepScreenOn() },
+                                modifier = Modifier.testTag("settings_keep_screen_on_switch")
+                            )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                        // Handwriting & Stylus Shortcuts Summary + Launcher
+                        val penPct = (handwritingSettings.penSensitivity * 100f).roundToInt()
+                        val eraserPct = (handwritingSettings.eraserSensitivity * 100f).roundToInt()
+                        val doubleTapBadge = if (isAr) {
+                            handwritingSettings.stylusDoubleTapAction.shortBadgeAr
+                        } else {
+                            handwritingSettings.stylusDoubleTapAction.shortBadgeEn
+                        }
+
+                        Text(
+                            text = if (isAr) {
+                                "حساسية القلم: $penPct% • حساسية الممحاة: $eraserPct% • النقر المزدوج: $doubleTapBadge"
+                            } else {
+                                "Pen Sensitivity: $penPct% • Eraser: $eraserPct% • Double Tap: $doubleTapBadge"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        FilledTonalButton(
+                            onClick = { showHandwritingDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("settings_open_handwriting_stylus_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Gesture,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isAr) "إعدادات القلم والستيلس (Handwriting Tool Settings)" else "Handwriting & Stylus Settings"
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Optional Google Account & Cloud Sync
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
@@ -134,7 +258,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Gemini AI Engine & In-App Custom API Key
+            // 3. Gemini AI Engine & In-App Custom API Key
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
@@ -180,9 +304,9 @@ fun SettingsScreen(
                                     )
                                     Text(
                                         text = if (hasCustomApiKey) {
-                                            if (language == AppLanguage.AR) "مفتاح شخصي نشط" else "Custom API Key Active"
+                                            if (isAr) "مفتاح شخصي نشط" else "Custom API Key Active"
                                         } else {
-                                            if (language == AppLanguage.AR) "افتراضي" else "Default"
+                                            if (isAr) "افتراضي" else "Default"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (hasCustomApiKey) SuccessGreen else MaterialTheme.colorScheme.onSecondaryContainer
@@ -210,7 +334,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Appearance & Language
+            // 4. Appearance & Language
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
@@ -260,6 +384,15 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showHandwritingDialog) {
+        HandwritingToolSettingsDialog(
+            settings = handwritingSettings,
+            language = language,
+            onUpdateSettings = onUpdateHandwritingSettings,
+            onDismiss = { showHandwritingDialog = false }
+        )
     }
 }
 

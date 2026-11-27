@@ -1,10 +1,13 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,12 +24,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +49,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,6 +65,16 @@ import com.example.domain.pdf.PdfSourceNavigator
 import com.example.domain.rag.PdfSourceAnchor
 import com.example.ui.theme.studioHairlineBorder
 
+/**
+ * Reading-first AI Study Tutor Pane.
+ *
+ * Decluttered Layout:
+ * - Single slim top control bar consolidating Scope picker dropdown, Teaching Style dropdown,
+ *   and 1-tap "Explain Page X" pill (replacing 3 stacked chip rows).
+ * - Unobstructed, generous vertical chat stream for comfortable reading.
+ * - Quick prompt suggestions collapsed into a compact `✨` toggle in the composer
+ *   (auto-visible only when the conversation is empty).
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AiTutorPane(
@@ -85,7 +104,19 @@ fun AiTutorPane(
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf("") }
+    var showScopeMenu by remember { mutableStateOf(false) }
+    var showStyleMenu by remember { mutableStateOf(false) }
+    var showQuickPrompts by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+
+    val isAr = language == AppLanguage.AR
+    val selectedScopeName = remember(scopeFileId, pdfFiles, strings.allFilesUnified) {
+        if (scopeFileId == null) {
+            if (isAr) "كل الملفات" else "All Files"
+        } else {
+            pdfFiles.firstOrNull { it.id == scopeFileId }?.displayName ?: strings.allFilesUnified
+        }
+    }
 
     val effectiveNavigateToAnchor: (PdfSourceAnchor) -> Unit = remember(onNavigateToSourceAnchor, onJumpToCitation) {
         onNavigateToSourceAnchor ?: { anchor ->
@@ -101,124 +132,201 @@ fun AiTutorPane(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Scope Selector Row (Unified All Files vs Specific PDF)
+        // SINGLE SLIM COMPACT CONTEXT BAR (Scope dropdown + Style dropdown + 1-tap Page Explain)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            FilterChip(
-                selected = scopeFileId == null,
-                onClick = { onSelectScopeFile(null) },
-                label = { Text(strings.allFilesUnified, style = MaterialTheme.typography.labelMedium) }
-            )
-            pdfFiles.forEach { file ->
-                FilterChip(
-                    selected = scopeFileId == file.id,
-                    onClick = { onSelectScopeFile(file.id) },
-                    label = {
-                        Text(
-                            text = file.displayName,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelMedium
-                        )
-                    }
-                )
-            }
-        }
-
-        // AI & PDF Context Synchronization Banner: shows currently visible PDF & page with 1-tap "Ask about visible page"
-        if (activePdfFile != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                AssistChip(
-                    onClick = {
-                        if (!isResponding) {
-                            onAskAboutVisiblePdfPage()
-                        }
-                    },
-                    enabled = !isResponding,
-                    leadingIcon = {
+            // 1. Scope Picker Dropdown Pill
+            Box {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = studioHairlineBorder(0.6f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showScopeMenu = true }
+                        .testTag("tutor_scope_dropdown_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Icon(
-                            imageVector = Icons.Rounded.Visibility,
-                            contentDescription = "Visible PDF Page Context",
-                            modifier = Modifier.size(15.dp)
+                            imageVector = Icons.Rounded.FolderOpen,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
                         )
-                    },
-                    label = {
-                        val labelText = if (language == AppLanguage.AR) {
-                            "الصفحة المعروضة الآن: ${activePdfFile.displayName.take(22)} (ص $currentPdfPageNumber) • اسأل عنها"
-                        } else {
-                            "Visible page: ${activePdfFile.displayName.take(22)} (p.$currentPdfPageNumber) • Ask about page"
-                        }
                         Text(
-                            text = labelText,
+                            text = selectedScopeName.take(18),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                    },
-                    colors = AssistChipDefaults.assistChipColors(
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                        labelColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        leadingIconContentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                    ),
-                    modifier = Modifier.testTag("tutor_ask_visible_pdf_page_chip")
-                )
-            }
-        }
-
-        // Teaching Style Selector Row (Simple / Detailed Academic / Step-by-Step / Exam-Focused)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = "${strings.tutorStyleLabel}:",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.SemiBold
-            )
-            TutorTeachingStyle.entries.forEach { style ->
-                FilterChip(
-                    selected = teachingStyle == style,
-                    onClick = { onSelectTeachingStyle(style) },
-                    label = {
-                        Text(
-                            text = if (language == AppLanguage.AR) style.arLabel else style.enLabel,
-                            style = MaterialTheme.typography.labelSmall
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
                         )
-                    },
-                    modifier = Modifier.testTag("tutor_style_${style.name.lowercase()}")
-                )
+                    }
+                }
+                DropdownMenu(
+                    expanded = showScopeMenu,
+                    onDismissRequest = { showScopeMenu = false }
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = strings.allFilesUnified,
+                                fontWeight = if (scopeFileId == null) FontWeight.Bold else FontWeight.Normal
+                            )
+                        },
+                        trailingIcon = if (scopeFileId == null) {
+                            { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        } else null,
+                        onClick = {
+                            onSelectScopeFile(null)
+                            showScopeMenu = false
+                        }
+                    )
+                    pdfFiles.forEach { file ->
+                        val isSelected = scopeFileId == file.id
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = file.displayName,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            trailingIcon = if (isSelected) {
+                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            } else null,
+                            onClick = {
+                                onSelectScopeFile(file.id)
+                                showScopeMenu = false
+                            }
+                        )
+                    }
+                }
+            }
+
+            // 2. Teaching Style Dropdown Pill
+            Box {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = studioHairlineBorder(0.6f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { showStyleMenu = true }
+                        .testTag("tutor_style_dropdown_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (isAr) teachingStyle.arLabel else teachingStyle.enLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+                DropdownMenu(
+                    expanded = showStyleMenu,
+                    onDismissRequest = { showStyleMenu = false }
+                ) {
+                    TutorTeachingStyle.entries.forEach { style ->
+                        val isSelected = teachingStyle == style
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (isAr) style.arLabel else style.enLabel,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            trailingIcon = if (isSelected) {
+                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            } else null,
+                            onClick = {
+                                onSelectTeachingStyle(style)
+                                showStyleMenu = false
+                            },
+                            modifier = Modifier.testTag("tutor_style_${style.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+
+            // 3. Compact 1-tap Explain Current Visible PDF Page Pill
+            if (activePdfFile != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(enabled = !isResponding) { onAskAboutVisiblePdfPage() }
+                        .testTag("tutor_ask_visible_pdf_page_chip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Visibility,
+                            contentDescription = "Visible PDF Page Context",
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = if (isAr) "اشرح ص $currentPdfPageNumber" else "Explain p.$currentPdfPageNumber",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
 
-        // Chat Stream
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+        // Unobstructed Chat Reading Stream
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(14.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f)
         ) {
             if (messages.isEmpty() && streamingReply == null) {
                 item {
                     Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.50f),
                         shape = RoundedCornerShape(18.dp),
                         border = studioHairlineBorder(0.65f),
                         modifier = Modifier.fillMaxWidth()
@@ -313,24 +421,31 @@ fun AiTutorPane(
             }
         }
 
-        // Quick Prompt Chips
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            listOf(
-                strings.quickPromptSimplify,
-                strings.quickPromptExample,
-                strings.quickPromptCompare,
-                strings.quickPromptKeyPoints
-            ).forEach { prompt ->
-                AssistChip(
-                    onClick = { if (!isResponding) onSendQuestion(prompt) },
-                    label = { Text(prompt, style = MaterialTheme.typography.labelSmall) }
-                )
+        // Collapsible Quick Prompts (shown automatically only when chat is empty, or toggled via ✨ icon)
+        AnimatedVisibility(visible = messages.isEmpty() || showQuickPrompts) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    strings.quickPromptSimplify,
+                    strings.quickPromptExample,
+                    strings.quickPromptCompare,
+                    strings.quickPromptKeyPoints
+                ).forEach { prompt ->
+                    AssistChip(
+                        onClick = {
+                            if (!isResponding) {
+                                showQuickPrompts = false
+                                onSendQuestion(prompt)
+                            }
+                        },
+                        label = { Text(prompt, style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
             }
         }
 
@@ -341,10 +456,10 @@ fun AiTutorPane(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(10.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -360,27 +475,43 @@ fun AiTutorPane(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(onClick = onClearSnippet) {
-                        Icon(Icons.Rounded.Close, contentDescription = strings.clearSnippet)
+                    IconButton(onClick = onClearSnippet, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = strings.clearSnippet, modifier = Modifier.size(16.dp))
                     }
                 }
             }
         }
 
-        // Input Composer
+        // Clean Input Composer with subtle ✨ Quick Prompts toggle
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            if (messages.isNotEmpty()) {
+                IconButton(
+                    onClick = { showQuickPrompts = !showQuickPrompts },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("tutor_toggle_quick_prompts_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = if (isAr) "اقتراحات سريعة" else "Quick prompts",
+                        tint = if (showQuickPrompts) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
             OutlinedTextField(
                 value = inputText,
                 onValueChange = { inputText = it },
-                placeholder = { Text(strings.tutorInputHint) },
+                placeholder = { Text(strings.tutorInputHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 maxLines = 3,
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .weight(1f)
                     .testTag("tutor_question_input")

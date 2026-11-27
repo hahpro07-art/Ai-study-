@@ -73,10 +73,13 @@ class PdfLiveDrawingState {
         invalidateDraw()
     }
 
-    fun appendStrokePoint(point: NormalizedStrokePoint) {
+    fun appendStrokePoint(
+        point: NormalizedStrokePoint,
+        minDistanceNorm: Float = 0.00075f
+    ) {
         val last = inProgressPoints.lastOrNull()
-        // Fine 0.00075 threshold preserves small Arabic letter dots/curves smoothly without noise
-        if (last == null || hypot(point.x - last.x, point.y - last.y) >= 0.00075f) {
+        val threshold = minDistanceNorm.coerceIn(0.00035f, 0.0022f)
+        if (last == null || hypot(point.x - last.x, point.y - last.y) >= threshold) {
             inProgressPoints.add(point)
             invalidateDraw()
         }

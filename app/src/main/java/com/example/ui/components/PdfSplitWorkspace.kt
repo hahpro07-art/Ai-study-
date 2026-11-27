@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -25,8 +27,6 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.VerticalSplit
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -116,20 +117,20 @@ fun PdfSplitWorkspace(
         val isWideTabletOrLandscape = maxWidth >= 680.dp || maxWidth > maxHeight
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Compact Horizontally-Scrollable Split-Screen Quick Control Bar
+            // Sleek Slim Split-Screen Control Bar (maximizes reading area)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 6.dp)
+                    .padding(bottom = 4.dp)
                     .testTag("split_workspace_control_bar"),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 tonalElevation = 1.dp
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -138,88 +139,47 @@ fun PdfSplitWorkspace(
                             .weight(1f)
                             .horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        FilterChip(
+                        SplitModePill(
                             selected = splitDisplayMode == WorkspaceSplitDisplayMode.SPLIT,
-                            onClick = {
-                                onSplitDisplayModeChange(WorkspaceSplitDisplayMode.SPLIT)
-                            },
-                            label = {
-                                Text(
-                                    text = "شاشة مقسمة",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.VerticalSplit,
-                                    contentDescription = "استعادة الشاشة المقسمة",
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            ),
-                            modifier = Modifier.testTag("split_mode_restore_button")
+                            label = "مقسمة",
+                            icon = Icons.Default.VerticalSplit,
+                            contentDesc = "استعادة الشاشة المقسمة",
+                            tag = "split_mode_restore_button",
+                            onClick = { onSplitDisplayModeChange(WorkspaceSplitDisplayMode.SPLIT) }
                         )
-
-                        FilterChip(
+                        SplitModePill(
                             selected = splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF,
+                            label = "PDF فقط",
+                            icon = Icons.Default.PictureAsPdf,
+                            contentDesc = "تكبير لوحة PDF",
+                            tag = "split_mode_maximize_pdf_button",
                             onClick = {
-                                if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) {
-                                    onSplitDisplayModeChange(WorkspaceSplitDisplayMode.SPLIT)
-                                } else {
-                                    onSplitDisplayModeChange(WorkspaceSplitDisplayMode.MAXIMIZE_PDF)
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = "تكبير PDF",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                onSplitDisplayModeChange(
+                                    if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) {
+                                        WorkspaceSplitDisplayMode.SPLIT
+                                    } else {
+                                        WorkspaceSplitDisplayMode.MAXIMIZE_PDF
+                                    }
                                 )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.PictureAsPdf,
-                                    contentDescription = "تكبير لوحة PDF",
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            },
-                            modifier = Modifier.testTag("split_mode_maximize_pdf_button")
+                            }
                         )
-
-                        FilterChip(
+                        SplitModePill(
                             selected = splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_AI,
+                            label = "المساعد فقط",
+                            icon = Icons.Default.AutoAwesome,
+                            contentDesc = "تكبير لوحة المساعد الذكي",
+                            tag = "split_mode_maximize_ai_button",
                             onClick = {
-                                if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_AI) {
-                                    onSplitDisplayModeChange(WorkspaceSplitDisplayMode.SPLIT)
-                                } else {
-                                    onSplitDisplayModeChange(WorkspaceSplitDisplayMode.MAXIMIZE_AI)
-                                }
-                            },
-                            label = {
-                                Text(
-                                    text = "تكبير المساعد",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                onSplitDisplayModeChange(
+                                    if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_AI) {
+                                        WorkspaceSplitDisplayMode.SPLIT
+                                    } else {
+                                        WorkspaceSplitDisplayMode.MAXIMIZE_AI
+                                    }
                                 )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.AutoAwesome,
-                                    contentDescription = "تكبير لوحة المساعد الذكي",
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            },
-                            modifier = Modifier.testTag("split_mode_maximize_ai_button")
+                            }
                         )
                     }
 
@@ -232,7 +192,7 @@ fun PdfSplitWorkspace(
                             val pdfPct = (splitRatio.coerceIn(0.25f, 0.75f) * 100).toInt()
                             val aiPct = 100 - pdfPct
                             Text(
-                                text = "PDF $pdfPct% • AI $aiPct%",
+                                text = "$pdfPct% / $aiPct%",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (isDraggingDivider) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -244,13 +204,13 @@ fun PdfSplitWorkspace(
                                 IconButton(
                                     onClick = { onSplitRatioChange(0.50f) },
                                     modifier = Modifier
-                                        .size(32.dp)
+                                        .size(28.dp)
                                         .testTag("split_ratio_reset_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.FullscreenExit,
                                         contentDescription = "إعادة ضبط التقسيم 50/50",
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(15.dp)
                                     )
                                 }
                             }
@@ -259,14 +219,14 @@ fun PdfSplitWorkspace(
                         IconButton(
                             onClick = { onSplitDisplayModeChange(WorkspaceSplitDisplayMode.SPLIT) },
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(28.dp)
                                 .testTag("split_quick_restore_icon_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.FullscreenExit,
                                 contentDescription = "العودة للشاشة المقسمة",
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
@@ -476,6 +436,54 @@ fun PdfSplitWorkspace(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SplitModePill(
+    selected: Boolean,
+    label: String,
+    icon: ImageVector,
+    contentDesc: String,
+    tag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (selected) 1.dp else 0.5.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+        ),
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .testTag(tag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDesc,
+                tint = if (selected) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

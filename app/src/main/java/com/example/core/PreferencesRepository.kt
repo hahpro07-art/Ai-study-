@@ -33,7 +33,10 @@ data class AppPreferences(
     val language: AppLanguage = AppLanguage.AR,
     val theme: ThemePreference = ThemePreference.SYSTEM,
     val selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
-    val customGeminiApiKey: String = ""
+    val customGeminiApiKey: String = "",
+    val keepScreenOn: Boolean = false,
+    val handwritingSettings: com.example.domain.pdf.HandwritingToolSettings =
+        com.example.domain.pdf.HandwritingToolSettings()
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -42,6 +45,16 @@ class PreferencesRepository(private val context: Context) {
         val THEME = stringPreferencesKey("theme_preference")
         val SELECTED_MODEL = stringPreferencesKey("selected_gemini_model")
         val CUSTOM_GEMINI_API_KEY = stringPreferencesKey("custom_gemini_api_key")
+        val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+
+        val PEN_SENSITIVITY = androidx.datastore.preferences.core.floatPreferencesKey("hw_pen_sensitivity")
+        val ERASER_SENSITIVITY = androidx.datastore.preferences.core.floatPreferencesKey("hw_eraser_sensitivity")
+        val STYLUS_DOUBLE_TAP = stringPreferencesKey("hw_stylus_double_tap")
+        val STYLUS_LONG_PRESS = stringPreferencesKey("hw_stylus_long_press")
+        val STYLUS_MAIN_BTN = stringPreferencesKey("hw_stylus_main_btn")
+        val STYLUS_SECONDARY_BTN = stringPreferencesKey("hw_stylus_secondary_btn")
+        val STYLUS_SWIPE = stringPreferencesKey("hw_stylus_swipe")
+        val STYLUS_CANVAS_DOUBLE_TAP = booleanPreferencesKey("hw_stylus_canvas_double_tap")
 
         val TOTAL_REQUESTS = longPreferencesKey("ai_total_requests")
         val TOTAL_PROMPT_TOKENS = longPreferencesKey("ai_total_prompt_tokens")
@@ -69,11 +82,45 @@ class PreferencesRepository(private val context: Context) {
             ?: ThemePreference.SYSTEM
         val model = GeminiModelOption.fromModelId(prefs[Keys.SELECTED_MODEL])
         val customKey = prefs[Keys.CUSTOM_GEMINI_API_KEY].orEmpty().trim()
+        val keepOn = prefs[Keys.KEEP_SCREEN_ON] ?: false
+        val hwSettings = com.example.domain.pdf.HandwritingToolSettings(
+            penSensitivity = (prefs[Keys.PEN_SENSITIVITY] ?: 1.0f).coerceIn(
+                com.example.domain.pdf.HandwritingToolSettings.MIN_PEN_SENSITIVITY,
+                com.example.domain.pdf.HandwritingToolSettings.MAX_PEN_SENSITIVITY
+            ),
+            eraserSensitivity = (prefs[Keys.ERASER_SENSITIVITY] ?: 1.0f).coerceIn(
+                com.example.domain.pdf.HandwritingToolSettings.MIN_ERASER_SENSITIVITY,
+                com.example.domain.pdf.HandwritingToolSettings.MAX_ERASER_SENSITIVITY
+            ),
+            stylusDoubleTapAction = com.example.domain.pdf.StylusShortcutAction.fromKey(
+                prefs[Keys.STYLUS_DOUBLE_TAP],
+                com.example.domain.pdf.StylusShortcutAction.UNDO
+            ),
+            stylusButtonLongPressAction = com.example.domain.pdf.StylusShortcutAction.fromKey(
+                prefs[Keys.STYLUS_LONG_PRESS],
+                com.example.domain.pdf.StylusShortcutAction.NONE
+            ),
+            stylusMainButtonAction = com.example.domain.pdf.StylusShortcutAction.fromKey(
+                prefs[Keys.STYLUS_MAIN_BTN],
+                com.example.domain.pdf.StylusShortcutAction.TOGGLE_ERASER
+            ),
+            stylusSecondaryButtonAction = com.example.domain.pdf.StylusShortcutAction.fromKey(
+                prefs[Keys.STYLUS_SECONDARY_BTN],
+                com.example.domain.pdf.StylusShortcutAction.NONE
+            ),
+            stylusSwipeAction = com.example.domain.pdf.StylusShortcutAction.fromKey(
+                prefs[Keys.STYLUS_SWIPE],
+                com.example.domain.pdf.StylusShortcutAction.NONE
+            ),
+            enableCanvasStylusDoubleTap = prefs[Keys.STYLUS_CANVAS_DOUBLE_TAP] ?: true
+        )
         AppPreferences(
             language = lang,
             theme = theme,
             selectedModel = model,
-            customGeminiApiKey = customKey
+            customGeminiApiKey = customKey,
+            keepScreenOn = keepOn,
+            handwritingSettings = hwSettings
         )
     }
 
@@ -117,6 +164,29 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setSelectedModel(model: GeminiModelOption) {
         context.studyPrefsDataStore.edit { it[Keys.SELECTED_MODEL] = model.modelId }
+    }
+
+    suspend fun setKeepScreenOn(enabled: Boolean) {
+        context.studyPrefsDataStore.edit { it[Keys.KEEP_SCREEN_ON] = enabled }
+    }
+
+    suspend fun setHandwritingSettings(settings: com.example.domain.pdf.HandwritingToolSettings) {
+        context.studyPrefsDataStore.edit { prefs ->
+            prefs[Keys.PEN_SENSITIVITY] = settings.penSensitivity.coerceIn(
+                com.example.domain.pdf.HandwritingToolSettings.MIN_PEN_SENSITIVITY,
+                com.example.domain.pdf.HandwritingToolSettings.MAX_PEN_SENSITIVITY
+            )
+            prefs[Keys.ERASER_SENSITIVITY] = settings.eraserSensitivity.coerceIn(
+                com.example.domain.pdf.HandwritingToolSettings.MIN_ERASER_SENSITIVITY,
+                com.example.domain.pdf.HandwritingToolSettings.MAX_ERASER_SENSITIVITY
+            )
+            prefs[Keys.STYLUS_DOUBLE_TAP] = settings.stylusDoubleTapAction.name
+            prefs[Keys.STYLUS_LONG_PRESS] = settings.stylusButtonLongPressAction.name
+            prefs[Keys.STYLUS_MAIN_BTN] = settings.stylusMainButtonAction.name
+            prefs[Keys.STYLUS_SECONDARY_BTN] = settings.stylusSecondaryButtonAction.name
+            prefs[Keys.STYLUS_SWIPE] = settings.stylusSwipeAction.name
+            prefs[Keys.STYLUS_CANVAS_DOUBLE_TAP] = settings.enableCanvasStylusDoubleTap
+        }
     }
 
     suspend fun setCustomGeminiApiKey(apiKey: String) {

@@ -482,6 +482,24 @@ class StudyAppViewModel(
         }
     }
 
+    fun toggleKeepScreenOn() {
+        viewModelScope.launch {
+            prefsRepo.setKeepScreenOn(!preferences.value.keepScreenOn)
+        }
+    }
+
+    fun setKeepScreenOn(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setKeepScreenOn(enabled)
+        }
+    }
+
+    fun updateHandwritingSettings(settings: com.example.domain.pdf.HandwritingToolSettings) {
+        viewModelScope.launch {
+            prefsRepo.setHandwritingSettings(settings)
+        }
+    }
+
     fun selectGeminiModel(model: GeminiModelOption) {
         com.example.core.AiFallbackPolicy.clearExhaustedModels()
         viewModelScope.launch {

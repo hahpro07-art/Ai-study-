@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,7 +23,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoFixHigh
-import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Create
@@ -32,15 +32,13 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FormatUnderlined
 import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.Highlight
-import androidx.compose.material.icons.filled.IosShare
-import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -66,37 +64,37 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.pdf.EraserBehaviorMode
+import com.example.domain.pdf.HandwritingToolSettings
 import com.example.domain.pdf.MarkupSubTool
 import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfInteractionMode
 import com.example.domain.pdf.PenToolSettings
+import kotlin.math.roundToInt
 
 /**
- * Compact, modern PDF annotation & interaction mode toolbar inspired by Samsung Notes,
- * Flexcil, and GoodNotes.
+ * Decluttered, contextual PDF Annotation Strip shown ONLY when the user is actively in
+ * `PEN` or `MARKUP` mode (in `READ` mode, this bar stays completely hidden for clean reading).
  *
- * Exposes:
- * - Interaction Mode selector (`READ`, `PEN`, `MARKUP`)
- * - All 9 Annotation Tools (`FOUNTAIN_PEN`, `STANDARD_PEN`, `BALLPOINT_PEN`, `TECHNICAL_PEN`,
- *   `PENCIL`, `HIGHLIGHTER`, `ERASER`, `LASSO`, `LASER_POINTER`)
- * - Expandable per-tool settings drawer (Color swatches, Stroke Width slider, Opacity slider,
- *   Pressure Sensitivity switch, Eraser Behavior switch + Clear Page action)
- * - Undo, Redo, and Export Annotated PDF buttons
+ * Includes:
+ * - Compact single-row strip of all 9 Annotation Tools (PEN mode) or Highlight/Underline (MARKUP mode)
+ * - Undo, Redo, Tool Settings Drawer toggle, and Stylus Shortcut Settings launcher
+ * - Expandable contextual settings panel with Color swatches, Stroke Width, Opacity,
+ *   Pen Sensitivity slider, Eraser Sensitivity slider, and Pressure Sensitivity toggle
  */
 @Composable
 fun PdfAnnotationToolbar(
     interactionMode: PdfInteractionMode,
     activeTool: PdfAnnotationTool,
     activeToolSettings: PenToolSettings,
+    handwritingSettings: HandwritingToolSettings,
     eraserBehaviorMode: EraserBehaviorMode,
     markupSubTool: MarkupSubTool,
     hasActiveLassoSelection: Boolean,
     canUndo: Boolean,
     canRedo: Boolean,
-    isExportingPdf: Boolean,
-    onSelectInteractionMode: (PdfInteractionMode) -> Unit,
     onSelectTool: (PdfAnnotationTool) -> Unit,
     onUpdateToolSettings: (PenToolSettings) -> Unit,
+    onUpdateHandwritingSettings: (HandwritingToolSettings) -> Unit,
     onSelectEraserBehavior: (EraserBehaviorMode) -> Unit,
     onSelectMarkupSubTool: (MarkupSubTool) -> Unit,
     onClearCurrentPageAnnotations: () -> Unit,
@@ -104,9 +102,11 @@ fun PdfAnnotationToolbar(
     onClearLassoSelection: () -> Unit,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
-    onExportAnnotatedPdf: () -> Unit,
+    onOpenStylusSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    if (interactionMode == PdfInteractionMode.READ) return
+
     var showSettingsPanel by remember { mutableStateOf(false) }
 
     val colorPresets = remember {
@@ -128,140 +128,25 @@ fun PdfAnnotationToolbar(
         modifier = modifier
             .fillMaxWidth()
             .testTag("pdf_annotation_toolbar"),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 3.dp
+        tonalElevation = 2.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            // Top Row: Mode Switcher (Read | Pen | Markup) + Undo/Redo + Settings Toggle + Export
+            // Single compact tools + quick actions row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                // 1. Mode Chips
-                PdfInteractionMode.entries.forEach { mode ->
-                    val selected = interactionMode == mode
-                    val modeIcon = when (mode) {
-                        PdfInteractionMode.READ -> Icons.Default.PanTool
-                        PdfInteractionMode.PEN -> Icons.Default.Draw
-                        PdfInteractionMode.MARKUP -> Icons.Default.BorderColor
-                    }
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onSelectInteractionMode(mode) },
-                        label = {
-                            Text(
-                                text = mode.titleAr,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = modeIcon,
-                                contentDescription = mode.titleEn,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                            selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        modifier = Modifier.testTag("pdf_mode_${mode.name.lowercase()}")
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(4.dp))
-
-                // 2. Undo / Redo
-                IconButton(
-                    onClick = onUndo,
-                    enabled = canUndo,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .testTag("pdf_annotation_undo")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Undo,
-                        contentDescription = "تراجع (Undo)",
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onRedo,
-                    enabled = canRedo,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .testTag("pdf_annotation_redo")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Redo,
-                        contentDescription = "إعادة (Redo)",
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                // 3. Tool Settings Drawer Toggle (when in PEN or MARKUP mode)
-                if (interactionMode != PdfInteractionMode.READ) {
-                    IconButton(
-                        onClick = { showSettingsPanel = !showSettingsPanel },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("pdf_tool_settings_toggle")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Tune,
-                            contentDescription = "إعدادات القلم (Pen Settings)",
-                            tint = if (showSettingsPanel) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                // 4. Export Annotated PDF Button
-                AssistChip(
-                    onClick = onExportAnnotatedPdf,
-                    enabled = !isExportingPdf,
-                    label = {
-                        Text(
-                            text = if (isExportingPdf) "جارٍ التصدير..." else "تصدير PDF",
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.IosShare,
-                            contentDescription = "تصدير PDF مع الشروح",
-                            modifier = Modifier.size(15.dp)
-                        )
-                    },
-                    modifier = Modifier.testTag("pdf_export_annotated_button")
-                )
-            }
-
-            // Second Row (PEN Mode): All 9 Tools Selector
-            AnimatedVisibility(visible = interactionMode == PdfInteractionMode.PEN) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                if (interactionMode == PdfInteractionMode.PEN) {
                     PdfAnnotationTool.entries.forEach { tool ->
                         val isSelected = activeTool == tool
                         val toolColor = if (tool.isDrawingTool) {
@@ -284,20 +169,23 @@ fun PdfAnnotationToolbar(
                                 MaterialTheme.colorScheme.surface
                             },
                             border = if (isSelected) {
-                                androidx.compose.foundation.BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                                BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
                             } else {
                                 null
                             },
                             modifier = Modifier.testTag("pdf_tool_${tool.name.lowercase()}")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(
+                                    horizontal = if (isSelected) 9.dp else 7.dp,
+                                    vertical = 6.dp
+                                ),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(
                                     imageVector = iconForAnnotationTool(tool),
-                                    contentDescription = tool.titleEn,
+                                    contentDescription = tool.titleAr,
                                     tint = if (isSelected) {
                                         MaterialTheme.colorScheme.primary
                                     } else {
@@ -305,20 +193,19 @@ fun PdfAnnotationToolbar(
                                     },
                                     modifier = Modifier.size(16.dp)
                                 )
-                                Text(
-                                    text = tool.titleAr,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    }
-                                )
+                                if (isSelected) {
+                                    Text(
+                                        text = tool.titleAr,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1
+                                    )
+                                }
                                 if (tool.isDrawingTool) {
                                     Box(
                                         modifier = Modifier
-                                            .size(8.dp)
+                                            .size(7.dp)
                                             .clip(CircleShape)
                                             .background(toolColor)
                                     )
@@ -326,18 +213,7 @@ fun PdfAnnotationToolbar(
                             }
                         }
                     }
-                }
-            }
-
-            // Second Row (MARKUP Mode): Text Highlight vs Text Underline selector
-            AnimatedVisibility(visible = interactionMode == PdfInteractionMode.MARKUP) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                } else if (interactionMode == PdfInteractionMode.MARKUP) {
                     MarkupSubTool.entries.forEach { subTool ->
                         val selected = markupSubTool == subTool
                         FilterChip(
@@ -357,18 +233,76 @@ fun PdfAnnotationToolbar(
                                         Icons.Default.FormatUnderlined
                                     },
                                     contentDescription = subTool.titleAr,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                             },
                             modifier = Modifier.testTag("pdf_markup_${subTool.name.lowercase()}")
                         )
                     }
+                }
 
-                    Text(
-                        text = "اسحب بإصبع واحد لتحديد النص أو تظليله • إصبعان للتكبير والتحريك",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 11.sp
+                Spacer(modifier = Modifier.width(2.dp))
+
+                // Undo / Redo
+                IconButton(
+                    onClick = onUndo,
+                    enabled = canUndo,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag("pdf_annotation_undo")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Undo,
+                        contentDescription = "تراجع (Undo)",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onRedo,
+                    enabled = canRedo,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag("pdf_annotation_redo")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Redo,
+                        contentDescription = "إعادة (Redo)",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                // Tool Settings Drawer Toggle
+                IconButton(
+                    onClick = { showSettingsPanel = !showSettingsPanel },
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag("pdf_tool_settings_toggle")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = "إعدادات القلم والحساسية",
+                        tint = if (showSettingsPanel) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                // Direct Stylus Shortcut Settings Button
+                IconButton(
+                    onClick = onOpenStylusSettings,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag("pdf_open_stylus_settings_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Gesture,
+                        contentDescription = "إعدادات الستيلس (Stylus Settings)",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -385,7 +319,7 @@ fun PdfAnnotationToolbar(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "تم تحديد العناصر: اسحب لتحريكها أو من الزاوية لتغيير الحجم",
+                        text = "اسحب لتحريك العناصر أو من الزاوية لتغيير الحجم",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer
                     )
@@ -394,22 +328,20 @@ fun PdfAnnotationToolbar(
                             onClick = onDeleteLassoSelection,
                             modifier = Modifier.testTag("pdf_lasso_delete_button")
                         ) {
-                            Text("حذف المحدد", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                            Text("حذف", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
                         }
                         TextButton(
                             onClick = onClearLassoSelection,
                             modifier = Modifier.testTag("pdf_lasso_clear_button")
                         ) {
-                            Text("إلغاء التحديد", fontSize = 11.sp)
+                            Text("إلغاء", fontSize = 11.sp)
                         }
                     }
                 }
             }
 
-            // Expandable Settings Drawer for Drawing Tools or Eraser
-            AnimatedVisibility(
-                visible = showSettingsPanel && interactionMode != PdfInteractionMode.READ
-            ) {
+            // Expandable Settings Drawer (Colors, Width, Opacity, Pen Sensitivity, Eraser Sensitivity, Stylus)
+            AnimatedVisibility(visible = showSettingsPanel) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -425,12 +357,13 @@ fun PdfAnnotationToolbar(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (activeTool == PdfAnnotationTool.ERASER && interactionMode == PdfInteractionMode.PEN) {
+                            // Eraser Mode + Clear Page
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     EraserBehaviorMode.entries.forEach { mode ->
                                         FilterChip(
                                             selected = eraserBehaviorMode == mode,
@@ -446,20 +379,54 @@ fun PdfAnnotationToolbar(
                                 AssistChip(
                                     onClick = onClearCurrentPageAnnotations,
                                     label = {
-                                        Text("مسح كل شروح الصفحة", style = MaterialTheme.typography.labelSmall)
+                                        Text("مسح الصفحة", style = MaterialTheme.typography.labelSmall)
                                     },
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Default.DeleteSweep,
                                             contentDescription = "مسح كل شروح الصفحة",
                                             tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(16.dp)
+                                            modifier = Modifier.size(15.dp)
                                         )
                                     },
                                     colors = AssistChipDefaults.assistChipColors(
                                         labelColor = MaterialTheme.colorScheme.error
                                     ),
                                     modifier = Modifier.testTag("pdf_clear_page_annotations_button")
+                                )
+                            }
+
+                            // Live Eraser Sensitivity Slider
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "حساسية الممحاة (Eraser Sensitivity): ${(handwritingSettings.eraserSensitivity * 100f).roundToInt()}%",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    val dotDp = (10f + handwritingSettings.eraserSensitivity * 7f).coerceIn(11f, 24.dp.value).dp
+                                    Box(
+                                        modifier = Modifier
+                                            .size(dotDp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFE53935).copy(alpha = 0.25f))
+                                    )
+                                }
+                                Slider(
+                                    value = handwritingSettings.eraserSensitivity,
+                                    onValueChange = { next ->
+                                        onUpdateHandwritingSettings(
+                                            handwritingSettings.copy(eraserSensitivity = next)
+                                        )
+                                    },
+                                    valueRange = HandwritingToolSettings.MIN_ERASER_SENSITIVITY..HandwritingToolSettings.MAX_ERASER_SENSITIVITY,
+                                    modifier = Modifier
+                                        .height(28.dp)
+                                        .testTag("toolbar_eraser_sensitivity_slider")
                                 )
                             }
                         } else if (activeTool.isDrawingTool || interactionMode == PdfInteractionMode.MARKUP) {
@@ -480,7 +447,7 @@ fun PdfAnnotationToolbar(
                                     val isSelectedColor = activeToolSettings.colorArgb == argb
                                     Box(
                                         modifier = Modifier
-                                            .size(if (isSelectedColor) 28.dp else 24.dp)
+                                            .size(if (isSelectedColor) 26.dp else 22.dp)
                                             .clip(CircleShape)
                                             .background(Color(argb))
                                             .border(
@@ -556,6 +523,27 @@ fun PdfAnnotationToolbar(
                                 }
                             }
 
+                            // Live Pen Sensitivity Slider
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "حساسية القلم (Pen Sensitivity): ${(handwritingSettings.penSensitivity * 100f).roundToInt()}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Slider(
+                                    value = handwritingSettings.penSensitivity,
+                                    onValueChange = { next ->
+                                        onUpdateHandwritingSettings(
+                                            handwritingSettings.copy(penSensitivity = next)
+                                        )
+                                    },
+                                    valueRange = HandwritingToolSettings.MIN_PEN_SENSITIVITY..HandwritingToolSettings.MAX_PEN_SENSITIVITY,
+                                    modifier = Modifier
+                                        .height(28.dp)
+                                        .testTag("toolbar_pen_sensitivity_slider")
+                                )
+                            }
+
                             // Pressure Sensitivity Toggle
                             if (activeTool.supportsPressure) {
                                 Row(
@@ -564,7 +552,7 @@ fun PdfAnnotationToolbar(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "حساسية ضغط القلم (Pressure Sensitivity)",
+                                        text = "حساسية ضغط القلم (Pressure)",
                                         style = MaterialTheme.typography.labelSmall
                                     )
                                     Switch(
@@ -577,6 +565,33 @@ fun PdfAnnotationToolbar(
                                         modifier = Modifier.testTag("pdf_pen_pressure_switch")
                                     )
                                 }
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                        // Quick link to full Handwriting & Stylus Settings Dialog
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "النقر المزدوج بالقلم: ${handwritingSettings.stylusDoubleTapAction.shortBadgeAr}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(
+                                onClick = onOpenStylusSettings,
+                                modifier = Modifier.testTag("toolbar_open_full_stylus_settings")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Gesture,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("إعدادات الستيلس", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
