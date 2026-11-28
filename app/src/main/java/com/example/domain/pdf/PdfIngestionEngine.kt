@@ -14,13 +14,22 @@ import com.example.data.local.PdfStorageManager
 import com.example.data.local.StudyLocalDao
 import com.example.domain.ai.ContentHashUtil
 import com.example.domain.ai.IncrementalPageDiffer
+import com.example.domain.intelligence.DocumentStructureExtractor
 import com.example.domain.rag.RagRetriever
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 private const val INGEST_TAG = "PdfIngestionEngine"
 
@@ -570,13 +579,31 @@ class PdfIngestionEngine(
                 throw IllegalStateException("Vision OCR returned empty text for ${pdfFile.displayName} p.$pageNumber.")
             }
 
-            localDao.updatePageText(
-                pdfFileId = pdfFile.id,
-                pageNumber = pageNumber,
-                text = cleanOcrText,
-                ocrProcessed = true,
-                hasDiagram = hasDiagram
-            )
+            val existingPage = localDao.getPage(pdfFile.id, pageNumber)
+            if (existingPage != null) {
+                localDao.updatePageText(
+                    pdfFileId = pdfFile.id,
+                    pageNumber = pageNumber,
+                    text = cleanOcrText,
+                    ocrProcessed = true,
+                    hasDiagram = hasDiagram
+                )
+            } else {
+                localDao.insertPages(
+                    listOf(
+                        PdfPageEntity(
+                            subjectId = pdfFile.subjectId,
+                            pdfFileId = pdfFile.id,
+                            fileName = pdfFile.displayName,
+                            pageNumber = pageNumber,
+                            extractedText = cleanOcrText,
+                            headings = "",
+                            hasDiagramOrImage = hasDiagram,
+                            ocrProcessed = true
+                        )
+                    )
+                )
+            }
             localDao.deleteChunksForPage(pdfFile.id, pageNumber)
             val newChunks = RagRetriever.chunkPageText(
                 subjectId = pdfFile.subjectId,
@@ -588,18 +615,80 @@ class PdfIngestionEngine(
             if (newChunks.isNotEmpty()) {
                 localDao.insertChunks(newChunks)
             }
+            val latestFile = localDao.getPdfFileById(pdfFile.id) ?: pdfFile
             val updatedDiagrams = if (hasDiagram) {
-                (pdfFile.diagramPages() + pageNumber).sorted().joinToString(",")
+                (latestFile.diagramPages() + pageNumber).distinct().sorted().joinToString(",")
             } else {
-                pdfFile.diagramPageNumbersCsv
+                latestFile.diagramPageNumbersCsv
             }
-            localDao.upsertPdfFile(
-                pdfFile.copy(ocrApplied = true, diagramPageNumbersCsv = updatedDiagrams)
+            localDao.updatePdfOcrMetadata(
+                pdfFileId = pdfFile.id,
+                ocrApplied = true,
+                diagramCsv = updatedDiagrams
             )
             cleanOcrText
         } finally {
             if (!bitmap.isRecycled) bitmap.recycle()
         }
+    }
+
+    /**
+     * Self-heals any missing [PdfPageEntity] rows for [pdfFile] (for example after an earlier
+     * interrupted import or legacy DB cascade) without overwriting already-OCR'd pages.
+     * Guarantees every page `1..pdfFile.pageCount` exists in Room so coverage & OCR waves never miss pages.
+     */
+    suspend fun ensureAllPdfPageRowsExist(pdfFile: PdfFileEntity): List<PdfPageEntity> {
+        val existingPages = localDao.getPagesForSubject(pdfFile.subjectId)
+            .filter { it.pdfFileId == pdfFile.id }
+            .sortedBy { it.pageNumber }
+        val expectedCount = pdfFile.pageCount.coerceAtLeast(existingPages.maxOfOrNull { it.pageNumber } ?: 0)
+        if (expectedCount <= 0) return existingPages
+
+        val existingByNum = existingPages.associateBy { it.pageNumber }
+        val missingPageNums = (1..expectedCount).filter { it !in existingByNum }
+        if (missingPageNums.isEmpty()) return existingPages
+
+        val diskFile = File(pdfFile.localPath)
+        val extractedDraftsByPage = if (diskFile.exists() && pdfFile.docFormat.equals("PDF", ignoreCase = true)) {
+            runCatching { textExtractor.extractPages(diskFile, expectedCount).associateBy { it.pageNumber } }
+                .getOrDefault(emptyMap())
+        } else {
+            emptyMap()
+        }
+
+        val rowsToInsert = missingPageNums.map { pNum ->
+            val draft = extractedDraftsByPage[pNum]
+            PdfPageEntity(
+                subjectId = pdfFile.subjectId,
+                pdfFileId = pdfFile.id,
+                fileName = pdfFile.displayName,
+                pageNumber = pNum,
+                extractedText = draft?.text.orEmpty(),
+                headings = draft?.headings.orEmpty(),
+                hasDiagramOrImage = draft?.hasDiagramOrImage ?: true,
+                ocrProcessed = false
+            )
+        }
+        if (rowsToInsert.isNotEmpty()) {
+            localDao.insertPages(rowsToInsert)
+            val newChunks = rowsToInsert.flatMap { p ->
+                if (p.extractedText.isNotBlank()) {
+                    RagRetriever.chunkPageText(
+                        subjectId = pdfFile.subjectId,
+                        pdfFileId = pdfFile.id,
+                        fileName = pdfFile.displayName,
+                        pageNumber = p.pageNumber,
+                        pageText = p.extractedText
+                    )
+                } else emptyList()
+            }
+            if (newChunks.isNotEmpty()) {
+                localDao.insertChunks(newChunks)
+            }
+        }
+        return localDao.getPagesForSubject(pdfFile.subjectId)
+            .filter { it.pdfFileId == pdfFile.id }
+            .sortedBy { it.pageNumber }
     }
 
     /**
@@ -690,74 +779,80 @@ class PdfIngestionEngine(
     )
 
     /**
-     * Runs one resumable Vision OCR wave on pending scanned / image-heavy / garbled pages
-     * belonging specifically to [pdfFile]. Used by Full Document Knowledge Map indexing so
-     * tapping "Resume Indexing" on a scanned PDF automatically reads the next pages and feeds
-     * them directly into incremental Knowledge Map construction.
+     * Runs one fast, bounded-parallel (3 concurrent workers) resumable Vision OCR wave on pending
+     * scanned / image-heavy / garbled pages belonging specifically to [pdfFile].
+     * First self-heals any missing page rows so 100% of pages `1..pageCount` are covered.
      */
     suspend fun runVisionOcrForDocumentPendingPages(
         pdfFile: PdfFileEntity,
         language: AppLanguage,
         selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
-        maxPages: Int = 8,
+        maxPages: Int = 9,
+        maxConcurrency: Int = 3,
         onPageProgress: (processedInWave: Int, waveTotal: Int, pageNumber: Int, totalRemainingBeforeWave: Int) -> Unit = { _, _, _, _ -> }
     ): DocumentOcrWaveResult {
-        val docPages = localDao.getPagesForSubject(pdfFile.subjectId)
-            .filter { it.pdfFileId == pdfFile.id }
-            .sortedBy { it.pageNumber }
-        val allPending = docPages.filter { p ->
-            !p.ocrProcessed && (
-                p.extractedText.isBlank() ||
-                    p.extractedText.trim().startsWith("Image document:", ignoreCase = true) ||
-                    NativePdfTextExtractor.isLowQualityOrGarbledText(p.extractedText)
-                )
-        }
+        val docPages = ensureAllPdfPageRowsExist(pdfFile)
+        val allPending = docPages.filter { p -> DocumentStructureExtractor.pageNeedsVisionOcr(p) }
         if (allPending.isEmpty()) {
             return DocumentOcrWaveResult(processedPages = 0, remainingPendingPages = 0)
         }
 
         val wave = allPending.take(maxPages.coerceAtLeast(1))
-        var processedCount = 0
-        var consecutiveErrors = 0
-        var lastError: Throwable? = null
-        var fatalAuthError = false
+        val processedCount = AtomicInteger(0)
+        val completedOrTried = AtomicInteger(0)
+        val consecutiveErrors = AtomicInteger(0)
+        val fatalAuthError = AtomicBoolean(false)
+        val lastError = AtomicReference<Throwable?>(null)
+        val gate = Semaphore(maxConcurrency.coerceIn(1, 4))
 
-        for ((idx, page) in wave.withIndex()) {
-            currentCoroutineContext().ensureActive()
-            if (consecutiveErrors >= 3 || fatalAuthError) break
-            onPageProgress(idx + 1, wave.size, page.pageNumber, allPending.size)
-            try {
-                runVisionOcrForSinglePage(
-                    pdfFile = pdfFile,
-                    pageNumber = page.pageNumber,
-                    language = language,
-                    selectedModel = selectedModel
-                )
-                processedCount++
-                consecutiveErrors = 0
-            } catch (e: CancellationException) {
-                if (e is TimeoutCancellationException) {
-                    lastError = e
-                    consecutiveErrors++
-                    Log.w(INGEST_TAG, "Document OCR wave timed out for ${pdfFile.displayName} p.${page.pageNumber}", e)
-                } else {
-                    throw e
+        // Report wave start immediately so UI never appears stalled on page 1 of wave
+        onPageProgress(1, wave.size, wave.first().pageNumber, allPending.size)
+
+        coroutineScope {
+            wave.map { page ->
+                async {
+                    gate.withPermit {
+                        currentCoroutineContext().ensureActive()
+                        if (consecutiveErrors.get() >= 3 || fatalAuthError.get()) return@withPermit
+                        try {
+                            runVisionOcrForSinglePage(
+                                pdfFile = pdfFile,
+                                pageNumber = page.pageNumber,
+                                language = language,
+                                selectedModel = selectedModel
+                            )
+                            processedCount.incrementAndGet()
+                            consecutiveErrors.set(0)
+                        } catch (e: CancellationException) {
+                            if (e is TimeoutCancellationException) {
+                                lastError.set(e)
+                                consecutiveErrors.incrementAndGet()
+                                Log.w(INGEST_TAG, "Document OCR wave timed out for ${pdfFile.displayName} p.${page.pageNumber}", e)
+                            } else {
+                                throw e
+                            }
+                        } catch (e: Exception) {
+                            lastError.set(e)
+                            consecutiveErrors.incrementAndGet()
+                            if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
+                                fatalAuthError.set(true)
+                            }
+                            Log.w(INGEST_TAG, "Document OCR wave failed for ${pdfFile.displayName} p.${page.pageNumber}", e)
+                        } finally {
+                            val step = completedOrTried.incrementAndGet().coerceAtMost(wave.size)
+                            onPageProgress(step, wave.size, page.pageNumber, allPending.size)
+                        }
+                    }
                 }
-            } catch (e: Exception) {
-                lastError = e
-                consecutiveErrors++
-                if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
-                    fatalAuthError = true
-                }
-                Log.w(INGEST_TAG, "Document OCR wave failed for ${pdfFile.displayName} p.${page.pageNumber}", e)
-            }
+            }.awaitAll()
         }
 
-        val remaining = (allPending.size - processedCount).coerceAtLeast(0)
+        val done = processedCount.get()
+        val remaining = (allPending.size - done).coerceAtLeast(0)
         return DocumentOcrWaveResult(
-            processedPages = processedCount,
+            processedPages = done,
             remainingPendingPages = remaining,
-            lastError = lastError
+            lastError = lastError.get()
         )
     }
 

@@ -1068,6 +1068,7 @@ class StudyAppViewModel(
                     cloudRepo.recordActivity(subjectId, currentSubject.title, "UPLOAD", detail)
                 }
 
+                var uploadedTargetId: String? = null
                 if (_workspace.value.activeSubjectId == subjectId) {
                     val targetFile = if (replaceFileId != null) {
                         allFiles.firstOrNull { it.id == replaceFileId }
@@ -1075,6 +1076,7 @@ class StudyAppViewModel(
                         allFiles.lastOrNull()
                     }
                     if (targetFile != null) {
+                        uploadedTargetId = targetFile.id
                         selectPdfFile(targetFile.id, 1)
                     }
                 }
@@ -1111,6 +1113,14 @@ class StudyAppViewModel(
                     it.copy(
                         ingestionProgress = null,
                         statusBannerMessage = combinedNotice
+                    )
+                }
+                // Automatically launch full-document OCR + Knowledge Map indexing in background
+                // right after upload so ALL pages (including scanned slides) are read & indexed!
+                if (summary.succeededCount > 0 && online && _workspace.value.activeSubjectId == subjectId) {
+                    buildOrResumeDocumentKnowledgeMap(
+                        pdfFileId = uploadedTargetId,
+                        forceRebuild = replaceFileId != null
                     )
                 }
             } finally {
@@ -6382,13 +6392,18 @@ class StudyAppViewModel(
             if (targetFileId.isNullOrBlank()) list else list.filter { it.id == targetFileId }
         }
         if (files.isEmpty()) return
-        val allPagesByFile = localDao.getPagesForSubject(subjectId).groupBy { it.pdfFileId }
         files.forEach { pdf ->
             runCatching {
+                val healedPages = ingestionEngine.ensureAllPdfPageRowsExist(pdf)
+                val existingCoverage = docIntelligenceDao?.getCoverageForDocument(pdf.id)
+                val needsRefresh = forceRebuild ||
+                    existingCoverage == null ||
+                    existingCoverage.failedPages > 0 ||
+                    existingCoverage.totalPages != pdf.pageCount
                 engine.ensureExtractedStructure(
                     pdfFile = pdf,
-                    pages = allPagesByFile[pdf.id].orEmpty(),
-                    forceRebuild = forceRebuild
+                    pages = healedPages,
+                    forceRebuild = needsRefresh
                 )
             }
         }
@@ -6398,10 +6413,10 @@ class StudyAppViewModel(
      * Builds or resumes the complete persistent hierarchical Knowledge Map for the active PDF
      * (or all PDFs in the active subject) in resumable, checkpointed batches.
      *
-     * For scanned/image-heavy PDFs with OCR-pending pages, automatically runs rolling Vision OCR
-     * waves (8 pages per wave -> re-extract blocks -> index new Knowledge Map batches -> checkpoint)
-     * so tapping "Resume Indexing" immediately progresses through the entire document without ever
-     * snapping back silently.
+     * For scanned/image-heavy PDFs with OCR-pending pages, automatically self-heals any missing
+     * page rows and runs fast 3x-parallel rolling Vision OCR waves (9 pages per wave -> re-extract
+     * blocks -> incrementally index new Knowledge Map batches -> checkpoint) until 100% of pages
+     * are read and indexed.
      */
     fun buildOrResumeDocumentKnowledgeMap(
         pdfFileId: String? = null,
@@ -6467,14 +6482,11 @@ class StudyAppViewModel(
                 var terminalNotice: String? = null
 
                 for (pdf in targetFiles) {
-                    var docPages = localDao.getPagesForSubject(subjectId)
-                        .filter { it.pdfFileId == pdf.id }
-                        .sortedBy { it.pageNumber }
+                    // Self-heal any missing pdf_pages rows so 100% of 1..pageCount are visible to OCR & structure extraction
+                    var docPages = ingestionEngine.ensureAllPdfPageRowsExist(pdf)
 
-                    // Phase 1: Index any already-extracted text batches first (fast when text exists)
-                    var firstPassDone = false
                     var pendingForceRebuild = forceRebuild
-                    val maxRollingWaves = ((pdf.pageCount.coerceAtLeast(1) + 7) / 8).coerceIn(1, 60) + 1
+                    val maxRollingWaves = ((pdf.pageCount.coerceAtLeast(1) + 8) / 9).coerceIn(1, 60) + 2
 
                     for (waveIdx in 0 until maxRollingWaves) {
                         currentCoroutineContext().ensureActive()
@@ -6482,21 +6494,31 @@ class StudyAppViewModel(
                         val currentStructure = engine.ensureExtractedStructure(
                             pdfFile = pdf,
                             pages = docPages,
-                            forceRebuild = pendingForceRebuild || waveIdx > 0
+                            forceRebuild = true
                         )
-                        val pendingOcrCount = currentStructure.initialCoverage.ocrPendingPages
+                        val pendingOcrCount = currentStructure.initialCoverage.ocrPendingPages +
+                            currentStructure.initialCoverage.failedPages
                         val existingMap = docIntelligenceDao?.getKnowledgeMapForDocument(pdf.id)
+                        val existingTopics = existingMap?.let { docIntelligenceDao.getTopicsForMap(it.mapId) }.orEmpty()
+                        val alreadyIndexedPages = existingTopics
+                            .flatMap { com.example.domain.intelligence.DocumentStructureExtractor.parseJsonIntList(it.pageNumbersJson) }
+                            .toSet()
+                        val extractablePagesNow = currentStructure.chunks
+                            .flatMap { it.pageNumbers() }
+                            .distinct()
+                        val hasUncoveredExtractedPages = extractablePagesNow.any { it !in alreadyIndexedPages }
                         val hasUnindexedTextBatches = currentStructure.totalBatches > 0 && (
                             pendingForceRebuild ||
                                 existingMap == null ||
+                                existingTopics.isEmpty() ||
                                 existingMap.totalBatches != currentStructure.totalBatches ||
                                 existingMap.completedBatches < currentStructure.totalBatches ||
-                                existingMap.lastCompletedBatchIndex < currentStructure.totalBatches - 1 ||
-                                !firstPassDone
+                                hasUncoveredExtractedPages ||
+                                (pendingOcrCount == 0 && existingMap.status != "COMPLETED")
                             )
 
-                        // If we have extractable text batches ready, index them before running the next OCR wave
-                        if (hasUnindexedTextBatches && currentStructure.totalBatches > 0) {
+                        // Phase 1: Index any newly extracted / unindexed text batches into the Knowledge Map
+                        if (hasUnindexedTextBatches) {
                             val result = engine.buildOrResumeKnowledgeMap(
                                 pdfFile = pdf,
                                 pages = docPages,
@@ -6507,7 +6529,6 @@ class StudyAppViewModel(
                                     _docIntelControl.update { it.copy(indexingProgress = progress) }
                                 }
                             )
-                            firstPassDone = true
                             pendingForceRebuild = false
 
                             // Sync persistent Knowledge Map, Topics & Truthful Coverage to Firestore
@@ -6525,18 +6546,19 @@ class StudyAppViewModel(
                                     "Built complete Knowledge Map for ${pdf.displayName} (${result.topics.size} topics & concepts)"
                                 runCatching { cloudRepo.recordActivity(subjectId, subject.title, "ANALYZE", detail) }
                             }
-                            if (result.coverage.ocrPendingPages <= 0) {
+                            if (result.coverage.ocrPendingPages + result.coverage.failedPages <= 0) {
                                 break
                             }
                         }
 
-                        // Phase 2: Automatically run a rolling Vision OCR wave on remaining scanned/image pages!
+                        // Phase 2: Automatically run fast 3x-parallel Vision OCR on remaining scanned/image pages!
                         if (pendingOcrCount > 0) {
                             val ocrWave = ingestionEngine.runVisionOcrForDocumentPendingPages(
                                 pdfFile = pdf,
                                 language = lang,
                                 selectedModel = selectedModel,
-                                maxPages = 8,
+                                maxPages = 9,
+                                maxConcurrency = 3,
                                 onPageProgress = { inWave, waveTotal, pageNum, totalPending ->
                                     val doneBefore = (pdf.pageCount - totalPending).coerceAtLeast(0)
                                     val approxFrac = ((doneBefore + inWave).toFloat() / pdf.pageCount.coerceAtLeast(1))
@@ -6546,12 +6568,12 @@ class StudyAppViewModel(
                                             indexingProgress = com.example.domain.intelligence.KnowledgeMapBuildProgress(
                                                 documentId = pdf.id,
                                                 documentName = pdf.displayName,
-                                                currentBatch = inWave,
-                                                totalBatches = waveTotal,
+                                                currentBatch = doneBefore + inWave,
+                                                totalBatches = pdf.pageCount.coerceAtLeast(waveTotal),
                                                 phaseLabel = if (lang == AppLanguage.AR)
-                                                    "قراءة بصرية (OCR) لصفحة $pageNum من ${pdf.pageCount} ($inWave/$waveTotal — متبقي $totalPending صفحة مصوّرة)..."
+                                                    "قراءة بصرية (OCR) لصفحة $pageNum من ${pdf.pageCount} (الموجة $inWave/$waveTotal — متبقي ${(totalPending - inWave).coerceAtLeast(0)} صفحة)..."
                                                 else
-                                                    "Vision OCR page $pageNum of ${pdf.pageCount} ($inWave/$waveTotal — $totalPending scanned pages left)...",
+                                                    "Vision OCR page $pageNum of ${pdf.pageCount} (wave $inWave/$waveTotal — ${(totalPending - inWave).coerceAtLeast(0)} pages left)...",
                                                 fraction = approxFrac
                                             )
                                         )
@@ -6569,7 +6591,6 @@ class StudyAppViewModel(
                                 if (err != null) {
                                     throw err
                                 }
-                                // Ensure map & coverage reflect latest state truthfully
                                 val fallbackRes = engine.buildOrResumeKnowledgeMap(
                                     pdfFile = pdf,
                                     pages = docPages,
@@ -6582,8 +6603,7 @@ class StudyAppViewModel(
                                 }
                                 break
                             }
-                            // Loop immediately to extract blocks & index the newly OCR'd wave into Knowledge Map!
-                            firstPassDone = false
+                            // Next iteration immediately extracts blocks & indexes the newly OCR'd wave!
                         } else {
                             break
                         }

@@ -483,7 +483,7 @@ private fun KnowledgeMapHeaderCard(
     onCancelIndexing: () -> Unit
 ) {
     val status = activeMap?.status ?: "PENDING"
-    val pendingOcr = activeCoverage?.ocrPendingPages ?: 0
+    val pendingOcr = (activeCoverage?.ocrPendingPages ?: 0) + (activeCoverage?.failedPages ?: 0)
     val extractedPages = activeCoverage?.extractedPages ?: 0
     val totalPages = activeCoverage?.totalPages?.takeIf { it > 0 } ?: (activeFile?.pageCount ?: 0)
     val canResume = status == "PARTIAL" || status == "FAILED" || pendingOcr > 0 ||

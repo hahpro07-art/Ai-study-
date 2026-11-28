@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -29,8 +30,11 @@ interface StudyLocalDao {
     @Query("SELECT * FROM pdf_files WHERE id = :pdfFileId LIMIT 1")
     suspend fun getPdfFileById(pdfFileId: String): PdfFileEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun upsertPdfFile(file: PdfFileEntity)
+
+    @Query("UPDATE pdf_files SET ocrApplied = :ocrApplied, diagramPageNumbersCsv = :diagramCsv WHERE id = :pdfFileId")
+    suspend fun updatePdfOcrMetadata(pdfFileId: String, ocrApplied: Boolean, diagramCsv: String)
 
     @Query("UPDATE pdf_files SET isTrashed = :isTrashed, trashedAtMillis = :trashedAtMillis WHERE id = :pdfFileId")
     suspend fun setPdfTrashed(pdfFileId: String, isTrashed: Boolean, trashedAtMillis: Long)

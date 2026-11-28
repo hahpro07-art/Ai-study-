@@ -129,8 +129,7 @@ object DocumentStructureExtractor {
 
             val rawText = page.extractedText.replace('\r', '\n').trim()
             val isPlaceholder = rawText.startsWith("Image document:", ignoreCase = true)
-            val isLowQuality = rawText.isBlank() || isPlaceholder ||
-                (!page.ocrProcessed && !isCleanConciseSlideText(rawText) && NativePdfTextExtractor.isLowQualityOrGarbledText(rawText))
+            val isLowQuality = pageNeedsVisionOcr(page)
 
             if (isLowQuality) {
                 blockOrderOnPage++
@@ -653,5 +652,17 @@ object DocumentStructureExtractor {
         val singleCharNoise = tokens.count { tok -> tok.length == 1 && !tok[0].isDigit() }
         val noiseRatio = singleCharNoise.toFloat() / tokens.size.toFloat()
         return letterRatio >= 0.45f && noiseRatio <= 0.35f
+    }
+
+    /**
+     * Single source of truth for whether a stored [PdfPageEntity] requires Vision OCR.
+     * Shared identically by [extractStructureForDocument] and [com.example.domain.pdf.PdfIngestionEngine]
+     * so coverage counts and OCR waves never diverge.
+     */
+    fun pageNeedsVisionOcr(page: PdfPageEntity): Boolean {
+        val rawText = page.extractedText.replace('\r', '\n').trim()
+        val isPlaceholder = rawText.startsWith("Image document:", ignoreCase = true)
+        return rawText.isBlank() || isPlaceholder ||
+            (!page.ocrProcessed && !isCleanConciseSlideText(rawText) && NativePdfTextExtractor.isLowQualityOrGarbledText(rawText))
     }
 }
