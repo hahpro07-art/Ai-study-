@@ -1703,10 +1703,14 @@ private fun PdfContinuousPageSurface(
                     onExpireLaserStrokes = onExpireLaserStrokes
                 )
 
-            if (displayBitmap != null && !displayBitmap.isRecycled) {
+            val displayImageBitmap = remember(displayBitmap) {
+                displayBitmap?.takeIf { !it.isRecycled }?.asImageBitmap()
+            }
+
+            if (displayImageBitmap != null) {
                 // Direct-on-PDF ink rendering: NO separate stacked annotation Canvas layer!
                 Image(
-                    bitmap = displayBitmap.asImageBitmap(),
+                    bitmap = displayImageBitmap,
                     contentDescription = "صفحة PDF رقم $pageNumber",
                     contentScale = ContentScale.FillBounds,
                     modifier = directInkModifier
@@ -1796,8 +1800,11 @@ private fun handlePenStrokeStart(
             val activeSel = currentLasso?.takeIf { it.pageNumber == pageNumber }
             val bounds = activeSel?.selectionBounds
             if (activeSel != null && bounds != null) {
+                val effectiveAnnotations = liveDrawingState.resolveEffectivePageAnnotations(pageNumber, pageAnnotations)
+                val selectedOriginals = effectiveAnnotations.filter { it.id in activeSel.selectedAnnotationIds }
                 val handleDist = hypot(point.x - bounds.right, point.y - bounds.bottom)
-                if (handleDist <= 0.055f) {
+                if (handleDist <= 0.055f && selectedOriginals.isNotEmpty()) {
+                    liveDrawingState.beginLassoDragSession(pageNumber, selectedOriginals)
                     onSetLassoDragState(false, true, point)
                     return
                 }
@@ -1807,7 +1814,8 @@ private fun handlePenStrokeStart(
                     width = (bounds.width + 0.04f).coerceAtMost(1f),
                     height = (bounds.height + 0.04f).coerceAtMost(1f)
                 )
-                if (expanded.contains(point.x, point.y)) {
+                if (expanded.contains(point.x, point.y) && selectedOriginals.isNotEmpty()) {
+                    liveDrawingState.beginLassoDragSession(pageNumber, selectedOriginals)
                     onSetLassoDragState(true, false, point)
                     return
                 }
@@ -1876,13 +1884,19 @@ private fun handlePenStrokeMove(
                 val dy = point.y - lastPt.y
                 if (abs(dx) < 0.002f && abs(dy) < 0.002f) return
 
-                val effectiveAnnotations = liveDrawingState.resolveEffectivePageAnnotations(pageNumber, pageAnnotations)
-                val selectedOld = effectiveAnnotations.filter { it.id in activeSel.selectedAnnotationIds }
-                if (selectedOld.isEmpty()) return
+                // Pure in-memory 120Hz preview — committed in ONE atomic DB/Undo write on pen/finger lift!
+                if (!liveDrawingState.isDraggingLassoOnPage(pageNumber)) {
+                    val effectiveAnnotations = liveDrawingState.resolveEffectivePageAnnotations(pageNumber, pageAnnotations)
+                    val initialSelected = effectiveAnnotations.filter { it.id in activeSel.selectedAnnotationIds }
+                    if (initialSelected.isEmpty()) return
+                    liveDrawingState.beginLassoDragSession(pageNumber, initialSelected)
+                }
+                val currentSelected = liveDrawingState.currentLassoDragPreviewList()
+                if (currentSelected.isEmpty()) return
 
                 if (isDraggingLassoMove) {
-                    val moved = selectedOld.map { it.translated(dx, dy) }
-                    onReplaceAnnotations(selectedOld, moved)
+                    val moved = currentSelected.map { it.translated(dx, dy) }
+                    liveDrawingState.updateLassoDragPreview(moved)
                     val newBounds = NormalizedPdfRect.unionAll(moved.map { it.boundingBox })
                     onUpdateLassoSelection(activeSel.copy(selectionBounds = newBounds))
                     onUpdateLassoDragLastPoint(point)
@@ -1893,8 +1907,8 @@ private fun handlePenStrokeMove(
                     val scaleX = ((oldW + dx) / oldW).coerceIn(0.6f, 1.6f)
                     val scaleY = ((oldH + dy) / oldH).coerceIn(0.6f, 1.6f)
                     val pivot = NormalizedPdfRect(bounds.x, bounds.y, 0.01f, 0.01f)
-                    val resized = selectedOld.map { it.scaled(pivot, scaleX, scaleY) }
-                    onReplaceAnnotations(selectedOld, resized)
+                    val resized = currentSelected.map { it.scaled(pivot, scaleX, scaleY) }
+                    liveDrawingState.updateLassoDragPreview(resized)
                     val newBounds = NormalizedPdfRect.unionAll(resized.map { it.boundingBox })
                     onUpdateLassoSelection(activeSel.copy(selectionBounds = newBounds))
                     onUpdateLassoDragLastPoint(point)
@@ -1958,6 +1972,10 @@ private fun handlePenStrokeEnd(
 
         activeTool == PdfAnnotationTool.LASSO -> {
             onResetLassoDrag()
+            val lassoDiff = liveDrawingState.commitLassoDragSession()
+            if (lassoDiff != null) {
+                onReplaceAnnotations(lassoDiff.first, lassoDiff.second)
+            }
             if (liveDrawingState.inProgressLassoPoints.size >= 3) {
                 val polygon = liveDrawingState.inProgressLassoPoints.toList()
                 val effectiveAnnotations = liveDrawingState.resolveEffectivePageAnnotations(pageNumber, pageAnnotations)

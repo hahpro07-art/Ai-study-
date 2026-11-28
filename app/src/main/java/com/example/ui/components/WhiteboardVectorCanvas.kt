@@ -265,8 +265,8 @@ fun WhiteboardVectorCanvas(
                     }
 
                     // Animated glowing chalk stylus tip tracking the exact active drawing coordinate
-                    if (isActivelyDrawing && activeTip != null) {
-                        val tipPos = activeTip!!
+                    val tipPos = activeTip
+                    if (isActivelyDrawing && tipPos != null) {
                         drawCircle(
                             color = StylusGlow.copy(alpha = 0.30f),
                             radius = 13.dp.toPx() * tipRadiusPulse,

@@ -171,9 +171,7 @@ class HybridStudyRepository(
     }
 
     suspend fun deleteSubject(subjectId: String): Result<Unit> {
-        if (activeCloudUid() != null) {
-            return cloudRepo.deleteSubject(subjectId)
-        }
+        if (subjectId.isBlank()) return Result.success(Unit)
         return try {
             localWorkspaceDao.deleteArtifactsBySubject(subjectId)
             localWorkspaceDao.deleteFlashcardsBySubject(subjectId)
@@ -183,8 +181,16 @@ class HybridStudyRepository(
             localWorkspaceDao.deleteTopicMasteryBySubject(subjectId)
             localWorkspaceDao.invalidateSubjectAnalysisCache(subjectId)
             localWorkspaceDao.deleteSubjectMemory(subjectId)
+            localWorkspaceDao.deleteCourseTopicsBySubject(subjectId)
+            localWorkspaceDao.deleteExtractionReport(subjectId)
+            localWorkspaceDao.deleteAutonomousSession(subjectId)
+            localWorkspaceDao.deleteDocumentAiMemoryBySubject(subjectId)
             localWorkspaceDao.deleteSubject(subjectId)
-            Result.success(Unit)
+            if (activeCloudUid() != null) {
+                cloudRepo.deleteSubject(subjectId)
+            } else {
+                Result.success(Unit)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

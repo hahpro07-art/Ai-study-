@@ -159,6 +159,29 @@ object StylusHardwareEventBus {
     @Volatile
     var isCapturingCustomBinding: Boolean = false
 
+    @Volatile
+    var lastPalmCancelTimeMs: Long = 0L
+        private set
+
+    @Volatile
+    var lastFullCancelTimeMs: Long = 0L
+        private set
+
+    fun reportTouchCanceled(
+        isFullCancel: Boolean,
+        timestampMs: Long = System.currentTimeMillis()
+    ) {
+        lastPalmCancelTimeMs = timestampMs
+        if (isFullCancel) {
+            lastFullCancelTimeMs = timestampMs
+        }
+    }
+
+    fun resetTouchCancelTimestampsForTest() {
+        lastPalmCancelTimeMs = 0L
+        lastFullCancelTimeMs = 0L
+    }
+
     fun initDeviceInfo(manufacturer: String, brand: String, model: String) {
         val isHuawei = manufacturer.contains("huawei", ignoreCase = true) ||
             brand.contains("huawei", ignoreCase = true) ||

@@ -87,10 +87,10 @@ class NativePdfTextExtractor {
                 if (isImageStream) continue
 
                 val isFlate = dictLookback.contains("/FlateDecode")
-                val rawStreamBytes = bytes.copyOfRange(
-                    match.groups[1]!!.range.first,
-                    (match.groups[1]!!.range.last + 1).coerceAtMost(bytes.size)
-                )
+                val streamGroup = match.groups[1] ?: continue
+                val startByte = streamGroup.range.first.coerceIn(0, bytes.size)
+                val endByte = (streamGroup.range.last + 1).coerceIn(startByte, bytes.size)
+                val rawStreamBytes = bytes.copyOfRange(startByte, endByte)
 
                 val decodedContent = if (isFlate) {
                     inflateSafely(rawStreamBytes) ?: continue

@@ -633,7 +633,10 @@ class StudyAppViewModel(
     fun deleteSubject(subjectId: String) {
         viewModelScope.launch {
             val localFiles = localDao.getPdfFiles(subjectId)
-            localFiles.forEach { storageManager.deleteLocalPdf(it.localPath) }
+            localFiles.forEach { file ->
+                pageRenderer.closeSession(File(file.localPath))
+                storageManager.deleteLocalPdf(file.localPath)
+            }
             localDao.deletePdfFilesBySubject(subjectId)
             cloudRepo.deleteSubject(subjectId)
             if (_workspace.value.activeSubjectId == subjectId) {
@@ -788,8 +791,10 @@ class StudyAppViewModel(
 
     fun deletePdfFile(subjectId: String, pdfFile: PdfFileEntity) {
         viewModelScope.launch {
+            pageRenderer.closeSession(File(pdfFile.localPath))
             storageManager.deleteLocalPdf(pdfFile.localPath)
             localDao.deletePdfFile(pdfFile.id)
+            cloudRepo.deleteDocumentAiMemory(pdfFile.id)
             cloudRepo.invalidateSubjectAnalysisCache(subjectId)
             val remaining = localDao.getPdfFiles(subjectId)
             cloudRepo.updateSubjectProgress(
@@ -5846,5 +5851,14 @@ class StudyAppViewModel(
             .firstOrNull()
         if (firestoreError == null && error is CancellationException) throw error
         return firestoreError ?: error
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        // Release all open native PdfRenderer / ParcelFileDescriptor sessions & cached page bitmaps cleanly
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { pageRenderer.closeAllSessions() }
+            runCatching { pageRenderer.renderCache.clear() }
+        }
     }
 }

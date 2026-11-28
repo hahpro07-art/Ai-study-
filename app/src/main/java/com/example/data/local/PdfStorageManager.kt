@@ -33,13 +33,20 @@ class PdfStorageManager(private val context: Context) {
         val rawName = resolveRawDisplayName(uri)
         val format = DocumentFormat.detect(rawName, mimeType)
         val displayName = normalizeDisplayName(rawName, format)
-        val fileId = existingFileId ?: "doc_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val fileId = sanitizeFileId(existingFileId)
+            ?: "doc_${UUID.randomUUID().toString().replace("-", "").take(16)}"
         val ext = when {
             rawName.substringAfterLast('.', "").lowercase() in setOf("pdf", "docx", "pptx", "txt", "md", "jpg", "jpeg", "png", "webp") ->
                 rawName.substringAfterLast('.').lowercase()
             else -> format.extension
         }
-        val targetFile = File(pdfDir, "$fileId.$ext")
+        val baseDir = pdfDir
+        val targetFile = File(baseDir, "$fileId.$ext")
+        val canonicalBase = baseDir.canonicalPath
+        val canonicalTarget = targetFile.canonicalPath
+        if (!canonicalTarget.startsWith(canonicalBase + File.separator)) {
+            throw SecurityException("Refusing to write document outside app storage directory.")
+        }
 
         val inputStream = context.contentResolver.openInputStream(uri)
             ?: throw IOException("Unable to open selected document URI.")
@@ -72,9 +79,22 @@ class PdfStorageManager(private val context: Context) {
     }
 
     fun deleteLocalPdf(localPath: String) {
+        if (localPath.isBlank()) return
         runCatching {
             val file = File(localPath)
-            if (file.exists()) file.delete()
+            val allowedRoot = context.applicationContext.filesDir.canonicalPath
+            val targetCanonical = file.canonicalPath
+            if (targetCanonical.startsWith(allowedRoot + File.separator) && file.exists() && file.isFile) {
+                file.delete()
+            }
+        }
+    }
+
+    companion object {
+        internal fun sanitizeFileId(rawId: String?): String? {
+            if (rawId.isNullOrBlank()) return null
+            val clean = rawId.replace(Regex("[^a-zA-Z0-9_-]"), "").take(48)
+            return clean.takeIf { it.isNotBlank() }
         }
     }
 

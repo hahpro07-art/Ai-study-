@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.util.LinkedHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 sealed interface PdfValidationResult {
     data class Valid(val pageCount: Int) : PdfValidationResult
@@ -49,7 +50,8 @@ class PdfPageRenderer(
         val renderer: PdfRenderer,
         val pageMutex: Mutex = Mutex(),
         val dimensionsByPage: MutableMap<Int, PdfPageDimensions> = HashMap(),
-        var scratchArgbBitmap: Bitmap? = null
+        var scratchArgbBitmap: Bitmap? = null,
+        val isClosed: AtomicBoolean = AtomicBoolean(false)
     ) {
         fun obtainScratchBitmap(width: Int, height: Int): Bitmap {
             val existing = scratchArgbBitmap
@@ -62,11 +64,15 @@ class PdfPageRenderer(
             return created
         }
 
-        fun closeQuietly() {
-            scratchArgbBitmap?.let { if (!it.isRecycled) runCatching { it.recycle() } }
-            scratchArgbBitmap = null
-            runCatching { renderer.close() }
-            runCatching { pfd.close() }
+        suspend fun closeSafely() {
+            pageMutex.withLock {
+                if (isClosed.compareAndSet(false, true)) {
+                    scratchArgbBitmap?.let { if (!it.isRecycled) runCatching { it.recycle() } }
+                    scratchArgbBitmap = null
+                    runCatching { renderer.close() }
+                    runCatching { pfd.close() }
+                }
+            }
         }
     }
 
@@ -81,19 +87,20 @@ class PdfPageRenderer(
         if (!file.exists() || file.length() < 16L) return null
         val key = fileSessionKey(file)
         val mod = file.lastModified()
-        return poolMutex.withLock {
+        val sessionsToClose = ArrayList<OpenPdfSession>(2)
+        val acquired = poolMutex.withLock {
             val existing = sessionPool[key]
-            if (existing != null && existing.lastModified == mod) {
+            if (existing != null && !existing.isClosed.get() && existing.lastModified == mod) {
                 return@withLock existing
             }
             if (existing != null) {
                 sessionPool.remove(key)
-                existing.closeQuietly()
+                sessionsToClose.add(existing)
                 renderCache.invalidateFile(key)
             }
             while (sessionPool.size >= maxOpenSessions) {
                 val eldestKey = sessionPool.keys.firstOrNull() ?: break
-                sessionPool.remove(eldestKey)?.closeQuietly()
+                sessionPool.remove(eldestKey)?.let { sessionsToClose.add(it) }
             }
             var pfd: ParcelFileDescriptor? = null
             var renderer: PdfRenderer? = null
@@ -114,26 +121,37 @@ class PdfPageRenderer(
                 null
             }
         }
+        // Close evicted/stale sessions outside poolMutex and strictly under each session's pageMutex
+        for (stale in sessionsToClose) {
+            stale.closeSafely()
+        }
+        return acquired
     }
 
     suspend fun closeSession(file: File) {
         val key = fileSessionKey(file)
-        poolMutex.withLock {
-            sessionPool.remove(key)?.closeQuietly()
+        val removed = poolMutex.withLock {
+            sessionPool.remove(key)
         }
+        removed?.closeSafely()
         renderCache.invalidateFile(key)
     }
 
     suspend fun closeAllSessions() {
-        poolMutex.withLock {
-            sessionPool.values.forEach { it.closeQuietly() }
+        val snapshot = poolMutex.withLock {
+            val copy = sessionPool.values.toList()
             sessionPool.clear()
+            copy
+        }
+        for (session in snapshot) {
+            session.closeSafely()
         }
     }
 
     suspend fun getPageCount(file: File): Int = withContext(Dispatchers.IO) {
         val session = acquireSession(file) ?: return@withContext 0
         session.pageMutex.withLock {
+            if (session.isClosed.get()) return@withLock 0
             runCatching { session.renderer.pageCount }.getOrDefault(0)
         }
     }
@@ -171,6 +189,7 @@ class PdfPageRenderer(
     ): PdfPageDimensions? = withContext(Dispatchers.IO) {
         val session = acquireSession(file) ?: return@withContext null
         session.pageMutex.withLock {
+            if (session.isClosed.get()) return@withLock null
             val total = session.renderer.pageCount
             if (total <= 0) return@withLock null
             val idx = if (pageIndexZeroBased in 0 until total) {
@@ -192,19 +211,21 @@ class PdfPageRenderer(
         }
     }
 
+    /**
+     * Returns a cached bitmap strictly for the 1-based [pageNumber] (0-based index `pageNumber - 1`).
+     * Never falls back to `pageNumber` as a 0-based index (which would erroneously return the next page!).
+     */
     fun getCachedPageBitmap(
         file: File,
-        pageNumberOrIndex: Int,
+        pageNumber: Int,
         targetWidthPx: Int = 1080,
         zoomScale: Float = 1f
     ): Bitmap? {
         val key = fileSessionKey(file)
         val bucketWidth = PdfRenderCache.quantizeTargetWidthPx(targetWidthPx, zoomScale)
-        val idxZero = (pageNumberOrIndex - 1).coerceAtLeast(0)
+        val idxZero = (pageNumber - 1).coerceAtLeast(0)
         return renderCache.get(key, idxZero, bucketWidth)
-            ?: renderCache.get(key, pageNumberOrIndex, bucketWidth)
             ?: renderCache.getBestAvailable(key, idxZero, bucketWidth)
-            ?: renderCache.getBestAvailable(key, pageNumberOrIndex, bucketWidth)
     }
 
     suspend fun renderPageToBitmap(
@@ -242,6 +263,7 @@ class PdfPageRenderer(
 
         val rendered = session.pageMutex.withLock {
             currentCoroutineContext().ensureActive()
+            if (session.isClosed.get()) return@withLock null
             if (useCache) {
                 renderCache.get(key, pageIndexZeroBased, bucketWidth)?.let { return@withLock it }
             }

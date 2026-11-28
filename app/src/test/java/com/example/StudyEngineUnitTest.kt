@@ -2524,6 +2524,78 @@ class StudyEngineUnitTest {
         )
         assertEquals(308, settings.customDoubleTapKeyCode)
     }
+
+    @Test
+    fun pdfStorageManagerSanitizesUnsafeFileIdsAgainstPathTraversal() {
+        assertEquals("etcpasswd", com.example.data.local.PdfStorageManager.sanitizeFileId("../../etc/passwd"))
+        assertEquals("doc_123-abc", com.example.data.local.PdfStorageManager.sanitizeFileId("doc_123-abc"))
+        assertNull(com.example.data.local.PdfStorageManager.sanitizeFileId("../../../"))
+        assertNull(com.example.data.local.PdfStorageManager.sanitizeFileId("   "))
+        assertNull(com.example.data.local.PdfStorageManager.sanitizeFileId(null))
+    }
+
+    @Test
+    fun stylusHardwareEventBusTracksPalmAndFullTouchCancellationSeparately() {
+        val bus = com.example.domain.pdf.StylusHardwareEventBus
+        bus.resetTouchCancelTimestampsForTest()
+        assertEquals(0L, bus.lastPalmCancelTimeMs)
+        assertEquals(0L, bus.lastFullCancelTimeMs)
+
+        // API 33+ palm-only cancel updates lastPalmCancelTimeMs without canceling an active stylus stroke
+        bus.reportTouchCanceled(isFullCancel = false, timestampMs = 5_000L)
+        assertEquals(5_000L, bus.lastPalmCancelTimeMs)
+        assertEquals(0L, bus.lastFullCancelTimeMs)
+
+        // ACTION_CANCEL updates both timestamps
+        bus.reportTouchCanceled(isFullCancel = true, timestampMs = 8_000L)
+        assertEquals(8_000L, bus.lastPalmCancelTimeMs)
+        assertEquals(8_000L, bus.lastFullCancelTimeMs)
+        bus.resetTouchCancelTimestampsForTest()
+    }
+
+    @Test
+    fun pdfLiveDrawingStateBatchesLassoMoveSessionAndReconcilesUpdatedAnnotations() {
+        val live = com.example.ui.components.PdfLiveDrawingState()
+        val original = com.example.domain.pdf.PdfPageAnnotation(
+            id = "ann_lasso_1",
+            subjectId = "s1",
+            pdfFileId = "f1",
+            pageNumber = 2,
+            tool = com.example.domain.pdf.PdfAnnotationTool.FOUNTAIN_PEN,
+            points = listOf(
+                com.example.domain.pdf.NormalizedStrokePoint(0.2f, 0.2f),
+                com.example.domain.pdf.NormalizedStrokePoint(0.4f, 0.4f)
+            ),
+            createdAtMillis = 1_000L,
+            updatedAtMillis = 1_000L
+        )
+
+        // Begin in-memory Lasso drag session and apply 2 incremental moves
+        live.beginLassoDragSession(pageNumber = 2, selectedOriginals = listOf(original))
+        val step1 = original.translated(0.05f, 0.05f).copy(updatedAtMillis = 2_000L)
+        val step2 = step1.translated(0.05f, 0.05f).copy(updatedAtMillis = 3_000L)
+        live.updateLassoDragPreview(listOf(step1))
+        live.updateLassoDragPreview(listOf(step2))
+
+        val duringDrag = live.resolveEffectivePageAnnotations(2, listOf(original))
+        assertEquals(1, duringDrag.size)
+        assertEquals(0.30f, duringDrag.first().points.first().x, 0.001f)
+
+        // Commit produces ONE atomic (originals -> finals) diff and preserves optimistic position until Room catches up
+        val diff = live.commitLassoDragSession(nowMs = 3_000L)
+        assertNotNull(diff)
+        assertEquals(0.20f, diff!!.first.first().points.first().x, 0.001f)
+        assertEquals(0.30f, diff.second.first().points.first().x, 0.001f)
+
+        // While Room still emits old `original` (updatedAtMillis = 1_000L), optimistic override prevents snap-back flicker!
+        live.reconcileSavedAnnotations(pageNumber = 2, savedAnnotations = listOf(original), nowMs = 3_050L)
+        val beforeRoomWrite = live.resolveEffectivePageAnnotations(2, listOf(original))
+        assertEquals(0.30f, beforeRoomWrite.first().points.first().x, 0.001f)
+
+        // Once Room emits updated `step2` (updatedAtMillis = 3_000L), pending entry reconciles cleanly
+        live.reconcileSavedAnnotations(pageNumber = 2, savedAnnotations = listOf(step2), nowMs = 3_100L)
+        assertFalse(live.hasOptimisticChangesForPage(2))
+    }
 }
 
 

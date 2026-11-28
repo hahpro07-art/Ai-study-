@@ -240,5 +240,8 @@ interface StudyWorkspaceLocalDao {
 
     @Query("DELETE FROM document_ai_memory WHERE pdfFileId = :pdfFileId")
     suspend fun deleteDocumentAiMemory(pdfFileId: String)
+
+    @Query("DELETE FROM document_ai_memory WHERE subjectId = :subjectId")
+    suspend fun deleteDocumentAiMemoryBySubject(subjectId: String)
 }
 

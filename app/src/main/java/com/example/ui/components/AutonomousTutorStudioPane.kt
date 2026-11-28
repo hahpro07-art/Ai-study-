@@ -415,11 +415,12 @@ fun AutonomousTutorStudioPane(
         state.interruptStack,
         state.tutorExpression
     ) {
+        val currentSegment = activeSegment
         val resolvedExpression = when {
             isListening -> TutorExpression.LISTENING
             isTutorThinking -> TutorExpression.THINKING
             isSpeaking && state.interruptStack.isNotEmpty() -> TutorExpression.ANSWERING
-            isSpeaking && activeSegment != null -> activeSegment!!.tutorExpression
+            isSpeaking && currentSegment != null -> currentSegment.tutorExpression
             isSpeaking -> TutorExpression.EXPLAINING
             state.checkpointQuestion.isNotBlank() -> TutorExpression.QUESTIONING
             else -> TutorExpression.IDLE

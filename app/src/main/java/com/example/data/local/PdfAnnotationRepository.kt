@@ -17,6 +17,8 @@ import com.example.domain.pdf.PdfPageAnnotation
 import com.example.domain.pdf.PdfPageRenderer
 import com.example.domain.pdf.PenToolSettings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -252,8 +254,9 @@ class PdfAnnotationRepository(
             val pdfDocument = PdfDocument()
             try {
                 for (pageIndex in 0 until pageCount) {
+                    currentCoroutineContext().ensureActive()
                     val pageNumber = pageIndex + 1
-                    val dims = pdfPageRenderer.getPageDimensions(sourcePdfFile, pageNumber)
+                    val dims = pdfPageRenderer.getPageDimensions(sourcePdfFile, pageIndex)
                     val pageWidth = dims?.widthPoints?.coerceAtLeast(595) ?: 1080
                     val pageHeight = dims?.heightPoints?.coerceAtLeast(842) ?: 1527
                     val renderWidth = max(1440, pageWidth * 2)
@@ -262,7 +265,8 @@ class PdfAnnotationRepository(
                         file = sourcePdfFile,
                         pageNumber = pageNumber,
                         maxDimension = renderWidth,
-                        zoomScale = 1.5f
+                        zoomScale = 1.5f,
+                        useCache = false
                     )
 
                     val outWidth = pageBitmap?.width ?: pageWidth
@@ -410,7 +414,9 @@ class PdfAnnotationRepository(
                     canvas.drawPath(path, paint)
                 }
                 else -> {
-                    val avgTilt = pts.map { it.tilt }.average().toFloat().coerceIn(0f, 1f)
+                    var tiltSum = 0f
+                    for (p in pts) tiltSum += p.tilt
+                    val avgTilt = (tiltSum / pts.size.coerceAtLeast(1)).coerceIn(0f, 1f)
                     if (annotation.tool == PdfAnnotationTool.PENCIL && avgTilt > 0.15f) {
                         paint.strokeWidth = (strokePx * (1f + avgTilt * 1.2f)).coerceIn(1.5f, 70f)
                     } else if (annotation.tool == PdfAnnotationTool.MARKER) {

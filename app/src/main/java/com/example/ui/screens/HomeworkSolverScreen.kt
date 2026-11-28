@@ -281,17 +281,21 @@ fun HomeworkSolverScreen(
                         }
 
                         // Attached Photo Preview (decoded natively via BitmapFactory — zero extra deps)
-                        if (attachedImageUri != null) {
-                            var previewBitmap by remember(attachedImageUri) { mutableStateOf<Bitmap?>(null) }
-                            LaunchedEffect(attachedImageUri) {
+                        val currentAttachedUri = attachedImageUri
+                        if (currentAttachedUri != null) {
+                            var previewBitmap by remember(currentAttachedUri) { mutableStateOf<Bitmap?>(null) }
+                            LaunchedEffect(currentAttachedUri) {
                                 previewBitmap = withContext(Dispatchers.IO) {
                                     runCatching {
-                                        context.contentResolver.openInputStream(attachedImageUri!!)?.use { stream ->
+                                        context.contentResolver.openInputStream(currentAttachedUri)?.use { stream ->
                                             val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
                                             BitmapFactory.decodeStream(stream, null, opts)
                                         }
                                     }.getOrNull()
                                 }
+                            }
+                            val previewImageBitmap = remember(previewBitmap) {
+                                previewBitmap?.takeIf { !it.isRecycled }?.asImageBitmap()
                             }
                             Box(
                                 modifier = Modifier
@@ -299,18 +303,20 @@ fun HomeworkSolverScreen(
                                     .height(170.dp)
                                     .clip(RoundedCornerShape(14.dp))
                             ) {
-                                previewBitmap?.let { bmp ->
+                                if (previewImageBitmap != null) {
                                     Image(
-                                        bitmap = bmp.asImageBitmap(),
+                                        bitmap = previewImageBitmap,
                                         contentDescription = "Homework problem image",
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
                                     )
-                                } ?: Box(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                                } else {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                                    }
                                 }
                                 Surface(
                                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),

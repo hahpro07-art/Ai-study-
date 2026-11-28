@@ -529,6 +529,23 @@ fun Modifier.pdfPageGestureRouter(
                     val pressed = event.changes.filter { it.pressed }
 
                     if (pressed.isEmpty()) {
+                        val wasCanceledByOs = gestureDownTimeMs > 0L && (
+                            StylusHardwareEventBus.lastFullCancelTimeMs >= gestureDownTimeMs ||
+                                (!activePointerIsStylus && StylusHardwareEventBus.lastPalmCancelTimeMs >= gestureDownTimeMs)
+                            )
+                        if (wasCanceledByOs) {
+                            if (activeSingleStrokeStarted || activeMarkupStarted) {
+                                latestOnStrokeCancel()
+                                activeSingleStrokeStarted = false
+                                activeMarkupStarted = false
+                            }
+                            if (activePointerIsHardwareEraser) {
+                                activePointerIsHardwareEraser = false
+                                latestOnHardwareEraser(false)
+                            }
+                            break
+                        }
+
                         val tapDurationMs = if (gestureDownTimeMs > 0L) nowMs - gestureDownTimeMs else 9999L
                         val wasQuickStylusTap = activePointerIsStylus &&
                             latestSettings.enableCanvasStylusDoubleTap &&
@@ -637,17 +654,35 @@ fun Modifier.pdfPageGestureRouter(
                         activePointerId != null -> {
                             pressed.firstOrNull { it.id == activePointerId }
                                 ?: if (stylusPointer != null) {
-                                    activePointerId = stylusPointer.id
-                                    activePointerIsStylus = true
-                                    stylusPointer
-                                } else {
-                                    if (activeSingleStrokeStarted) {
-                                        latestOnStrokeEnd()
+                                    // If a palm finger was just canceled as the stylus arrived, cancel the palm stroke first
+                                    if (!activePointerIsStylus && activeSingleStrokeStarted) {
+                                        latestOnStrokeCancel()
                                         activeSingleStrokeStarted = false
                                     }
-                                    if (activeMarkupStarted) {
-                                        latestOnMarkupEnd(startNormalizedPt, lastNormalizedPt)
-                                        activeMarkupStarted = false
+                                    activePointerId = stylusPointer.id
+                                    activePointerIsStylus = true
+                                    gestureDownTimeMs = nowMs
+                                    stylusPointer
+                                } else {
+                                    val wasPalmCancel = gestureDownTimeMs > 0L && (
+                                        StylusHardwareEventBus.lastFullCancelTimeMs >= gestureDownTimeMs ||
+                                            (!activePointerIsStylus && StylusHardwareEventBus.lastPalmCancelTimeMs >= gestureDownTimeMs)
+                                        )
+                                    if (wasPalmCancel) {
+                                        if (activeSingleStrokeStarted || activeMarkupStarted) {
+                                            latestOnStrokeCancel()
+                                            activeSingleStrokeStarted = false
+                                            activeMarkupStarted = false
+                                        }
+                                    } else {
+                                        if (activeSingleStrokeStarted) {
+                                            latestOnStrokeEnd()
+                                            activeSingleStrokeStarted = false
+                                        }
+                                        if (activeMarkupStarted) {
+                                            latestOnMarkupEnd(startNormalizedPt, lastNormalizedPt)
+                                            activeMarkupStarted = false
+                                        }
                                     }
                                     if (activePointerIsHardwareEraser) {
                                         activePointerIsHardwareEraser = false

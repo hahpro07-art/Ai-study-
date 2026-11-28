@@ -165,10 +165,28 @@ class StudyCloudRepository(
     }
 
     suspend fun deleteSubject(subjectId: String): Result<Unit> {
+        if (subjectId.isBlank()) return Result.success(Unit)
         var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/subjects/$subjectId"
         return try {
             val uid = requireUserId()
-            val ref = userRoot(uid).collection("subjects").document(subjectId)
+            val root = userRoot(uid)
+            val childCollections = listOf("artifacts", "flashcards", "quizResults", "chatMessages", "activities")
+            for (collectionName in childCollections) {
+                docPath = "users/$uid/$collectionName"
+                val snap = root.collection(collectionName)
+                    .whereEqualTo("subjectId", subjectId)
+                    .get()
+                    .await()
+                val docs = snap.documents
+                if (docs.isNotEmpty()) {
+                    docs.chunked(400).forEach { chunk ->
+                        val batch = db.batch()
+                        chunk.forEach { batch.delete(it.reference) }
+                        batch.commit().await()
+                    }
+                }
+            }
+            val ref = root.collection("subjects").document(subjectId)
             docPath = ref.path
             ref.delete().await()
             Result.success(Unit)

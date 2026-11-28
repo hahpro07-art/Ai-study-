@@ -231,8 +231,9 @@ fun BusyTimeActivityCard(
                                     }
                                 }
                             }
-                            if (pickedOption != null) {
-                                val right = pickedOption!!.trim().equals(expected.trim(), ignoreCase = true)
+                            val chosenOption = pickedOption
+                            if (chosenOption != null) {
+                                val right = chosenOption.trim().equals(expected.trim(), ignoreCase = true)
                                 Text(
                                     text = if (right) {
                                         if (isAr) "إجابة صحيحة! أحسنت." else "Correct! Well done."

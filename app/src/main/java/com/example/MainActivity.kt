@@ -355,6 +355,29 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val actionMasked = ev.actionMasked
+        if (actionMasked == MotionEvent.ACTION_DOWN && ev.pointerCount > 0) {
+            val toolType = ev.getToolType(0)
+            if (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER) {
+                // Official Android low-latency stylus pattern: bypass VSync input batching for immediate pen response
+                runCatching { window?.decorView?.requestUnbufferedDispatch(ev) }
+            }
+        } else if (actionMasked == MotionEvent.ACTION_CANCEL) {
+            // Official Android palm rejection: OS canceled the gesture — abort tentative strokes instead of committing
+            com.example.domain.pdf.StylusHardwareEventBus.reportTouchCanceled(isFullCancel = true)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            actionMasked == MotionEvent.ACTION_POINTER_UP &&
+            (ev.flags and MotionEvent.FLAG_CANCELED) != 0
+        ) {
+            // API 33+ palm rejection: individual palm pointer canceled while another pointer may still be active
+            val idx = ev.actionIndex
+            val isStylusPointer = idx in 0 until ev.pointerCount &&
+                (ev.getToolType(idx) == MotionEvent.TOOL_TYPE_STYLUS ||
+                    ev.getToolType(idx) == MotionEvent.TOOL_TYPE_ERASER)
+            if (!isStylusPointer) {
+                com.example.domain.pdf.StylusHardwareEventBus.reportTouchCanceled(isFullCancel = false)
+            }
+        }
         inspectStylusMotionButtons(ev)
         return super.dispatchTouchEvent(ev)
     }

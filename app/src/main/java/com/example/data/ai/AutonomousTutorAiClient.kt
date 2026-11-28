@@ -1394,10 +1394,11 @@ class AutonomousTutorAiClient(
             }
         }
 
-        val finalError = if (customKeyError != null && lastError != null && StudyErrorFormatter.isAppCheckError(lastError!!)) {
+        val resolvedLastError = lastError
+        val finalError = if (customKeyError != null && resolvedLastError != null && StudyErrorFormatter.isAppCheckError(resolvedLastError)) {
             customKeyError
         } else {
-            lastError
+            resolvedLastError
         }
         throw finalError ?: IllegalStateException("All AI models failed for $taskLabel.")
     }

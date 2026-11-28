@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -128,6 +129,15 @@ class PdfLiveDrawingState {
     var eraserRevision: Int = 0
         private set
 
+    // In-memory batched Lasso move/resize session (zero DB/Undo storm during drag!)
+    var lassoDragPageNumber: Int = -1
+        private set
+    private var lassoDragOriginals: List<PdfPageAnnotation> = emptyList()
+    private val lassoDragPreviewById: MutableMap<String, PdfPageAnnotation> = LinkedHashMap()
+    private var lassoDragHasChanges: Boolean = false
+    var lassoDragRevision: Int = 0
+        private set
+
     // Monotonic draw invalidation counter read inside drawWithContent ONLY
     var drawTick by mutableIntStateOf(0)
         private set
@@ -152,6 +162,67 @@ class PdfLiveDrawingState {
 
     fun isErasingPage(pageNumber: Int): Boolean = erasingPageNumber == pageNumber
 
+    fun isDraggingLassoOnPage(pageNumber: Int): Boolean =
+        lassoDragPageNumber == pageNumber && lassoDragPreviewById.isNotEmpty()
+
+    fun currentLassoDragPreviewList(): List<PdfPageAnnotation> =
+        lassoDragPreviewById.values.toList()
+
+    fun beginLassoDragSession(
+        pageNumber: Int,
+        selectedOriginals: List<PdfPageAnnotation>
+    ) {
+        if (selectedOriginals.isEmpty()) return
+        activePageNumber = pageNumber
+        lassoDragPageNumber = pageNumber
+        lassoDragOriginals = selectedOriginals
+        lassoDragPreviewById.clear()
+        for (ann in selectedOriginals) {
+            lassoDragPreviewById[ann.id] = ann
+        }
+        lassoDragHasChanges = false
+        lassoDragRevision++
+        invalidateDraw()
+    }
+
+    fun updateLassoDragPreview(transformed: List<PdfPageAnnotation>) {
+        if (lassoDragPageNumber < 0 || transformed.isEmpty()) return
+        for (ann in transformed) {
+            lassoDragPreviewById[ann.id] = ann
+        }
+        lassoDragHasChanges = true
+        lassoDragRevision++
+        invalidateDraw()
+    }
+
+    fun commitLassoDragSession(
+        nowMs: Long = System.currentTimeMillis()
+    ): Pair<List<PdfPageAnnotation>, List<PdfPageAnnotation>>? {
+        val page = lassoDragPageNumber
+        if (page < 0) return null
+        val result = if (lassoDragHasChanges && lassoDragOriginals.isNotEmpty() && lassoDragPreviewById.isNotEmpty()) {
+            val finals = lassoDragOriginals.map { orig ->
+                lassoDragPreviewById[orig.id] ?: orig
+            }
+            val addList = pendingCommittedByPage.getOrPut(page) { ArrayList(finals.size) }
+            for (updated in finals) {
+                addList.removeAll { it.annotation.id == updated.id }
+                addList.add(OptimisticAnnotationEntry(updated, nowMs))
+            }
+            optimisticRevision++
+            lassoDragOriginals to finals
+        } else {
+            null
+        }
+        lassoDragPageNumber = -1
+        lassoDragOriginals = emptyList()
+        lassoDragPreviewById.clear()
+        lassoDragHasChanges = false
+        lassoDragRevision++
+        invalidateDraw()
+        return result
+    }
+
     fun currentErasingAnnotationsForPage(pageNumber: Int): List<PdfPageAnnotation>? {
         return if (erasingPageNumber == pageNumber) eraserWorkingList else null
     }
@@ -161,7 +232,11 @@ class PdfLiveDrawingState {
      * Also expires any stale entries older than 5 seconds as a safety net.
      */
     fun reconcileSavedAnnotations(pageNumber: Int, savedAnnotations: List<PdfPageAnnotation>, nowMs: Long = System.currentTimeMillis()) {
-        val savedIds = if (savedAnnotations.isEmpty()) emptySet() else savedAnnotations.mapTo(HashSet(savedAnnotations.size)) { it.id }
+        val savedById = if (savedAnnotations.isEmpty()) {
+            emptyMap()
+        } else {
+            savedAnnotations.associateBy { it.id }
+        }
         var changed = false
 
         val pendingAdds = pendingCommittedByPage[pageNumber]
@@ -169,7 +244,9 @@ class PdfLiveDrawingState {
             val iter = pendingAdds.iterator()
             while (iter.hasNext()) {
                 val entry = iter.next()
-                if (entry.annotation.id in savedIds || (nowMs - entry.committedAtMs) > 5_000L) {
+                val saved = savedById[entry.annotation.id]
+                val confirmedInDb = saved != null && saved.updatedAtMillis >= entry.annotation.updatedAtMillis
+                if (confirmedInDb || (nowMs - entry.committedAtMs) > 5_000L) {
                     iter.remove()
                     changed = true
                 }
@@ -182,7 +259,7 @@ class PdfLiveDrawingState {
             val iter = pendingDeletes.entries.iterator()
             while (iter.hasNext()) {
                 val (id, deletedAt) = iter.next()
-                if (id !in savedIds || (nowMs - deletedAt) > 5_000L) {
+                if (!savedById.containsKey(id) || (nowMs - deletedAt) > 5_000L) {
                     iter.remove()
                     changed = true
                 }
@@ -198,8 +275,8 @@ class PdfLiveDrawingState {
 
     /**
      * Resolves the exact list of annotations that MUST be drawn on [pageNumber] right now:
-     * merges Room's [savedAnnotations] with any optimistic in-flight commits/deletes (or live eraser copy).
-     * Guarantees 0ms blink/flicker after pen lift or erase!
+     * merges Room's [savedAnnotations] with any optimistic in-flight commits/deletes, live lasso drag,
+     * or live eraser copy. Guarantees 0ms blink/flicker after pen lift, move, or erase!
      */
     fun resolveEffectivePageAnnotations(
         pageNumber: Int,
@@ -208,24 +285,42 @@ class PdfLiveDrawingState {
         if (erasingPageNumber == pageNumber) {
             return eraserWorkingList
         }
+        val hasLassoDrag = lassoDragPageNumber == pageNumber && lassoDragPreviewById.isNotEmpty()
         val pendingAdds = pendingCommittedByPage[pageNumber]
         val pendingDeletes = pendingDeletedByPage[pageNumber]
-        if ((pendingAdds == null || pendingAdds.isEmpty()) && (pendingDeletes == null || pendingDeletes.isEmpty())) {
+        if (!hasLassoDrag && (pendingAdds == null || pendingAdds.isEmpty()) && (pendingDeletes == null || pendingDeletes.isEmpty())) {
             return savedAnnotations
+        }
+
+        val pendingOverrideById = if (pendingAdds != null && pendingAdds.isNotEmpty()) {
+            HashMap<String, PdfPageAnnotation>(pendingAdds.size).also { map ->
+                for (entry in pendingAdds) {
+                    map[entry.annotation.id] = entry.annotation
+                }
+            }
+        } else {
+            null
         }
 
         val result = ArrayList<PdfPageAnnotation>(savedAnnotations.size + (pendingAdds?.size ?: 0))
         val addedIds = HashSet<String>(savedAnnotations.size + (pendingAdds?.size ?: 0))
         for (ann in savedAnnotations) {
             if (pendingDeletes != null && pendingDeletes.containsKey(ann.id)) continue
-            result.add(ann)
-            addedIds.add(ann.id)
+            val overridden = when {
+                hasLassoDrag && lassoDragPreviewById.containsKey(ann.id) -> lassoDragPreviewById[ann.id] ?: ann
+                pendingOverrideById != null && pendingOverrideById.containsKey(ann.id) -> pendingOverrideById[ann.id] ?: ann
+                else -> ann
+            }
+            result.add(overridden)
+            addedIds.add(overridden.id)
         }
         if (pendingAdds != null) {
             for (entry in pendingAdds) {
-                if (entry.annotation.id !in addedIds) {
-                    result.add(entry.annotation)
-                    addedIds.add(entry.annotation.id)
+                val id = entry.annotation.id
+                if (id !in addedIds) {
+                    val item = if (hasLassoDrag) lassoDragPreviewById[id] ?: entry.annotation else entry.annotation
+                    result.add(item)
+                    addedIds.add(id)
                 }
             }
         }
@@ -235,7 +330,8 @@ class PdfLiveDrawingState {
     fun hasOptimisticChangesForPage(pageNumber: Int): Boolean {
         val hasAdds = pendingCommittedByPage[pageNumber]?.isNotEmpty() == true
         val hasDeletes = pendingDeletedByPage[pageNumber]?.isNotEmpty() == true
-        return hasAdds || hasDeletes
+        val hasLasso = lassoDragPageNumber == pageNumber && lassoDragPreviewById.isNotEmpty()
+        return hasAdds || hasDeletes || hasLasso
     }
 
     fun commitStrokeOptimistically(
@@ -521,6 +617,13 @@ class PdfLiveDrawingState {
             eraserHasChanges = false
             eraserRevision++
         }
+        if (lassoDragPageNumber >= 0) {
+            lassoDragPageNumber = -1
+            lassoDragOriginals = emptyList()
+            lassoDragPreviewById.clear()
+            lassoDragHasChanges = false
+            lassoDragRevision++
+        }
         invalidateDraw()
     }
 }
@@ -614,15 +717,19 @@ class PageBakedInkCache {
             return existing
         }
 
-        val bmp = if (backingBitmap != null &&
-            !backingBitmap!!.isRecycled &&
+        val currentBacking = backingBitmap
+        val bmp = if (currentBacking != null &&
+            !currentBacking.isRecycled &&
             !sizeChanged &&
-            backingBitmap!!.width == bakedWidthPx &&
-            backingBitmap!!.height == bakedHeightPx
+            currentBacking.width == bakedWidthPx &&
+            currentBacking.height == bakedHeightPx
         ) {
-            backingBitmap!!.apply { eraseColor(AndroidColor.TRANSPARENT) }
+            currentBacking.apply { eraseColor(AndroidColor.TRANSPARENT) }
         } else {
-            backingBitmap?.let { if (!it.isRecycled) it.recycle() }
+            // Drop old bitmap reference instead of calling recycle() synchronously during Compose draw phase
+            // so HWUI RenderThread never reads a recycled bitmap from an in-flight frame!
+            backingBitmap = null
+            cachedImageBitmap = null
             try {
                 Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888).also {
                     backingBitmap = it
@@ -657,7 +764,7 @@ class PageBakedInkCache {
     }
 
     fun release() {
-        backingBitmap?.let { if (!it.isRecycled) it.recycle() }
+        // Release strong references cleanly so GC reclaims native bitmap memory safely after RenderThread finishes
         backingBitmap = null
         cachedImageBitmap = null
         bakedKey = 0
@@ -698,13 +805,15 @@ fun Modifier.drawDirectPdfInk(
     }
 
     // Drive smooth fade animation ONLY while temporary laser strokes exist on this page
+    val latestLaserStrokes by rememberUpdatedState(laserStrokes)
+    val latestOnExpireLaserStrokes by rememberUpdatedState(onExpireLaserStrokes)
     val hasLasers = laserStrokes.isNotEmpty()
     LaunchedEffect(hasLasers) {
-        while (hasLasers && laserStrokes.isNotEmpty()) {
+        while (hasLasers && latestLaserStrokes.isNotEmpty()) {
             delay(32L)
             val now = System.currentTimeMillis()
             frameNowMillis = now
-            onExpireLaserStrokes(now)
+            latestOnExpireLaserStrokes(now)
         }
     }
 
@@ -802,9 +911,11 @@ fun Modifier.drawDirectPdfInk(
                 }
             } else {
                 val isErasing = liveDrawingState.isErasingPage(pageNumber)
+                val isDraggingLasso = liveDrawingState.isDraggingLassoOnPage(pageNumber)
                 val hasOptimistic = liveDrawingState.hasOptimisticChangesForPage(pageNumber)
                 val revisionKey = when {
                     isErasing -> (savedAnnotationsSignature * 31) xor (liveDrawingState.eraserRevision * 1009 + 17)
+                    isDraggingLasso -> (savedAnnotationsSignature * 31) xor (liveDrawingState.lassoDragRevision * 3037 + 91)
                     hasOptimistic -> (savedAnnotationsSignature * 31) xor (liveDrawingState.optimisticRevision * 2029 + 53)
                     else -> savedAnnotationsSignature
                 }
@@ -868,7 +979,7 @@ fun Modifier.drawDirectPdfInk(
             // 6. Active Lasso freeform trail
             val lassoPts = liveDrawingState.inProgressLassoPoints
             if (lassoPts.size >= 2) {
-                reusableLassoPath.reset()
+                reusableLassoPath.rewind()
                 reusableLassoPath.moveTo(lassoPts[0].x * w, lassoPts[0].y * h)
                 for (i in 1 until lassoPts.size) {
                     reusableLassoPath.lineTo(lassoPts[i].x * w, lassoPts[i].y * h)
@@ -1138,7 +1249,7 @@ private fun drawAnnotationToAndroidCanvas(
         }
 
         PdfAnnotationTool.PENCIL -> {
-            val avgTilt = pts.map { it.tilt }.average().toFloat().coerceIn(0f, 1f)
+            val avgTilt = computeAverageTilt(pts)
             val tiltShadeWidth = 1f + avgTilt * 1.35f
             val tiltAlphaScale = 1f - avgTilt * 0.28f
 
@@ -1168,7 +1279,7 @@ private fun drawAnnotationToAndroidCanvas(
         }
 
         PdfAnnotationTool.MARKER -> {
-            val avgTilt = pts.map { it.tilt }.average().toFloat().coerceIn(0f, 1f)
+            val avgTilt = computeAverageTilt(pts)
             fillSmoothAndroidPath(path, pts, canvasW, canvasH)
             paint.alpha = (annotation.opacity.coerceIn(0.45f, 0.88f) * 255f).roundToInt()
             paint.strokeWidth = max(baseWidthPx * (1f + avgTilt * 0.4f), 6f)
@@ -1215,7 +1326,7 @@ private fun fillPolylineAndroidPath(
     canvasW: Float,
     canvasH: Float
 ) {
-    path.reset()
+    path.rewind()
     if (points.isEmpty()) return
     path.moveTo(points[0].x * canvasW, points[0].y * canvasH)
     for (i in 1 until points.size) {
@@ -1229,7 +1340,7 @@ private fun fillSmoothAndroidPath(
     canvasW: Float,
     canvasH: Float
 ) {
-    path.reset()
+    path.rewind()
     if (points.isEmpty()) return
     path.moveTo(points[0].x * canvasW, points[0].y * canvasH)
     for (i in 1 until points.size) {
@@ -1358,7 +1469,7 @@ private fun DrawScope.drawLivePdfAnnotation(
         }
 
         PdfAnnotationTool.PENCIL -> {
-            val avgTilt = pointsOverride.map { it.tilt }.average().toFloat().coerceIn(0f, 1f)
+            val avgTilt = computeAverageTilt(pointsOverride)
             val tiltShadeWidth = 1f + avgTilt * 1.35f
             val tiltAlphaScale = 1f - avgTilt * 0.28f
             drawPath(
@@ -1396,7 +1507,7 @@ private fun DrawScope.drawLivePdfAnnotation(
         }
 
         PdfAnnotationTool.MARKER -> {
-            val avgTilt = pointsOverride.map { it.tilt }.average().toFloat().coerceIn(0f, 1f)
+            val avgTilt = computeAverageTilt(pointsOverride)
             drawPath(
                 path = reusablePath,
                 color = baseColor.copy(alpha = annotation.opacity.coerceIn(0.45f, 0.88f)),
@@ -1500,13 +1611,22 @@ private fun DrawScope.drawLaserTrail(
     )
 }
 
+private fun computeAverageTilt(points: List<NormalizedStrokePoint>): Float {
+    if (points.isEmpty()) return 0f
+    var sum = 0f
+    for (i in points.indices) {
+        sum += points[i].tilt
+    }
+    return (sum / points.size).coerceIn(0f, 1f)
+}
+
 private fun fillPolylineComposePath(
     path: Path,
     points: List<NormalizedStrokePoint>,
     canvasW: Float,
     canvasH: Float
 ) {
-    path.reset()
+    path.rewind()
     if (points.isEmpty()) return
     path.moveTo(points[0].x * canvasW, points[0].y * canvasH)
     for (i in 1 until points.size) {
@@ -1520,7 +1640,7 @@ private fun fillSmoothComposePath(
     canvasW: Float,
     canvasH: Float
 ) {
-    path.reset()
+    path.rewind()
     if (points.isEmpty()) return
     path.moveTo(points[0].x * canvasW, points[0].y * canvasH)
     for (i in 1 until points.size) {

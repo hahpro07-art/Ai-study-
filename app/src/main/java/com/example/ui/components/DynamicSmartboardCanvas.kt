@@ -1111,8 +1111,9 @@ private fun SvgFreeformChalkCanvas(
             }
 
             // Realistic angled chalk/stylus pen drawing along the live stroke trajectory
-            if ((isActivelyDrawing || effectiveProgress < 0.99f) && tipOffset != null) {
-                val t = tipOffset!!
+            val currentTip = tipOffset
+            if ((isActivelyDrawing || effectiveProgress < 0.99f) && currentTip != null) {
+                val t = currentTip
                 val norm = hypot(tipTangent.x.toDouble(), tipTangent.y.toDouble()).toFloat().coerceAtLeast(0.01f)
                 // Angle stylus naturally upward-right like a hand holding chalk
                 val penDirX = (0.62f - (tipTangent.x / norm) * 0.25f)
@@ -1284,6 +1285,10 @@ private fun SourcePageSnapshotRenderer(
         loaded = true
     }
 
+    val snapshotImageBitmap = remember(bitmap) {
+        bitmap?.takeIf { !it.isRecycled }?.asImageBitmap()
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(
             modifier = Modifier
@@ -1296,8 +1301,8 @@ private fun SourcePageSnapshotRenderer(
         ) {
             when {
                 !loaded -> CircularProgressIndicator(color = ChalkboardSourceBadge, modifier = Modifier.size(28.dp))
-                bitmap != null -> Image(
-                    bitmap = bitmap!!.asImageBitmap(),
+                snapshotImageBitmap != null -> Image(
+                    bitmap = snapshotImageBitmap,
                     contentDescription = "$fileName page $pageNumber",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
@@ -1343,6 +1348,10 @@ private fun AiScientificImageRenderer(
         }
     }
 
+    val scientificImageBitmap = remember(bitmap) {
+        bitmap?.takeIf { !it.isRecycled }?.asImageBitmap()
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(
             modifier = Modifier
@@ -1353,8 +1362,8 @@ private fun AiScientificImageRenderer(
             contentAlignment = Alignment.Center
         ) {
             when {
-                bitmap != null -> Image(
-                    bitmap = bitmap!!.asImageBitmap(),
+                scientificImageBitmap != null -> Image(
+                    bitmap = scientificImageBitmap,
                     contentDescription = element.title.ifBlank { element.imagePrompt },
                     contentScale = ContentScale.Fit,
                     modifier = Modifier.fillMaxSize()
