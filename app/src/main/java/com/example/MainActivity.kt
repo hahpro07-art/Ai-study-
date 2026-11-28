@@ -777,6 +777,13 @@ private fun StudyAppShell(
             aiUsageStats = aiUsageStats,
             keepScreenOn = prefs.keepScreenOn,
             handwritingSettings = prefs.handwritingSettings,
+            initialSplitDisplayMode = com.example.ui.components.WorkspaceSplitDisplayMode.entries
+                .firstOrNull { it.name.equals(prefs.workspaceSplitDisplayMode, ignoreCase = true) }
+                ?: com.example.ui.components.WorkspaceSplitDisplayMode.SPLIT,
+            initialSplitRatio = prefs.workspaceSplitRatio,
+            onPersistSplitLayout = { mode, ratio ->
+                viewModel.updateWorkspaceSplitLayout(mode.name, ratio)
+            },
             onToggleKeepScreenOn = { viewModel.toggleKeepScreenOn() },
             onUpdateHandwritingSettings = { viewModel.updateHandwritingSettings(it) },
             onOpenAiEngineClick = { showAiEngineDialog = true },

@@ -42,10 +42,19 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import android.graphics.RectF
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
 import com.example.domain.pdf.ActiveSourceHighlight
 import com.example.domain.pdf.EraserBehaviorMode
+import com.example.domain.pdf.FreehandInkEngine
 import com.example.domain.pdf.HandwritingBeautificationSettings
 import com.example.domain.pdf.HandwritingBeautifier
+import com.example.domain.pdf.InkSmoothingLevel
 import com.example.domain.pdf.LassoSelectionState
 import com.example.domain.pdf.NormalizedStrokePoint
 import com.example.domain.pdf.PdfAnnotationGeometry
@@ -735,7 +744,8 @@ class PageBakedInkCache {
         annotations: List<PdfPageAnnotation>,
         revisionKey: Int,
         canvasW: Float,
-        canvasH: Float
+        canvasH: Float,
+        smoothingLevel: InkSmoothingLevel = InkSmoothingLevel.MEDIUM
     ): ImageBitmap? {
         if (annotations.isEmpty()) {
             if (backingBitmap != null) {
@@ -751,9 +761,10 @@ class PageBakedInkCache {
         val targetW = (canvasW * scale).roundToInt().coerceIn(64, 1120)
         val targetH = (canvasH * scale).roundToInt().coerceAtLeast(64).coerceAtMost(1120)
 
+        val effectiveRevision = revisionKey * 31 + smoothingLevel.ordinal * 97
         val sizeChanged = abs(targetW - bakedWidthPx) > 96 || abs(targetH - bakedHeightPx) > 96
         val existing = cachedImageBitmap
-        if (existing != null && !sizeChanged && bakedKey == revisionKey) {
+        if (existing != null && !sizeChanged && bakedKey == effectiveRevision) {
             return existing
         }
 
@@ -793,11 +804,12 @@ class PageBakedInkCache {
                 canvasW = bw,
                 canvasH = bh,
                 paint = reusablePaint,
-                path = reusablePath
+                path = reusablePath,
+                smoothingLevel = smoothingLevel
             )
         }
 
-        bakedKey = revisionKey
+        bakedKey = effectiveRevision
         val img = bmp.asImageBitmap()
         cachedImageBitmap = img
         return img
@@ -826,7 +838,8 @@ fun Modifier.drawDirectPdfInk(
     laserStrokes: List<TemporaryLaserStroke>,
     activeSourceHighlight: ActiveSourceHighlight?,
     onExpireLaserStrokes: (Long) -> Unit,
-    bakedInkCachePool: DocumentBakedInkCachePool? = null
+    bakedInkCachePool: DocumentBakedInkCachePool? = null,
+    smoothingLevel: InkSmoothingLevel = InkSmoothingLevel.MEDIUM
 ): Modifier = composed {
     var frameNowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val localFallbackCache = remember(pageNumber, bakedInkCachePool) {
@@ -946,7 +959,9 @@ fun Modifier.drawDirectPdfInk(
                         pointsOverride = ann.points,
                         canvasW = w,
                         canvasH = h,
-                        reusablePath = reusableLivePath
+                        reusablePath = reusableLivePath,
+                        smoothingLevel = smoothingLevel,
+                        isComplete = true
                     )
                 }
             } else {
@@ -965,7 +980,8 @@ fun Modifier.drawDirectPdfInk(
                     annotations = effectiveAnnotations,
                     revisionKey = revisionKey,
                     canvasW = w,
-                    canvasH = h
+                    canvasH = h,
+                    smoothingLevel = smoothingLevel
                 )
                 if (bakedImage != null) {
                     drawImage(
@@ -990,7 +1006,9 @@ fun Modifier.drawDirectPdfInk(
                     pointsOverride = liveDrawingState.inProgressPoints,
                     canvasW = w,
                     canvasH = h,
-                    reusablePath = reusableLivePath
+                    reusablePath = reusableLivePath,
+                    smoothingLevel = smoothingLevel,
+                    isComplete = false
                 )
             }
 
@@ -1148,6 +1166,7 @@ fun PdfAnnotationLayer(
     laserStrokes: List<TemporaryLaserStroke>,
     activeSourceHighlight: ActiveSourceHighlight?,
     onExpireLaserStrokes: (Long) -> Unit,
+    smoothingLevel: InkSmoothingLevel = InkSmoothingLevel.MEDIUM,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -1159,7 +1178,8 @@ fun PdfAnnotationLayer(
             eraserRadiusNorm = eraserRadiusNorm,
             laserStrokes = laserStrokes,
             activeSourceHighlight = activeSourceHighlight,
-            onExpireLaserStrokes = onExpireLaserStrokes
+            onExpireLaserStrokes = onExpireLaserStrokes,
+            smoothingLevel = smoothingLevel
         )
     )
 }
@@ -1201,7 +1221,8 @@ private fun drawAnnotationToAndroidCanvas(
     canvasW: Float,
     canvasH: Float,
     paint: Paint,
-    path: AndroidPath
+    path: AndroidPath,
+    smoothingLevel: InkSmoothingLevel = InkSmoothingLevel.MEDIUM
 ) {
     val pts = annotation.points
     if (pts.isEmpty()) return
@@ -1210,6 +1231,20 @@ private fun drawAnnotationToAndroidCanvas(
     val baseWidthPx = (annotation.strokeWidthNormalized * baseDim).coerceIn(1.6f, 76f)
     val rawArgb = annotation.colorArgb.toInt()
     val alphaInt = (annotation.opacity.coerceIn(0.08f, 1f) * 255f).roundToInt().coerceIn(18, 255)
+
+    // Render sticky Text Note annotations directly on the PDF page
+    if (annotation.textOverlay.isNotBlank()) {
+        drawTextNoteOnAndroidCanvas(
+            canvas = canvas,
+            text = annotation.textOverlay,
+            anchor = pts.first(),
+            colorArgb = rawArgb,
+            canvasW = canvasW,
+            canvasH = canvasH,
+            paint = paint
+        )
+        return
+    }
 
     paint.reset()
     paint.isAntiAlias = true
@@ -1245,46 +1280,30 @@ private fun drawAnnotationToAndroidCanvas(
     }
 
     when (annotation.tool) {
-        PdfAnnotationTool.FOUNTAIN_PEN -> {
-            fillSmoothAndroidPath(path, pts, canvasW, canvasH)
-            paint.strokeWidth = (baseWidthPx * 0.58f).coerceIn(1.1f, 38f)
-            canvas.drawPath(path, paint)
-
-            val totalSegs = (pts.size - 1).coerceAtLeast(1)
-            for (i in 0 until totalSegs) {
-                val a = pts[i]
-                val b = pts[i + 1]
-                val dist = hypot((b.x - a.x) * canvasW, (b.y - a.y) * canvasH)
-                val speedFactor = (1.18f - (dist / 42f).coerceIn(0f, 0.42f))
-                val taper = when {
-                    i < 2 -> 0.72f + 0.14f * i
-                    i >= totalSegs - 2 -> 0.72f + 0.14f * (totalSegs - 1 - i)
-                    else -> 1f
-                }
-                val pFactor = if (annotation.pressureSensitive) {
-                    ((a.pressure + b.pressure) * 0.5f).coerceIn(0.45f, 1.48f)
-                } else 1f
-                paint.strokeWidth = (baseWidthPx * pFactor * speedFactor * taper).coerceIn(1.3f, 50f)
-                canvas.drawLine(a.x * canvasW, a.y * canvasH, b.x * canvasW, b.y * canvasH, paint)
-            }
-        }
-
-        PdfAnnotationTool.BRUSH_PEN -> {
-            // Expressive calligraphic brush responding richly to pressure & tilt
-            val totalSegs = (pts.size - 1).coerceAtLeast(1)
-            for (i in 0 until totalSegs) {
-                val a = pts[i]
-                val b = pts[i + 1]
-                val avgP = if (annotation.pressureSensitive) ((a.pressure + b.pressure) * 0.5f).coerceIn(0.32f, 1.75f) else 1f
-                val avgTilt = ((a.tilt + b.tilt) * 0.5f).coerceIn(0f, 1f)
-                val tiltBoost = 1f + avgTilt * 0.75f
-                val taper = when {
-                    i < 3 -> 0.55f + 0.15f * i
-                    i >= totalSegs - 3 -> 0.55f + 0.15f * (totalSegs - 1 - i)
-                    else -> 1f
-                }
-                paint.strokeWidth = (baseWidthPx * avgP * tiltBoost * taper).coerceIn(1.4f, 68f)
-                canvas.drawLine(a.x * canvasW, a.y * canvasH, b.x * canvasW, b.y * canvasH, paint)
+        PdfAnnotationTool.FOUNTAIN_PEN,
+        PdfAnnotationTool.BRUSH_PEN,
+        PdfAnnotationTool.STANDARD_PEN,
+        PdfAnnotationTool.BALLPOINT_PEN,
+        PdfAnnotationTool.TECHNICAL_PEN -> {
+            val avgTilt = computeAverageTilt(pts)
+            val opts = FreehandInkEngine.optionsForTool(
+                tool = annotation.tool,
+                baseWidthPx = baseWidthPx,
+                pressureSensitive = annotation.pressureSensitive,
+                smoothingLevel = smoothingLevel,
+                hasRealHardwarePressure = FreehandInkEngine.hasRealPressureVariation(pts),
+                avgTilt = avgTilt,
+                isComplete = true
+            )
+            val outline = FreehandInkEngine.getStrokeOutline(pts, canvasW, canvasH, opts)
+            if (FreehandInkEngine.fillAndroidOutlinePath(path, outline)) {
+                paint.style = Paint.Style.FILL
+                canvas.drawPath(path, paint)
+            } else {
+                fillSmoothAndroidPath(path, pts, canvasW, canvasH)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = baseWidthPx
+                canvas.drawPath(path, paint)
             }
         }
 
@@ -1295,8 +1314,9 @@ private fun drawAnnotationToAndroidCanvas(
 
             fillSmoothAndroidPath(path, pts, canvasW, canvasH)
             // Soft outer graphite shading (widens naturally when M-Pencil is tilted!)
-            paint.alpha = (alphaInt * 0.34f * tiltAlphaScale).roundToInt().coerceIn(16, 130)
-            paint.strokeWidth = baseWidthPx * 1.45f * tiltShadeWidth
+            paint.style = Paint.Style.STROKE
+            paint.alpha = (alphaInt * 0.32f * tiltAlphaScale).roundToInt().coerceIn(16, 128)
+            paint.strokeWidth = baseWidthPx * 1.48f * tiltShadeWidth
             canvas.drawPath(path, paint)
 
             // Crisp textured graphite core
@@ -1336,28 +1356,78 @@ private fun drawAnnotationToAndroidCanvas(
             canvas.drawPath(path, paint)
         }
 
-        PdfAnnotationTool.TECHNICAL_PEN -> {
-            fillSmoothAndroidPath(path, pts, canvasW, canvasH)
-            paint.strokeWidth = baseWidthPx
-            paint.strokeCap = Paint.Cap.ROUND
-            paint.strokeJoin = Paint.Join.ROUND
-            canvas.drawPath(path, paint)
-        }
-
-        PdfAnnotationTool.BALLPOINT_PEN -> {
-            fillSmoothAndroidPath(path, pts, canvasW, canvasH)
-            paint.strokeWidth = (baseWidthPx * 0.92f).coerceIn(1.2f, 42f)
-            canvas.drawPath(path, paint)
-        }
-
-        PdfAnnotationTool.STANDARD_PEN -> {
-            fillSmoothAndroidPath(path, pts, canvasW, canvasH)
-            paint.strokeWidth = baseWidthPx
-            canvas.drawPath(path, paint)
-        }
-
         else -> Unit
     }
+}
+
+internal fun drawTextNoteOnAndroidCanvas(
+    canvas: AndroidCanvas,
+    text: String,
+    anchor: NormalizedStrokePoint,
+    colorArgb: Int,
+    canvasW: Float,
+    canvasH: Float,
+    paint: Paint
+) {
+    val cleanText = text.trim()
+    if (cleanText.isEmpty()) return
+    val baseDim = min(canvasW, canvasH).coerceAtLeast(1f)
+    val textSizePx = (baseDim * 0.021f).coerceIn(13f, 28f)
+    val maxBoxWidth = (canvasW * 0.44f).coerceIn(120f, 380f)
+    val padH = textSizePx * 0.65f
+    val padV = textSizePx * 0.48f
+
+    val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.argb(
+            245,
+            AndroidColor.red(colorArgb),
+            AndroidColor.green(colorArgb),
+            AndroidColor.blue(colorArgb)
+        )
+        textSize = textSizePx
+        isFakeBoldText = false
+    }
+
+    val measuredSingleLine = textPaint.measureText(cleanText)
+    val contentW = min(maxBoxWidth - padH * 2f, max(textSizePx * 3f, measuredSingleLine + 4f))
+        .roundToInt()
+        .coerceAtLeast(48)
+
+    val layout = StaticLayout.Builder.obtain(cleanText, 0, cleanText.length, textPaint, contentW)
+        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+        .setLineSpacing(2f, 1.12f)
+        .setIncludePad(false)
+        .build()
+
+    val boxW = contentW + padH * 2f
+    val boxH = layout.height + padV * 2f
+    val left = (anchor.x * canvasW).coerceIn(8f, max(8f, canvasW - boxW - 8f))
+    val top = (anchor.y * canvasH).coerceIn(8f, max(8f, canvasH - boxH - 8f))
+    val rect = RectF(left, top, left + boxW, top + boxH)
+    val cornerR = (textSizePx * 0.45f).coerceIn(6f, 14f)
+
+    // Soft translucent warm paper card backdrop so note is legible over any PDF text/diagram
+    paint.reset()
+    paint.isAntiAlias = true
+    paint.style = Paint.Style.FILL
+    paint.color = AndroidColor.argb(232, 255, 252, 242)
+    canvas.drawRoundRect(rect, cornerR, cornerR, paint)
+
+    // Subtle colored academic hairline border
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = max(1.4f, baseDim * 0.0022f)
+    paint.color = AndroidColor.argb(
+        180,
+        AndroidColor.red(colorArgb),
+        AndroidColor.green(colorArgb),
+        AndroidColor.blue(colorArgb)
+    )
+    canvas.drawRoundRect(rect, cornerR, cornerR, paint)
+
+    canvas.save()
+    canvas.translate(left + padH, top + padV)
+    layout.draw(canvas)
+    canvas.restore()
 }
 
 private fun fillPolylineAndroidPath(
@@ -1400,14 +1470,34 @@ private val PENCIL_COMPOSE_DASH = PathEffect.dashPathEffect(floatArrayOf(5.5f, 1
 private val LASSO_DASH_EFFECT = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
 private val LASSO_BOX_DASH_EFFECT = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
 
+private val SHARED_TEXT_NOTE_PAINT = Paint(Paint.ANTI_ALIAS_FLAG)
+
 private fun DrawScope.drawLivePdfAnnotation(
     annotation: PdfPageAnnotation,
     pointsOverride: List<NormalizedStrokePoint>,
     canvasW: Float,
     canvasH: Float,
-    reusablePath: Path
+    reusablePath: Path,
+    smoothingLevel: InkSmoothingLevel = InkSmoothingLevel.MEDIUM,
+    isComplete: Boolean = true
 ) {
     if (pointsOverride.isEmpty()) return
+
+    // Render sticky Text Note annotations cleanly in Compose draw phase
+    if (annotation.textOverlay.isNotBlank()) {
+        drawIntoCanvas { canvas ->
+            drawTextNoteOnAndroidCanvas(
+                canvas = canvas.nativeCanvas,
+                text = annotation.textOverlay,
+                anchor = pointsOverride.first(),
+                colorArgb = annotation.colorArgb.toInt(),
+                canvasW = canvasW,
+                canvasH = canvasH,
+                paint = SHARED_TEXT_NOTE_PAINT
+            )
+        }
+        return
+    }
 
     val baseDim = min(canvasW, canvasH).coerceAtLeast(1f)
     val baseWidthPx = (annotation.strokeWidthNormalized * baseDim).coerceIn(1.6f, 76f)
@@ -1442,81 +1532,53 @@ private fun DrawScope.drawLivePdfAnnotation(
         return
     }
 
-    if (annotation.tool == PdfAnnotationTool.SHAPE_TOOL) {
-        fillPolylineComposePath(reusablePath, pointsOverride, canvasW, canvasH)
-    } else {
-        fillSmoothComposePath(reusablePath, pointsOverride, canvasW, canvasH)
-    }
-
     when (annotation.tool) {
-        PdfAnnotationTool.FOUNTAIN_PEN -> {
-            drawPath(
-                path = reusablePath,
-                color = baseColor,
-                style = Stroke(
-                    width = (baseWidthPx * 0.58f).coerceIn(1.1f, 38f),
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round
-                )
+        PdfAnnotationTool.FOUNTAIN_PEN,
+        PdfAnnotationTool.BRUSH_PEN,
+        PdfAnnotationTool.STANDARD_PEN,
+        PdfAnnotationTool.BALLPOINT_PEN,
+        PdfAnnotationTool.TECHNICAL_PEN -> {
+            val avgTilt = computeAverageTilt(pointsOverride)
+            val opts = FreehandInkEngine.optionsForTool(
+                tool = annotation.tool,
+                baseWidthPx = baseWidthPx,
+                pressureSensitive = annotation.pressureSensitive,
+                smoothingLevel = smoothingLevel,
+                hasRealHardwarePressure = FreehandInkEngine.hasRealPressureVariation(pointsOverride),
+                avgTilt = avgTilt,
+                isComplete = isComplete
             )
-            val totalSegs = (pointsOverride.size - 1).coerceAtLeast(1)
-            for (i in 0 until totalSegs) {
-                val a = pointsOverride[i]
-                val b = pointsOverride[i + 1]
-                val dist = hypot((b.x - a.x) * canvasW, (b.y - a.y) * canvasH)
-                val speedFactor = (1.18f - (dist / 42f).coerceIn(0f, 0.42f))
-                val taper = when {
-                    i < 2 -> 0.72f + 0.14f * i
-                    i >= totalSegs - 2 -> 0.72f + 0.14f * (totalSegs - 1 - i)
-                    else -> 1f
-                }
-                val pFactor = if (annotation.pressureSensitive) {
-                    ((a.pressure + b.pressure) * 0.5f).coerceIn(0.45f, 1.48f)
-                } else 1f
-                val segWidth = (baseWidthPx * pFactor * speedFactor * taper).coerceIn(1.3f, 50f)
-                drawLine(
+            val outline = FreehandInkEngine.getStrokeOutline(pointsOverride, canvasW, canvasH, opts)
+            if (FreehandInkEngine.fillComposeOutlinePath(reusablePath, outline)) {
+                drawPath(
+                    path = reusablePath,
                     color = baseColor,
-                    start = Offset(a.x * canvasW, a.y * canvasH),
-                    end = Offset(b.x * canvasW, b.y * canvasH),
-                    strokeWidth = segWidth,
-                    cap = StrokeCap.Round
+                    style = Fill
                 )
-            }
-        }
-
-        PdfAnnotationTool.BRUSH_PEN -> {
-            val totalSegs = (pointsOverride.size - 1).coerceAtLeast(1)
-            for (i in 0 until totalSegs) {
-                val a = pointsOverride[i]
-                val b = pointsOverride[i + 1]
-                val avgP = if (annotation.pressureSensitive) ((a.pressure + b.pressure) * 0.5f).coerceIn(0.32f, 1.75f) else 1f
-                val avgTilt = ((a.tilt + b.tilt) * 0.5f).coerceIn(0f, 1f)
-                val tiltBoost = 1f + avgTilt * 0.75f
-                val taper = when {
-                    i < 3 -> 0.55f + 0.15f * i
-                    i >= totalSegs - 3 -> 0.55f + 0.15f * (totalSegs - 1 - i)
-                    else -> 1f
-                }
-                val segWidth = (baseWidthPx * avgP * tiltBoost * taper).coerceIn(1.4f, 68f)
-                drawLine(
+            } else {
+                fillSmoothComposePath(reusablePath, pointsOverride, canvasW, canvasH)
+                drawPath(
+                    path = reusablePath,
                     color = baseColor,
-                    start = Offset(a.x * canvasW, a.y * canvasH),
-                    end = Offset(b.x * canvasW, b.y * canvasH),
-                    strokeWidth = segWidth,
-                    cap = StrokeCap.Round
+                    style = Stroke(
+                        width = baseWidthPx,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round
+                    )
                 )
             }
         }
 
         PdfAnnotationTool.PENCIL -> {
+            fillSmoothComposePath(reusablePath, pointsOverride, canvasW, canvasH)
             val avgTilt = computeAverageTilt(pointsOverride)
             val tiltShadeWidth = 1f + avgTilt * 1.35f
             val tiltAlphaScale = 1f - avgTilt * 0.28f
             drawPath(
                 path = reusablePath,
-                color = baseColor.copy(alpha = (annotation.opacity * 0.34f * tiltAlphaScale).coerceIn(0.08f, 0.48f)),
+                color = baseColor.copy(alpha = (annotation.opacity * 0.32f * tiltAlphaScale).coerceIn(0.08f, 0.48f)),
                 style = Stroke(
-                    width = baseWidthPx * 1.45f * tiltShadeWidth,
+                    width = baseWidthPx * 1.48f * tiltShadeWidth,
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Round
                 )
@@ -1534,6 +1596,7 @@ private fun DrawScope.drawLivePdfAnnotation(
         }
 
         PdfAnnotationTool.HIGHLIGHTER -> {
+            fillSmoothComposePath(reusablePath, pointsOverride, canvasW, canvasH)
             drawPath(
                 path = reusablePath,
                 color = baseColor.copy(alpha = annotation.opacity.coerceIn(0.16f, 0.46f)),
@@ -1547,6 +1610,7 @@ private fun DrawScope.drawLivePdfAnnotation(
         }
 
         PdfAnnotationTool.MARKER -> {
+            fillSmoothComposePath(reusablePath, pointsOverride, canvasW, canvasH)
             val avgTilt = computeAverageTilt(pointsOverride)
             drawPath(
                 path = reusablePath,
@@ -1560,6 +1624,7 @@ private fun DrawScope.drawLivePdfAnnotation(
         }
 
         PdfAnnotationTool.SHAPE_TOOL -> {
+            fillPolylineComposePath(reusablePath, pointsOverride, canvasW, canvasH)
             drawPath(
                 path = reusablePath,
                 color = baseColor,
@@ -1567,42 +1632,6 @@ private fun DrawScope.drawLivePdfAnnotation(
                     width = baseWidthPx,
                     cap = StrokeCap.Round,
                     join = StrokeJoin.Miter
-                )
-            )
-        }
-
-        PdfAnnotationTool.TECHNICAL_PEN -> {
-            drawPath(
-                path = reusablePath,
-                color = baseColor,
-                style = Stroke(
-                    width = baseWidthPx,
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round
-                )
-            )
-        }
-
-        PdfAnnotationTool.BALLPOINT_PEN -> {
-            drawPath(
-                path = reusablePath,
-                color = baseColor,
-                style = Stroke(
-                    width = (baseWidthPx * 0.92f).coerceIn(1.2f, 42f),
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round
-                )
-            )
-        }
-
-        PdfAnnotationTool.STANDARD_PEN -> {
-            drawPath(
-                path = reusablePath,
-                color = baseColor,
-                style = Stroke(
-                    width = baseWidthPx,
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round
                 )
             )
         }

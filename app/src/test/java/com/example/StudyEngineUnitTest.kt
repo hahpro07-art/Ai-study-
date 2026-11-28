@@ -2699,4 +2699,95 @@ class StudyEngineUnitTest {
         assertTrue(paragraphs[1].contains("bilayer & regulate"))
         assertTrue(paragraphs[2].contains("Osmosis"))
     }
+
+    @Test
+    fun freehandInkEngineProducesSmoothTaperedOutlinesAndRespectsSmoothingLevels() {
+        // 1. Verify 4 selectable smoothing levels (OFF, LOW, MEDIUM, HIGH) are monotonic & parse cleanly
+        val levels = listOf(
+            com.example.domain.pdf.InkSmoothingLevel.OFF,
+            com.example.domain.pdf.InkSmoothingLevel.LOW,
+            com.example.domain.pdf.InkSmoothingLevel.MEDIUM,
+            com.example.domain.pdf.InkSmoothingLevel.HIGH
+        )
+        for (i in 0 until levels.lastIndex) {
+            assertTrue(levels[i].streamline < levels[i + 1].streamline)
+            assertTrue(levels[i].smoothing < levels[i + 1].smoothing)
+        }
+        assertEquals(
+            com.example.domain.pdf.InkSmoothingLevel.HIGH,
+            com.example.domain.pdf.InkSmoothingLevel.fromKey("high")
+        )
+        assertEquals(
+            com.example.domain.pdf.InkSmoothingLevel.MEDIUM,
+            com.example.domain.pdf.InkSmoothingLevel.fromKey("unknown_key")
+        )
+
+        // 2. Single-dot / Arabic diacritic (`النقطة`) produces a crisp circular polygon centered on the tap
+        val dot = listOf(com.example.domain.pdf.NormalizedStrokePoint(0.5f, 0.5f, pressure = 0.9f))
+        val dotOpts = com.example.domain.pdf.FreehandInkEngine.optionsForTool(
+            tool = com.example.domain.pdf.PdfAnnotationTool.FOUNTAIN_PEN,
+            baseWidthPx = 8f,
+            pressureSensitive = true,
+            smoothingLevel = com.example.domain.pdf.InkSmoothingLevel.MEDIUM,
+            hasRealHardwarePressure = false
+        )
+        val dotOutline = com.example.domain.pdf.FreehandInkEngine.getStrokeOutline(dot, 1000f, 1400f, dotOpts)
+        assertEquals(16, dotOutline.size)
+        assertTrue(dotOutline.all { it.x.isFinite() && it.y.isFinite() })
+        val avgDotX = dotOutline.map { it.x }.average()
+        val avgDotY = dotOutline.map { it.y }.average()
+        assertTrue(kotlin.math.abs(avgDotX - 500.0) < 2.0)
+        assertTrue(kotlin.math.abs(avgDotY - 700.0) < 2.0)
+
+        // 3. Hardware pressure variation detection (flat finger touch vs real stylus pressure)
+        val flatTouch = (0..10).map { i ->
+            com.example.domain.pdf.NormalizedStrokePoint(0.1f + i * 0.04f, 0.2f + i * 0.02f, pressure = 1.0f)
+        }
+        assertFalse(com.example.domain.pdf.FreehandInkEngine.hasRealPressureVariation(flatTouch))
+
+        val lightStylus = (0..12).map { i ->
+            com.example.domain.pdf.NormalizedStrokePoint(0.1f + i * 0.04f, 0.3f, pressure = 0.25f)
+        }
+        val heavyStylus = (0..12).map { i ->
+            com.example.domain.pdf.NormalizedStrokePoint(0.1f + i * 0.04f, 0.3f, pressure = 1.25f)
+        }
+        val variedStylus = (0..12).map { i ->
+            com.example.domain.pdf.NormalizedStrokePoint(0.1f + i * 0.04f, 0.3f, pressure = 0.25f + i * 0.08f)
+        }
+        assertTrue(com.example.domain.pdf.FreehandInkEngine.hasRealPressureVariation(variedStylus))
+
+        val lightOpts = com.example.domain.pdf.FreehandInkEngine.optionsForTool(
+            tool = com.example.domain.pdf.PdfAnnotationTool.BRUSH_PEN,
+            baseWidthPx = 12f,
+            pressureSensitive = true,
+            smoothingLevel = com.example.domain.pdf.InkSmoothingLevel.MEDIUM,
+            hasRealHardwarePressure = true
+        )
+        val lightOutline = com.example.domain.pdf.FreehandInkEngine.getStrokeOutline(lightStylus, 1000f, 1000f, lightOpts)
+        val heavyOutline = com.example.domain.pdf.FreehandInkEngine.getStrokeOutline(heavyStylus, 1000f, 1000f, lightOpts)
+        assertTrue(lightOutline.size >= 8)
+        assertTrue(heavyOutline.size >= 8)
+        val lightHeight = lightOutline.maxOf { it.y } - lightOutline.minOf { it.y }
+        val heavyHeight = heavyOutline.maxOf { it.y } - heavyOutline.minOf { it.y }
+        assertTrue("Expected heavy pressure ($heavyHeight) to be wider than light ($lightHeight)", heavyHeight > lightHeight * 1.4f)
+
+        // 4. Sharp corner & small circle produce clean finite closed polygons without NaN
+        val sharpV = listOf(
+            com.example.domain.pdf.NormalizedStrokePoint(0.2f, 0.2f, 0.8f),
+            com.example.domain.pdf.NormalizedStrokePoint(0.3f, 0.35f, 0.9f),
+            com.example.domain.pdf.NormalizedStrokePoint(0.4f, 0.5f, 1.0f),
+            com.example.domain.pdf.NormalizedStrokePoint(0.5f, 0.35f, 0.9f),
+            com.example.domain.pdf.NormalizedStrokePoint(0.6f, 0.2f, 0.7f)
+        )
+        val sharpOutline = com.example.domain.pdf.FreehandInkEngine.getStrokeOutline(sharpV, 1000f, 1000f, dotOpts)
+        assertTrue(sharpOutline.size >= 10)
+        assertTrue(sharpOutline.all { it.x.isFinite() && it.y.isFinite() })
+
+        // 5. Default preferences persist sensible workspace layout and Medium smoothing
+        val defaultPrefs = com.example.core.AppPreferences()
+        assertEquals(com.example.domain.pdf.InkSmoothingLevel.MEDIUM, defaultPrefs.handwritingSettings.smoothingLevel)
+        assertEquals("SPLIT", defaultPrefs.workspaceSplitDisplayMode)
+        assertEquals(0.56f, defaultPrefs.workspaceSplitRatio, 0.001f)
+    }
 }
+

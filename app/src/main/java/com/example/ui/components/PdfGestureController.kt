@@ -743,15 +743,22 @@ fun Modifier.pdfPageGestureRouter(
                                 latestOnStrokeStart(normPoint)
                             } else {
                                 val historical = primary.historical
-                                for (h in historical) {
-                                    val hNorm = toNormalized(h.position, currentPressure)
-                                    val travel = hypot(
-                                        h.position.x - startLocalPos.x,
-                                        h.position.y - startLocalPos.y
-                                    )
-                                    maxSingleFingerTravelPx = max(maxSingleFingerTravelPx, travel)
-                                    latestOnStrokeMove(hNorm)
-                                    lastNormalizedPt = hNorm
+                                if (historical.isNotEmpty()) {
+                                    val prevPressure = lastNormalizedPt.pressure
+                                    val hCount = historical.size
+                                    for (idx in 0 until hCount) {
+                                        val h = historical[idx]
+                                        val frac = (idx + 1).toFloat() / (hCount + 1).toFloat()
+                                        val interpPressure = prevPressure + (currentPressure - prevPressure) * frac
+                                        val hNorm = toNormalized(h.position, interpPressure)
+                                        val travel = hypot(
+                                            h.position.x - startLocalPos.x,
+                                            h.position.y - startLocalPos.y
+                                        )
+                                        maxSingleFingerTravelPx = max(maxSingleFingerTravelPx, travel)
+                                        latestOnStrokeMove(hNorm)
+                                        lastNormalizedPt = hNorm
+                                    }
                                 }
                                 val travel = hypot(
                                     primary.position.x - startLocalPos.x,

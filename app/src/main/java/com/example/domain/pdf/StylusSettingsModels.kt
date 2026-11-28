@@ -61,6 +61,7 @@ data class HandwritingToolSettings(
     val enableCanvasStylusDoubleTap: Boolean = false,
     val palmRejectionStylusOnly: Boolean = false,
     val customDoubleTapKeyCode: Int = 0,
+    val smoothingLevel: InkSmoothingLevel = InkSmoothingLevel.MEDIUM,
     val beautification: HandwritingBeautificationSettings = HandwritingBeautificationSettings()
 ) {
     /**

@@ -10,12 +10,15 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.pdf.PdfDocument
+import com.example.domain.pdf.FreehandInkEngine
+import com.example.domain.pdf.InkSmoothingLevel
 import com.example.domain.pdf.NormalizedStrokePoint
 import com.example.domain.pdf.PdfAnnotationGeometry
 import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfPageAnnotation
 import com.example.domain.pdf.PdfPageRenderer
 import com.example.domain.pdf.PenToolSettings
+import com.example.ui.components.drawTextNoteOnAndroidCanvas
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -359,6 +362,19 @@ class PdfAnnotationRepository(
                 }
             }
 
+            if (annotation.textOverlay.isNotBlank()) {
+                drawTextNoteOnAndroidCanvas(
+                    canvas = canvas,
+                    text = annotation.textOverlay,
+                    anchor = pts.first(),
+                    colorArgb = rawArgb,
+                    canvasW = widthPx,
+                    canvasH = heightPx,
+                    paint = paint
+                )
+                continue
+            }
+
             if (annotation.isUnderlineMarkup && pts.size >= 2) {
                 val first = pts.first()
                 val last = pts.last()
@@ -386,23 +402,28 @@ class PdfAnnotationRepository(
             }
 
             when (annotation.tool) {
-                PdfAnnotationTool.FOUNTAIN_PEN, PdfAnnotationTool.BRUSH_PEN -> {
-                    val isBrush = annotation.tool == PdfAnnotationTool.BRUSH_PEN
-                    for (i in 0 until pts.size - 1) {
-                        val a = pts[i]
-                        val b = pts[i + 1]
-                        val pressureFactor = if (annotation.pressureSensitive) {
-                            ((a.pressure + b.pressure) * 0.5f).coerceIn(if (isBrush) 0.32f else 0.42f, if (isBrush) 1.72f else 1.48f)
-                        } else 1f
-                        val tiltBoost = if (isBrush) 1f + ((a.tilt + b.tilt) * 0.5f) * 0.72f else 1f
-                        paint.strokeWidth = (strokePx * pressureFactor * tiltBoost).coerceIn(1.5f, 74f)
-                        canvas.drawLine(
-                            a.x * widthPx,
-                            a.y * heightPx,
-                            b.x * widthPx,
-                            b.y * heightPx,
-                            paint
-                        )
+                PdfAnnotationTool.FOUNTAIN_PEN,
+                PdfAnnotationTool.BRUSH_PEN,
+                PdfAnnotationTool.STANDARD_PEN,
+                PdfAnnotationTool.BALLPOINT_PEN,
+                PdfAnnotationTool.TECHNICAL_PEN -> {
+                    var tiltSum = 0f
+                    for (p in pts) tiltSum += p.tilt
+                    val avgTilt = (tiltSum / pts.size.coerceAtLeast(1)).coerceIn(0f, 1f)
+                    val opts = FreehandInkEngine.optionsForTool(
+                        tool = annotation.tool,
+                        baseWidthPx = strokePx,
+                        pressureSensitive = annotation.pressureSensitive,
+                        smoothingLevel = InkSmoothingLevel.MEDIUM,
+                        hasRealHardwarePressure = FreehandInkEngine.hasRealPressureVariation(pts),
+                        avgTilt = avgTilt,
+                        isComplete = true
+                    )
+                    val outline = FreehandInkEngine.getStrokeOutline(pts, widthPx, heightPx, opts)
+                    val outlinePath = Path()
+                    if (FreehandInkEngine.fillAndroidOutlinePath(outlinePath, outline)) {
+                        paint.style = Paint.Style.FILL
+                        canvas.drawPath(outlinePath, paint)
                     }
                 }
                 PdfAnnotationTool.SHAPE_TOOL -> {

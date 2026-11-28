@@ -41,7 +41,9 @@ data class AppPreferences(
         com.example.domain.ai.GlobalAiMemoryConfig(),
     val customPenPresets: List<com.example.domain.pdf.CustomPenPreset> =
         com.example.domain.pdf.CustomPenPreset.defaultPresets(),
-    val favoritePenColors: List<Long> = DEFAULT_FAVORITE_PEN_COLORS
+    val favoritePenColors: List<Long> = DEFAULT_FAVORITE_PEN_COLORS,
+    val workspaceSplitDisplayMode: String = "SPLIT",
+    val workspaceSplitRatio: Float = 0.56f
 ) {
     companion object {
         val DEFAULT_FAVORITE_PEN_COLORS: List<Long> = listOf(
@@ -73,6 +75,10 @@ class PreferencesRepository(private val context: Context) {
         val STYLUS_CANVAS_DOUBLE_TAP = booleanPreferencesKey("hw_stylus_canvas_double_tap")
         val PALM_REJECTION_STYLUS_ONLY = booleanPreferencesKey("hw_palm_rejection_stylus_only")
         val STYLUS_CUSTOM_DOUBLE_TAP_KEYCODE = intPreferencesKey("hw_stylus_custom_double_tap_keycode")
+        val INK_SMOOTHING_LEVEL = stringPreferencesKey("hw_ink_smoothing_level")
+
+        val WORKSPACE_SPLIT_MODE = stringPreferencesKey("workspace_split_display_mode")
+        val WORKSPACE_SPLIT_RATIO = androidx.datastore.preferences.core.floatPreferencesKey("workspace_split_ratio")
 
         val BEAUTIFY_ENABLED = booleanPreferencesKey("hw_beautify_enabled")
         val BEAUTIFY_FONT = stringPreferencesKey("hw_beautify_font")
@@ -149,6 +155,7 @@ class PreferencesRepository(private val context: Context) {
             enableCanvasStylusDoubleTap = prefs[Keys.STYLUS_CANVAS_DOUBLE_TAP] ?: false,
             palmRejectionStylusOnly = prefs[Keys.PALM_REJECTION_STYLUS_ONLY] ?: false,
             customDoubleTapKeyCode = prefs[Keys.STYLUS_CUSTOM_DOUBLE_TAP_KEYCODE] ?: 0,
+            smoothingLevel = com.example.domain.pdf.InkSmoothingLevel.fromKey(prefs[Keys.INK_SMOOTHING_LEVEL]),
             beautification = com.example.domain.pdf.HandwritingBeautificationSettings(
                 enabled = prefs[Keys.BEAUTIFY_ENABLED] ?: false,
                 writingFont = com.example.domain.pdf.HandwritingStylePreset.fromKey(prefs[Keys.BEAUTIFY_FONT]),
@@ -188,7 +195,9 @@ class PreferencesRepository(private val context: Context) {
             handwritingSettings = hwSettings,
             globalAiMemory = globalMem,
             customPenPresets = penPresets,
-            favoritePenColors = favColors
+            favoritePenColors = favColors,
+            workspaceSplitDisplayMode = prefs[Keys.WORKSPACE_SPLIT_MODE] ?: "SPLIT",
+            workspaceSplitRatio = (prefs[Keys.WORKSPACE_SPLIT_RATIO] ?: 0.56f).coerceIn(0.25f, 0.75f)
         )
     }
 
@@ -256,12 +265,20 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.STYLUS_CANVAS_DOUBLE_TAP] = settings.enableCanvasStylusDoubleTap
             prefs[Keys.PALM_REJECTION_STYLUS_ONLY] = settings.palmRejectionStylusOnly
             prefs[Keys.STYLUS_CUSTOM_DOUBLE_TAP_KEYCODE] = settings.customDoubleTapKeyCode
+            prefs[Keys.INK_SMOOTHING_LEVEL] = settings.smoothingLevel.name
             prefs[Keys.BEAUTIFY_ENABLED] = settings.beautification.enabled
             prefs[Keys.BEAUTIFY_FONT] = settings.beautification.writingFont.name
             prefs[Keys.BEAUTIFY_DYNAMIC_BOLD] = settings.beautification.dynamicBold
             prefs[Keys.BEAUTIFY_LANGUAGE] = settings.beautification.writingLanguage.name
             prefs[Keys.BEAUTIFY_UNIFY_SIZE] = settings.beautification.unifySizeAndSpacing
             prefs[Keys.BEAUTIFY_SNAPPING] = settings.beautification.clampedIntensity
+        }
+    }
+
+    suspend fun setWorkspaceSplitLayout(mode: String, ratio: Float) {
+        context.studyPrefsDataStore.edit { prefs ->
+            prefs[Keys.WORKSPACE_SPLIT_MODE] = mode
+            prefs[Keys.WORKSPACE_SPLIT_RATIO] = ratio.coerceIn(0.25f, 0.75f)
         }
     }
 

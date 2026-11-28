@@ -234,7 +234,10 @@ fun SubjectWorkspaceScreen(
     onSaveCustomPenPreset: (CustomPenPreset) -> Unit = {},
     onDeleteCustomPenPreset: (String) -> Unit = {},
     onToggleFavoritePenColor: (Long) -> Unit = {},
-    classroomActions: ClassroomActions = ClassroomActions()
+    classroomActions: ClassroomActions = ClassroomActions(),
+    initialSplitDisplayMode: WorkspaceSplitDisplayMode = WorkspaceSplitDisplayMode.SPLIT,
+    initialSplitRatio: Float = 0.56f,
+    onPersistSplitLayout: (WorkspaceSplitDisplayMode, Float) -> Unit = { _, _ -> }
 ) {
     var isPdfFullscreen by rememberSaveable { mutableStateOf(false) }
     var showAiMemoryDialog by remember { mutableStateOf(false) }
@@ -249,8 +252,17 @@ fun SubjectWorkspaceScreen(
     })
 
     var showFilesSidebar by rememberSaveable { mutableStateOf(false) }
-    var splitDisplayMode by rememberSaveable { mutableStateOf(WorkspaceSplitDisplayMode.SPLIT) }
-    var splitRatio by rememberSaveable { mutableFloatStateOf(0.50f) }
+    var splitDisplayMode by rememberSaveable { mutableStateOf(initialSplitDisplayMode) }
+    var splitRatio by rememberSaveable { mutableFloatStateOf(initialSplitRatio.coerceIn(0.25f, 0.75f)) }
+    val updateSplitMode: (WorkspaceSplitDisplayMode) -> Unit = { nextMode ->
+        splitDisplayMode = nextMode
+        onPersistSplitLayout(nextMode, splitRatio)
+    }
+    val updateSplitRatio: (Float) -> Unit = { nextRatio ->
+        val clamped = nextRatio.coerceIn(0.25f, 0.75f)
+        splitRatio = clamped
+        onPersistSplitLayout(splitDisplayMode, clamped)
+    }
     var rightTab by rememberSaveable { mutableStateOf(WorkspaceRightTab.STUDY) }
     var phoneTab by rememberSaveable { mutableStateOf(PhoneTab.SPLIT) }
     var pdfToRename by remember { mutableStateOf<PdfFileEntity?>(null) }
@@ -705,6 +717,58 @@ fun SubjectWorkspaceScreen(
                                 )
                             }
 
+                            // 1-Tap AI Panel Collapse / Expand Pill (instantly maximizes PDF or restores Split-Screen!)
+                            val isAiCollapsed = splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF
+                            Surface(
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (isAiCollapsed) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                border = BorderStroke(
+                                    0.7.dp,
+                                    if (isAiCollapsed) MaterialTheme.colorScheme.secondary
+                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .clickable {
+                                        val next = if (isAiCollapsed) {
+                                            WorkspaceSplitDisplayMode.SPLIT
+                                        } else {
+                                            WorkspaceSplitDisplayMode.MAXIMIZE_PDF
+                                        }
+                                        updateSplitMode(next)
+                                    }
+                                    .testTag("workspace_quick_toggle_ai_panel_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = if (language == AppLanguage.AR) "طي أو إظهار المساعد الذكي" else "Toggle AI Panel",
+                                        tint = if (isAiCollapsed) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = if (language == AppLanguage.AR) {
+                                            if (isAiCollapsed) "إظهار AI" else "إخفاء AI"
+                                        } else {
+                                            if (isAiCollapsed) "Show AI" else "Hide AI"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isAiCollapsed) MaterialTheme.colorScheme.onSecondaryContainer
+                                        else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+
                             // ONE Unified Grouped "القائمة / أدوات المادة" Button (Files, Upload, AI Memory, Model, Split Layout)
                             Box {
                                 Surface(
@@ -834,7 +898,8 @@ fun SubjectWorkspaceScreen(
                                         onClick = {
                                             showWorkspaceToolsMenu = false
                                             splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
-                                            splitRatio = 0.50f
+                                            splitRatio = 0.56f
+                                            onPersistSplitLayout(WorkspaceSplitDisplayMode.SPLIT, 0.56f)
                                         },
                                         modifier = Modifier.testTag("split_mode_restore_button")
                                     )
@@ -850,7 +915,7 @@ fun SubjectWorkspaceScreen(
                                         },
                                         onClick = {
                                             showWorkspaceToolsMenu = false
-                                            splitDisplayMode = WorkspaceSplitDisplayMode.MAXIMIZE_PDF
+                                            updateSplitMode(WorkspaceSplitDisplayMode.MAXIMIZE_PDF)
                                         },
                                         modifier = Modifier.testTag("split_mode_maximize_pdf_button")
                                     )
@@ -866,7 +931,7 @@ fun SubjectWorkspaceScreen(
                                         },
                                         onClick = {
                                             showWorkspaceToolsMenu = false
-                                            splitDisplayMode = WorkspaceSplitDisplayMode.MAXIMIZE_AI
+                                            updateSplitMode(WorkspaceSplitDisplayMode.MAXIMIZE_AI)
                                         },
                                         modifier = Modifier.testTag("split_mode_maximize_ai_button")
                                     )
@@ -969,8 +1034,8 @@ fun SubjectWorkspaceScreen(
                         PdfSplitWorkspace(
                             splitDisplayMode = splitDisplayMode,
                             splitRatio = splitRatio,
-                            onSplitDisplayModeChange = { splitDisplayMode = it },
-                            onSplitRatioChange = { splitRatio = it },
+                            onSplitDisplayModeChange = updateSplitMode,
+                            onSplitRatioChange = updateSplitRatio,
                             pdfPanelContent = pdfPanelComposable,
                             aiPanelContent = aiPanelComposable,
                             showTopControlBar = false,
@@ -1005,14 +1070,14 @@ fun SubjectWorkspaceScreen(
                                     splitDisplayMode = splitDisplayMode,
                                     splitRatio = splitRatio,
                                     onSplitDisplayModeChange = { mode ->
-                                        splitDisplayMode = mode
+                                        updateSplitMode(mode)
                                         when (mode) {
                                             WorkspaceSplitDisplayMode.MAXIMIZE_PDF -> phoneTab = PhoneTab.PDF
                                             WorkspaceSplitDisplayMode.MAXIMIZE_AI -> phoneTab = PhoneTab.TUTOR
                                             WorkspaceSplitDisplayMode.SPLIT -> Unit
                                         }
                                     },
-                                    onSplitRatioChange = { splitRatio = it },
+                                    onSplitRatioChange = updateSplitRatio,
                                     pdfPanelContent = pdfPanelComposable,
                                     aiPanelContent = aiPanelComposable,
                                     showTopControlBar = false,

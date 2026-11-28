@@ -36,8 +36,11 @@ import androidx.compose.material.icons.filled.Highlight
 import androidx.compose.material.icons.filled.ModeEdit
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.rounded.CloseFullscreen
+import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -123,6 +126,9 @@ fun PdfAnnotationToolbar(
     onToggleSettingsPanel: ((Boolean) -> Unit)? = null,
     showBeautifyPanel: Boolean? = null,
     onToggleBeautifyPanel: ((Boolean) -> Unit)? = null,
+    onAddTextNote: (() -> Unit)? = null,
+    onMinimizeToolbar: (() -> Unit)? = null,
+    dragHandleModifier: Modifier = Modifier,
     modifier: Modifier = Modifier
 ) {
     if (interactionMode == PdfInteractionMode.READ) return
@@ -148,25 +154,48 @@ fun PdfAnnotationToolbar(
         modifier = modifier
             .fillMaxWidth()
             .testTag("pdf_annotation_toolbar"),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-        tonalElevation = 3.dp,
-        shadowElevation = 2.dp
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)),
+        tonalElevation = 4.dp,
+        shadowElevation = 8.dp
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Single sleek horizontal tools + quick actions strip
+            // Single sleek horizontal tools + quick actions strip with Drag Grip + Minimize
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                // Draggable grip handle so user can freely reposition the floating toolbar anywhere on the canvas
+                Box(
+                    modifier = dragHandleModifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f))
+                        .padding(horizontal = 3.dp, vertical = 6.dp)
+                        .testTag("pdf_toolbar_drag_handle"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DragIndicator,
+                        contentDescription = if (language == AppLanguage.AR) "اسحب لتحريك شريط الأدوات" else "Drag to move toolbar",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
                 if (interactionMode == PdfInteractionMode.PEN) {
                     // Instant 1-tap Pen <-> Eraser swap pill
                     Surface(
@@ -413,7 +442,28 @@ fun PdfAnnotationToolbar(
                     )
                 }
 
-                // Tool Settings Popover Toggle
+                // Quick Sticky Text Note button
+                if (onAddTextNote != null) {
+                    IconButton(
+                        onClick = {
+                            setSettingsExpanded(false)
+                            setBeautifyExpanded(false)
+                            onAddTextNote()
+                        },
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("pdf_add_text_note_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.StickyNote2,
+                            contentDescription = if (language == AppLanguage.AR) "إضافة ملاحظة نصية على الصفحة" else "Add Text Note",
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                // Tool Settings & Live Smoothing Popover Toggle
                 IconButton(
                     onClick = { setSettingsExpanded(!isSettingsExpanded) },
                     modifier = Modifier
@@ -422,7 +472,7 @@ fun PdfAnnotationToolbar(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Tune,
-                        contentDescription = "إعدادات القلم والثبات",
+                        contentDescription = "إعدادات القلم والتنعيم",
                         tint = if (isSettingsExpanded) {
                             MaterialTheme.colorScheme.primary
                         } else {
@@ -448,6 +498,28 @@ fun PdfAnnotationToolbar(
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
+                }
+                }
+
+                // 1-tap Minimize Floating Toolbar so it never obstructs the page
+                if (onMinimizeToolbar != null) {
+                    IconButton(
+                        onClick = {
+                            setSettingsExpanded(false)
+                            setBeautifyExpanded(false)
+                            onMinimizeToolbar()
+                        },
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("pdf_toolbar_minimize_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CloseFullscreen,
+                            contentDescription = if (language == AppLanguage.AR) "تصغير شريط الأدوات" else "Minimize toolbar",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
 

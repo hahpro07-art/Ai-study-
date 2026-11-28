@@ -1,0 +1,423 @@
+حزمة تطوير الواجهة ومحرك الكتابة — تطبيق الدراسة وPDF
+
+مهم قبل البدء
+
+هذا الملف يحتوي على: 1) برومبت شامل لإعادة تصميم التطبيق وتطويره داخل AI
+Studio. 2) كود أولي لمحرك الخط الناعم باستخدام perfect-freehand. 3) كود
+استقبال أحداث القلم. 4) تعليمات دمج واختبار.
+
+تنبيه: هذه ليست نسخة كاملة من ملفات تطبيقك الأصلي؛ لا يمكن كتابة بديل
+متكامل لمحرك PDF والكتابة دون فحص ملفات المشروع الحالية. أعطِ البرومبت
+التالي إلى Gemini مع المشروع المفتوح، واطلب منه تعديل الملفات الفعلية مع
+الحفاظ على الوظائف الموجودة.
+
+===================================================== القسم الأول:
+البرومبت الكامل لـ Gemini
+=====================================================
+
+Act as a senior product designer, UI/UX architect, frontend performance
+engineer, and digital handwriting engine specialist.
+
+I want you to perform a complete redesign and engineering upgrade of my
+existing educational application.
+
+This is NOT a simple color or styling update. I want a substantial
+transformation into a premium tablet-first academic workspace inspired
+by the best interaction patterns of FreeNotes, Goodnotes, and
+Notability, while maintaining a unique visual identity.
+
+1.  CRITICAL RULES
+
+Before making changes: - Inspect the entire existing project and
+understand its architecture. - Identify the PDF rendering engine,
+annotation engine, handwriting implementation, state management, and
+component structure. - Understand all existing features and preserve
+them. - Do not delete existing functionality. - Do not replace working
+features with mockups or placeholders. - Do not rewrite the entire
+application blindly. - Reuse existing libraries and components where
+appropriate. - Make actual working changes, not just design
+recommendations. - Ensure compatibility with Android tablets and
+touch/stylus input. - Optimize for performance and memory usage.
+
+2.  COMPLETE UI/UX TRANSFORMATION
+
+Replace the current traditional dashboard-like appearance with a
+sophisticated, minimal, premium academic workspace.
+
+Visual direction: - Modern premium tablet application. - Elegant dark
+navy, deep teal, soft neutral backgrounds, and subtle accent colors. -
+Excellent typography and visual hierarchy. - Refined icons, consistent
+spacing, rounded surfaces, and subtle shadows. - Smooth transitions and
+micro-interactions. - Avoid excessive borders, unnecessary cards, and
+visual clutter. - Support both light and dark themes. - Create a
+consistent design system for all screens.
+
+The interface should feel like a professionally developed native tablet
+application rather than a typical web dashboard.
+
+3.  REBUILD THE STUDY WORKSPACE
+
+The study workspace is the most important part of the application.
+
+Redesign it around the actual content, maximizing the usable screen
+area.
+
+Requirements: - Make the PDF/document area the primary workspace. - Keep
+the AI explanation panel accessible without permanently consuming too
+much screen space. - Implement a resizable split-screen layout. - Allow
+collapsing, expanding, and resizing the AI panel. - Support switching
+between PDF-only, split-screen, and AI-focused modes. - Remember the
+user’s preferred workspace arrangement. - Use floating contextual
+toolbars instead of large permanent toolbars. - Hide unnecessary
+controls and reveal them when requested. - Add smooth animations when
+opening tools and panels. - Keep the PDF and AI panel independently
+scrollable.
+
+4.  ADVANCED PDF READER
+
+Upgrade the PDF experience: - Continuous vertical scrolling between
+pages. - No artificial frames separating pages. - Natural page-to-page
+transitions. - Smooth pinch-to-zoom and double-tap zoom. - Smooth
+panning at all zoom levels. - Preserve the correct position when
+zooming. - Intelligent zoom centered around the user’s fingers or
+stylus. - Maintain annotation alignment during zoom and scrolling. -
+Lazy-load pages and render nearby pages intelligently. - Avoid
+unnecessary PDF re-rendering. - Support large documents without
+excessive memory consumption.
+
+The PDF should feel like one continuous document, not a collection of
+isolated cards.
+
+5.  PROFESSIONAL HANDWRITING ENGINE — TOP PRIORITY
+
+This section requires serious engineering work.
+
+I want the handwriting experience to approach FreeNotes in smoothness,
+responsiveness, and natural ink appearance.
+
+A. Real-time stroke stabilization - Use Pointer Events. - Support stylus
+pressure. - Process coalesced pointer events when available. - Implement
+a low-latency smoothing algorithm. - Use Catmull-Rom interpolation,
+Bézier curves, or an appropriate proven stroke-rendering algorithm. -
+Prevent jagged lines and sudden directional changes. - Avoid excessive
+smoothing that makes handwriting feel delayed. - Preserve the user’s
+natural handwriting style.
+
+B. Adaptive handwriting rendering - Pressure-sensitive stroke width. -
+Natural stroke tapering. - Smooth corners and curves. - Stable diagonal
+and circular lines. - Consistent rendering at different zoom levels. -
+Accurate stylus position. - Separate pen, highlighter, eraser, and shape
+tools.
+
+C. Smoothing controls Provide selectable stabilization levels: - Off:
+raw input. - Low: minimal stabilization. - Medium: balanced smoothing. -
+High: stronger stabilization.
+
+Allow the user to change stabilization without restarting the document.
+
+D. Performance - Do not trigger React re-renders for every pointer
+movement. - Keep active stroke rendering on Canvas. - Use
+requestAnimationFrame for rendering updates. - Store completed strokes
+efficiently. - Avoid unnecessary allocations during drawing. - Use
+high-DPI rendering correctly. - Preserve vector stroke data when
+possible. - Maintain responsive interaction while the PDF is rendering.
+
+E. FreeNotes-inspired writing experience Study the interaction patterns
+of FreeNotes and reproduce the quality of its writing experience without
+copying its proprietary code. The pen should feel like real ink
+following the stylus, not a delayed mouse cursor.
+
+6.  SMART FLOATING TOOLBAR
+
+Create a compact floating writing toolbar.
+
+Include: - Pen. - Pencil. - Highlighter. - Eraser. - Lasso selection. -
+Shapes. - Text. - Undo and redo. - Color palette. - Stroke thickness. -
+Pressure and smoothing settings.
+
+Allow customization of tool order and favorite tools. The toolbar must
+be compact, movable, and must not obstruct the document.
+
+7.  AI EXPERIENCE
+
+Improve the AI study assistant: - Make the AI panel visually integrated
+into the study workspace. - Provide a compact AI toggle. - Support
+contextual explanations based on the selected PDF content. - Allow
+selecting text or a region and asking the AI about it. - Improve loading
+indicators and response presentation. - Preserve conversation context. -
+Make AI explanations readable and easy to navigate.
+
+Do not change the existing AI provider or API configuration
+unnecessarily.
+
+8.  RESPONSIVENESS AND PERFORMANCE
+
+Target Android tablets first, while retaining compatibility with desktop
+and mobile.
+
+Requirements: - Smooth 60 FPS interactions where device capabilities
+allow. - No unnecessary component re-rendering. - Avoid memory leaks. -
+Optimize Canvas drawing. - Optimize PDF rendering. - Use virtualization
+and lazy rendering when appropriate. - Ensure touch and stylus gestures
+do not conflict. - Support different tablet screen sizes and
+orientations.
+
+9.  IMPLEMENTATION STRATEGY
+
+Work in phases: Phase 1: Inspect the entire project and identify the
+existing architecture. Phase 2: Establish a unified design system. Phase
+3: Rebuild the main study workspace. Phase 4: Upgrade the PDF reader and
+continuous scrolling. Phase 5: Upgrade the handwriting engine and
+real-time stabilization. Phase 6: Improve the floating toolbar and AI
+panel. Phase 7: Optimize performance and test all interactions.
+
+10. FINAL QUALITY REQUIREMENTS
+
+Do not stop after creating the visual design. Actually implement the
+changes in the existing source code.
+
+After implementation: - Test all existing features. - Test stylus and
+finger interaction. - Test handwriting at different speeds and angles. -
+Test zooming while annotations exist. - Test continuous scrolling. -
+Test switching between workspace layouts. - Check for console errors and
+broken functionality. - Fix regressions before finishing.
+
+If a feature requires a new dependency, explain why and integrate it
+properly. Do not silently remove existing features to simplify
+implementation.
+
+The final result should feel like a premium, production-quality academic
+application with a genuinely excellent handwriting experience.
+
+Take the time needed. Prioritize engineering quality, usability, visual
+consistency, and performance over superficial changes.
+
+===================================================== القسم الثاني:
+تثبيت مكتبة الخط =====================================================
+
+نفّذ داخل مجلد المشروع:
+
+npm install perfect-freehand
+
+توثيق المكتبة: https://github.com/steveruizok/perfect-freehand
+
+===================================================== القسم الثالث:
+smoothInk.ts =====================================================
+
+أنشئ ملفاً باسم smoothInk.ts (أو ادمج الكود في ملف محرك الكتابة الحالي):
+
+import { getStroke } from “perfect-freehand”;
+
+export type InkPoint = [number, number, number];
+
+export type SmoothingLevel = “off” | “low” | “medium” | “high”;
+
+const smoothingProfiles = { off: { streamline: 0, smoothing: 0.2,
+thinning: 0.35, }, low: { streamline: 0.25, smoothing: 0.4, thinning:
+0.35, }, medium: { streamline: 0.45, smoothing: 0.55, thinning: 0.4, },
+high: { streamline: 0.65, smoothing: 0.7, thinning: 0.45, }, };
+
+export function createSmoothStroke( points: InkPoint[], width: number,
+level: SmoothingLevel = “medium” ) { if (points.length < 2) return [];
+
+const profile = smoothingProfiles[level];
+
+return getStroke(points, { size: width, thinning: profile.thinning,
+smoothing: profile.smoothing, streamline: profile.streamline,
+simulatePressure: false, last: true, }); }
+
+export function drawSmoothStroke( ctx: CanvasRenderingContext2D, points:
+InkPoint[], width: number, color: string, level: SmoothingLevel =
+“medium” ) { if (points.length < 2) return;
+
+const outline = createSmoothStroke(points, width, level);
+
+if (!outline.length) return;
+
+ctx.beginPath(); ctx.moveTo(outline[0][0], outline[0][1]);
+
+for (let i = 1; i < outline.length; i++) { ctx.lineTo(outline[i][0],
+outline[i][1]); }
+
+ctx.closePath(); ctx.fillStyle = color; ctx.fill(); }
+
+===================================================== القسم الرابع:
+استقبال أحداث القلم
+=====================================================
+
+هذا مثال مساعد. يجب دمجه مع دورة الرسم الموجودة في المشروع، وليس إضافته
+كمعالج مستقل يكرر أحداث الرسم.
+
+import type { InkPoint } from “./smoothInk”;
+
+export function collectPointerPoints( event: PointerEvent, canvas:
+HTMLCanvasElement, output: InkPoint[] ) { const samples = typeof
+event.getCoalescedEvents === “function” ? event.getCoalescedEvents() :
+[event];
+
+const rect = canvas.getBoundingClientRect();
+
+for (const sample of samples) { const x = sample.clientX - rect.left;
+const y = sample.clientY - rect.top;
+
+    const pressure =
+      sample.pointerType === "pen"
+        ? (sample.pressure > 0 ? sample.pressure : 0.5)
+        : 0.5;
+
+    output.push([x, y, pressure]);
+
+} }
+
+===================================================== القسم الخامس: مثال
+دورة التقاط القلم =====================================================
+
+هذا هيكل توضيحي. اربطه بأحداث pointerdown وpointermove وpointerup
+الموجودة لديك، مع مراعاة نظام الإحداثيات والـ zoom والـ pan في التطبيق.
+
+import type { InkPoint } from “./smoothInk”; import { drawSmoothStroke }
+from “./smoothInk”; import { collectPointerPoints } from
+“./collectPointerPoints”;
+
+let activePoints: InkPoint[] = []; let frameRequested = false;
+
+function scheduleInkRender( ctx: CanvasRenderingContext2D, canvas:
+HTMLCanvasElement, width: number, color: string ) { if (frameRequested)
+return;
+
+frameRequested = true;
+
+requestAnimationFrame(() => { frameRequested = false;
+
+    // يجب أن تكون هذه الطبقة مخصصة للخط الجاري،
+    // أو أعد رسم طبقة الخط الجاري فقط.
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    drawSmoothStroke(
+      ctx,
+      activePoints,
+      width,
+      color,
+      "medium"
+    );
+
+}); }
+
+export function onInkPointerMove( event: PointerEvent, canvas:
+HTMLCanvasElement, ctx: CanvasRenderingContext2D ) { if
+(!activePoints.length) return;
+
+collectPointerPoints(event, canvas, activePoints);
+
+scheduleInkRender(ctx, canvas, 3, “#172B4D”); }
+
+مهم: - لا تستخدم clearRect على طبقة تحتوي على جميع الكتابات السابقة. -
+الأفضل فصل طبقة الخط الجاري عن طبقة الخطوط المكتملة. - عند pointerup،
+ثبّت الخط في طبقة المحتوى واحفظ بياناته الأصلية. - لا تمسح بيانات الضغط
+أو النقاط الأصلية عند حفظ الخط. - لا تجعل كل حركة قلم تحدث React state
+update.
+
+===================================================== القسم السادس:
+إعدادات Canvas عالية الدقة
+=====================================================
+
+function setupHiDPICanvas( canvas: HTMLCanvasElement, cssWidth: number,
+cssHeight: number ) { const dpr = Math.max(1, window.devicePixelRatio ||
+1);
+
+canvas.width = Math.round(cssWidth * dpr); canvas.height =
+Math.round(cssHeight * dpr);
+
+canvas.style.width = ${cssWidth}px; canvas.style.height =
+${cssHeight}px;
+
+const ctx = canvas.getContext(“2d”);
+
+if (!ctx) { throw new Error(“Canvas 2D context is not available”); }
+
+ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.lineCap = “round”;
+ctx.lineJoin = “round”;
+
+return ctx; }
+
+استدعِ هذه الدالة عند إنشاء Canvas أو تغيير حجمه فقط، وليس مع كل حركة
+قلم.
+
+===================================================== القسم السابع: CSS
+مساعد لمساحة الكتابة
+=====================================================
+
+.ink-canvas { position: absolute; inset: 0; width: 100%; height: 100%;
+touch-action: none; user-select: none; -webkit-user-select: none;
+-webkit-touch-callout: none; }
+
+.study-workspace { display: flex; width: 100%; height: 100%; min-width:
+0; min-height: 0; overflow: hidden; background: #f5f6f4; }
+
+.study-document { flex: 1; min-width: 0; min-height: 0; overflow: auto;
+overscroll-behavior: contain; }
+
+.study-ai-panel { width: min(36vw, 420px); min-width: 280px; max-width:
+45%; overflow: auto; transition: width 180ms ease, opacity 180ms ease; }
+
+.study-ai-panel.is-collapsed { width: 0; min-width: 0; opacity: 0;
+overflow: hidden; pointer-events: none; }
+
+.floating-tool-toolbar { position: absolute; z-index: 50; display: flex;
+align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid
+rgba(120, 130, 140, 0.18); border-radius: 18px; background: rgba(255,
+255, 255, 0.94); box-shadow: 0 8px 30px rgba(20, 35, 50, 0.12);
+backdrop-filter: blur(18px); }
+
+ملاحظة: أسماء الكلاسات أمثلة. يجب على Gemini مواءمتها مع هيكل الواجهة
+الحالي، ولا تنشئ عناصر CSS غير مرتبطة بمكونات فعلية.
+
+===================================================== القسم الثامن:
+تعليمات دمج واختبار إلزامية لـ Gemini
+=====================================================
+
+After reading this entire specification, inspect my actual source code
+and implement it in the existing project.
+
+Before editing, report: 1. Which file currently handles PDF rendering?
+2. Which file handles pen/stylus events? 3. Which component renders the
+current toolbar? 4. How are annotations stored? 5. How are zoom and pan
+coordinates calculated?
+
+Then implement the redesign using the existing architecture.
+
+Important integration requirements: - Do not create a second independent
+PDF renderer. - Do not create a second handwriting engine alongside the
+existing one. - Integrate perfect-freehand into the current stroke
+pipeline. - Preserve document coordinates independently of screen
+coordinates. - Make annotation positions remain correct after zoom, pan,
+rotation, and scrolling. - Ensure undo/redo, eraser, lasso, and saving
+continue working. - Implement real palm rejection based on available
+pointer capabilities; do not claim perfect hardware-level palm rejection
+if the browser does not expose the required signals. - Treat stroke
+prediction as optional and test it carefully; do not add visible jitter
+or incorrect extrapolated strokes. - Use requestAnimationFrame for
+batched rendering. - Use pointer capture where appropriate. - Test on
+the actual Android tablet and stylus.
+
+Deliver: 1. The list of files changed. 2. Complete updated source code
+for each changed file. 3. Any dependency installation commands. 4. A
+clear test checklist. 5. Known limitations, if any.
+
+Do not finish with a visual-only prototype. The existing application
+must continue to work.
+
+===================================================== القسم التاسع:
+ترتيب التنفيذ المقترح
+=====================================================
+
+1.  خذ نسخة احتياطية أو أنشئ Git commit.
+2.  اطلب من Gemini فحص المشروع وتحديد ملفات PDF والكتابة.
+3.  نفّذ إعادة تصميم الواجهة مع الحفاظ على الوظائف.
+4.  ادمج مكتبة perfect-freehand في محرك الخط الحالي.
+5.  اختبر القلم على Huawei MatePad وM-Pencil.
+6.  اختبر التكبير والتحريك والكتابة فوق PDF.
+7.  اختبر Undo وRedo والممحاة والحفظ وإعادة فتح الملف.
+8.  راقب الأداء والذاكرة مع ملفات PDF كبيرة.
+
+لا تعتمد التعديلات قبل اختبارها على الجهاز الحقيقي.

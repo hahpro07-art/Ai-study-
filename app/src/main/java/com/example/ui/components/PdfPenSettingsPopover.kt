@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.pdf.CustomPenPreset
 import com.example.domain.pdf.EraserBehaviorMode
 import com.example.domain.pdf.HandwritingToolSettings
+import com.example.domain.pdf.InkSmoothingLevel
 import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfInteractionMode
 import com.example.domain.pdf.PenToolSettings
@@ -381,7 +382,74 @@ fun PdfPenSettingsPopover(
                     }
                 }
 
-                // Stabilization (Smoothing) & Pen Sensitivity Side-by-Side
+                // 4-Level Live Handwriting Smoothing Presets (Off / Low / Medium / High — applies instantly!)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "مستوى تنعيم الخط (Smoothing)",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${handwritingSettings.smoothingLevel.titleAr} (${handwritingSettings.smoothingLevel.titleEn})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        InkSmoothingLevel.entries.forEach { level ->
+                            val isSelected = handwritingSettings.smoothingLevel == level
+                            Surface(
+                                onClick = {
+                                    onUpdateHandwritingSettings(
+                                        handwritingSettings.copy(smoothingLevel = level)
+                                    )
+                                },
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                border = if (isSelected) null else BorderStroke(
+                                    0.7.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("pdf_smoothing_level_${level.name.lowercase()}")
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = level.titleAr,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Stabilization (Fine Tune) & Pen Sensitivity Side-by-Side
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -389,7 +457,7 @@ fun PdfPenSettingsPopover(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "ثبات وتنعيم الخط: ${(activeToolSettings.stabilization * 100f).roundToInt()}%",
+                            text = "ثبات إضافي: ${(activeToolSettings.stabilization * 100f).roundToInt()}%",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold
                         )

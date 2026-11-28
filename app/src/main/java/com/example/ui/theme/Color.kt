@@ -2,29 +2,43 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Editorial Academic Studio Palette — Warm Ivory & Midnight Slate with Academic Teal + Scholarly Amber Gold
-val MidnightNavy = Color(0xFF0B1320)
-val DeepSlate = Color(0xFF121E33)
-val ElevatedSlate = Color(0xFF192942)
-val WarmIvory = Color(0xFFF8F6F1)
-val PaperWhite = Color(0xFFFFFFFF)
-val SoftStone = Color(0xFFF1EDE4)
-val SubtleBorderLight = Color(0xFFE6E0D4)
-val SubtleBorderDark = Color(0xFF263B59)
+// Premium Academic Tablet Studio Palette — Deep Midnight Navy + Academic Teal + Soft Paper Neutral
+val MidnightNavy = Color(0xFF0A111D)
+val DeepSlate = Color(0xFF101929)
+val SlateSurfaceLow = Color(0xFF131F32)
+val SlateSurface = Color(0xFF17253B)
+val ElevatedSlate = Color(0xFF1E2F4A)
+val HighestSlate = Color(0xFF263B5C)
 
+// Calm Warm-Neutral Light Paper Surfaces (reduces eye fatigue during long tablet reading sessions)
+val WarmIvory = Color(0xFFF5F6F3)
+val PaperWhite = Color(0xFFFFFFFF)
+val SoftPaperLow = Color(0xFFF0F2EE)
+val SoftStone = Color(0xFFE9ECE7)
+val SoftPaperHigh = Color(0xFFE2E6E0)
+val SoftPaperHighest = Color(0xFFD9DFD7)
+
+val SubtleBorderLight = Color(0xFFDDE2DC)
+val SubtleBorderDark = Color(0xFF283D5C)
+
+// Deep Academic Teal Primary Accent
 val AcademicTeal = Color(0xFF0F766E)
 val AcademicTealDeep = Color(0xFF0B4F4A)
 val AcademicTealLight = Color(0xFF2DD4BF)
-val AcademicTealContainer = Color(0xFFD5F5EE)
+val AcademicTealContainer = Color(0xFFD6F4EE)
 val AcademicTealContainerDark = Color(0xFF114440)
 
+// Warm Scholarly Amber Secondary Accent
 val ScholarAmber = Color(0xFFB45309)
 val ScholarAmberLight = Color(0xFFFBBF24)
 val ScholarAmberContainer = Color(0xFFFEF3C7)
 val ScholarAmberContainerDark = Color(0xFF451A03)
 
-val ScholarIndigo = Color(0xFF4338CA)
+// Academic Indigo Tertiary Accent
+val ScholarIndigo = Color(0xFF3730A3)
 val ScholarIndigoLight = Color(0xFF818CF8)
+val ScholarIndigoContainer = Color(0xFFE0E7FF)
+val ScholarIndigoContainerDark = Color(0xFF1E1B4B)
 
 val InkPrimary = Color(0xFF0F172A)
 val InkSecondary = Color(0xFF475569)

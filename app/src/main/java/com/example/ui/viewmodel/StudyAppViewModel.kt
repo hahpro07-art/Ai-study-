@@ -537,6 +537,12 @@ class StudyAppViewModel(
         }
     }
 
+    fun updateWorkspaceSplitLayout(modeName: String, ratio: Float) {
+        viewModelScope.launch {
+            prefsRepo.setWorkspaceSplitLayout(modeName, ratio)
+        }
+    }
+
     fun selectGeminiModel(model: GeminiModelOption) {
         com.example.core.AiFallbackPolicy.clearExhaustedModels()
         viewModelScope.launch {

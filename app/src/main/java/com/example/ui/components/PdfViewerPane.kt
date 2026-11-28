@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,13 +21,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -72,6 +76,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -89,14 +94,17 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import com.example.core.AppLanguage
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
@@ -209,6 +217,10 @@ fun PdfViewerPane(
     var showToolSettingsPopover by remember { mutableStateOf(false) }
     var showBeautifyPopover by remember { mutableStateOf(false) }
     var showPenStripExpanded by remember { mutableStateOf(true) }
+    var showAddTextNoteDialog by remember { mutableStateOf(false) }
+    var textNoteDraft by remember { mutableStateOf("") }
+    var floatingToolbarOffsetX by remember { mutableFloatStateOf(0f) }
+    var floatingToolbarOffsetY by remember { mutableFloatStateOf(0f) }
     var stylusToastMessage by remember { mutableStateOf<String?>(null) }
 
     // Gesture, Drawing & Document-Scoped LRU Ink Cache State
@@ -865,123 +877,7 @@ fun PdfViewerPane(
                 }
             }
 
-            // 2. CONTEXTUAL ANNOTATION STRIP (completely hidden in READ mode, and collapsible in PEN mode!)
-            if (selectedFile != null && gestureState.interactionMode != PdfInteractionMode.READ && showPenStripExpanded) {
-                Spacer(modifier = Modifier.height(3.dp))
-                PdfAnnotationToolbar(
-                    interactionMode = gestureState.interactionMode,
-                    activeTool = activeTool,
-                    activeToolSettings = activeToolSettings,
-                    handwritingSettings = handwritingSettings,
-                    eraserBehaviorMode = eraserBehaviorMode,
-                    markupSubTool = markupSubTool,
-                    hasActiveLassoSelection = lassoSelection != null,
-                    canUndo = canUndoAnnotation,
-                    canRedo = canRedoAnnotation,
-                    onSelectTool = { tool ->
-                        if (activeTool != tool) previousTool = activeTool
-                        activeTool = tool
-                        gestureState.interactionMode = PdfInteractionMode.PEN
-                        if (tool != PdfAnnotationTool.LASSO) {
-                            lassoSelection = null
-                        }
-                    },
-                    onUpdateToolSettings = onUpdateToolSettings,
-                    onUpdateHandwritingSettings = onUpdateHandwritingSettings,
-                    onSelectEraserBehavior = { eraserBehaviorMode = it },
-                    onSelectMarkupSubTool = { markupSubTool = it },
-                    onClearCurrentPageAnnotations = {
-                        onClearPageAnnotations(currentPageNumber)
-                    },
-                    onDeleteLassoSelection = {
-                        val sel = lassoSelection ?: return@PdfAnnotationToolbar
-                        val toDelete = fileAnnotations.filter { it.id in sel.selectedAnnotationIds }
-                        if (toDelete.isNotEmpty()) {
-                            liveDrawingState.recordOptimisticDeletes(sel.pageNumber, sel.selectedAnnotationIds)
-                            onDeleteAnnotations(toDelete)
-                        }
-                        lassoSelection = null
-                    },
-                    onClearLassoSelection = {
-                        lassoSelection = null
-                    },
-                    onUndo = onUndoAnnotation,
-                    onRedo = onRedoAnnotation,
-                    onOpenStylusSettings = { showStylusSettingsDialog = true },
-                    activeShapeKind = activeShapeKind,
-                    onSelectShapeKind = { activeShapeKind = it },
-                    customPenPresets = customPenPresets,
-                    favoritePenColors = favoritePenColors,
-                    onApplyCustomPenPreset = { preset ->
-                        if (activeTool != preset.settings.tool) previousTool = activeTool
-                        activeTool = preset.settings.tool
-                        gestureState.interactionMode = PdfInteractionMode.PEN
-                        onUpdateToolSettings(preset.settings)
-                    },
-                    onSaveCustomPenPreset = onSaveCustomPenPreset,
-                    onDeleteCustomPenPreset = onDeleteCustomPenPreset,
-                    onToggleFavoriteColor = onToggleFavoritePenColor,
-                    hasLassoClipboard = lassoClipboard.isNotEmpty(),
-                    onCopyLassoSelection = {
-                        val sel = lassoSelection ?: return@PdfAnnotationToolbar
-                        val copied = fileAnnotations.filter { it.id in sel.selectedAnnotationIds }
-                        if (copied.isNotEmpty()) {
-                            lassoClipboard = copied
-                            stylusToastMessage = if (isAr) "تم نسخ ${copied.size} عنصر" else "Copied ${copied.size} item(s)"
-                        }
-                    },
-                    onPasteLassoSelection = {
-                        if (lassoClipboard.isNotEmpty()) {
-                            val now = System.currentTimeMillis()
-                            val pastedList = lassoClipboard.map { orig ->
-                                orig.translatedBy(0.03f, 0.03f).copy(
-                                    id = "ann_${UUID.randomUUID().toString().replace("-", "").take(12)}",
-                                    pageNumber = currentPageNumber,
-                                    createdAtMillis = now,
-                                    updatedAtMillis = now
-                                )
-                            }
-                            pastedList.forEach { ann ->
-                                liveDrawingState.commitStrokeOptimistically(ann)
-                                onAddAnnotation(ann)
-                            }
-                            val union = NormalizedPdfRect.unionAll(pastedList.map { it.boundingBox })
-                            lassoSelection = LassoSelectionState(
-                                pageNumber = currentPageNumber,
-                                lassoPolygon = emptyList(),
-                                selectedAnnotationIds = pastedList.map { it.id }.toSet(),
-                                selectionBounds = union
-                            )
-                            stylusToastMessage = if (isAr) "تم اللصق في ص $currentPageNumber" else "Pasted on p.$currentPageNumber"
-                        }
-                    },
-                    onQuickSwapPenEraser = {
-                        gestureState.interactionMode = PdfInteractionMode.PEN
-                        if (activeTool == PdfAnnotationTool.ERASER) {
-                            val restore = previousTool.takeIf { it != PdfAnnotationTool.ERASER }
-                                ?: PdfAnnotationTool.FOUNTAIN_PEN
-                            activeTool = restore
-                            stylusToastMessage = if (isAr) "القلم: ${restore.titleAr}" else restore.titleEn
-                        } else {
-                            previousTool = activeTool
-                            activeTool = PdfAnnotationTool.ERASER
-                            lassoSelection = null
-                            stylusToastMessage = if (isAr) "الممحاة (Eraser)" else "Eraser"
-                        }
-                    },
-                    language = language,
-                    showSettingsPanel = showToolSettingsPopover,
-                    onToggleSettingsPanel = { next ->
-                        showToolSettingsPopover = next
-                        if (next) showBeautifyPopover = false
-                    },
-                    showBeautifyPanel = showBeautifyPopover,
-                    onToggleBeautifyPanel = { next ->
-                        showBeautifyPopover = next
-                        if (next) showToolSettingsPopover = false
-                    }
-                )
-            }
+            // 2. Writing toolbar now floats cleanly OVER the PDF viewport (0dp vertical space stolen!)
 
             // 3. Active AI Source Highlight Banner + Return to Previous Position Pill (only when active)
             if (selectedFile != null) {
@@ -1080,16 +976,16 @@ fun PdfViewerPane(
 
             // 4. Main PDF Viewport (Non-Clipping Zoom Architecture + Exact Multi-Page Focal Anchoring)
             val density = LocalDensity.current
-            val pageSpacingPx = with(density) { 4.dp.toPx() }
+            val pageSpacingPx = with(density) { 2.dp.toPx() }
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surface)
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
                     .border(
                         width = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
                         shape = RoundedCornerShape(10.dp)
                     )
                     .clipToBounds()
@@ -1230,7 +1126,7 @@ fun PdfViewerPane(
                             state = listState,
                             userScrollEnabled = allowListSingleFingerScroll,
                             contentPadding = PaddingValues(vertical = 2.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("pdf_continuous_pages_list")
@@ -1454,6 +1350,185 @@ fun PdfViewerPane(
                     }
                 }
 
+                // Smart Floating, Draggable & Collapsible Writing Toolbar Overlay (0dp layout shrinkage!)
+                if (selectedFile != null && gestureState.interactionMode != PdfInteractionMode.READ) {
+                    val maxDragX = (viewportWidthPx * 0.25f).coerceAtLeast(16f)
+                    val maxDragY = (viewportHeightPx - with(density) { 96.dp.toPx() }).coerceAtLeast(32f)
+                    val clampedOffX = floatingToolbarOffsetX.coerceIn(-maxDragX, maxDragX)
+                    val clampedOffY = floatingToolbarOffsetY.coerceIn(0f, maxDragY)
+
+                    if (showPenStripExpanded) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(horizontal = 8.dp, vertical = 8.dp)
+                                .widthIn(max = 680.dp)
+                                .offset { IntOffset(clampedOffX.roundToInt(), clampedOffY.roundToInt()) }
+                        ) {
+                            PdfAnnotationToolbar(
+                                interactionMode = gestureState.interactionMode,
+                                activeTool = activeTool,
+                                activeToolSettings = activeToolSettings,
+                                handwritingSettings = handwritingSettings,
+                                eraserBehaviorMode = eraserBehaviorMode,
+                                markupSubTool = markupSubTool,
+                                hasActiveLassoSelection = lassoSelection != null,
+                                canUndo = canUndoAnnotation,
+                                canRedo = canRedoAnnotation,
+                                onSelectTool = { tool ->
+                                    if (activeTool != tool) previousTool = activeTool
+                                    activeTool = tool
+                                    gestureState.interactionMode = PdfInteractionMode.PEN
+                                    if (tool != PdfAnnotationTool.LASSO) {
+                                        lassoSelection = null
+                                    }
+                                },
+                                onUpdateToolSettings = onUpdateToolSettings,
+                                onUpdateHandwritingSettings = onUpdateHandwritingSettings,
+                                onSelectEraserBehavior = { eraserBehaviorMode = it },
+                                onSelectMarkupSubTool = { markupSubTool = it },
+                                onClearCurrentPageAnnotations = {
+                                    onClearPageAnnotations(currentPageNumber)
+                                },
+                                onDeleteLassoSelection = {
+                                    val sel = lassoSelection ?: return@PdfAnnotationToolbar
+                                    val toDelete = fileAnnotations.filter { it.id in sel.selectedAnnotationIds }
+                                    if (toDelete.isNotEmpty()) {
+                                        liveDrawingState.recordOptimisticDeletes(sel.pageNumber, sel.selectedAnnotationIds)
+                                        onDeleteAnnotations(toDelete)
+                                    }
+                                    lassoSelection = null
+                                },
+                                onClearLassoSelection = {
+                                    lassoSelection = null
+                                },
+                                onUndo = onUndoAnnotation,
+                                onRedo = onRedoAnnotation,
+                                onOpenStylusSettings = { showStylusSettingsDialog = true },
+                                activeShapeKind = activeShapeKind,
+                                onSelectShapeKind = { activeShapeKind = it },
+                                customPenPresets = customPenPresets,
+                                favoritePenColors = favoritePenColors,
+                                onApplyCustomPenPreset = { preset ->
+                                    if (activeTool != preset.settings.tool) previousTool = activeTool
+                                    activeTool = preset.settings.tool
+                                    gestureState.interactionMode = PdfInteractionMode.PEN
+                                    onUpdateToolSettings(preset.settings)
+                                },
+                                onSaveCustomPenPreset = onSaveCustomPenPreset,
+                                onDeleteCustomPenPreset = onDeleteCustomPenPreset,
+                                onToggleFavoriteColor = onToggleFavoritePenColor,
+                                hasLassoClipboard = lassoClipboard.isNotEmpty(),
+                                onCopyLassoSelection = {
+                                    val sel = lassoSelection ?: return@PdfAnnotationToolbar
+                                    val copied = fileAnnotations.filter { it.id in sel.selectedAnnotationIds }
+                                    if (copied.isNotEmpty()) {
+                                        lassoClipboard = copied
+                                        stylusToastMessage = if (isAr) "تم نسخ ${copied.size} عنصر" else "Copied ${copied.size} item(s)"
+                                    }
+                                },
+                                onPasteLassoSelection = {
+                                    if (lassoClipboard.isNotEmpty()) {
+                                        val now = System.currentTimeMillis()
+                                        val pastedList = lassoClipboard.map { orig ->
+                                            orig.translatedBy(0.03f, 0.03f).copy(
+                                                id = "ann_${UUID.randomUUID().toString().replace("-", "").take(12)}",
+                                                pageNumber = currentPageNumber,
+                                                createdAtMillis = now,
+                                                updatedAtMillis = now
+                                            )
+                                        }
+                                        pastedList.forEach { ann ->
+                                            liveDrawingState.commitStrokeOptimistically(ann)
+                                            onAddAnnotation(ann)
+                                        }
+                                        val union = NormalizedPdfRect.unionAll(pastedList.map { it.boundingBox })
+                                        lassoSelection = LassoSelectionState(
+                                            pageNumber = currentPageNumber,
+                                            lassoPolygon = emptyList(),
+                                            selectedAnnotationIds = pastedList.map { it.id }.toSet(),
+                                            selectionBounds = union
+                                        )
+                                        stylusToastMessage = if (isAr) "تم اللصق في ص $currentPageNumber" else "Pasted on p.$currentPageNumber"
+                                    }
+                                },
+                                onQuickSwapPenEraser = {
+                                    gestureState.interactionMode = PdfInteractionMode.PEN
+                                    if (activeTool == PdfAnnotationTool.ERASER) {
+                                        val restore = previousTool.takeIf { it != PdfAnnotationTool.ERASER }
+                                            ?: PdfAnnotationTool.FOUNTAIN_PEN
+                                        activeTool = restore
+                                        stylusToastMessage = if (isAr) "القلم: ${restore.titleAr}" else restore.titleEn
+                                    } else {
+                                        previousTool = activeTool
+                                        activeTool = PdfAnnotationTool.ERASER
+                                        lassoSelection = null
+                                        stylusToastMessage = if (isAr) "الممحاة (Eraser)" else "Eraser"
+                                    }
+                                },
+                                language = language,
+                                showSettingsPanel = showToolSettingsPopover,
+                                onToggleSettingsPanel = { next ->
+                                    showToolSettingsPopover = next
+                                    if (next) showBeautifyPopover = false
+                                },
+                                showBeautifyPanel = showBeautifyPopover,
+                                onToggleBeautifyPanel = { next ->
+                                    showBeautifyPopover = next
+                                    if (next) showToolSettingsPopover = false
+                                },
+                                onAddTextNote = { showAddTextNoteDialog = true },
+                                onMinimizeToolbar = { showPenStripExpanded = false },
+                                dragHandleModifier = Modifier.pointerInput(maxDragX, maxDragY) {
+                                    detectDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        floatingToolbarOffsetX = (floatingToolbarOffsetX + dragAmount.x).coerceIn(-maxDragX, maxDragX)
+                                        floatingToolbarOffsetY = (floatingToolbarOffsetY + dragAmount.y).coerceIn(0f, maxDragY)
+                                    }
+                                }
+                            )
+                        }
+                    } else {
+                        // Ultra-compact floating Pen restore pill in corner (100% unobstructed writing area!)
+                        Surface(
+                            onClick = { showPenStripExpanded = true },
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(12.dp)
+                                .testTag("pdf_toolbar_restore_fab")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(activeToolSettings.colorArgb))
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.Draw,
+                                    contentDescription = if (isAr) "إظهار شريط أدوات الكتابة" else "Show Writing Toolbar",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (isAr) activeTool.titleAr else activeTool.titleEn,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Floating Stylus Shortcut Action Toast (brief confirmation on Double Tap / Barrel Button)
                 androidx.compose.animation.AnimatedVisibility(
                     visible = stylusToastMessage != null,
@@ -1533,6 +1608,82 @@ fun PdfViewerPane(
             dismissButton = {
                 OutlinedButton(onClick = { showSnippetDialog = false }) {
                     Text("إلغاء")
+                }
+            }
+        )
+    }
+
+    if (showAddTextNoteDialog && selectedFile != null) {
+        AlertDialog(
+            onDismissRequest = { showAddTextNoteDialog = false },
+            title = {
+                Text(
+                    if (isAr) "إضافة ملاحظة نصية على الصفحة $currentPageNumber"
+                    else "Add Text Note on Page $currentPageNumber"
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (isAr) {
+                            "ستُحفظ الملاحظة مباشرة على الصفحة ويمكن مسحها أو تحريكها بالتحديد الحر (Lasso) وتضمينها عند التصدير."
+                        } else {
+                            "Saved directly on the page. Movable via Lasso, erasable, and included in PDF export."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = textNoteDraft,
+                        onValueChange = { textNoteDraft = it },
+                        placeholder = {
+                            Text(if (isAr) "اكتب ملاحظتك الدراسية هنا..." else "Type your study note...")
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 96.dp)
+                            .testTag("pdf_text_note_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val clean = textNoteDraft.trim()
+                        if (clean.isNotEmpty()) {
+                            val existingNotesOnPage = fileAnnotations.count {
+                                it.pageNumber == currentPageNumber && it.textOverlay.isNotBlank()
+                            }
+                            val anchorY = (0.14f + (existingNotesOnPage % 6) * 0.12f).coerceIn(0.08f, 0.84f)
+                            val anchorX = (0.10f + ((existingNotesOnPage / 6) % 2) * 0.38f).coerceIn(0.06f, 0.56f)
+                            val noteAnn = PdfPageAnnotation(
+                                subjectId = selectedFile.subjectId,
+                                pdfFileId = selectedFile.id,
+                                pageNumber = currentPageNumber,
+                                tool = PdfAnnotationTool.STANDARD_PEN,
+                                colorArgb = activeToolSettings.colorArgb,
+                                strokeWidthNormalized = 0.004f,
+                                opacity = 1f,
+                                pressureSensitive = false,
+                                points = listOf(NormalizedStrokePoint(anchorX, anchorY, 1f)),
+                                textOverlay = clean
+                            )
+                            liveDrawingState.commitStrokeOptimistically(noteAnn)
+                            onAddAnnotation(noteAnn)
+                            textNoteDraft = ""
+                            showAddTextNoteDialog = false
+                            stylusToastMessage = if (isAr) "تمت إضافة الملاحظة النصية" else "Text note added"
+                        }
+                    },
+                    enabled = textNoteDraft.isNotBlank(),
+                    modifier = Modifier.testTag("confirm_add_text_note_button")
+                ) {
+                    Text(if (isAr) "إضافة على الصفحة" else "Add Note")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { showAddTextNoteDialog = false }) {
+                    Text(if (isAr) "إلغاء" else "Cancel")
                 }
             }
         )
@@ -1715,7 +1866,8 @@ private fun PdfContinuousPageSurface(
                     eraserRadiusNorm = eraserRadiusNorm,
                     laserStrokes = laserStrokes,
                     activeSourceHighlight = activeSourceHighlight,
-                    onExpireLaserStrokes = onExpireLaserStrokes
+                    onExpireLaserStrokes = onExpireLaserStrokes,
+                    smoothingLevel = handwritingSettings.smoothingLevel
                 )
 
             val displayImageBitmap = remember(displayBitmap) {
