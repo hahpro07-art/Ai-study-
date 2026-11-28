@@ -63,23 +63,32 @@ data class ResolvedThinkingConfig(
  */
 object GeminiThinkingConfigResolver {
 
-    /**
-     * Checks whether [modelId] accepts `generationConfig.thinkingConfig.thinkingBudget`.
-     * All Gemini 3.x and Gemini 4.x models in ScholarAI's catalog support thinking configuration,
-     * while older or non-thinking preview variants safely omit it.
-     */
-    fun supportsThinkingBudget(modelId: String): Boolean {
+    private val rejectedThinkingBudgetModels: MutableSet<String> =
+        java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    fun markModelRejectedThinkingBudget(modelId: String) {
         val norm = modelId.trim().lowercase()
-        if (norm.isBlank()) return false
-        if (norm.contains("tts") || norm.contains("image") || norm.contains("embedding") || norm.contains("nano-banana")) {
-            return false
+        if (norm.isNotEmpty()) {
+            rejectedThinkingBudgetModels.add(norm)
         }
-        return norm.startsWith("gemini-3") || norm.startsWith("gemini-4") || norm.startsWith("gemini-2.5")
     }
 
     /**
-     * Some flagship reasoning models require a minimum non-zero thinking budget (e.g. >= 128)
-     * rather than 0, while Flash / Flash-Lite variants support thinkingBudget = 0.
+     * Checks whether [modelId] accepts `generationConfig.thinkingConfig.thinkingBudget` (integer token budget).
+     * Integer `thinkingBudget` is supported by Gemini 2.5 models (`gemini-2.5-*`), whereas Gemini 3 / Gemini 4
+     * endpoints reject `thinkingConfig.thinkingBudget` with `HTTP 400: Request contains an invalid argument`.
+     */
+    fun supportsThinkingBudget(modelId: String): Boolean {
+        val norm = modelId.trim().lowercase()
+        if (norm.isBlank() || norm in rejectedThinkingBudgetModels) return false
+        if (norm.contains("tts") || norm.contains("image") || norm.contains("embedding") || norm.contains("nano-banana")) {
+            return false
+        }
+        return norm.startsWith("gemini-2.5")
+    }
+
+    /**
+     * Flash / Flash-Lite variants support thinkingBudget = 0.
      */
     fun supportsZeroThinkingBudget(modelId: String): Boolean {
         val norm = modelId.trim().lowercase()
@@ -90,7 +99,7 @@ object GeminiThinkingConfigResolver {
         if (!supportsThinkingBudget(modelId)) {
             return ResolvedThinkingConfig(
                 thinkingBudget = null,
-                label = "UNSUPPORTED_OMITTED",
+                label = "MODEL_DEFAULT_OMITTED",
                 supportsThinkingConfig = false
             )
         }
@@ -170,6 +179,25 @@ object GeminiThinkingConfigResolver {
         } else {
             GeminiModelOption.GEMINI_3_5_FLASH_LITE
         }
+    }
+
+    /**
+     * Builds an ordered OCR candidate cascade prioritizing fast, cost-efficient multimodal models
+     * first (`effectiveOcrModel` -> `3.8-flash` -> `4-hydrogen` -> `userSelected`), followed by the
+     * full remaining catalog so OCR never gets stuck if a single model ID is unavailable.
+     */
+    fun buildOcrCandidateModelIds(
+        effectiveOcrModel: GeminiModelOption,
+        userSelected: GeminiModelOption
+    ): List<String> {
+        val preferred = listOf(
+            effectiveOcrModel.modelId,
+            GeminiModelOption.GEMINI_3_8_FLASH.modelId,
+            GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
+            userSelected.modelId
+        )
+        val full = com.example.core.AiFallbackPolicy.buildCandidateModelIds(userSelected)
+        return com.example.core.AiFallbackPolicy.orderByQuotaAvailability((preferred + full).distinct())
     }
 }
 

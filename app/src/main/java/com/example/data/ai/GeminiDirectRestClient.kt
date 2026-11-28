@@ -323,19 +323,23 @@ object GeminiDirectRestClient {
     }
 
     /**
-     * Fast non-blocking candidate resolution for interactive streaming and generation:
-     * uses already-cached live models immediately (0 ms overhead) instead of blocking
-     * the first user request on a synchronous `/models` GET round-trip.
+     * Fast candidate resolution for interactive streaming and generation:
+     * uses already-cached live models immediately (0 ms overhead) or discovers them once per key.
      */
     internal fun resolveTextModelCandidatesFast(
         cleanKey: String,
         primaryCandidates: List<String>
     ): List<String> {
-        val cached = cachedLiveModelsByKeyHash[cleanKey.hashCode()].orEmpty()
+        val cached = cachedLiveModelsByKeyHash[cleanKey.hashCode()]
+        val liveModels = if (!cached.isNullOrEmpty()) {
+            cached
+        } else {
+            discoverLiveModelsSync(cleanKey)
+        }
         return resolveTextModelCandidates(
             cleanKey = cleanKey,
             primaryCandidates = primaryCandidates,
-            liveModelsOverride = cached
+            liveModelsOverride = liveModels
         )
     }
 
@@ -357,7 +361,12 @@ object GeminiDirectRestClient {
     }
 
     private fun isFallbackableHttpStatus(code: Int): Boolean =
-        code == 404 || code == 408 || code == 429 || code == 500 || code == 502 || code == 503 || code == 504
+        code == 400 || code == 404 || code == 408 || code == 429 || code == 500 || code == 502 || code == 503 || code == 504
+
+    private fun isInvalidApiKeyError(code: Int, errorMessage: String): Boolean =
+        code == 401 || code == 403 ||
+            errorMessage.contains("API key not valid", ignoreCase = true) ||
+            errorMessage.contains("API_KEY_INVALID", ignoreCase = true)
 
     private fun isTransientOverloadStatus(code: Int): Boolean =
         code == 500 || code == 502 || code == 503 || code == 504
@@ -487,7 +496,7 @@ object GeminiDirectRestClient {
         ).toString()
 
         val resolvedCandidates = resolveTextModelCandidatesFast(cleanKey, modelCandidates)
-            .take(maxCascadeModels.coerceIn(1, 6))
+            .take(maxOf(maxCascadeModels, 6))
         var lastError: Throwable? = null
         val boundedReadTimeout = readTimeoutMs.coerceIn(10_000, 60_000)
 
@@ -496,7 +505,11 @@ object GeminiDirectRestClient {
             var endpointIdx = 0
             var attempt = 0
             var useJsonMime = !responseSchemaKey.isNullOrBlank()
-            var activeThinkingBudget = thinkingBudget
+            var activeThinkingBudget = if (com.example.domain.ai.GeminiThinkingConfigResolver.supportsThinkingBudget(modelId)) {
+                thinkingBudget
+            } else {
+                null
+            }
             while (endpointIdx < endpoints.size && attempt <= 2) {
                 var conn: HttpURLConnection? = null
                 try {
@@ -525,16 +538,18 @@ object GeminiDirectRestClient {
                         val nextUrl = endpoints.getOrNull(endpointIdx + 1)
                         val shouldTryNextEndpoint = nextUrl != null && (
                             (code == 404 && isVertexUrl(currentUrl) && isVertexUrl(nextUrl)) ||
-                                ((code == 401 || code == 403) && !isVertexUrl(currentUrl) && isVertexUrl(nextUrl))
+                                ((code == 400 || code == 401 || code == 403) && !isVertexUrl(currentUrl) && isVertexUrl(nextUrl))
                             )
                         if (shouldTryNextEndpoint) {
                             endpointIdx++
                             attempt = 0
                             continue
                         }
-                        // If HTTP 400 rejects thinkingConfig on a model, strip thinkingConfig once and retry
-                        if (code == 400 && activeThinkingBudget != null && errMsg.contains("thinking", ignoreCase = true)) {
-                            Log.w(REST_TAG, "Model $modelId rejected thinkingConfig (HTTP 400); retrying without thinkingConfig...")
+                        // If HTTP 400 occurs while thinkingConfig is present (often reported as generic "Request contains an invalid argument"),
+                        // strip thinkingConfig immediately, remember that this model rejected thinkingBudget, and retry!
+                        if (code == 400 && activeThinkingBudget != null) {
+                            Log.w(REST_TAG, "Model $modelId rejected request with thinkingBudget=$activeThinkingBudget (HTTP 400: $errMsg); retrying without thinkingConfig...")
+                            com.example.domain.ai.GeminiThinkingConfigResolver.markModelRejectedThinkingBudget(modelId)
                             activeThinkingBudget = null
                             attempt++
                             continue
@@ -562,8 +577,11 @@ object GeminiDirectRestClient {
                             attempt++
                             continue
                         }
+                        if (isInvalidApiKeyError(code, errMsg)) {
+                            throw httpEx
+                        }
                         if (isFallbackableHttpStatus(code)) {
-                            Log.w(REST_TAG, "Model $modelId returned HTTP $code; cascading (${index + 1}/${resolvedCandidates.size})...")
+                            Log.w(REST_TAG, "Model $modelId returned HTTP $code ($errMsg); cascading (${index + 1}/${resolvedCandidates.size})...")
                             break
                         }
                         throw httpEx
@@ -897,7 +915,7 @@ object GeminiDirectRestClient {
         ).toString()
 
         val resolvedCandidates = resolveTextModelCandidatesFast(cleanKey, modelCandidates)
-            .take(maxCascadeModels.coerceIn(1, 6))
+            .take(maxOf(maxCascadeModels, 6))
         var lastError: Throwable? = null
         var succeeded = false
 
@@ -912,7 +930,11 @@ object GeminiDirectRestClient {
             val accumulated = StringBuilder()
             var latestUsage = RestUsage()
             var latestFinishReason = ""
-            var activeBudget = thinkingBudget
+            var activeBudget = if (com.example.domain.ai.GeminiThinkingConfigResolver.supportsThinkingBudget(modelId)) {
+                thinkingBudget
+            } else {
+                null
+            }
             var epIdx = 0
 
             while (epIdx < streamEndpoints.size) {
@@ -939,15 +961,16 @@ object GeminiDirectRestClient {
                         val httpEx = GeminiApiHttpException(code, errMsg)
                         lastError = httpEx
                         onAttemptFailed?.invoke(modelId, code, errMsg)
-                        if (code == 400 && activeBudget != null && errMsg.contains("thinking", ignoreCase = true)) {
-                            Log.w(REST_TAG, "Streaming model $modelId rejected thinkingConfig (HTTP 400); retrying without thinkingConfig...")
+                        if (code == 400 && activeBudget != null) {
+                            Log.w(REST_TAG, "Streaming model $modelId rejected request with thinkingBudget=$activeBudget (HTTP 400: $errMsg); retrying without thinkingConfig...")
+                            com.example.domain.ai.GeminiThinkingConfigResolver.markModelRejectedThinkingBudget(modelId)
                             activeBudget = null
                             continue
                         }
                         val nextUrl = streamEndpoints.getOrNull(epIdx + 1)
                         val shouldTryNextEndpoint = nextUrl != null && (
                             (code == 404 && isVertexUrl(endpointUrl) && isVertexUrl(nextUrl)) ||
-                                ((code == 401 || code == 403) && !isVertexUrl(endpointUrl) && isVertexUrl(nextUrl))
+                                ((code == 400 || code == 401 || code == 403) && !isVertexUrl(endpointUrl) && isVertexUrl(nextUrl))
                             )
                         if (shouldTryNextEndpoint) {
                             epIdx++
@@ -962,8 +985,11 @@ object GeminiDirectRestClient {
                             Log.w(REST_TAG, "Streaming model $modelId exhausted/unavailable (HTTP $code); cascading...")
                             break
                         }
+                        if (isInvalidApiKeyError(code, errMsg)) {
+                            throw httpEx
+                        }
                         if (isFallbackableHttpStatus(code)) {
-                            Log.w(REST_TAG, "Streaming model $modelId returned HTTP $code; backing off and trying next candidate...")
+                            Log.w(REST_TAG, "Streaming model $modelId returned HTTP $code ($errMsg); backing off and trying next candidate...")
                             if (isTransientOverloadStatus(code)) {
                                 kotlinx.coroutines.delay(700L)
                             }

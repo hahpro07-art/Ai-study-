@@ -964,7 +964,7 @@ class StudyAiService(
 
         if (customApiKey.isNotEmpty()) {
             val primaryParts = buildPrimaryRestParts(pdfSources, pageSnapshots)
-            val candidates = GeminiDirectRestClient.candidateRestModels(selectedModel).take(MAX_CASCADE_CANDIDATES)
+            val candidates = GeminiDirectRestClient.candidateRestModels(selectedModel)
             var restAttemptCount = 0
             try {
                 val res = withTimeout(PRIMARY_TIMEOUT_MS) {
@@ -976,7 +976,7 @@ class StudyAiService(
                         responseSchemaKey = schemaKey,
                         maxOutputTokens = maxOutputTokensLimit,
                         thinkingBudget = primaryThinking.thinkingBudget,
-                        maxCascadeModels = MAX_CASCADE_CANDIDATES,
+                        maxCascadeModels = 6,
                         onAttemptFailed = { failedModel, statusCode, errMsg ->
                             restAttemptCount++
                             emitUsageValues(
@@ -1067,7 +1067,7 @@ class StudyAiService(
                                 responseSchemaKey = schemaKey,
                                 maxOutputTokens = maxOutputTokensLimit,
                                 thinkingBudget = primaryThinking.thinkingBudget,
-                                maxCascadeModels = 2
+                                maxCascadeModels = 6
                             )
                         }
                     }.getOrNull()
@@ -1097,11 +1097,14 @@ class StudyAiService(
                     }
                 }
             } catch (e: GeminiApiHttpException) {
-                if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 403) throw e
+                val isBadKey = e.statusCode == 401 || e.statusCode == 403 ||
+                    e.message.contains("API key not valid", ignoreCase = true) ||
+                    e.message.contains("API_KEY_INVALID", ignoreCase = true)
+                if (isBadKey) throw e
                 customKeyError = e
                 retried = true
                 retryReason = "HTTP ${e.statusCode}"
-                Log.w(AI_TAG, "$taskLabel custom key exhausted bounded REST candidates (${e.message}); falling back to Firebase AI Logic")
+                Log.w(AI_TAG, "$taskLabel custom key exhausted REST candidates (${e.message}); falling back to Firebase AI Logic")
             } catch (e: java.io.IOException) {
                 if (e is java.net.UnknownHostException || e is java.net.ConnectException || !isOnlineProvider()) {
                     throw e
@@ -1116,7 +1119,6 @@ class StudyAiService(
             throw customKeyError ?: java.io.IOException("Device is offline — internet connection is required.")
         }
 
-        // Bounded model cascade (max 3 models) to prevent 6x token burn on bad prompts/schemas
         val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel).take(MAX_CASCADE_CANDIDATES)
         val primaryInput = buildPrimaryContent(pdfSources, pageSnapshots, textPrompt)
         val compactInput by lazy { buildCompactFallbackContent(pageSnapshots, textPrompt) }
@@ -1240,7 +1242,7 @@ class StudyAiService(
                 if (isTokenLimitFinishReason(stoppedReason) && idx == 0) {
                     val rescueStart = System.currentTimeMillis()
                     val rescueResult = runCatching {
-                        val generalModel = getGeneralModel(modelId, taskProfile, maxOutputTokensLimit)
+                        val generalModel = getGeneralModel(modelId, AiTaskProfile.DEEP_TEACHING, maxOutputTokensLimit)
                         withTimeout(FALLBACK_TIMEOUT_MS) {
                             generalModel.generateContent(schemaFreeCompactInput)
                         }
@@ -1288,8 +1290,10 @@ class StudyAiService(
                 )
                 lastError = e
                 val errCat = AiRequestRetryPolicy.classifyError(e)
+                if (resolvedThinking.thinkingBudget != null && errCat == AiErrorCategory.INVALID_REQUEST) {
+                    GeminiThinkingConfigResolver.markModelRejectedThinkingBudget(modelId)
+                }
                 if (StudyErrorFormatter.isAuthOrAppCheckError(e) ||
-                    errCat == AiErrorCategory.INVALID_REQUEST ||
                     errCat == AiErrorCategory.NETWORK_ERROR
                 ) {
                     break
@@ -1306,11 +1310,11 @@ class StudyAiService(
                     retryReason = if (isQuota) "429/Quota" else "ModelUnavailable"
                     continue
                 }
-                // Only attempt a single schema-free rescue on the primary candidate (never multiply across all 6 models!)
+                // Attempt schema-free rescue (without thinkingConfig) on the primary candidate before cascading
                 if (idx == 0) {
                     val rescueStart = System.currentTimeMillis()
                     val rescueResult = runCatching {
-                        val generalModel = getGeneralModel(modelId, taskProfile, maxOutputTokensLimit)
+                        val generalModel = getGeneralModel(modelId, AiTaskProfile.DEEP_TEACHING, maxOutputTokensLimit)
                         withTimeout(FALLBACK_TIMEOUT_MS) {
                             generalModel.generateContent(schemaFreeCompactInput)
                         }
@@ -1388,7 +1392,7 @@ class StudyAiService(
         val customApiKey = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
         if (customApiKey.isNotEmpty()) {
             val primaryParts = buildPrimaryRestParts(pdfSources, pageSnapshots)
-            val candidates = GeminiDirectRestClient.candidateRestModels(selectedModel).take(MAX_CASCADE_CANDIDATES)
+            val candidates = GeminiDirectRestClient.candidateRestModels(selectedModel).take(6)
             val accumulatedRest = StringBuilder()
             var restFailed = false
             var restError: Throwable? = null
@@ -1405,7 +1409,7 @@ class StudyAiService(
                         textPrompt = textPrompt,
                         maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
                         thinkingBudget = primaryThinking.thinkingBudget,
-                        maxCascadeModels = MAX_CASCADE_CANDIDATES,
+                        maxCascadeModels = 6,
                         onAttemptFailed = { failedModel, statusCode, errMsg ->
                             restRetryAttempt++
                             emitUsageValues(
@@ -1463,7 +1467,11 @@ class StudyAiService(
                     emit(partial)
                 }
             } catch (e: GeminiApiHttpException) {
-                if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 403) throw e
+                val msg = e.message.orEmpty()
+                val isBadKey = e.statusCode == 401 || e.statusCode == 403 ||
+                    msg.contains("API_KEY_INVALID", ignoreCase = true) ||
+                    msg.contains("API key not valid", ignoreCase = true)
+                if (isBadKey) throw e
                 restFailed = true
                 restError = e
                 retried = true
@@ -1498,7 +1506,7 @@ class StudyAiService(
                     throw restError ?: java.io.IOException("Device is offline.")
                 }
                 val compact = buildCompactRestParts(resolveCompactSnapshots())
-                val nextCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel).take(2)
+                val nextCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel).take(4)
                 accumulatedRest.clear()
                 restFailed = false
                 restError = null
@@ -1511,8 +1519,8 @@ class StudyAiService(
                             inlineParts = compact,
                             textPrompt = textPrompt,
                             maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
-                            thinkingBudget = primaryThinking.thinkingBudget,
-                            maxCascadeModels = 2,
+                            thinkingBudget = null,
+                            maxCascadeModels = 4,
                             onCompleted = { usedModel, usage ->
                                 restModelUsed = usedModel
                                 restFinishReason = usage.finishReason
@@ -2119,22 +2127,22 @@ class StudyAiService(
         }
 
         val customApiKey = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
+        val ocrCandidates = GeminiThinkingConfigResolver.buildOcrCandidateModelIds(effectiveOcrModel, selectedModel)
         if (customApiKey.isNotEmpty()) {
-            val restCandidates = GeminiDirectRestClient.candidateRestModels(effectiveOcrModel).take(2)
             val perRequestReadTimeout = (effectiveTimeoutMs * 0.72).toInt().coerceIn(12_000, 26_000)
             var firstError: Throwable? = null
             try {
                 val res = withTimeout(effectiveTimeoutMs) {
                     GeminiDirectRestClient.generateContent(
                         apiKey = customApiKey,
-                        modelCandidates = restCandidates,
+                        modelCandidates = ocrCandidates,
                         inlineParts = listOf(RestInlinePart(mimeType = "image/jpeg", bytes = primaryJpegBytes)),
                         textPrompt = prompt,
                         responseSchemaKey = null,
                         readTimeoutMs = perRequestReadTimeout,
                         maxOutputTokens = 4096,
                         thinkingBudget = resolvedThinking.thinkingBudget,
-                        maxCascadeModels = 2,
+                        maxCascadeModels = 6,
                         onAttemptFailed = { failedModel, statusCode, errMsg ->
                             emitUsageValues(
                                 modelId = failedModel,
@@ -2182,8 +2190,11 @@ class StudyAiService(
                 firstError = e
                 Log.w(AI_TAG, "Custom API Vision OCR timed out for $fileName p.$pageNumber; retrying compact image", e)
             } catch (e: GeminiApiHttpException) {
-                if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 403) {
-                    Log.e(AI_TAG, "Custom API Vision OCR auth/request error (${e.statusCode}) for $fileName p.$pageNumber", e)
+                val isBadKey = e.statusCode == 401 || e.statusCode == 403 ||
+                    e.message.contains("API key not valid", ignoreCase = true) ||
+                    e.message.contains("API_KEY_INVALID", ignoreCase = true)
+                if (isBadKey) {
+                    Log.e(AI_TAG, "Custom API Vision OCR auth error (${e.statusCode}) for $fileName p.$pageNumber", e)
                     throw e
                 }
                 firstError = e
@@ -2197,18 +2208,18 @@ class StudyAiService(
             }
 
             if (!isOnlineProvider()) throw firstError ?: java.io.IOException("Device is offline.")
-            return@withContext try {
+            val compactParsed = try {
                 val compactRes = withTimeout(FALLBACK_TIMEOUT_MS.coerceAtLeast(22_000L)) {
                     GeminiDirectRestClient.generateContent(
                         apiKey = customApiKey,
-                        modelCandidates = restCandidates,
+                        modelCandidates = ocrCandidates,
                         inlineParts = listOf(RestInlinePart(mimeType = "image/jpeg", bytes = compactJpegBytes)),
                         textPrompt = prompt,
                         responseSchemaKey = null,
                         readTimeoutMs = 18_000,
                         maxOutputTokens = 4096,
-                        thinkingBudget = resolvedThinking.thinkingBudget,
-                        maxCascadeModels = 2
+                        thinkingBudget = null,
+                        maxCascadeModels = 6
                     )
                 }
                 val parsed = parseOcrOutcome(compactRes.text, compactRes.modelUsed)
@@ -2236,17 +2247,19 @@ class StudyAiService(
                 parsed
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
-                throw firstError ?: e
+                null
             } catch (e: Exception) {
-                Log.e(AI_TAG, "Custom API Vision OCR compact retry failed for $fileName p.$pageNumber", e)
-                throw firstError ?: e
+                Log.w(AI_TAG, "Custom API Vision OCR compact retry failed for $fileName p.$pageNumber; falling back to Firebase AI Logic", e)
+                null
+            }
+            if (compactParsed != null) {
+                return@withContext compactParsed
             }
         }
 
-        // Bounded OCR fallback (max 2 models, starting with cost-efficient Flash-Lite unless escalated)
-        val ocrCandidates = AiFallbackPolicy.buildCandidateModelIds(effectiveOcrModel).take(2)
+        // Firebase AI Logic SDK OCR cascade (prioritizing cost-efficient Flash-Lite -> 3.8-Flash -> Hydrogen -> selectedModel)
         var lastError: Throwable? = null
-        for ((idx, ocrModelId) in ocrCandidates.withIndex()) {
+        for ((idx, ocrModelId) in ocrCandidates.take(3).withIndex()) {
             if (!isOnlineProvider()) {
                 lastError = java.io.IOException("Connection lost during Vision OCR.")
                 break
@@ -2323,8 +2336,10 @@ class StudyAiService(
                     auditContext = auditContext
                 )
                 val errCat = AiRequestRetryPolicy.classifyError(e)
+                if (candidateThinking.thinkingBudget != null && errCat == AiErrorCategory.INVALID_REQUEST) {
+                    GeminiThinkingConfigResolver.markModelRejectedThinkingBudget(ocrModelId)
+                }
                 if (StudyErrorFormatter.isAuthOrAppCheckError(e) ||
-                    errCat == AiErrorCategory.INVALID_REQUEST ||
                     errCat == AiErrorCategory.NETWORK_ERROR
                 ) break
                 val isQuota = StudyErrorFormatter.isQuotaExhaustedError(e)
