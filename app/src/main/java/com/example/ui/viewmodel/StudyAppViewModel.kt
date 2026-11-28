@@ -65,9 +65,16 @@ import com.example.data.local.PdfAnnotationRepository
 import com.example.data.local.PdfChunkEntity
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
+import com.example.data.local.DocumentIntelligenceDao
 import com.example.data.local.PdfStorageManager
 import com.example.data.local.StudyLocalDao
 import com.example.data.local.TopicMasteryEntity
+import com.example.domain.intelligence.DeepTeachingProgress
+import com.example.domain.intelligence.DeepTopicTeachingEngine
+import com.example.domain.intelligence.DocumentIntelligenceEngine
+import com.example.domain.intelligence.KnowledgeMapBuildProgress
+import com.example.domain.intelligence.QueryWorkflowIntent
+import com.example.domain.intelligence.WorkflowIntentClassifier
 import com.example.data.remote.QuizResult
 import com.example.data.remote.StudyActivity
 import com.example.data.remote.StudyArtifact
@@ -137,6 +144,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -333,8 +341,33 @@ class StudyAppViewModel(
     private val prefsRepo: PreferencesRepository,
     private val networkMonitor: NetworkMonitor,
     val currentUserId: String?,
-    val annotationRepository: PdfAnnotationRepository? = null
+    val annotationRepository: PdfAnnotationRepository? = null,
+    private val docIntelligenceDao: DocumentIntelligenceDao? = null
 ) : ViewModel() {
+
+    private val docIntelligenceEngine: DocumentIntelligenceEngine? =
+        docIntelligenceDao?.let { DocumentIntelligenceEngine(it, aiService) }
+
+    private val deepTopicTeachingEngine: DeepTopicTeachingEngine? =
+        docIntelligenceDao?.let { dao ->
+            docIntelligenceEngine?.let { engine -> DeepTopicTeachingEngine(dao, engine, aiService) }
+        }
+
+    private data class DocIntelControlState(
+        val activeExplanationId: String? = null,
+        val activeExplanationOverride: com.example.data.local.TopicExplanationEntity? = null,
+        val indexingProgress: KnowledgeMapBuildProgress? = null,
+        val isIndexing: Boolean = false,
+        val indexingError: String? = null,
+        val teachingProgress: DeepTeachingProgress? = null,
+        val isTeachingTopic: Boolean = false,
+        val teachingError: String? = null,
+        val includeExternalKnowledge: Boolean = false
+    )
+
+    private val _docIntelControl = MutableStateFlow(DocIntelControlState())
+    private var knowledgeMapIndexingJob: Job? = null
+    private var deepTopicTeachingJob: Job? = null
 
     val preferences: StateFlow<AppPreferences> = prefsRepo.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppPreferences())
@@ -416,6 +449,52 @@ class StudyAppViewModel(
             else cloudRepo.observeDocumentAiMemory(fid)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    /**
+     * Reactive Full Document Intelligence state (Knowledge Maps, Hierarchical Topics,
+     * Truthful Document Coverage, Cached Deep Explanations, Indexing & Teaching Progress).
+     */
+    val documentIntelligenceState: StateFlow<DocumentIntelligenceUiState> =
+        if (docIntelligenceDao == null) {
+            MutableStateFlow(DocumentIntelligenceUiState()).asStateFlow()
+        } else {
+            val mapsFlow = activeSubjectIdFlow.flatMapLatest { sid ->
+                if (sid.isNullOrBlank()) flowOf(emptyList()) else docIntelligenceDao.observeKnowledgeMapsForSubject(sid)
+            }
+            val topicsFlow = activeSubjectIdFlow.flatMapLatest { sid ->
+                if (sid.isNullOrBlank()) flowOf(emptyList()) else docIntelligenceDao.observeTopicsForSubject(sid)
+            }
+            val coverageFlow = activeSubjectIdFlow.flatMapLatest { sid ->
+                if (sid.isNullOrBlank()) flowOf(emptyList()) else docIntelligenceDao.observeCoverageForSubject(sid)
+            }
+            val explanationsFlow = activeSubjectIdFlow.flatMapLatest { sid ->
+                if (sid.isNullOrBlank()) flowOf(emptyList()) else docIntelligenceDao.observeTopicExplanationsForSubject(sid)
+            }
+            combine(
+                mapsFlow,
+                topicsFlow,
+                coverageFlow,
+                explanationsFlow,
+                _docIntelControl
+            ) { maps, topics, coverages, explanations, ctrl ->
+                val resolvedActive = ctrl.activeExplanationOverride
+                    ?: ctrl.activeExplanationId?.let { id -> explanations.firstOrNull { it.explanationId == id } }
+                DocumentIntelligenceUiState(
+                    knowledgeMaps = maps,
+                    knowledgeTopics = topics,
+                    coverages = coverages,
+                    cachedExplanations = explanations,
+                    activeExplanation = resolvedActive,
+                    indexingProgress = ctrl.indexingProgress,
+                    isIndexing = ctrl.isIndexing,
+                    indexingError = ctrl.indexingError,
+                    teachingProgress = ctrl.teachingProgress,
+                    isTeachingTopic = ctrl.isTeachingTopic,
+                    teachingError = ctrl.teachingError,
+                    includeExternalKnowledge = ctrl.includeExternalKnowledge
+                )
+            }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DocumentIntelligenceUiState())
+        }
 
     val penToolSettingsMap: StateFlow<Map<PdfAnnotationTool, PenToolSettings>> =
         annotationRepository?.toolSettings
@@ -591,6 +670,14 @@ class StudyAppViewModel(
             )
         }
         _autonomousTutorState.value = AutonomousTutorUiState()
+        _docIntelControl.update {
+            it.copy(
+                activeExplanationId = null,
+                activeExplanationOverride = null,
+                indexingError = null,
+                teachingError = null
+            )
+        }
         attachAutonomousObservers(subjectId)
         viewModelScope.launch {
             refreshExtractionReport(subjectId)
@@ -600,6 +687,11 @@ class StudyAppViewModel(
             if (target != null) {
                 selectPdfFile(target.id, target.lastReadPage.coerceIn(1, target.pageCount.coerceAtLeast(1)))
             }
+            // Hydrate synced Knowledge Maps / Topics / Explanations from Firestore if signed in
+            launch(Dispatchers.IO) {
+                runCatching { cloudRepo.hydrateDocumentIntelligenceFromCloud(subjectId) }
+                refreshDocumentIntelligenceStructure(subjectId, forceRebuild = false)
+            }
         }
     }
 
@@ -607,6 +699,14 @@ class StudyAppViewModel(
         autonomousObserversJob?.cancel()
         autonomousObserversJob = null
         _autonomousTutorState.value = AutonomousTutorUiState()
+        _docIntelControl.update {
+            it.copy(
+                activeExplanationId = null,
+                activeExplanationOverride = null,
+                indexingError = null,
+                teachingError = null
+            )
+        }
         _workspace.update { prev ->
             WorkspaceUiState(
                 generatingStudyKeys = prev.generatingStudyKeys,
@@ -1002,6 +1102,9 @@ class StudyAppViewModel(
                     .ifBlank { null }
 
                 refreshExtractionReport(subjectId)
+                if (summary.succeededCount > 0) {
+                    refreshDocumentIntelligenceStructure(subjectId, forceRebuild = true)
+                }
                 _workspace.update {
                     it.copy(
                         ingestionProgress = null,
@@ -1602,6 +1705,7 @@ class StudyAppViewModel(
                 cloudRepo.invalidateSubjectAnalysisCache(pdfFile.subjectId)
                 val updatedPage = localDao.getPage(fileId, pageNum)
                 refreshExtractionReport(pdfFile.subjectId)
+                refreshDocumentIntelligenceStructure(pdfFile.subjectId, forceRebuild = true, targetFileId = pdfFile.id)
                 _workspace.update {
                     it.copy(isRunningPageOcr = false, currentPageEntity = updatedPage)
                 }
@@ -3236,12 +3340,105 @@ class StudyAppViewModel(
                     maxSnapshots = 2
                 )
                 val queryForRag = if (snippet != null) "$cleanQuestion $snippet" else cleanQuestion
-                val relevantChunks = RagRetriever.retrieveRelevantChunks(
-                    allChunks = allChunks,
-                    query = queryForRag,
-                    scopeFileId = scopeId,
-                    topK = TaskBudgetProfile.CHAT_QA.topKChunks
-                )
+                val workflowIntent = WorkflowIntentClassifier.classify(cleanQuestion)
+                val activeFileIdForDoc = scopeId ?: _workspace.value.selectedPdfFileId
+
+                // WORKFLOW A (Page-based) vs WORKFLOW B (Full-Document Topic Knowledge Assembly)
+                var intelligenceContextBonus = ""
+                val relevantChunks: List<PdfChunkEntity> = when (workflowIntent) {
+                    is QueryWorkflowIntent.PageRequest -> {
+                        val targetFile = allFiles.firstOrNull { it.id == activeFileIdForDoc } ?: allFiles.firstOrNull()
+                        val pageBlocks = if (targetFile != null && docIntelligenceDao != null) {
+                            val existing = docIntelligenceDao.getBlocksForPage(targetFile.id, workflowIntent.pageNumber)
+                            if (existing.isEmpty() && docIntelligenceEngine != null) {
+                                val filePages = allPages.filter { it.pdfFileId == targetFile.id }
+                                runCatching {
+                                    docIntelligenceEngine.ensureExtractedStructure(targetFile, filePages, forceRebuild = false)
+                                }
+                                docIntelligenceDao.getBlocksForPage(targetFile.id, workflowIntent.pageNumber)
+                            } else existing
+                        } else emptyList()
+
+                        if (pageBlocks.isNotEmpty() && targetFile != null) {
+                            intelligenceContextBonus = buildString {
+                                appendLine("\n[WORKFLOW A — COMPLETE PAGE RETRIEVAL]")
+                                appendLine("All ${pageBlocks.size} extracted blocks of Page ${workflowIntent.pageNumber} (${targetFile.displayName}) are provided below.")
+                                appendLine("Explain EVERY concept, definition, equation, table, figure caption, and detail on this page thoroughly without skipping anything.")
+                                appendLine("Mark facts clearly: [Document Fact — ${targetFile.displayName} p.${workflowIntent.pageNumber}], [AI Explanation], and only if helpful [External Knowledge].")
+                            }
+                            pageBlocks.mapIndexed { idx, block ->
+                                PdfChunkEntity(
+                                    pdfFileId = block.documentId,
+                                    subjectId = block.subjectId,
+                                    fileName = block.fileName,
+                                    pageNumber = block.pageNumber,
+                                    chunkIndex = idx,
+                                    text = "[${block.blockType} | ${block.blockId}] ${block.content}",
+                                    normalizedText = block.content.lowercase()
+                                )
+                            }
+                        } else {
+                            // Fallback to exact page chunks from legacy table
+                            val exactPageChunks = allChunks.filter { c ->
+                                c.pageNumber == workflowIntent.pageNumber &&
+                                    (activeFileIdForDoc == null || c.pdfFileId == activeFileIdForDoc)
+                            }
+                            exactPageChunks.ifEmpty {
+                                RagRetriever.retrieveRelevantChunks(
+                                    allChunks = allChunks,
+                                    query = queryForRag,
+                                    scopeFileId = scopeId,
+                                    topK = TaskBudgetProfile.CHAT_QA.topKChunks
+                                )
+                            }
+                        }
+                    }
+
+                    is QueryWorkflowIntent.TopicRequest -> {
+                        val assembledPkg = deepTopicTeachingEngine?.let { engine ->
+                            runCatching {
+                                engine.assembleTopicPackage(
+                                    subjectId = subjectId,
+                                    documentId = scopeId,
+                                    topicQuery = workflowIntent.topicQuery
+                                )
+                            }.getOrNull()
+                        }
+
+                        if (assembledPkg != null && assembledPkg.orderedBlocks.isNotEmpty()) {
+                            intelligenceContextBonus = buildString {
+                                appendLine("\n[WORKFLOW B — FULL-DOCUMENT TOPIC KNOWLEDGE ASSEMBLY]")
+                                appendLine("Topic: ${assembledPkg.resolvedTitle}")
+                                appendLine("Assembled ${assembledPkg.orderedBlocks.size} blocks across pages: ${assembledPkg.sourcePages.joinToString(", ")}")
+                                if (assembledPkg.relatedCrossReferences.isNotEmpty()) {
+                                    appendLine("Cross-chapter links: ${assembledPkg.relatedCrossReferences.take(8).joinToString(" | ")}")
+                                }
+                                if (assembledPkg.missingOrOcrPendingPages.isNotEmpty()) {
+                                    appendLine("Coverage gap warning: OCR-pending/failed pages in document: ${assembledPkg.missingOrOcrPendingPages.joinToString(", ")}")
+                                }
+                                appendLine("Teach ALL assembled blocks in extreme academic depth — never shorten to a brief summary. Clearly separate Document Facts (with clickable citations), AI Explanations, and any External Knowledge.")
+                            }
+                            assembledPkg.orderedBlocks.take(32).mapIndexed { idx, block ->
+                                PdfChunkEntity(
+                                    pdfFileId = block.documentId,
+                                    subjectId = block.subjectId,
+                                    fileName = block.fileName,
+                                    pageNumber = block.pageNumber,
+                                    chunkIndex = idx,
+                                    text = "[${block.blockType} | ${block.blockId}] ${block.content}",
+                                    normalizedText = block.content.lowercase()
+                                )
+                            }
+                        } else {
+                            RagRetriever.retrieveRelevantChunks(
+                                allChunks = allChunks,
+                                query = queryForRag,
+                                scopeFileId = scopeId,
+                                topK = TaskBudgetProfile.CHAT_QA.topKChunks
+                            )
+                        }
+                    }
+                }
                 val memoryData = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
                 val contextBundle = SubjectMemoryEngine.selectContextForQuestion(
                     memory = memoryData,
@@ -3260,6 +3457,10 @@ class StudyAppViewModel(
                     language = preferences.value.language
                 )
                 val useSessionContext = globalAiMem.sessionContextEnabled
+                val combinedSubjectMemory = buildString {
+                    if (contextBundle.targetedMemoryBlock.isNotBlank()) appendLine(contextBundle.targetedMemoryBlock)
+                    if (intelligenceContextBonus.isNotBlank()) appendLine(intelligenceContextBonus)
+                }.trim()
 
                 // Accumulate full Gemini reply silently in background so UI displays the formatted answer ONCE!
                 var fullReply = ""
@@ -3275,7 +3476,7 @@ class StudyAppViewModel(
                     language = preferences.value.language,
                     selectedModel = preferences.value.selectedModel,
                     teachingStyle = _workspace.value.tutorTeachingStyle,
-                    subjectMemoryContext = contextBundle.targetedMemoryBlock,
+                    subjectMemoryContext = combinedSubjectMemory,
                     earlierConversationSummary = if (useSessionContext) contextBundle.earlierConversationSummary else "",
                     customMemoryPromptBlock = customMemoryBlock
                 ).collect { partial ->
@@ -3735,6 +3936,7 @@ class StudyAppViewModel(
                 )
                 cloudRepo.invalidateSubjectAnalysisCache(subjectId)
                 refreshExtractionReport(subjectId)
+                refreshDocumentIntelligenceStructure(subjectId, forceRebuild = true)
                 val activeFileId = _workspace.value.selectedPdfFileId
                 val activePageNum = _workspace.value.currentPageNumber
                 if (!activeFileId.isNullOrBlank()) {
@@ -6166,8 +6368,322 @@ class StudyAppViewModel(
         return firestoreError ?: error
     }
 
+    // --- FULL DOCUMENT INTELLIGENCE & DEEP TOPIC TEACHING PIPELINE ---
+
+    private suspend fun refreshDocumentIntelligenceStructure(
+        subjectId: String,
+        forceRebuild: Boolean = false,
+        targetFileId: String? = null
+    ) {
+        val engine = docIntelligenceEngine ?: return
+        val files = localDao.getPdfFiles(subjectId).let { list ->
+            if (targetFileId.isNullOrBlank()) list else list.filter { it.id == targetFileId }
+        }
+        if (files.isEmpty()) return
+        val allPagesByFile = localDao.getPagesForSubject(subjectId).groupBy { it.pdfFileId }
+        files.forEach { pdf ->
+            runCatching {
+                engine.ensureExtractedStructure(
+                    pdfFile = pdf,
+                    pages = allPagesByFile[pdf.id].orEmpty(),
+                    forceRebuild = forceRebuild
+                )
+            }
+        }
+    }
+
+    /**
+     * Builds or resumes the complete persistent hierarchical Knowledge Map for the active PDF
+     * (or all PDFs in the active subject) in resumable, checkpointed batches.
+     */
+    fun buildOrResumeDocumentKnowledgeMap(
+        pdfFileId: String? = null,
+        forceRebuild: Boolean = false
+    ) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val engine = docIntelligenceEngine ?: return
+        val lang = preferences.value.language
+        if (!networkMonitor.isCurrentlyOnline()) {
+            _docIntelControl.update {
+                it.copy(
+                    indexingError = if (lang == AppLanguage.AR)
+                        "بناء خريطة المعرفة الكاملة يتطلب اتصالاً بالإنترنت."
+                    else "Building the complete Document Knowledge Map requires an active internet connection."
+                )
+            }
+            return
+        }
+        if (knowledgeMapIndexingJob?.isActive == true) return
+
+        knowledgeMapIndexingJob = viewModelScope.launch(Dispatchers.IO) {
+            _docIntelControl.update {
+                it.copy(isIndexing = true, indexingError = null, indexingProgress = null)
+            }
+            try {
+                val allFiles = localDao.getPdfFiles(subjectId)
+                val targetFiles = when {
+                    !pdfFileId.isNullOrBlank() -> allFiles.filter { it.id == pdfFileId }
+                    !_workspace.value.scopeFileId.isNullOrBlank() -> allFiles.filter { it.id == _workspace.value.scopeFileId }
+                    !_workspace.value.selectedPdfFileId.isNullOrBlank() -> allFiles.filter { it.id == _workspace.value.selectedPdfFileId }
+                    else -> allFiles
+                }
+                if (targetFiles.isEmpty()) {
+                    _docIntelControl.update {
+                        it.copy(
+                            isIndexing = false,
+                            indexingError = if (lang == AppLanguage.AR)
+                                "يرجى رفع ملف PDF واحد على الأقل لبناء خريطة المعرفة."
+                            else "Please upload at least one PDF file to build its Knowledge Map."
+                        )
+                    }
+                    return@launch
+                }
+
+                val pagesByFile = localDao.getPagesForSubject(subjectId).groupBy { it.pdfFileId }
+                val selectedModel = preferences.value.selectedModel
+                val subject = currentSubjectsList().firstOrNull { it.id == subjectId }
+
+                for (pdf in targetFiles) {
+                    val result = engine.buildOrResumeKnowledgeMap(
+                        pdfFile = pdf,
+                        pages = pagesByFile[pdf.id].orEmpty(),
+                        language = lang,
+                        userSelectedModel = selectedModel,
+                        forceRebuild = forceRebuild,
+                        onProgress = { progress ->
+                            _docIntelControl.update { it.copy(indexingProgress = progress) }
+                        }
+                    )
+                    // Sync persistent Knowledge Map, Topics & Truthful Coverage to Firestore when signed in
+                    runCatching {
+                        cloudRepo.syncKnowledgeMapAndTopics(
+                            map = result.map,
+                            topics = result.topics,
+                            coverage = result.coverage
+                        )
+                    }
+                    if (subject != null && result.map.status == "COMPLETED") {
+                        val detail = if (lang == AppLanguage.AR)
+                            "تم بناء خريطة المعرفة الكاملة لملف ${pdf.displayName} (${result.topics.size} موضوع ومفهوم)"
+                        else
+                            "Built complete Knowledge Map for ${pdf.displayName} (${result.topics.size} topics & concepts)"
+                        runCatching { cloudRepo.recordActivity(subjectId, subject.title, "ANALYZE", detail) }
+                    }
+                }
+                _docIntelControl.update {
+                    it.copy(isIndexing = false, indexingProgress = null, indexingError = null)
+                }
+            } catch (e: CancellationException) {
+                _docIntelControl.update {
+                    it.copy(
+                        isIndexing = false,
+                        indexingProgress = null,
+                        indexingError = if (lang == AppLanguage.AR)
+                            "تم إيقاف الفهرسة مؤقتاً — تم حفظ آخر دفعة ويمكنك الاستئناف في أي وقت."
+                        else "Indexing paused — progress was saved and you can resume anytime."
+                    )
+                }
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Document Knowledge Map indexing failed", e)
+                _docIntelControl.update {
+                    it.copy(
+                        isIndexing = false,
+                        indexingProgress = null,
+                        indexingError = formatDetailedError(
+                            e,
+                            fallbackAr = "تعذّر إكمال بناء خريطة المعرفة. تم حفظ الدفعات المكتملة ويمكنك الاستئناف.",
+                            fallbackEn = "Knowledge Map indexing paused on error. Completed batches are saved — tap Resume."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelDocumentKnowledgeMapIndexing() {
+        knowledgeMapIndexingJob?.cancel()
+        knowledgeMapIndexingJob = null
+    }
+
+    /**
+     * WORKFLOW B: Topic-Based Deep Teaching.
+     * Assembles ALL relevant blocks across the entire document (non-consecutive pages, nested subtopics,
+     * equations, tables, figures, and cross-chapter references), generates a multi-section professor-grade
+     * explanation with A/B/C provenance tags, verifies coverage honestly, caches locally, and syncs to Firestore.
+     */
+    fun teachTopicInExtremeDetail(
+        topicQuery: String,
+        topicId: String? = null,
+        pdfFileId: String? = null,
+        forceRegenerate: Boolean = false
+    ) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val engine = deepTopicTeachingEngine ?: return
+        val cleanQuery = topicQuery.trim()
+        if (cleanQuery.isBlank() && topicId.isNullOrBlank()) return
+        val lang = preferences.value.language
+
+        deepTopicTeachingJob?.cancel()
+        deepTopicTeachingJob = viewModelScope.launch(Dispatchers.IO) {
+            _docIntelControl.update {
+                it.copy(isTeachingTopic = true, teachingError = null, teachingProgress = null)
+            }
+            try {
+                val allFiles = localDao.getPdfFiles(subjectId)
+                val targetFile = allFiles.firstOrNull { it.id == (pdfFileId ?: _workspace.value.scopeFileId ?: _workspace.value.selectedPdfFileId) }
+                    ?: allFiles.firstOrNull()
+                    ?: throw IllegalStateException(
+                        if (lang == AppLanguage.AR) "لا يوجد ملف PDF محدد." else "No PDF file selected."
+                    )
+                val allPages = localDao.getPagesForSubject(subjectId)
+                val filePages = allPages.filter { it.pdfFileId == targetFile.id }
+
+                // Ensure blocks exist before assembling
+                refreshDocumentIntelligenceStructure(subjectId, forceRebuild = false, targetFileId = targetFile.id)
+
+                val explanation = engine.teachTopicInExtremeDetail(
+                    pdfFile = targetFile,
+                    pages = filePages,
+                    topicQuery = cleanQuery,
+                    topicId = topicId,
+                    language = lang,
+                    userSelectedModel = preferences.value.selectedModel,
+                    includeExternalKnowledge = _docIntelControl.value.includeExternalKnowledge,
+                    forceRegenerate = forceRegenerate,
+                    onProgress = { progress ->
+                        _docIntelControl.update { it.copy(teachingProgress = progress) }
+                    }
+                )
+
+                _docIntelControl.update {
+                    it.copy(
+                        isTeachingTopic = false,
+                        teachingProgress = null,
+                        teachingError = null,
+                        activeExplanationId = explanation.explanationId,
+                        activeExplanationOverride = explanation
+                    )
+                }
+                runCatching { cloudRepo.syncTopicExplanation(explanation) }
+            } catch (e: CancellationException) {
+                _docIntelControl.update { it.copy(isTeachingTopic = false, teachingProgress = null) }
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Deep Topic Teaching failed", e)
+                _docIntelControl.update {
+                    it.copy(
+                        isTeachingTopic = false,
+                        teachingProgress = null,
+                        teachingError = formatDetailedError(
+                            e,
+                            fallbackAr = "تعذّر توليد الشرح الأكاديمي العميق للموضوع.",
+                            fallbackEn = "Could not generate the deep academic topic explanation."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * WORKFLOW A: Complete Page Explanation.
+     * Retrieves ALL extracted blocks of [pageNumber] without reprocessing the entire PDF,
+     * explains every single element on the page with provenance tags, and caches the result.
+     */
+    fun explainPageCompletely(
+        pageNumber: Int,
+        pdfFileId: String? = null,
+        forceRegenerate: Boolean = false
+    ) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val engine = deepTopicTeachingEngine ?: return
+        val lang = preferences.value.language
+
+        deepTopicTeachingJob?.cancel()
+        deepTopicTeachingJob = viewModelScope.launch(Dispatchers.IO) {
+            _docIntelControl.update {
+                it.copy(isTeachingTopic = true, teachingError = null, teachingProgress = null)
+            }
+            try {
+                val allFiles = localDao.getPdfFiles(subjectId)
+                val targetFile = allFiles.firstOrNull { it.id == (pdfFileId ?: _workspace.value.selectedPdfFileId) }
+                    ?: allFiles.firstOrNull()
+                    ?: throw IllegalStateException(
+                        if (lang == AppLanguage.AR) "لا يوجد ملف PDF محدد." else "No PDF file selected."
+                    )
+                val filePages = localDao.getPagesForSubject(subjectId).filter { it.pdfFileId == targetFile.id }
+
+                val explanation = engine.explainCompletePage(
+                    pdfFile = targetFile,
+                    pages = filePages,
+                    pageNumber = pageNumber.coerceIn(1, targetFile.pageCount.coerceAtLeast(1)),
+                    pageSnapshot = null,
+                    language = lang,
+                    userSelectedModel = preferences.value.selectedModel,
+                    forceRegenerate = forceRegenerate
+                )
+
+                _docIntelControl.update {
+                    it.copy(
+                        isTeachingTopic = false,
+                        teachingProgress = null,
+                        teachingError = null,
+                        activeExplanationId = explanation.explanationId,
+                        activeExplanationOverride = explanation
+                    )
+                }
+                runCatching { cloudRepo.syncTopicExplanation(explanation) }
+            } catch (e: CancellationException) {
+                _docIntelControl.update { it.copy(isTeachingTopic = false, teachingProgress = null) }
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Complete Page Explanation failed", e)
+                _docIntelControl.update {
+                    it.copy(
+                        isTeachingTopic = false,
+                        teachingProgress = null,
+                        teachingError = formatDetailedError(
+                            e,
+                            fallbackAr = "تعذّر توليد الشرح الكامل للصفحة.",
+                            fallbackEn = "Could not generate complete page explanation."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun openCachedTopicExplanation(explanationId: String) {
+        val found = documentIntelligenceState.value.cachedExplanations
+            .firstOrNull { it.explanationId == explanationId }
+        _docIntelControl.update {
+            it.copy(
+                activeExplanationId = explanationId,
+                activeExplanationOverride = found,
+                teachingError = null
+            )
+        }
+    }
+
+    fun dismissActiveTopicExplanation() {
+        _docIntelControl.update {
+            it.copy(
+                activeExplanationId = null,
+                activeExplanationOverride = null,
+                teachingError = null
+            )
+        }
+    }
+
+    fun setIncludeExternalKnowledge(enabled: Boolean) {
+        _docIntelControl.update { it.copy(includeExternalKnowledge = enabled) }
+    }
+
     override fun onCleared() {
         super.onCleared()
+        knowledgeMapIndexingJob?.cancel()
+        deepTopicTeachingJob?.cancel()
         // Release all open native PdfRenderer / ParcelFileDescriptor sessions & cached page bitmaps cleanly
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO).launch {
             runCatching { pageRenderer.closeAllSessions() }

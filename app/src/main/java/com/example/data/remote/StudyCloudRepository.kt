@@ -11,6 +11,10 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
+import com.example.data.local.DocumentCoverageEntity
+import com.example.data.local.KnowledgeMapEntity
+import com.example.data.local.KnowledgeTopicEntity
+import com.example.data.local.TopicExplanationEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -18,6 +22,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import org.json.JSONArray
 
 class StudyCloudRepository(
     private val db: FirebaseFirestore,
@@ -170,7 +175,17 @@ class StudyCloudRepository(
         return try {
             val uid = requireUserId()
             val root = userRoot(uid)
-            val childCollections = listOf("artifacts", "flashcards", "quizResults", "chatMessages", "activities")
+            val childCollections = listOf(
+                "artifacts",
+                "flashcards",
+                "quizResults",
+                "chatMessages",
+                "activities",
+                "knowledgeMaps",
+                "knowledgeTopics",
+                "documentCoverage",
+                "topicExplanations"
+            )
             for (collectionName in childCollections) {
                 docPath = "users/$uid/$collectionName"
                 val snap = root.collection(collectionName)
@@ -547,6 +562,434 @@ class StudyCloudRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- FULL DOCUMENT INTELLIGENCE: KNOWLEDGE MAPS, TOPICS, COVERAGE & EXPLANATIONS ---
+
+    private fun sanitizeFirestoreId(raw: String, fallbackPrefix: String): String {
+        val cleaned = raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(128)
+        return cleaned.ifBlank { "${fallbackPrefix}_${System.currentTimeMillis()}" }
+    }
+
+    private fun decodeStringList(json: String, maxItems: Int, maxItemLen: Int = 500): List<String> {
+        if (json.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until minOf(arr.length(), maxItems)) {
+                    val v = arr.optString(i).trim().take(maxItemLen)
+                    if (v.isNotEmpty()) add(v)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun decodeIntList(json: String, maxItems: Int): List<Int> {
+        if (json.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until minOf(arr.length(), maxItems)) {
+                    val v = arr.optInt(i, -1)
+                    if (v >= 0) add(v)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeStringList(items: List<String>): String =
+        JSONArray().apply { items.forEach { put(it) } }.toString()
+
+    private fun encodeIntList(items: List<Int>): String =
+        JSONArray().apply { items.forEach { put(it) } }.toString()
+
+    suspend fun syncKnowledgeMapAndTopics(
+        map: KnowledgeMapEntity,
+        topics: List<KnowledgeTopicEntity>,
+        coverage: DocumentCoverageEntity
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/knowledgeMaps"
+        return try {
+            val uid = requireUserId()
+            val root = userRoot(uid)
+            val safeSubjectId = sanitizeFirestoreId(map.subjectId, "subj")
+            val safeDocumentId = sanitizeFirestoreId(map.documentId, "doc")
+            val safeMapId = sanitizeFirestoreId(map.mapId, "kmap")
+            val safeCoverageId = sanitizeFirestoreId(coverage.coverageId, "cov")
+
+            val allowedStatuses = setOf("PENDING", "IN_PROGRESS", "PARTIAL", "COMPLETED", "FAILED")
+            val safeStatus = if (map.status in allowedStatuses) map.status else "PARTIAL"
+
+            // 1. Upsert KnowledgeMap preserving immutable createdAt on update
+            val mapRef = root.collection("knowledgeMaps").document(safeMapId)
+            docPath = mapRef.path
+            val existingMap = mapRef.get().await()
+            if (existingMap.exists()) {
+                mapRef.update(
+                    mapOf(
+                        "documentName" to map.documentName.trim().take(260).ifBlank { "Document" },
+                        "materialHash" to map.materialHash.take(160),
+                        "status" to safeStatus,
+                        "totalBatches" to map.totalBatches.coerceIn(0, 5000),
+                        "completedBatches" to map.completedBatches.coerceIn(0, 5000),
+                        "lastCompletedBatchIndex" to map.lastCompletedBatchIndex.coerceIn(-1, 5000),
+                        "lastError" to map.lastError.take(600),
+                        "overview" to map.overview.take(6000),
+                        "totalTopics" to map.totalTopics.coerceIn(0, 5000),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                mapRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "subjectId" to safeSubjectId,
+                        "documentId" to safeDocumentId,
+                        "documentName" to map.documentName.trim().take(260).ifBlank { "Document" },
+                        "materialHash" to map.materialHash.take(160),
+                        "status" to safeStatus,
+                        "totalBatches" to map.totalBatches.coerceIn(0, 5000),
+                        "completedBatches" to map.completedBatches.coerceIn(0, 5000),
+                        "lastCompletedBatchIndex" to map.lastCompletedBatchIndex.coerceIn(-1, 5000),
+                        "lastError" to map.lastError.take(600),
+                        "overview" to map.overview.take(6000),
+                        "totalTopics" to map.totalTopics.coerceIn(0, 5000),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            // 2. Upsert DocumentCoverage preserving createdAt
+            val covRef = root.collection("documentCoverage").document(safeCoverageId)
+            docPath = covRef.path
+            val existingCov = covRef.get().await()
+            val safeReasons = decodeStringList(coverage.incompleteReasonsJson, maxItems = 50, maxItemLen = 300)
+            if (existingCov.exists()) {
+                covRef.update(
+                    mapOf(
+                        "documentName" to coverage.documentName.trim().take(260).ifBlank { "Document" },
+                        "totalPages" to coverage.totalPages.coerceIn(0, 100000),
+                        "extractedPages" to coverage.extractedPages.coerceIn(0, 100000),
+                        "ocrPendingPages" to coverage.ocrPendingPages.coerceIn(0, 100000),
+                        "ocrCompletedPages" to coverage.ocrCompletedPages.coerceIn(0, 100000),
+                        "failedPages" to coverage.failedPages.coerceIn(0, 100000),
+                        "totalBlocks" to coverage.totalBlocks.coerceIn(0, 500000),
+                        "analyzedBlocks" to coverage.analyzedBlocks.coerceIn(0, 500000),
+                        "indexedBlocks" to coverage.indexedBlocks.coerceIn(0, 500000),
+                        "unprocessedBlocks" to coverage.unprocessedBlocks.coerceIn(0, 500000),
+                        "failedBlocks" to coverage.failedBlocks.coerceIn(0, 500000),
+                        "tablesProcessed" to coverage.tablesProcessed.coerceIn(0, 100000),
+                        "figuresProcessed" to coverage.figuresProcessed.coerceIn(0, 100000),
+                        "equationsProcessed" to coverage.equationsProcessed.coerceIn(0, 100000),
+                        "fullyComplete" to coverage.isTrulyComplete,
+                        "incompleteReasons" to safeReasons,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                covRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "subjectId" to safeSubjectId,
+                        "documentId" to safeDocumentId,
+                        "documentName" to coverage.documentName.trim().take(260).ifBlank { "Document" },
+                        "totalPages" to coverage.totalPages.coerceIn(0, 100000),
+                        "extractedPages" to coverage.extractedPages.coerceIn(0, 100000),
+                        "ocrPendingPages" to coverage.ocrPendingPages.coerceIn(0, 100000),
+                        "ocrCompletedPages" to coverage.ocrCompletedPages.coerceIn(0, 100000),
+                        "failedPages" to coverage.failedPages.coerceIn(0, 100000),
+                        "totalBlocks" to coverage.totalBlocks.coerceIn(0, 500000),
+                        "analyzedBlocks" to coverage.analyzedBlocks.coerceIn(0, 500000),
+                        "indexedBlocks" to coverage.indexedBlocks.coerceIn(0, 500000),
+                        "unprocessedBlocks" to coverage.unprocessedBlocks.coerceIn(0, 500000),
+                        "failedBlocks" to coverage.failedBlocks.coerceIn(0, 500000),
+                        "tablesProcessed" to coverage.tablesProcessed.coerceIn(0, 100000),
+                        "figuresProcessed" to coverage.figuresProcessed.coerceIn(0, 100000),
+                        "equationsProcessed" to coverage.equationsProcessed.coerceIn(0, 100000),
+                        "fullyComplete" to coverage.isTrulyComplete,
+                        "incompleteReasons" to safeReasons,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            // 3. Replace & batch-write KnowledgeTopics (chunked <= 400 per Firestore batch limit)
+            val topicsCol = root.collection("knowledgeTopics")
+            docPath = topicsCol.path
+            val existingTopicDocs = topicsCol.whereEqualTo("mapId", safeMapId).get().await().documents
+            val existingTopicIds = existingTopicDocs.map { it.id }.toSet()
+            val newTopicIds = topics.map { sanitizeFirestoreId(it.topicId, "kt") }.toSet()
+
+            // Remove stale topics that no longer exist in the rebuilt map
+            val staleDocs = existingTopicDocs.filter { it.id !in newTopicIds }
+            staleDocs.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+
+            val allowedNodeTypes = setOf(
+                "MAIN_TOPIC", "SUBTOPIC", "CONCEPT", "DEFINITION", "PROCESS",
+                "EQUATION", "TABLE", "FIGURE", "CLASSIFICATION", "EXAMPLE", "COMPARISON", "CLINICAL"
+            )
+            topics.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { topic ->
+                    val safeTopicId = sanitizeFirestoreId(topic.topicId, "kt")
+                    val safeParentId = if (topic.parentTopicId.isBlank()) "" else sanitizeFirestoreId(topic.parentTopicId, "kt")
+                    val safeNodeType = if (topic.nodeType in allowedNodeTypes) topic.nodeType else "CONCEPT"
+                    val ref = topicsCol.document(safeTopicId)
+                    val commonFields = mapOf(
+                        "parentTopicId" to safeParentId,
+                        "level" to topic.level.coerceIn(0, 2),
+                        "orderIndex" to topic.orderIndex.coerceIn(0, 50000),
+                        "title" to topic.title.trim().take(220).ifBlank { "Topic" },
+                        "normalizedTitle" to topic.normalizedTitle.take(220),
+                        "summary" to topic.summary.take(2500),
+                        "nodeType" to safeNodeType,
+                        "pageNumbers" to decodeIntList(topic.pageNumbersJson, 250),
+                        "blockIds" to decodeStringList(topic.blockIdsJson, 250, 140),
+                        "definitions" to decodeStringList(topic.definitionsJson, 60, 400),
+                        "terminology" to decodeStringList(topic.terminologyJson, 80, 200),
+                        "mechanisms" to decodeStringList(topic.mechanismsJson, 60, 400),
+                        "equations" to decodeStringList(topic.equationsJson, 60, 300),
+                        "tables" to decodeStringList(topic.tablesJson, 40, 300),
+                        "figures" to decodeStringList(topic.figuresJson, 40, 300),
+                        "examples" to decodeStringList(topic.examplesJson, 40, 300),
+                        "comparisons" to decodeStringList(topic.comparisonsJson, 40, 300),
+                        "clinicalApps" to decodeStringList(topic.clinicalAppsJson, 40, 300),
+                        "relatedTopicIds" to decodeStringList(topic.relatedTopicIdsJson, 40, 128)
+                            .map { sanitizeFirestoreId(it, "kt") },
+                        "crossReferences" to decodeStringList(topic.crossReferencesJson, 40, 300),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (safeTopicId in existingTopicIds) {
+                        batch.update(ref, commonFields)
+                    } else {
+                        batch.set(
+                            ref,
+                            commonFields + mapOf(
+                                "userId" to uid,
+                                "mapId" to safeMapId,
+                                "subjectId" to safeSubjectId,
+                                "documentId" to safeDocumentId,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+                batch.commit().await()
+            }
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncTopicExplanation(explanation: TopicExplanationEntity): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/topicExplanations"
+        return try {
+            val uid = requireUserId()
+            val safeExpId = sanitizeFirestoreId(explanation.explanationId, "texp")
+            val safeSubjectId = sanitizeFirestoreId(explanation.subjectId, "subj")
+            val safeDocId = sanitizeFirestoreId(explanation.documentId, "doc")
+            val safeWorkflow = if (explanation.workflowType == "PAGE") "PAGE" else "TOPIC"
+            val ref = userRoot(uid).collection("topicExplanations").document(safeExpId)
+            docPath = ref.path
+            val existing = ref.get().await()
+            val mutableFields = mapOf(
+                "topicId" to explanation.topicId.take(128),
+                "topicQuery" to explanation.topicQuery.take(300),
+                "pageNumber" to explanation.pageNumber.coerceIn(0, 100000),
+                "materialHash" to explanation.materialHash.take(160),
+                "languageCode" to explanation.languageCode.take(10).ifBlank { "ar" },
+                "title" to explanation.title.trim().take(260).ifBlank { "Explanation" },
+                "fullMarkdown" to explanation.fullMarkdown.trim().take(159_500).ifBlank { "-" },
+                "sourcePageNumbers" to decodeIntList(explanation.sourcePageNumbersJson, 250),
+                "retrievedBlockIds" to decodeStringList(explanation.retrievedBlockIdsJson, 250, 140),
+                "coveredBlockIds" to decodeStringList(explanation.coveredBlockIdsJson, 250, 140),
+                "uncoveredReasons" to decodeStringList(explanation.uncoveredReasonsJson, 30, 300),
+                "coveragePercent" to explanation.coveragePercent.coerceIn(0, 100),
+                "modelUsed" to explanation.modelUsed.take(80),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (existing.exists()) {
+                ref.update(mutableFields).await()
+            } else {
+                ref.set(
+                    mutableFields + mapOf(
+                        "userId" to uid,
+                        "subjectId" to safeSubjectId,
+                        "documentId" to safeDocId,
+                        "workflowType" to safeWorkflow,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    data class CloudDocumentIntelligenceSnapshot(
+        val maps: List<KnowledgeMapEntity>,
+        val topics: List<KnowledgeTopicEntity>,
+        val coverages: List<DocumentCoverageEntity>,
+        val explanations: List<TopicExplanationEntity>
+    )
+
+    suspend fun fetchDocumentIntelligenceForSubject(
+        subjectId: String
+    ): Result<CloudDocumentIntelligenceSnapshot> {
+        if (subjectId.isBlank()) {
+            return Result.success(
+                CloudDocumentIntelligenceSnapshot(emptyList(), emptyList(), emptyList(), emptyList())
+            )
+        }
+        var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/knowledgeMaps"
+        return try {
+            val uid = requireUserId()
+            val root = userRoot(uid)
+            val safeSubjectId = sanitizeFirestoreId(subjectId, "subj")
+
+            docPath = "users/$uid/knowledgeMaps"
+            val mapObjs = root.collection("knowledgeMaps")
+                .whereEqualTo("subjectId", safeSubjectId)
+                .get().await()
+                .toObjects(CloudKnowledgeMap::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+
+            docPath = "users/$uid/knowledgeTopics"
+            val topicObjs = root.collection("knowledgeTopics")
+                .whereEqualTo("subjectId", safeSubjectId)
+                .get().await()
+                .toObjects(CloudKnowledgeTopic::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+
+            docPath = "users/$uid/documentCoverage"
+            val covObjs = root.collection("documentCoverage")
+                .whereEqualTo("subjectId", safeSubjectId)
+                .get().await()
+                .toObjects(CloudDocumentCoverage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+
+            docPath = "users/$uid/topicExplanations"
+            val expObjs = root.collection("topicExplanations")
+                .whereEqualTo("subjectId", safeSubjectId)
+                .get().await()
+                .toObjects(CloudTopicExplanation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+
+            Result.success(
+                CloudDocumentIntelligenceSnapshot(
+                    maps = mapObjs.map { m ->
+                        KnowledgeMapEntity(
+                            mapId = m.id,
+                            subjectId = m.subjectId,
+                            documentId = m.documentId,
+                            documentName = m.documentName,
+                            materialHash = m.materialHash,
+                            status = m.status,
+                            totalBatches = m.totalBatches,
+                            completedBatches = m.completedBatches,
+                            lastCompletedBatchIndex = m.lastCompletedBatchIndex,
+                            lastError = m.lastError,
+                            overview = m.overview,
+                            totalTopics = m.totalTopics,
+                            updatedAtMillis = m.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+                        )
+                    },
+                    topics = topicObjs.map { t ->
+                        KnowledgeTopicEntity(
+                            topicId = t.id,
+                            mapId = t.mapId,
+                            subjectId = t.subjectId,
+                            documentId = t.documentId,
+                            parentTopicId = t.parentTopicId,
+                            level = t.level,
+                            orderIndex = t.orderIndex,
+                            title = t.title,
+                            normalizedTitle = t.normalizedTitle,
+                            summary = t.summary,
+                            nodeType = t.nodeType,
+                            pageNumbersJson = encodeIntList(t.pageNumbers),
+                            blockIdsJson = encodeStringList(t.blockIds),
+                            chunkIdsJson = "[]",
+                            definitionsJson = encodeStringList(t.definitions),
+                            terminologyJson = encodeStringList(t.terminology),
+                            mechanismsJson = encodeStringList(t.mechanisms),
+                            equationsJson = encodeStringList(t.equations),
+                            tablesJson = encodeStringList(t.tables),
+                            figuresJson = encodeStringList(t.figures),
+                            examplesJson = encodeStringList(t.examples),
+                            comparisonsJson = encodeStringList(t.comparisons),
+                            clinicalAppsJson = encodeStringList(t.clinicalApps),
+                            relatedTopicIdsJson = encodeStringList(t.relatedTopicIds),
+                            crossReferencesJson = encodeStringList(t.crossReferences),
+                            updatedAtMillis = t.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+                        )
+                    },
+                    coverages = covObjs.map { c ->
+                        DocumentCoverageEntity(
+                            coverageId = c.id,
+                            subjectId = c.subjectId,
+                            documentId = c.documentId,
+                            documentName = c.documentName,
+                            totalPages = c.totalPages,
+                            extractedPages = c.extractedPages,
+                            ocrPendingPages = c.ocrPendingPages,
+                            ocrCompletedPages = c.ocrCompletedPages,
+                            failedPages = c.failedPages,
+                            totalBlocks = c.totalBlocks,
+                            analyzedBlocks = c.analyzedBlocks,
+                            indexedBlocks = c.indexedBlocks,
+                            unprocessedBlocks = c.unprocessedBlocks,
+                            failedBlocks = c.failedBlocks,
+                            tablesProcessed = c.tablesProcessed,
+                            figuresProcessed = c.figuresProcessed,
+                            equationsProcessed = c.equationsProcessed,
+                            isTrulyComplete = c.fullyComplete,
+                            incompleteReasonsJson = encodeStringList(c.incompleteReasons),
+                            updatedAtMillis = c.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+                        )
+                    },
+                    explanations = expObjs.map { e ->
+                        TopicExplanationEntity(
+                            explanationId = e.id,
+                            subjectId = e.subjectId,
+                            documentId = e.documentId,
+                            workflowType = e.workflowType,
+                            topicId = e.topicId,
+                            topicQuery = e.topicQuery,
+                            pageNumber = e.pageNumber,
+                            materialHash = e.materialHash,
+                            languageCode = e.languageCode,
+                            title = e.title,
+                            fullMarkdown = e.fullMarkdown,
+                            sectionsJson = "[]",
+                            sourcePageNumbersJson = encodeIntList(e.sourcePageNumbers),
+                            retrievedBlockIdsJson = encodeStringList(e.retrievedBlockIds),
+                            coveredBlockIdsJson = encodeStringList(e.coveredBlockIds),
+                            uncoveredReasonsJson = encodeStringList(e.uncoveredReasons),
+                            coveragePercent = e.coveragePercent,
+                            modelUsed = e.modelUsed,
+                            updatedAtMillis = e.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+                        )
+                    }
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, docPath)
             Result.failure(e)
         }
     }

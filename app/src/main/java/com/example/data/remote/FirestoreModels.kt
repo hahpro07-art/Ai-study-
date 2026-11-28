@@ -111,3 +111,108 @@ data class StudyActivity(
     val detail: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class CloudKnowledgeMap(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val subjectId: String = "",
+    val documentId: String = "",
+    val documentName: String = "",
+    val materialHash: String = "",
+    val status: String = "PENDING",
+    val totalBatches: Int = 0,
+    val completedBatches: Int = 0,
+    val lastCompletedBatchIndex: Int = -1,
+    val lastError: String = "",
+    val overview: String = "",
+    val totalTopics: Int = 0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudKnowledgeTopic(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val mapId: String = "",
+    val subjectId: String = "",
+    val documentId: String = "",
+    val parentTopicId: String = "",
+    val level: Int = 0,
+    val orderIndex: Int = 0,
+    val title: String = "",
+    val normalizedTitle: String = "",
+    val summary: String = "",
+    val nodeType: String = "MAIN_TOPIC",
+    val pageNumbers: List<Int> = emptyList(),
+    val blockIds: List<String> = emptyList(),
+    val definitions: List<String> = emptyList(),
+    val terminology: List<String> = emptyList(),
+    val mechanisms: List<String> = emptyList(),
+    val equations: List<String> = emptyList(),
+    val tables: List<String> = emptyList(),
+    val figures: List<String> = emptyList(),
+    val examples: List<String> = emptyList(),
+    val comparisons: List<String> = emptyList(),
+    val clinicalApps: List<String> = emptyList(),
+    val relatedTopicIds: List<String> = emptyList(),
+    val crossReferences: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudDocumentCoverage(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val subjectId: String = "",
+    val documentId: String = "",
+    val documentName: String = "",
+    val totalPages: Int = 0,
+    val extractedPages: Int = 0,
+    val ocrPendingPages: Int = 0,
+    val ocrCompletedPages: Int = 0,
+    val failedPages: Int = 0,
+    val totalBlocks: Int = 0,
+    val analyzedBlocks: Int = 0,
+    val indexedBlocks: Int = 0,
+    val unprocessedBlocks: Int = 0,
+    val failedBlocks: Int = 0,
+    val tablesProcessed: Int = 0,
+    val figuresProcessed: Int = 0,
+    val equationsProcessed: Int = 0,
+    val fullyComplete: Boolean = false,
+    val incompleteReasons: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CloudTopicExplanation(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val subjectId: String = "",
+    val documentId: String = "",
+    val workflowType: String = "TOPIC",
+    val topicId: String = "",
+    val topicQuery: String = "",
+    val pageNumber: Int = 0,
+    val materialHash: String = "",
+    val languageCode: String = "ar",
+    val title: String = "",
+    val fullMarkdown: String = "",
+    val sourcePageNumbers: List<Int> = emptyList(),
+    val retrievedBlockIds: List<String> = emptyList(),
+    val coveredBlockIds: List<String> = emptyList(),
+    val uncoveredReasons: List<String> = emptyList(),
+    val coveragePercent: Int = 0,
+    val modelUsed: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+

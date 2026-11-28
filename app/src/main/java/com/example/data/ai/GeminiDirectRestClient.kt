@@ -421,6 +421,14 @@ object GeminiDirectRestClient {
                 RETURN ONLY VALID RAW JSON (no markdown fences) with keys:
                 {"overview":"string","units":[{"unitTitle":"string","summary":"string","topics":["string"],"fileName":"string","pageNumber":1}],"concepts":[{"term":"string","definition":"string","fileName":"string","pageNumber":1}],"crossFileRelations":[{"title":"string","explanation":"string","sourceFiles":["string"]}],"conflictsAndDuplicates":[{"kind":"DUPLICATE|CONFLICT","topic":"string","details":"string","references":"string"}],"glossary":[{"termArabic":"string","termEnglish":"string","meaning":"string","fileName":"string","pageNumber":1}]}
             """.trimIndent()
+            "doc_km_batch" -> """
+                RETURN ONLY VALID RAW JSON (no markdown fences) with keys:
+                {"batchSummary":"string","topics":[{"title":"string","parentTitle":"string","level":0,"nodeType":"MAIN_TOPIC|SUBTOPIC|CONCEPT|DEFINITION|PROCESS|EQUATION|TABLE|FIGURE|CLASSIFICATION|EXAMPLE|COMPARISON|CLINICAL","summary":"string","pageNumbers":[1],"blockIds":["string"],"definitions":["string"],"terminology":["string"],"mechanisms":["string"],"equations":["string"],"tables":["string"],"figures":["string"],"examples":["string"],"comparisons":["string"],"clinicalApps":["string"],"crossReferences":["string"]}]}
+            """.trimIndent()
+            "doc_km_links" -> """
+                RETURN ONLY VALID RAW JSON (no markdown fences) with keys:
+                {"documentOverview":"string","crossLinks":[{"sourceTopic":"string","targetTopic":"string","relationship":"string"}]}
+            """.trimIndent()
             "qa" -> """
                 RETURN ONLY VALID RAW JSON (no markdown fences) with keys:
                 {"items":[{"question":"string","answer":"string","fileName":"string","pageNumber":1}]}

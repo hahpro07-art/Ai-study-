@@ -1,0 +1,1432 @@
+package com.example.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Functions
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.core.AppLanguage
+import com.example.data.local.DocumentCoverageEntity
+import com.example.data.local.KnowledgeMapEntity
+import com.example.data.local.KnowledgeTopicEntity
+import com.example.data.local.PdfChunkEntity
+import com.example.data.local.PdfFileEntity
+import com.example.data.local.PdfPageEntity
+import com.example.data.local.TopicExplanationEntity
+import com.example.domain.rag.PdfSourceAnchor
+import com.example.ui.theme.studioHairlineBorder
+import com.example.ui.viewmodel.DocumentIntelligenceUiState
+import org.json.JSONArray
+
+private fun decodeJsonStrings(raw: String): List<String> {
+    if (raw.isBlank()) return emptyList()
+    return runCatching {
+        val arr = JSONArray(raw)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i).trim()
+                if (s.isNotEmpty()) add(s)
+            }
+        }
+    }.getOrDefault(emptyList())
+}
+
+private fun decodeJsonInts(raw: String): List<Int> {
+    if (raw.isBlank()) return emptyList()
+    return runCatching {
+        val arr = JSONArray(raw)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val v = arr.optInt(i, -1)
+                if (v > 0) add(v)
+            }
+        }
+    }.getOrDefault(emptyList())
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun InteractiveKnowledgeMapSection(
+    state: DocumentIntelligenceUiState,
+    language: AppLanguage,
+    hasFiles: Boolean,
+    pdfFiles: List<PdfFileEntity>,
+    selectedPdfFileId: String?,
+    currentPageNumber: Int,
+    onBuildOrResumeMap: (pdfFileId: String?, forceRebuild: Boolean) -> Unit,
+    onCancelIndexing: () -> Unit,
+    onTeachTopic: (topicQuery: String, topicId: String?, pdfFileId: String?, forceRegenerate: Boolean) -> Unit,
+    onExplainCurrentPage: (pageNumber: Int, pdfFileId: String?) -> Unit,
+    onOpenCachedExplanation: (String) -> Unit,
+    onJumpToPage: (documentId: String, pageNumber: Int) -> Unit,
+    onOpenAiEngineClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val isAr = language == AppLanguage.AR
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val expandedTopicIds = remember { mutableStateMapOf<String, Boolean>() }
+
+    val activeFile = remember(pdfFiles, selectedPdfFileId) {
+        pdfFiles.firstOrNull { it.id == selectedPdfFileId } ?: pdfFiles.firstOrNull()
+    }
+    val activeMap: KnowledgeMapEntity? = remember(state.knowledgeMaps, activeFile) {
+        state.knowledgeMaps.firstOrNull { it.documentId == activeFile?.id }
+            ?: state.knowledgeMaps.firstOrNull()
+    }
+    val activeTopics = remember(state.knowledgeTopics, activeMap, searchQuery) {
+        val scoped = if (activeMap != null) {
+            state.knowledgeTopics.filter { it.mapId == activeMap.mapId }
+        } else {
+            state.knowledgeTopics
+        }
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) scoped
+        else scoped.filter { t ->
+            t.title.lowercase().contains(q) ||
+                t.summary.lowercase().contains(q) ||
+                t.definitionsJson.lowercase().contains(q) ||
+                t.terminologyJson.lowercase().contains(q) ||
+                t.equationsJson.lowercase().contains(q) ||
+                t.pageNumbersJson.contains(q)
+        }
+    }
+
+    val childrenByParent = remember(activeTopics) {
+        activeTopics.groupBy { it.parentTopicId }
+    }
+    val rootTopics = remember(activeTopics, searchQuery) {
+        if (searchQuery.isNotBlank()) activeTopics
+        else activeTopics.filter { it.level == 0 || it.parentTopicId.isBlank() }
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier.fillMaxSize()
+    ) {
+        // 1. Indexing Control & Resumable Progress Card
+        item {
+            KnowledgeMapHeaderCard(
+                activeFile = activeFile,
+                activeMap = activeMap,
+                state = state,
+                isAr = isAr,
+                hasFiles = hasFiles,
+                onBuildOrResumeMap = onBuildOrResumeMap,
+                onCancelIndexing = onCancelIndexing
+            )
+        }
+
+        // Indexing or Teaching Error
+        val errMsg = state.indexingError ?: state.teachingError
+        if (!errMsg.isNullOrBlank()) {
+            item {
+                AiActionableErrorCard(
+                    message = errMsg,
+                    language = language,
+                    onOpenAiEngineClick = onOpenAiEngineClick,
+                    onRetry = if (hasFiles && !state.isIndexing) {
+                        { onBuildOrResumeMap(activeFile?.id, false) }
+                    } else null
+                )
+            }
+        }
+
+        // Active Teaching Progress Banner
+        if (state.isTeachingTopic) {
+            item {
+                val prog = state.teachingProgress
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
+                            Text(
+                                text = prog?.statusLabel ?: if (isAr) "جارٍ تجميع كل المعرفة وتوليد الشرح العميق..." else "Assembling full-document knowledge & generating deep teaching...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        if (prog != null && prog.totalSections > 1) {
+                            LinearProgressIndicator(
+                                progress = { (prog.currentSection.toFloat() / prog.totalSections.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Search + Quick Deep Topic Teaching + Complete Page Workflow A Bar
+        if (hasFiles) {
+            item {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    border = studioHairlineBorder(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = {
+                                Text(
+                                    if (isAr) "ابحث في خريطة المعرفة أو اكتب موضوعاً لشرحه بالتفصيل..."
+                                    else "Search Knowledge Map or enter any topic for deep teaching...",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(
+                                            Icons.Rounded.Clear,
+                                            contentDescription = if (isAr) "مسح البحث" else "Clear search"
+                                        )
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("knowledge_map_search_input")
+                        )
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (searchQuery.trim().length >= 2) {
+                                Button(
+                                    onClick = {
+                                        onTeachTopic(searchQuery.trim(), null, activeFile?.id, false)
+                                    },
+                                    enabled = !state.isTeachingTopic,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("teach_searched_topic_button")
+                                ) {
+                                    Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        if (isAr) "شرح عميق: ${searchQuery.trim().take(24)}"
+                                        else "Teach Deeply: ${searchQuery.trim().take(24)}"
+                                    )
+                                }
+                            }
+                            if (activeFile != null) {
+                                FilledTonalButton(
+                                    onClick = { onExplainCurrentPage(currentPageNumber, activeFile.id) },
+                                    enabled = !state.isTeachingTopic,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("explain_current_page_workflow_a_button")
+                                ) {
+                                    Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        if (isAr) "شرح كامل للصفحة $currentPageNumber"
+                                        else "Explain Page $currentPageNumber Completely"
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Cached Deep Explanations (0-cost instant revisit)
+        if (state.cachedExplanations.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.History,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (isAr) "الشروحات العميقة المحفوظة (${state.cachedExplanations.size})"
+                            else "Saved Deep Explanations (${state.cachedExplanations.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        state.cachedExplanations.take(8).forEach { exp ->
+                            FilterChip(
+                                selected = state.activeExplanation?.explanationId == exp.explanationId,
+                                onClick = { onOpenCachedExplanation(exp.explanationId) },
+                                label = {
+                                    Text(
+                                        text = "${exp.title.take(30)} (${exp.coveragePercent}%)",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        if (exp.workflowType == "PAGE") Icons.Rounded.Description else Icons.Rounded.School,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                modifier = Modifier.testTag("cached_explanation_chip_${exp.explanationId}")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Document Overview if available
+        if (activeMap != null && activeMap.overview.isNotBlank()) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = if (isAr) "نظرة شاملة على بنية المستند" else "Document Structural Overview",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = activeMap.overview,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Hierarchical Knowledge Map Tree
+        if (rootTopics.isEmpty() && !state.isIndexing) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(18.dp),
+                    border = studioHairlineBorder(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.AccountTree,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(42.dp)
+                        )
+                        Text(
+                            text = if (searchQuery.isNotBlank()) {
+                                if (isAr) "لا توجد مواضيع مطابقة للبحث في الخريطة. يمكنك الضغط على «شرح عميق» للبحث في كامل المستند."
+                                else "No matching topics in the map yet. Tap 'Teach Deeply' above to assemble blocks across the entire document."
+                            } else {
+                                if (isAr) "اضغط «بناء خريطة المعرفة الكاملة» لفهرسة كامل صفحات الـ PDF على دفعات قابلة للاستئناف وبناء شجرة المفاهيم والمعادلات والجداول."
+                                else "Tap 'Build Full Knowledge Map' to index every page of your PDF in resumable batches into a persistent topic, equation, table, and concept tree."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else {
+            items(rootTopics, key = { it.topicId }) { root ->
+                val isExpanded = expandedTopicIds[root.topicId] ?: (searchQuery.isNotBlank())
+                val subtopics = childrenByParent[root.topicId].orEmpty()
+                KnowledgeTopicNodeCard(
+                    topic = root,
+                    subtopics = subtopics,
+                    childrenByParent = childrenByParent,
+                    isExpanded = isExpanded,
+                    isAr = isAr,
+                    isTeaching = state.isTeachingTopic,
+                    onToggleExpand = { expandedTopicIds[root.topicId] = !isExpanded },
+                    onTeachTopic = { t -> onTeachTopic(t.title, t.topicId, t.documentId, false) },
+                    onJumpToPage = { page -> onJumpToPage(root.documentId, page) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun KnowledgeMapHeaderCard(
+    activeFile: PdfFileEntity?,
+    activeMap: KnowledgeMapEntity?,
+    state: DocumentIntelligenceUiState,
+    isAr: Boolean,
+    hasFiles: Boolean,
+    onBuildOrResumeMap: (pdfFileId: String?, forceRebuild: Boolean) -> Unit,
+    onCancelIndexing: () -> Unit
+) {
+    val status = activeMap?.status ?: "PENDING"
+    val canResume = status == "PARTIAL" || status == "FAILED" ||
+        (activeMap != null && activeMap.completedBatches < activeMap.totalBatches && activeMap.totalBatches > 0)
+
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        border = studioHairlineBorder(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = if (isAr) "خريطة المعرفة الكاملة" else "Full Document Knowledge Map",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = activeFile?.displayName ?: if (isAr) "لا يوجد ملف محدد" else "No document selected",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (activeMap != null) {
+                    val statusColor = when (status) {
+                        "COMPLETED" -> MaterialTheme.colorScheme.primary
+                        "IN_PROGRESS" -> MaterialTheme.colorScheme.secondary
+                        "PARTIAL" -> MaterialTheme.colorScheme.tertiary
+                        else -> MaterialTheme.colorScheme.error
+                    }
+                    Surface(
+                        color = statusColor.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = when (status) {
+                                "COMPLETED" -> if (isAr) "مفهرس (${activeMap.totalTopics})" else "Indexed (${activeMap.totalTopics})"
+                                "PARTIAL" -> if (isAr) "جزئي ${activeMap.completedBatches}/${activeMap.totalBatches}" else "Partial ${activeMap.completedBatches}/${activeMap.totalBatches}"
+                                "IN_PROGRESS" -> if (isAr) "جارٍ الفهرسة..." else "Indexing..."
+                                "FAILED" -> if (isAr) "متوقف (قابل للاستئناف)" else "Paused (Resumable)"
+                                else -> if (isAr) "بانتظار الفهرسة" else "Pending"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = statusColor,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            if (state.isIndexing) {
+                val prog = state.indexingProgress
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = prog?.phaseLabel ?: if (isAr) "جارٍ تحليل دفعات المستند..." else "Analyzing document batches...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (prog != null && prog.totalBatches > 0) {
+                            Text(
+                                text = "${prog.currentBatch}/${prog.totalBatches}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { prog?.fraction?.coerceIn(0.05f, 1f) ?: 0.15f },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = onCancelIndexing,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("cancel_knowledge_map_indexing_button")
+                    ) {
+                        Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isAr) "إيقاف مؤقت (حفظ التقدم)" else "Pause (Save Progress)")
+                    }
+                }
+            } else {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        onClick = { onBuildOrResumeMap(activeFile?.id, false) },
+                        enabled = hasFiles,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.testTag("build_full_knowledge_map_button")
+                    ) {
+                        Icon(
+                            if (canResume) Icons.Rounded.PlayArrow else Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            when {
+                                canResume -> if (isAr) "استئناف الفهرسة" else "Resume Indexing"
+                                activeMap == null -> if (isAr) "بناء خريطة المعرفة الكاملة" else "Build Full Knowledge Map"
+                                else -> if (isAr) "تحديث الخريطة" else "Verify / Update Map"
+                            }
+                        )
+                    }
+                    if (activeMap != null) {
+                        OutlinedButton(
+                            onClick = { onBuildOrResumeMap(activeFile?.id, true) },
+                            enabled = hasFiles,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("rebuild_full_knowledge_map_button")
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isAr) "إعادة بناء" else "Rebuild")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun KnowledgeTopicNodeCard(
+    topic: KnowledgeTopicEntity,
+    subtopics: List<KnowledgeTopicEntity>,
+    childrenByParent: Map<String, List<KnowledgeTopicEntity>>,
+    isExpanded: Boolean,
+    isAr: Boolean,
+    isTeaching: Boolean,
+    onToggleExpand: () -> Unit,
+    onTeachTopic: (KnowledgeTopicEntity) -> Unit,
+    onJumpToPage: (Int) -> Unit
+) {
+    val pages = remember(topic.pageNumbersJson) { decodeJsonInts(topic.pageNumbersJson) }
+    val definitions = remember(topic.definitionsJson) { decodeJsonStrings(topic.definitionsJson) }
+    val terminology = remember(topic.terminologyJson) { decodeJsonStrings(topic.terminologyJson) }
+    val mechanisms = remember(topic.mechanismsJson) { decodeJsonStrings(topic.mechanismsJson) }
+    val equations = remember(topic.equationsJson) { decodeJsonStrings(topic.equationsJson) }
+    val tables = remember(topic.tablesJson) { decodeJsonStrings(topic.tablesJson) }
+    val figures = remember(topic.figuresJson) { decodeJsonStrings(topic.figuresJson) }
+    val clinicalApps = remember(topic.clinicalAppsJson) { decodeJsonStrings(topic.clinicalAppsJson) }
+    val crossRefs = remember(topic.crossReferencesJson) { decodeJsonStrings(topic.crossReferencesJson) }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        border = studioHairlineBorder(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("knowledge_topic_card_${topic.topicId}")
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpand),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (isAr) "توسيع أو طي الموضوع" else "Expand or collapse topic",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = topic.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (topic.summary.isNotBlank()) {
+                        Text(
+                            text = topic.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = if (isExpanded) 8 else 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                FilledTonalButton(
+                    onClick = { onTeachTopic(topic) },
+                    enabled = !isTeaching,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("teach_topic_button_${topic.topicId}")
+                ) {
+                    Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (isAr) "شرح عميق" else "Teach",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+
+            // Clickable page reference chips + academic artifact counts
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                pages.take(10).forEach { p ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .clickable { onJumpToPage(p) }
+                            .testTag("topic_page_chip_${topic.topicId}_$p")
+                    ) {
+                        Text(
+                            text = if (isAr) "ص $p" else "p.$p",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                if (pages.size > 10) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = "+${pages.size - 10}",
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                if (equations.isNotEmpty()) {
+                    MiniBadge(Icons.Rounded.Functions, "${equations.size}", MaterialTheme.colorScheme.tertiary)
+                }
+                if (tables.isNotEmpty()) {
+                    MiniBadge(Icons.Rounded.TableChart, "${tables.size}", MaterialTheme.colorScheme.secondary)
+                }
+                if (figures.isNotEmpty()) {
+                    MiniBadge(Icons.Rounded.Image, "${figures.size}", MaterialTheme.colorScheme.primary)
+                }
+                if (subtopics.isNotEmpty()) {
+                    MiniBadge(Icons.Rounded.AccountTree, "${subtopics.size}", MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            AnimatedVisibility(visible = isExpanded) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(top = 4.dp)
+                ) {
+                    HorizontalDivider()
+                    if (definitions.isNotEmpty()) {
+                        DetailBulletGroup(
+                            title = if (isAr) "التعريفات الدقيقة" else "Key Definitions",
+                            items = definitions
+                        )
+                    }
+                    if (terminology.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            terminology.take(12).forEach { term ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = term,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (mechanisms.isNotEmpty()) {
+                        DetailBulletGroup(
+                            title = if (isAr) "الآليات والمسارات" else "Mechanisms & Processes",
+                            items = mechanisms
+                        )
+                    }
+                    if (equations.isNotEmpty()) {
+                        DetailBulletGroup(
+                            title = if (isAr) "المعادلات والصيغ" else "Equations & Formulas",
+                            items = equations
+                        )
+                    }
+                    if (tables.isNotEmpty()) {
+                        DetailBulletGroup(
+                            title = if (isAr) "الجداول" else "Tables",
+                            items = tables
+                        )
+                    }
+                    if (figures.isNotEmpty()) {
+                        DetailBulletGroup(
+                            title = if (isAr) "الأشكال والرسوم" else "Figures & Diagrams",
+                            items = figures
+                        )
+                    }
+                    if (clinicalApps.isNotEmpty()) {
+                        DetailBulletGroup(
+                            title = if (isAr) "التطبيقات السريرية والعملية" else "Clinical & Practical Applications",
+                            items = clinicalApps
+                        )
+                    }
+                    if (crossRefs.isNotEmpty()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Hub,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (isAr) "روابط عبر الفصول:" else "Cross-Chapter Links:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.secondary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        crossRefs.take(6).forEach { ref ->
+                            Text(
+                                text = "• $ref",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    // Nested Subtopics & Concepts
+                    if (subtopics.isNotEmpty()) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(start = 10.dp, top = 4.dp)
+                        ) {
+                            subtopics.forEach { sub ->
+                                val subPages = remember(sub.pageNumbersJson) { decodeJsonInts(sub.pageNumbersJson) }
+                                val concepts = childrenByParent[sub.topicId].orEmpty()
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = sub.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            OutlinedButton(
+                                                onClick = { onTeachTopic(sub) },
+                                                enabled = !isTeaching,
+                                                shape = RoundedCornerShape(8.dp),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(
+                                                    if (isAr) "شرح" else "Teach",
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            }
+                                        }
+                                        if (sub.summary.isNotBlank()) {
+                                            Text(
+                                                text = sub.summary,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (subPages.isNotEmpty()) {
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                subPages.take(8).forEach { sp ->
+                                                    Surface(
+                                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        modifier = Modifier.clickable { onJumpToPage(sp) }
+                                                    ) {
+                                                        Text(
+                                                            text = if (isAr) "ص $sp" else "p.$sp",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (concepts.isNotEmpty()) {
+                                            concepts.forEach { concept ->
+                                                Text(
+                                                    text = "↳ ${concept.title}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier
+                                                        .clickable { onTeachTopic(concept) }
+                                                        .padding(top = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniBadge(icon: ImageVector, label: String, tint: Color) {
+    Surface(
+        color = tint.copy(alpha = 0.12f),
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(13.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall, color = tint, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun DetailBulletGroup(title: String, items: List<String>) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.Bold
+        )
+        items.take(8).forEach { entry ->
+            Text(
+                text = "• $entry",
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DocumentCoverageDashboardSection(
+    coverages: List<DocumentCoverageEntity>,
+    language: AppLanguage,
+    isIndexing: Boolean,
+    isRunningOcr: Boolean,
+    onRunRemainingOcr: () -> Unit,
+    onResumeIndexing: (documentId: String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isAr = language == AppLanguage.AR
+
+    LazyColumn(
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier.fillMaxSize()
+    ) {
+        if (coverages.isEmpty()) {
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(16.dp),
+                    border = studioHairlineBorder(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Verified,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(40.dp)
+                        )
+                        Text(
+                            text = if (isAr) "ارفع ملف PDF لبدء تتبع التغطية الحقيقية لكل صفحة وكتلة وجدول ومعادلة."
+                            else "Upload a PDF to track truthful page, block, table, figure, and equation coverage.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else {
+            items(coverages, key = { it.coverageId }) { cov ->
+                val reasons = remember(cov.incompleteReasonsJson) { decodeJsonStrings(cov.incompleteReasonsJson) }
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    border = studioHairlineBorder(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("coverage_card_${cov.documentId}")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = cov.documentName,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            val badgeColor = if (cov.isTrulyComplete) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.error
+                            Surface(
+                                color = badgeColor.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        if (cov.isTrulyComplete) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+                                        contentDescription = null,
+                                        tint = badgeColor,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = if (cov.isTrulyComplete) {
+                                            if (isAr) "مكتمل 100%" else "Truly Complete"
+                                        } else {
+                                            if (isAr) "غير مكتمل (${cov.blockCoveragePercent}%)" else "Incomplete (${cov.blockCoveragePercent}%)"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = badgeColor,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        LinearProgressIndicator(
+                            progress = { (cov.blockCoveragePercent / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CoverageMetricTile(
+                                label = if (isAr) "الصفحات المستخرجة" else "Extracted Pages",
+                                value = "${cov.extractedPages} / ${cov.totalPages}"
+                            )
+                            CoverageMetricTile(
+                                label = if (isAr) "بانتظار OCR" else "OCR Pending",
+                                value = "${cov.ocrPendingPages}",
+                                highlightWarning = cov.ocrPendingPages > 0
+                            )
+                            CoverageMetricTile(
+                                label = if (isAr) "الكتل المفهرسة" else "Indexed Blocks",
+                                value = "${cov.indexedBlocks} / ${cov.totalBlocks}"
+                            )
+                            CoverageMetricTile(
+                                label = if (isAr) "كتل غير مفهرسة" else "Unprocessed Blocks",
+                                value = "${cov.unprocessedBlocks}",
+                                highlightWarning = cov.unprocessedBlocks > 0
+                            )
+                            CoverageMetricTile(
+                                label = if (isAr) "الجداول" else "Tables",
+                                value = "${cov.tablesProcessed}"
+                            )
+                            CoverageMetricTile(
+                                label = if (isAr) "المعادلات" else "Equations",
+                                value = "${cov.equationsProcessed}"
+                            )
+                            CoverageMetricTile(
+                                label = if (isAr) "الأشكال" else "Figures",
+                                value = "${cov.figuresProcessed}"
+                            )
+                        }
+
+                        if (reasons.isNotEmpty()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = if (isAr) "تقرير الفجوات الشفاف:" else "Truthful Coverage Gaps:",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.error,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    reasons.forEach { reason ->
+                                        Text(
+                                            text = "• $reason",
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (cov.ocrPendingPages > 0) {
+                                Button(
+                                    onClick = onRunRemainingOcr,
+                                    enabled = !isRunningOcr,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("coverage_run_ocr_button")
+                                ) {
+                                    Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        if (isRunningOcr) {
+                                            if (isAr) "جارٍ تشغيل OCR..." else "Running OCR..."
+                                        } else {
+                                            if (isAr) "تشغيل OCR للصفحات المتبقية (${cov.ocrPendingPages})"
+                                            else "Run Vision OCR (${cov.ocrPendingPages} pending)"
+                                        }
+                                    )
+                                }
+                            }
+                            if (cov.unprocessedBlocks > 0 || !cov.isTrulyComplete) {
+                                FilledTonalButton(
+                                    onClick = { onResumeIndexing(cov.documentId) },
+                                    enabled = !isIndexing,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("coverage_resume_indexing_button_${cov.documentId}")
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (isAr) "استئناف فهرسة المستند" else "Resume Document Indexing")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoverageMetricTile(
+    label: String,
+    value: String,
+    highlightWarning: Boolean = false
+) {
+    Surface(
+        color = if (highlightWarning) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
+        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (highlightWarning) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DeepTopicExplanationReaderView(
+    explanation: TopicExplanationEntity,
+    language: AppLanguage,
+    includeExternalKnowledge: Boolean,
+    isRegenerating: Boolean,
+    pdfFiles: List<PdfFileEntity>,
+    pdfPages: List<PdfPageEntity>,
+    pdfChunks: List<PdfChunkEntity>,
+    onToggleExternalKnowledge: (Boolean) -> Unit,
+    onRegenerate: () -> Unit,
+    onDismiss: () -> Unit,
+    onNavigateToSourceAnchor: (PdfSourceAnchor) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isAr = language == AppLanguage.AR
+    val sourcePages = remember(explanation.sourcePageNumbersJson) { decodeJsonInts(explanation.sourcePageNumbersJson) }
+    val retrievedBlocks = remember(explanation.retrievedBlockIdsJson) { decodeJsonStrings(explanation.retrievedBlockIdsJson) }
+    val coveredBlocks = remember(explanation.coveredBlockIdsJson) { decodeJsonStrings(explanation.coveredBlockIdsJson) }
+    val uncoveredReasons = remember(explanation.uncoveredReasonsJson) { decodeJsonStrings(explanation.uncoveredReasonsJson) }
+    val targetDocName = remember(pdfFiles, explanation.documentId) {
+        pdfFiles.firstOrNull { it.id == explanation.documentId }?.displayName
+            ?: pdfFiles.firstOrNull()?.displayName.orEmpty()
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("deep_topic_explanation_reader")
+    ) {
+        // Header bar
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("close_deep_explanation_button")
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = if (isAr) "العودة لخريطة المعرفة" else "Back to Knowledge Map"
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (explanation.workflowType == "PAGE") {
+                            if (isAr) "المسار A • شرح كامل للصفحة" else "Workflow A • Complete Page Teaching"
+                        } else {
+                            if (isAr) "المسار B • شرح أكاديمي عميق للموضوع" else "Workflow B • Deep Topic Teaching"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = explanation.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                OutlinedButton(
+                    onClick = onRegenerate,
+                    enabled = !isRegenerating,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.testTag("regenerate_deep_explanation_button")
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (isAr) "إعادة توليد" else "Regenerate")
+                }
+            }
+        }
+
+        // Truthful Coverage Verification & Provenance Legend Card
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                border = studioHairlineBorder(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Verified,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (isAr) "التغطية المصدرية: ${coveredBlocks.size}/${retrievedBlocks.size} كتلة (${explanation.coveragePercent}%)"
+                                else "Verified Source Coverage: ${coveredBlocks.size}/${retrievedBlocks.size} blocks (${explanation.coveragePercent}%)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    // Clickable source page chips
+                    if (sourcePages.isNotEmpty() && targetDocName.isNotBlank()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            sourcePages.forEach { p ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.clickable {
+                                        onNavigateToSourceAnchor(
+                                            PdfSourceAnchor(
+                                                documentName = targetDocName,
+                                                pageNumber = p,
+                                                exactQuote = explanation.title
+                                            )
+                                        )
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (isAr) "ص $p" else "p.$p",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Provenance Legend (A / B / C)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ProvenancePill(
+                            label = if (isAr) "A • حقائق من المستند" else "A • Document Facts",
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        ProvenancePill(
+                            label = if (isAr) "B • شرح أكاديمي" else "B • AI Explanation",
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        ProvenancePill(
+                            label = if (isAr) "C • إثراء خارجي" else "C • External Knowledge",
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    }
+
+                    // Optional External Knowledge Toggle (for Workflow B)
+                    if (explanation.workflowType == "TOPIC") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isAr) "تضمين معلومات إضافية خارجية (C) بوضوح" else "Include clearly labeled External Knowledge (C)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = includeExternalKnowledge,
+                                onCheckedChange = onToggleExternalKnowledge
+                            )
+                        }
+                    }
+
+                    if (uncoveredReasons.isNotEmpty()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                uncoveredReasons.forEach { reason ->
+                                    Text(
+                                        text = "• $reason",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Full Bilingual Academic Explanation Body with Clickable Citations
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                border = studioHairlineBorder(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Box(modifier = Modifier.padding(16.dp)) {
+                    BilingualEducationalText(
+                        rawText = explanation.fullMarkdown,
+                        language = language,
+                        pdfFiles = pdfFiles,
+                        pdfPages = pdfPages,
+                        pdfChunks = pdfChunks,
+                        onNavigateToSourceAnchor = onNavigateToSourceAnchor
+                    )
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+@Composable
+private fun ProvenancePill(label: String, color: Color) {
+    Surface(
+        color = color.copy(alpha = 0.13f),
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}

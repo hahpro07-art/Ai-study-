@@ -306,3 +306,198 @@ test("Artifacts, flashcards, quizResults, chatMessages, and activities enforce s
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("flashcards").get());
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("chatMessages").get());
 });
+
+test("Document Intelligence collections (knowledgeMaps, knowledgeTopics, documentCoverage, topicExplanations) enforce schema, ownership & immutability", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const ts = new Date(Date.now() - 8000);
+  const tsUpdate = new Date(Date.now() - 1000);
+
+  // 1. knowledgeMaps create + partial checkpoint update + ghost field denial + cross-user denial
+  const mapRef = aliceDb.collection("users").doc(ALICE_UID).collection("knowledgeMaps").doc("km_doc_1");
+  await assertSucceeds(
+    mapRef.set({
+      userId: ALICE_UID,
+      subjectId: "subj_1",
+      documentId: "doc_1",
+      documentName: "Medical_Biochemistry.pdf",
+      materialHash: "abc123hash",
+      status: "IN_PROGRESS",
+      totalBatches: 18,
+      completedBatches: 4,
+      lastCompletedBatchIndex: 3,
+      lastError: "",
+      overview: "",
+      totalTopics: 14,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    mapRef.update({
+      status: "COMPLETED",
+      completedBatches: 18,
+      lastCompletedBatchIndex: 17,
+      overview: "Complete biochemistry curriculum map.",
+      totalTopics: 62,
+      updatedAt: tsUpdate,
+    })
+  );
+  await assertFails(
+    mapRef.update({
+      createdAt: tsUpdate,
+      updatedAt: tsUpdate,
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("knowledgeMaps").doc("km_doc_1").get()
+  );
+  await assertFails(
+    unauthDb.collection("users").doc(ALICE_UID).collection("knowledgeMaps").get()
+  );
+
+  // 2. knowledgeTopics create + update + invalid nodeType rejection
+  const topicRef = aliceDb.collection("users").doc(ALICE_UID).collection("knowledgeTopics").doc("kt_glycolysis");
+  await assertSucceeds(
+    topicRef.set({
+      userId: ALICE_UID,
+      mapId: "km_doc_1",
+      subjectId: "subj_1",
+      documentId: "doc_1",
+      parentTopicId: "kt_metabolism",
+      level: 1,
+      orderIndex: 3,
+      title: "Glycolysis",
+      normalizedTitle: "glycolysis",
+      summary: "Cytosolic 10-step pathway converting glucose into 2 pyruvate molecules.",
+      nodeType: "PROCESS",
+      pageNumbers: [12, 18, 24, 35, 67],
+      blockIds: ["doc_1_block_012_001", "doc_1_block_018_003"],
+      definitions: ["Glycolysis is the metabolic pathway that converts glucose into pyruvate."],
+      terminology: ["Hexokinase", "PFK-1", "Pyruvate kinase"],
+      mechanisms: ["Investment phase (2 ATP)", "Payoff phase (4 ATP, 2 NADH)"],
+      equations: ["Glucose + 2 NAD+ + 2 ADP + 2 Pi -> 2 Pyruvate + 2 NADH + 2 ATP"],
+      tables: ["Table 4.1: Regulatory enzymes of glycolysis"],
+      figures: ["Fig 4.2: Energy investment and payoff stages"],
+      examples: ["Anaerobic glycolysis in RBCs"],
+      comparisons: ["Aerobic vs anaerobic fate of pyruvate"],
+      clinicalApps: ["Pyruvate kinase deficiency hemolytic anemia"],
+      relatedTopicIds: ["kt_tca_cycle"],
+      crossReferences: ["TCA Cycle: Pyruvate enters mitochondria under aerobic conditions"],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("knowledgeTopics").where("subjectId", "==", "subj_1").get()
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("knowledgeTopics").doc("kt_bad").set({
+      userId: ALICE_UID,
+      mapId: "km_doc_1",
+      subjectId: "subj_1",
+      documentId: "doc_1",
+      parentTopicId: "",
+      level: 0,
+      orderIndex: 0,
+      title: "Invalid",
+      normalizedTitle: "invalid",
+      summary: "",
+      nodeType: "NOT_A_VALID_TYPE",
+      pageNumbers: [],
+      blockIds: [],
+      definitions: [],
+      terminology: [],
+      mechanisms: [],
+      equations: [],
+      tables: [],
+      figures: [],
+      examples: [],
+      comparisons: [],
+      clinicalApps: [],
+      relatedTopicIds: [],
+      crossReferences: [],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // 3. documentCoverage create + update + cross-user denial
+  const covRef = aliceDb.collection("users").doc(ALICE_UID).collection("documentCoverage").doc("cov_doc_1");
+  await assertSucceeds(
+    covRef.set({
+      userId: ALICE_UID,
+      subjectId: "subj_1",
+      documentId: "doc_1",
+      documentName: "Medical_Biochemistry.pdf",
+      totalPages: 180,
+      extractedPages: 176,
+      ocrPendingPages: 4,
+      ocrCompletedPages: 2,
+      failedPages: 0,
+      totalBlocks: 840,
+      analyzedBlocks: 820,
+      indexedBlocks: 820,
+      unprocessedBlocks: 20,
+      failedBlocks: 0,
+      tablesProcessed: 24,
+      figuresProcessed: 38,
+      equationsProcessed: 42,
+      fullyComplete: false,
+      incompleteReasons: ["Pages requiring Vision OCR (4): 45, 46, 91, 132"],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    covRef.update({
+      extractedPages: 180,
+      ocrPendingPages: 0,
+      ocrCompletedPages: 6,
+      indexedBlocks: 840,
+      unprocessedBlocks: 0,
+      fullyComplete: true,
+      incompleteReasons: [],
+      updatedAt: tsUpdate,
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("documentCoverage").get());
+
+  // 4. topicExplanations create + update + invalid workflowType rejection
+  const expRef = aliceDb.collection("users").doc(ALICE_UID).collection("topicExplanations").doc("exp_topic_glycolysis");
+  await assertSucceeds(
+    expRef.set({
+      userId: ALICE_UID,
+      subjectId: "subj_1",
+      documentId: "doc_1",
+      workflowType: "TOPIC",
+      topicId: "kt_glycolysis",
+      topicQuery: "Explain Glycolysis in extreme detail",
+      pageNumber: 0,
+      materialHash: "abc123hash",
+      languageCode: "en",
+      title: "Glycolysis",
+      fullMarkdown: "## Part 1: Foundations\nGlycolysis converts glucose to pyruvate [Medical_Biochemistry.pdf - p. 12].",
+      sourcePageNumbers: [12, 18, 24, 35, 67],
+      retrievedBlockIds: ["doc_1_block_012_001", "doc_1_block_018_003"],
+      coveredBlockIds: ["doc_1_block_012_001", "doc_1_block_018_003"],
+      uncoveredReasons: [],
+      coveragePercent: 100,
+      modelUsed: "gemini-3.8-flash",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    expRef.update({
+      fullMarkdown: "## Updated Comprehensive Glycolysis Lecture...",
+      coveragePercent: 100,
+      updatedAt: tsUpdate,
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("topicExplanations").doc("exp_topic_glycolysis").get()
+  );
+});
+

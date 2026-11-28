@@ -125,6 +125,7 @@ import com.example.ui.components.WorkspaceSplitDisplayMode
 import com.example.ui.theme.SubjectAccentColors
 import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.AutonomousTutorUiState
+import com.example.ui.viewmodel.DocumentIntelligenceUiState
 import com.example.ui.viewmodel.WorkspaceUiState
 import java.io.File
 
@@ -139,6 +140,7 @@ fun SubjectWorkspaceScreen(
     language: AppLanguage = AppLanguage.AR,
     workspace: WorkspaceUiState,
     autonomousTutorState: AutonomousTutorUiState = AutonomousTutorUiState(),
+    documentIntelligenceState: DocumentIntelligenceUiState = DocumentIntelligenceUiState(),
     pdfFiles: List<PdfFileEntity>,
     pdfPages: List<PdfPageEntity> = emptyList(),
     pdfChunks: List<PdfChunkEntity> = emptyList(),
@@ -237,7 +239,14 @@ fun SubjectWorkspaceScreen(
     classroomActions: ClassroomActions = ClassroomActions(),
     initialSplitDisplayMode: WorkspaceSplitDisplayMode = WorkspaceSplitDisplayMode.SPLIT,
     initialSplitRatio: Float = 0.56f,
-    onPersistSplitLayout: (WorkspaceSplitDisplayMode, Float) -> Unit = { _, _ -> }
+    onPersistSplitLayout: (WorkspaceSplitDisplayMode, Float) -> Unit = { _, _ -> },
+    onBuildOrResumeKnowledgeMap: (pdfFileId: String?, forceRebuild: Boolean) -> Unit = { _, _ -> },
+    onCancelKnowledgeMapIndexing: () -> Unit = {},
+    onTeachTopicDeeply: (topicQuery: String, topicId: String?, pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _, _, _ -> },
+    onExplainPageCompletely: (pageNumber: Int, pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _, _ -> },
+    onOpenCachedExplanation: (String) -> Unit = {},
+    onDismissActiveExplanation: () -> Unit = {},
+    onToggleExternalKnowledge: (Boolean) -> Unit = {}
 ) {
     var isPdfFullscreen by rememberSaveable { mutableStateOf(false) }
     var showAiMemoryDialog by remember { mutableStateOf(false) }
@@ -556,7 +565,19 @@ fun SubjectWorkspaceScreen(
                             pdfChunks = pdfChunks,
                             onNavigateToSourceAnchor = handleSourceAnchorNavigation,
                             language = language,
-                            onOpenAiEngineClick = onOpenAiEngineClick
+                            onOpenAiEngineClick = onOpenAiEngineClick,
+                            documentIntelligenceState = documentIntelligenceState,
+                            selectedPdfFileId = workspace.selectedPdfFileId,
+                            currentPageNumber = workspace.currentPageNumber,
+                            isRunningOcr = autonomousTutorState.isRunningRemainingOcr || workspace.isRunningPageOcr,
+                            onBuildOrResumeKnowledgeMap = onBuildOrResumeKnowledgeMap,
+                            onCancelKnowledgeMapIndexing = onCancelKnowledgeMapIndexing,
+                            onTeachTopicDeeply = onTeachTopicDeeply,
+                            onExplainPageCompletely = onExplainPageCompletely,
+                            onOpenCachedExplanation = onOpenCachedExplanation,
+                            onDismissActiveExplanation = onDismissActiveExplanation,
+                            onToggleExternalKnowledge = onToggleExternalKnowledge,
+                            onRunRemainingOcr = onRunRemainingOcr
                         )
                     }
                 }

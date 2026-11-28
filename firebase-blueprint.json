@@ -30,7 +30,7 @@
         "subjectId": { "type": "string", "description": "Parent subject document ID" },
         "mode": {
           "type": "string",
-          "enum": ["KNOWLEDGE_BASE", "EXPLAIN", "EXPLAIN_3D", "SUMMARY", "SIMPLIFIED", "DETAILED", "QA", "COMPARISON", "EXAM_REVIEW"]
+          "enum": ["KNOWLEDGE_BASE", "EXPLAIN", "WHITEBOARD", "EXPLAIN_3D", "SUMMARY", "SIMPLIFIED", "DETAILED", "QA", "COMPARISON", "EXAM_REVIEW"]
         },
         "title": { "type": "string", "description": "Artifact display title" },
         "content": { "type": "string", "description": "Generated study text or structured content" },
@@ -104,6 +104,121 @@
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
       },
       "required": ["userId", "subjectId", "subjectTitle", "activityType", "detail", "createdAt"]
+    },
+    "CloudKnowledgeMap": {
+      "title": "CloudKnowledgeMap",
+      "description": "Persistent document Knowledge Map root metadata and resumable batch checkpoint.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "subjectId": { "type": "string", "description": "Parent subject document ID" },
+        "documentId": { "type": "string", "description": "Document identifier" },
+        "documentName": { "type": "string", "description": "Document display filename" },
+        "materialHash": { "type": "string", "description": "SHA-256 content hash for cache validation" },
+        "status": { "type": "string", "enum": ["PENDING", "IN_PROGRESS", "PARTIAL", "COMPLETED", "FAILED"] },
+        "totalBatches": { "type": "integer", "description": "Total semantic batches in document" },
+        "completedBatches": { "type": "integer", "description": "Successfully processed batches" },
+        "lastCompletedBatchIndex": { "type": "integer", "description": "Last completed 0-based batch index (-1 if none)" },
+        "lastError": { "type": "string", "description": "Latest recoverable error message if any" },
+        "overview": { "type": "string", "description": "Academic document overview" },
+        "totalTopics": { "type": "integer", "description": "Total hierarchical topic nodes" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": ["userId", "subjectId", "documentId", "documentName", "materialHash", "status", "totalBatches", "completedBatches", "lastCompletedBatchIndex", "lastError", "overview", "totalTopics", "createdAt", "updatedAt"]
+    },
+    "CloudKnowledgeTopic": {
+      "title": "CloudKnowledgeTopic",
+      "description": "Hierarchical Knowledge Map topic, subtopic, or nested concept with page/block references and academic metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "mapId": { "type": "string", "description": "Parent knowledge map ID" },
+        "subjectId": { "type": "string", "description": "Parent subject ID" },
+        "documentId": { "type": "string", "description": "Parent document ID" },
+        "parentTopicId": { "type": "string", "description": "Parent topic ID or empty string for root topics" },
+        "level": { "type": "integer", "description": "Hierarchy depth (0=Main Topic, 1=Subtopic, 2=Concept)" },
+        "orderIndex": { "type": "integer", "description": "Display sequence order" },
+        "title": { "type": "string", "description": "Topic title" },
+        "normalizedTitle": { "type": "string", "description": "Normalized searchable title" },
+        "summary": { "type": "string", "description": "Detailed factual summary" },
+        "nodeType": {
+          "type": "string",
+          "enum": ["MAIN_TOPIC", "SUBTOPIC", "CONCEPT", "DEFINITION", "PROCESS", "EQUATION", "TABLE", "FIGURE", "CLASSIFICATION", "EXAMPLE", "COMPARISON", "CLINICAL"]
+        },
+        "pageNumbers": { "type": "array", "description": "Original 1-based page numbers where this topic appears" },
+        "blockIds": { "type": "array", "description": "Original extracted document block IDs" },
+        "definitions": { "type": "array", "description": "Extracted definitions" },
+        "terminology": { "type": "array", "description": "Scientific terminology" },
+        "mechanisms": { "type": "array", "description": "Processes and mechanisms" },
+        "equations": { "type": "array", "description": "Equations and formulas" },
+        "tables": { "type": "array", "description": "Tables referencing this topic" },
+        "figures": { "type": "array", "description": "Figures and diagrams" },
+        "examples": { "type": "array", "description": "Worked examples" },
+        "comparisons": { "type": "array", "description": "Comparisons and contrasts" },
+        "clinicalApps": { "type": "array", "description": "Clinical or practical applications" },
+        "relatedTopicIds": { "type": "array", "description": "Cross-linked topic IDs" },
+        "crossReferences": { "type": "array", "description": "Human-readable cross-chapter references" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": ["userId", "mapId", "subjectId", "documentId", "parentTopicId", "level", "orderIndex", "title", "normalizedTitle", "summary", "nodeType", "pageNumbers", "blockIds", "definitions", "terminology", "mechanisms", "equations", "tables", "figures", "examples", "comparisons", "clinicalApps", "relatedTopicIds", "crossReferences", "createdAt", "updatedAt"]
+    },
+    "CloudDocumentCoverage": {
+      "title": "CloudDocumentCoverage",
+      "description": "Truthful page- and block-level extraction and indexing coverage ledger for a document.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "subjectId": { "type": "string", "description": "Parent subject ID" },
+        "documentId": { "type": "string", "description": "Document ID" },
+        "documentName": { "type": "string", "description": "Document display name" },
+        "totalPages": { "type": "integer", "description": "Total PDF pages" },
+        "extractedPages": { "type": "integer", "description": "Successfully extracted pages" },
+        "ocrPendingPages": { "type": "integer", "description": "Pages still requiring Vision OCR" },
+        "ocrCompletedPages": { "type": "integer", "description": "Pages processed via Vision OCR" },
+        "failedPages": { "type": "integer", "description": "Pages that failed extraction" },
+        "totalBlocks": { "type": "integer", "description": "Total extracted structural blocks" },
+        "analyzedBlocks": { "type": "integer", "description": "Blocks analyzed in batches" },
+        "indexedBlocks": { "type": "integer", "description": "Blocks indexed in Knowledge Map" },
+        "unprocessedBlocks": { "type": "integer", "description": "Blocks not yet indexed" },
+        "failedBlocks": { "type": "integer", "description": "Blocks that failed extraction" },
+        "tablesProcessed": { "type": "integer", "description": "Tables indexed" },
+        "figuresProcessed": { "type": "integer", "description": "Figures and captions indexed" },
+        "equationsProcessed": { "type": "integer", "description": "Equations indexed" },
+        "fullyComplete": { "type": "boolean", "description": "True only when every processable block and page is accounted for" },
+        "incompleteReasons": { "type": "array", "description": "Explicit reasons for any incomplete coverage" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": ["userId", "subjectId", "documentId", "documentName", "totalPages", "extractedPages", "ocrPendingPages", "ocrCompletedPages", "failedPages", "totalBlocks", "analyzedBlocks", "indexedBlocks", "unprocessedBlocks", "failedBlocks", "tablesProcessed", "figuresProcessed", "equationsProcessed", "fullyComplete", "incompleteReasons", "createdAt", "updatedAt"]
+    },
+    "CloudTopicExplanation": {
+      "title": "CloudTopicExplanation",
+      "description": "Cached deep university-level topic explanation or complete page explanation with verified source block coverage.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "subjectId": { "type": "string", "description": "Parent subject ID" },
+        "documentId": { "type": "string", "description": "Parent document ID" },
+        "workflowType": { "type": "string", "enum": ["TOPIC", "PAGE"] },
+        "topicId": { "type": "string", "description": "Linked KnowledgeTopic ID if topic workflow" },
+        "topicQuery": { "type": "string", "description": "Original topic or page query" },
+        "pageNumber": { "type": "integer", "description": "Page number for page workflow, 0 for topic workflow" },
+        "materialHash": { "type": "string", "description": "Content hash for cache invalidation" },
+        "languageCode": { "type": "string", "description": "Language code (ar or en)" },
+        "title": { "type": "string", "description": "Explanation title" },
+        "fullMarkdown": { "type": "string", "description": "Complete formatted explanation text" },
+        "sourcePageNumbers": { "type": "array", "description": "Original source page numbers cited" },
+        "retrievedBlockIds": { "type": "array", "description": "All assembled source block IDs" },
+        "coveredBlockIds": { "type": "array", "description": "Source block IDs covered in explanation" },
+        "uncoveredReasons": { "type": "array", "description": "Reasons for any uncovered blocks or OCR gaps" },
+        "coveragePercent": { "type": "integer", "description": "Verified source coverage percentage 0-100" },
+        "modelUsed": { "type": "string", "description": "Gemini model identifier used" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
+      },
+      "required": ["userId", "subjectId", "documentId", "workflowType", "topicId", "topicQuery", "pageNumber", "materialHash", "languageCode", "title", "fullMarkdown", "sourcePageNumbers", "retrievedBlockIds", "coveredBlockIds", "uncoveredReasons", "coveragePercent", "modelUsed", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -130,6 +245,22 @@
     "/users/{userId}/activities/{activityId}": {
       "schema": { "$ref": "#/entities/StudyActivity" },
       "description": "Per-user recent study activity log"
+    },
+    "/users/{userId}/knowledgeMaps/{mapId}": {
+      "schema": { "$ref": "#/entities/CloudKnowledgeMap" },
+      "description": "Per-user persistent document Knowledge Maps and resumable batch checkpoints"
+    },
+    "/users/{userId}/knowledgeTopics/{topicId}": {
+      "schema": { "$ref": "#/entities/CloudKnowledgeTopic" },
+      "description": "Per-user hierarchical Knowledge Map topics, subtopics, and nested concepts"
+    },
+    "/users/{userId}/documentCoverage/{coverageId}": {
+      "schema": { "$ref": "#/entities/CloudDocumentCoverage" },
+      "description": "Per-user truthful document extraction and indexing coverage ledgers"
+    },
+    "/users/{userId}/topicExplanations/{explanationId}": {
+      "schema": { "$ref": "#/entities/CloudTopicExplanation" },
+      "description": "Per-user cached deep topic and complete page explanations"
     }
   }
 }

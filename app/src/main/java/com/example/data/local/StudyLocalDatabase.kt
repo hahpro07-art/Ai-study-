@@ -27,14 +27,21 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SubjectMemoryEntity::class,
         AiUsageLogEntity::class,
         PdfAnnotationEntity::class,
-        DocumentAiMemoryEntity::class
+        DocumentAiMemoryEntity::class,
+        DocumentBlockEntity::class,
+        SemanticChunkEntity::class,
+        KnowledgeMapEntity::class,
+        KnowledgeTopicEntity::class,
+        DocumentCoverageEntity::class,
+        TopicExplanationEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class StudyLocalDatabase : RoomDatabase() {
     abstract fun studyLocalDao(): StudyLocalDao
     abstract fun workspaceLocalDao(): StudyWorkspaceLocalDao
+    abstract fun documentIntelligenceDao(): DocumentIntelligenceDao
 
     companion object {
         @Volatile
@@ -368,6 +375,184 @@ abstract class StudyLocalDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `document_blocks` (
+                        `blockId` TEXT NOT NULL,
+                        `documentId` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        `fileName` TEXT NOT NULL,
+                        `pageNumber` INTEGER NOT NULL,
+                        `readingOrder` INTEGER NOT NULL,
+                        `blockType` TEXT NOT NULL,
+                        `sectionId` TEXT NOT NULL,
+                        `content` TEXT NOT NULL,
+                        `extractionStatus` TEXT NOT NULL,
+                        `isIndexed` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`blockId`),
+                        FOREIGN KEY(`documentId`) REFERENCES `pdf_files`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_blocks_documentId_pageNumber_readingOrder` ON `document_blocks` (`documentId`, `pageNumber`, `readingOrder`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_blocks_subjectId` ON `document_blocks` (`subjectId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_blocks_sectionId` ON `document_blocks` (`sectionId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `semantic_chunks` (
+                        `chunkId` TEXT NOT NULL,
+                        `documentId` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        `fileName` TEXT NOT NULL,
+                        `chunkOrder` INTEGER NOT NULL,
+                        `sectionId` TEXT NOT NULL,
+                        `sectionTitle` TEXT NOT NULL,
+                        `pageNumbersCsv` TEXT NOT NULL,
+                        `blockIdsJson` TEXT NOT NULL,
+                        `content` TEXT NOT NULL,
+                        `normalizedText` TEXT NOT NULL,
+                        `hasTable` INTEGER NOT NULL,
+                        `hasEquation` INTEGER NOT NULL,
+                        `hasFigure` INTEGER NOT NULL,
+                        `batchIndex` INTEGER NOT NULL,
+                        `isAnalyzed` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`chunkId`),
+                        FOREIGN KEY(`documentId`) REFERENCES `pdf_files`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_semantic_chunks_documentId_chunkOrder` ON `semantic_chunks` (`documentId`, `chunkOrder`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_semantic_chunks_subjectId` ON `semantic_chunks` (`subjectId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_semantic_chunks_batchIndex` ON `semantic_chunks` (`batchIndex`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `knowledge_maps` (
+                        `mapId` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        `documentId` TEXT NOT NULL,
+                        `documentName` TEXT NOT NULL,
+                        `materialHash` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `totalBatches` INTEGER NOT NULL,
+                        `completedBatches` INTEGER NOT NULL,
+                        `lastCompletedBatchIndex` INTEGER NOT NULL,
+                        `lastError` TEXT NOT NULL,
+                        `overview` TEXT NOT NULL,
+                        `totalTopics` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`mapId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_knowledge_maps_subjectId` ON `knowledge_maps` (`subjectId`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_knowledge_maps_documentId` ON `knowledge_maps` (`documentId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `knowledge_topics` (
+                        `topicId` TEXT NOT NULL,
+                        `mapId` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        `documentId` TEXT NOT NULL,
+                        `parentTopicId` TEXT NOT NULL,
+                        `level` INTEGER NOT NULL,
+                        `orderIndex` INTEGER NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `normalizedTitle` TEXT NOT NULL,
+                        `summary` TEXT NOT NULL,
+                        `nodeType` TEXT NOT NULL,
+                        `pageNumbersJson` TEXT NOT NULL,
+                        `blockIdsJson` TEXT NOT NULL,
+                        `chunkIdsJson` TEXT NOT NULL,
+                        `definitionsJson` TEXT NOT NULL,
+                        `terminologyJson` TEXT NOT NULL,
+                        `mechanismsJson` TEXT NOT NULL,
+                        `equationsJson` TEXT NOT NULL,
+                        `tablesJson` TEXT NOT NULL,
+                        `figuresJson` TEXT NOT NULL,
+                        `examplesJson` TEXT NOT NULL,
+                        `comparisonsJson` TEXT NOT NULL,
+                        `clinicalAppsJson` TEXT NOT NULL,
+                        `relatedTopicIdsJson` TEXT NOT NULL,
+                        `crossReferencesJson` TEXT NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`topicId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_knowledge_topics_mapId_level_orderIndex` ON `knowledge_topics` (`mapId`, `level`, `orderIndex`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_knowledge_topics_subjectId` ON `knowledge_topics` (`subjectId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_knowledge_topics_documentId` ON `knowledge_topics` (`documentId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_knowledge_topics_parentTopicId` ON `knowledge_topics` (`parentTopicId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `document_coverage` (
+                        `coverageId` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        `documentId` TEXT NOT NULL,
+                        `documentName` TEXT NOT NULL,
+                        `totalPages` INTEGER NOT NULL,
+                        `extractedPages` INTEGER NOT NULL,
+                        `ocrPendingPages` INTEGER NOT NULL,
+                        `ocrCompletedPages` INTEGER NOT NULL,
+                        `failedPages` INTEGER NOT NULL,
+                        `totalBlocks` INTEGER NOT NULL,
+                        `analyzedBlocks` INTEGER NOT NULL,
+                        `indexedBlocks` INTEGER NOT NULL,
+                        `unprocessedBlocks` INTEGER NOT NULL,
+                        `failedBlocks` INTEGER NOT NULL,
+                        `tablesProcessed` INTEGER NOT NULL,
+                        `figuresProcessed` INTEGER NOT NULL,
+                        `equationsProcessed` INTEGER NOT NULL,
+                        `isTrulyComplete` INTEGER NOT NULL,
+                        `incompleteReasonsJson` TEXT NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`coverageId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_coverage_subjectId` ON `document_coverage` (`subjectId`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_document_coverage_documentId` ON `document_coverage` (`documentId`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `topic_explanations` (
+                        `explanationId` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        `documentId` TEXT NOT NULL,
+                        `workflowType` TEXT NOT NULL,
+                        `topicId` TEXT NOT NULL,
+                        `topicQuery` TEXT NOT NULL,
+                        `pageNumber` INTEGER NOT NULL,
+                        `materialHash` TEXT NOT NULL,
+                        `languageCode` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `fullMarkdown` TEXT NOT NULL,
+                        `sectionsJson` TEXT NOT NULL,
+                        `sourcePageNumbersJson` TEXT NOT NULL,
+                        `retrievedBlockIdsJson` TEXT NOT NULL,
+                        `coveredBlockIdsJson` TEXT NOT NULL,
+                        `uncoveredReasonsJson` TEXT NOT NULL,
+                        `coveragePercent` INTEGER NOT NULL,
+                        `modelUsed` TEXT NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`explanationId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_topic_explanations_subjectId_workflowType` ON `topic_explanations` (`subjectId`, `workflowType`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_topic_explanations_documentId` ON `topic_explanations` (`documentId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_topic_explanations_topicId` ON `topic_explanations` (`topicId`)")
+            }
+        }
+
         fun getInstance(context: Context): StudyLocalDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -381,7 +566,8 @@ abstract class StudyLocalDatabase : RoomDatabase() {
                     MIGRATION_4_5,
                     MIGRATION_5_6,
                     MIGRATION_6_7,
-                    MIGRATION_7_8
+                    MIGRATION_7_8,
+                    MIGRATION_8_9
                 )
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()

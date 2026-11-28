@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -22,17 +23,23 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -48,6 +55,9 @@ import com.example.data.local.PdfPageEntity
 import com.example.domain.pdf.PdfSourceNavigator
 import com.example.domain.rag.PdfSourceAnchor
 import com.example.ui.theme.studioHairlineBorder
+import com.example.ui.viewmodel.DocumentIntelligenceUiState
+
+private enum class KnowledgeSubTab { MAP, COVERAGE, SUMMARY }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -65,19 +75,143 @@ fun KnowledgeBasePane(
     onNavigateToSourceAnchor: ((PdfSourceAnchor) -> Unit)? = null,
     language: AppLanguage = AppLanguage.AR,
     onOpenAiEngineClick: (() -> Unit)? = null,
+    documentIntelligenceState: DocumentIntelligenceUiState = DocumentIntelligenceUiState(),
+    selectedPdfFileId: String? = null,
+    currentPageNumber: Int = 1,
+    isRunningOcr: Boolean = false,
+    onBuildOrResumeKnowledgeMap: (pdfFileId: String?, forceRebuild: Boolean) -> Unit = { _, _ -> },
+    onCancelKnowledgeMapIndexing: () -> Unit = {},
+    onTeachTopicDeeply: (topicQuery: String, topicId: String?, pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _, _, _ -> },
+    onExplainPageCompletely: (pageNumber: Int, pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _, _ -> },
+    onOpenCachedExplanation: (String) -> Unit = {},
+    onDismissActiveExplanation: () -> Unit = {},
+    onToggleExternalKnowledge: (Boolean) -> Unit = {},
+    onRunRemainingOcr: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val isAr = language == AppLanguage.AR
+    var activeSubTab by rememberSaveable { mutableStateOf(KnowledgeSubTab.MAP) }
+
     val effectiveNavigateToAnchor: (PdfSourceAnchor) -> Unit = remember(onNavigateToSourceAnchor, onJumpToCitation) {
         onNavigateToSourceAnchor ?: { anchor ->
             onJumpToCitation(anchor.documentName, anchor.pageNumber)
         }
     }
 
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = modifier.fillMaxSize()
-    ) {
+    // If a Deep Topic or Complete Page Explanation is open, render the full academic reader
+    val activeExp = documentIntelligenceState.activeExplanation
+    if (activeExp != null) {
+        BackHandler(onBack = onDismissActiveExplanation)
+        DeepTopicExplanationReaderView(
+            explanation = activeExp,
+            language = language,
+            includeExternalKnowledge = documentIntelligenceState.includeExternalKnowledge,
+            isRegenerating = documentIntelligenceState.isTeachingTopic,
+            pdfFiles = pdfFiles,
+            pdfPages = pdfPages,
+            pdfChunks = pdfChunks,
+            onToggleExternalKnowledge = onToggleExternalKnowledge,
+            onRegenerate = {
+                if (activeExp.workflowType == "PAGE") {
+                    onExplainPageCompletely(activeExp.pageNumber, activeExp.documentId, true)
+                } else {
+                    onTeachTopicDeeply(
+                        activeExp.topicQuery.ifBlank { activeExp.title },
+                        activeExp.topicId.ifBlank { null },
+                        activeExp.documentId.takeIf { !it.startsWith("SUBJECT::") },
+                        true
+                    )
+                }
+            },
+            onDismiss = onDismissActiveExplanation,
+            onNavigateToSourceAnchor = effectiveNavigateToAnchor,
+            modifier = modifier
+        )
+        return
+    }
+
+    val hasCoverageGaps = documentIntelligenceState.coverages.any { !it.isTrulyComplete }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // Compact 3-pill switcher: Full Knowledge Map | Truthful Coverage | Summary & Glossary
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(
+                selected = activeSubTab == KnowledgeSubTab.MAP,
+                onClick = { activeSubTab = KnowledgeSubTab.MAP },
+                label = { Text(if (isAr) "خريطة المعرفة" else "Knowledge Map") },
+                leadingIcon = { Icon(Icons.Rounded.AccountTree, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                modifier = Modifier.testTag("knowledge_subtab_map")
+            )
+            FilterChip(
+                selected = activeSubTab == KnowledgeSubTab.COVERAGE,
+                onClick = { activeSubTab = KnowledgeSubTab.COVERAGE },
+                label = { Text(if (isAr) "التغطية" else "Coverage") },
+                leadingIcon = {
+                    Icon(
+                        if (hasCoverageGaps) Icons.Rounded.WarningAmber else Icons.Rounded.Verified,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                modifier = Modifier.testTag("knowledge_subtab_coverage")
+            )
+            FilterChip(
+                selected = activeSubTab == KnowledgeSubTab.SUMMARY,
+                onClick = { activeSubTab = KnowledgeSubTab.SUMMARY },
+                label = { Text(if (isAr) "الملخص" else "Glossary") },
+                leadingIcon = { Icon(Icons.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                modifier = Modifier.testTag("knowledge_subtab_summary")
+            )
+        }
+
+        when (activeSubTab) {
+            KnowledgeSubTab.MAP -> InteractiveKnowledgeMapSection(
+                state = documentIntelligenceState,
+                language = language,
+                hasFiles = hasFiles,
+                pdfFiles = pdfFiles,
+                selectedPdfFileId = selectedPdfFileId,
+                currentPageNumber = currentPageNumber,
+                onBuildOrResumeMap = onBuildOrResumeKnowledgeMap,
+                onCancelIndexing = onCancelKnowledgeMapIndexing,
+                onTeachTopic = onTeachTopicDeeply,
+                onExplainCurrentPage = { page, fileId -> onExplainPageCompletely(page, fileId, false) },
+                onOpenCachedExplanation = onOpenCachedExplanation,
+                onJumpToPage = { docId, page ->
+                    val fileName = pdfFiles.firstOrNull { it.id == docId }?.displayName
+                        ?: pdfFiles.firstOrNull()?.displayName.orEmpty()
+                    if (fileName.isNotBlank()) {
+                        effectiveNavigateToAnchor(PdfSourceAnchor(documentName = fileName, pageNumber = page))
+                    }
+                },
+                onOpenAiEngineClick = onOpenAiEngineClick,
+                modifier = Modifier.weight(1f)
+            )
+
+            KnowledgeSubTab.COVERAGE -> DocumentCoverageDashboardSection(
+                coverages = documentIntelligenceState.coverages,
+                language = language,
+                isIndexing = documentIntelligenceState.isIndexing,
+                isRunningOcr = isRunningOcr,
+                onRunRemainingOcr = onRunRemainingOcr,
+                onResumeIndexing = { docId ->
+                    activeSubTab = KnowledgeSubTab.MAP
+                    onBuildOrResumeKnowledgeMap(docId, false)
+                },
+                modifier = Modifier.weight(1f)
+            )
+
+            KnowledgeSubTab.SUMMARY -> LazyColumn(
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -461,6 +595,8 @@ fun KnowledgeBasePane(
                         }
                     }
                 }
+            }
+        }
             }
         }
     }

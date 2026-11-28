@@ -566,9 +566,11 @@ private fun StudyAppShell(
                 val cloudRepo = StudyCloudRepository(firestore)
                 val localDb = StudyLocalDatabase.getInstance(app)
                 val localDao = localDb.studyLocalDao()
+                val docIntelligenceDao = localDb.documentIntelligenceDao()
                 val hybridRepo = HybridStudyRepository(
                     cloudRepo = cloudRepo,
-                    localWorkspaceDao = localDb.workspaceLocalDao()
+                    localWorkspaceDao = localDb.workspaceLocalDao(),
+                    docIntelligenceDao = docIntelligenceDao
                 )
                 val storageManager = PdfStorageManager(app)
                 val pageRenderer = PdfPageRenderer()
@@ -637,7 +639,8 @@ private fun StudyAppShell(
                     prefsRepo = prefsRepo,
                     networkMonitor = networkMonitor,
                     currentUserId = currentUser?.uid,
-                    annotationRepository = annotationRepo
+                    annotationRepository = annotationRepo,
+                    docIntelligenceDao = docIntelligenceDao
                 )
             }
         }
@@ -656,6 +659,7 @@ private fun StudyAppShell(
     val subjectPdfChunks by viewModel.subjectPdfChunks.collectAsStateWithLifecycle()
     val activeFileAnnotations by viewModel.activeFileAnnotations.collectAsStateWithLifecycle()
     val activeDocumentAiMemory by viewModel.activeDocumentAiMemory.collectAsStateWithLifecycle()
+    val documentIntelligenceState by viewModel.documentIntelligenceState.collectAsStateWithLifecycle()
     val penToolSettingsMap by viewModel.penToolSettingsMap.collectAsStateWithLifecycle()
     val annotationHistoryByFile by viewModel.annotationHistoryByFile.collectAsStateWithLifecycle()
     val subjectArtifacts by viewModel.subjectArtifacts.collectAsStateWithLifecycle()
@@ -760,6 +764,7 @@ private fun StudyAppShell(
             language = prefs.language,
             workspace = workspace,
             autonomousTutorState = autonomousTutorState,
+            documentIntelligenceState = documentIntelligenceState,
             pdfFiles = subjectPdfFiles,
             pdfPages = subjectPdfPages,
             pdfChunks = subjectPdfChunks,
@@ -784,6 +789,28 @@ private fun StudyAppShell(
             onPersistSplitLayout = { mode, ratio ->
                 viewModel.updateWorkspaceSplitLayout(mode.name, ratio)
             },
+            onBuildOrResumeKnowledgeMap = { fileId, force ->
+                viewModel.buildOrResumeDocumentKnowledgeMap(pdfFileId = fileId, forceRebuild = force)
+            },
+            onCancelKnowledgeMapIndexing = { viewModel.cancelDocumentKnowledgeMapIndexing() },
+            onTeachTopicDeeply = { query, topicId, fileId, force ->
+                viewModel.teachTopicInExtremeDetail(
+                    topicQuery = query,
+                    topicId = topicId,
+                    pdfFileId = fileId,
+                    forceRegenerate = force
+                )
+            },
+            onExplainPageCompletely = { pageNum, fileId, force ->
+                viewModel.explainPageCompletely(
+                    pageNumber = pageNum,
+                    pdfFileId = fileId,
+                    forceRegenerate = force
+                )
+            },
+            onOpenCachedExplanation = { viewModel.openCachedTopicExplanation(it) },
+            onDismissActiveExplanation = { viewModel.dismissActiveTopicExplanation() },
+            onToggleExternalKnowledge = { viewModel.setIncludeExternalKnowledge(it) },
             onToggleKeepScreenOn = { viewModel.toggleKeepScreenOn() },
             onUpdateHandwritingSettings = { viewModel.updateHandwritingSettings(it) },
             onOpenAiEngineClick = { showAiEngineDialog = true },

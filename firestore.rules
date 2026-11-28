@@ -29,6 +29,14 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function isBoundedIntList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is int);
+    }
+
     // --- ENTITY VALIDATION HELPERS ---
     function isValidSubject(data, userId) {
       return data.userId == userId &&
@@ -86,8 +94,7 @@ service cloud.firestore {
              isValidId(data.subjectId) &&
              data.senderRole in ['USER', 'TUTOR'] &&
              data.content is string && data.content.size() >= 1 && data.content.size() <= 40000 &&
-             data.citations is list && data.citations.size() <= 20 &&
-             (data.citations.size() == 0 || data.citations[0] is string) &&
+             isBoundedStringList(data.citations, 20) &&
              data.scopeFileName is string && data.scopeFileName.size() <= 240 &&
              data.createdAt is timestamp && data.createdAt <= request.time;
     }
@@ -99,6 +106,98 @@ service cloud.firestore {
              data.activityType in ['UPLOAD', 'ANALYZE', 'STUDY_MODE', 'QUIZ', 'FLASHCARD', 'TUTOR', 'READ'] &&
              data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 300 &&
              data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidKnowledgeMap(data, userId) {
+      return data.userId == userId &&
+             isValidId(data.subjectId) &&
+             isValidId(data.documentId) &&
+             data.documentName is string && data.documentName.size() >= 1 && data.documentName.size() <= 260 &&
+             data.materialHash is string && data.materialHash.size() <= 160 &&
+             data.status in ['PENDING', 'IN_PROGRESS', 'PARTIAL', 'COMPLETED', 'FAILED'] &&
+             data.totalBatches is int && data.totalBatches >= 0 && data.totalBatches <= 5000 &&
+             data.completedBatches is int && data.completedBatches >= 0 && data.completedBatches <= 5000 &&
+             data.lastCompletedBatchIndex is int && data.lastCompletedBatchIndex >= -1 && data.lastCompletedBatchIndex <= 5000 &&
+             data.lastError is string && data.lastError.size() <= 600 &&
+             data.overview is string && data.overview.size() <= 6000 &&
+             data.totalTopics is int && data.totalTopics >= 0 && data.totalTopics <= 5000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidKnowledgeTopic(data, userId) {
+      return data.userId == userId &&
+             isValidId(data.mapId) &&
+             isValidId(data.subjectId) &&
+             isValidId(data.documentId) &&
+             data.parentTopicId is string && data.parentTopicId.size() <= 128 &&
+             data.level is int && data.level >= 0 && data.level <= 2 &&
+             data.orderIndex is int && data.orderIndex >= 0 && data.orderIndex <= 50000 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 220 &&
+             data.normalizedTitle is string && data.normalizedTitle.size() <= 220 &&
+             data.summary is string && data.summary.size() <= 2500 &&
+             data.nodeType in ['MAIN_TOPIC', 'SUBTOPIC', 'CONCEPT', 'DEFINITION', 'PROCESS', 'EQUATION', 'TABLE', 'FIGURE', 'CLASSIFICATION', 'EXAMPLE', 'COMPARISON', 'CLINICAL'] &&
+             isBoundedIntList(data.pageNumbers, 250) &&
+             isBoundedStringList(data.blockIds, 250) &&
+             isBoundedStringList(data.definitions, 60) &&
+             isBoundedStringList(data.terminology, 80) &&
+             isBoundedStringList(data.mechanisms, 60) &&
+             isBoundedStringList(data.equations, 60) &&
+             isBoundedStringList(data.tables, 40) &&
+             isBoundedStringList(data.figures, 40) &&
+             isBoundedStringList(data.examples, 40) &&
+             isBoundedStringList(data.comparisons, 40) &&
+             isBoundedStringList(data.clinicalApps, 40) &&
+             isBoundedStringList(data.relatedTopicIds, 40) &&
+             isBoundedStringList(data.crossReferences, 40) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDocumentCoverage(data, userId) {
+      return data.userId == userId &&
+             isValidId(data.subjectId) &&
+             isValidId(data.documentId) &&
+             data.documentName is string && data.documentName.size() >= 1 && data.documentName.size() <= 260 &&
+             data.totalPages is int && data.totalPages >= 0 && data.totalPages <= 100000 &&
+             data.extractedPages is int && data.extractedPages >= 0 && data.extractedPages <= 100000 &&
+             data.ocrPendingPages is int && data.ocrPendingPages >= 0 && data.ocrPendingPages <= 100000 &&
+             data.ocrCompletedPages is int && data.ocrCompletedPages >= 0 && data.ocrCompletedPages <= 100000 &&
+             data.failedPages is int && data.failedPages >= 0 && data.failedPages <= 100000 &&
+             data.totalBlocks is int && data.totalBlocks >= 0 && data.totalBlocks <= 500000 &&
+             data.analyzedBlocks is int && data.analyzedBlocks >= 0 && data.analyzedBlocks <= 500000 &&
+             data.indexedBlocks is int && data.indexedBlocks >= 0 && data.indexedBlocks <= 500000 &&
+             data.unprocessedBlocks is int && data.unprocessedBlocks >= 0 && data.unprocessedBlocks <= 500000 &&
+             data.failedBlocks is int && data.failedBlocks >= 0 && data.failedBlocks <= 500000 &&
+             data.tablesProcessed is int && data.tablesProcessed >= 0 && data.tablesProcessed <= 100000 &&
+             data.figuresProcessed is int && data.figuresProcessed >= 0 && data.figuresProcessed <= 100000 &&
+             data.equationsProcessed is int && data.equationsProcessed >= 0 && data.equationsProcessed <= 100000 &&
+             data.fullyComplete is bool &&
+             isBoundedStringList(data.incompleteReasons, 50) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTopicExplanation(data, userId) {
+      return data.userId == userId &&
+             isValidId(data.subjectId) &&
+             isValidId(data.documentId) &&
+             data.workflowType in ['TOPIC', 'PAGE'] &&
+             data.topicId is string && data.topicId.size() <= 128 &&
+             data.topicQuery is string && data.topicQuery.size() <= 300 &&
+             data.pageNumber is int && data.pageNumber >= 0 && data.pageNumber <= 100000 &&
+             data.materialHash is string && data.materialHash.size() <= 160 &&
+             data.languageCode is string && data.languageCode.size() >= 2 && data.languageCode.size() <= 10 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 260 &&
+             data.fullMarkdown is string && data.fullMarkdown.size() >= 1 && data.fullMarkdown.size() <= 160000 &&
+             isBoundedIntList(data.sourcePageNumbers, 250) &&
+             isBoundedStringList(data.retrievedBlockIds, 250) &&
+             isBoundedStringList(data.coveredBlockIds, 250) &&
+             isBoundedStringList(data.uncoveredReasons, 30) &&
+             data.coveragePercent is int && data.coveragePercent >= 0 && data.coveragePercent <= 100 &&
+             data.modelUsed is string && data.modelUsed.size() <= 80 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     // --- USER-SCOPED COLLECTIONS ---
@@ -121,9 +220,7 @@ service cloud.firestore {
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
                          (
-                           // Action: Edit subject metadata
                            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'colorIndex', 'iconKey', 'updatedAt']) ||
-                           // Action: Update study progress / files / knowledge summary
                            incoming().diff(existing()).affectedKeys().hasOnly(['fileCount', 'totalPages', 'progressPercent', 'lastFileName', 'lastPageRead', 'knowledgeSummary', 'updatedAt'])
                          );
       }
@@ -209,6 +306,92 @@ service cloud.firestore {
                          isValidActivity(incoming(), userId);
 
         allow update: if false;
+      }
+
+      // 7. Persistent Document Knowledge Maps
+      match /knowledgeMaps/{mapId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(mapId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(mapId) &&
+                         incoming().keys().hasAll(['userId', 'subjectId', 'documentId', 'documentName', 'materialHash', 'status', 'totalBatches', 'completedBatches', 'lastCompletedBatchIndex', 'lastError', 'overview', 'totalTopics', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'subjectId', 'documentId', 'documentName', 'materialHash', 'status', 'totalBatches', 'completedBatches', 'lastCompletedBatchIndex', 'lastError', 'overview', 'totalTopics', 'createdAt', 'updatedAt']) &&
+                         isValidKnowledgeMap(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(mapId) &&
+                         isValidKnowledgeMap(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().subjectId == existing().subjectId &&
+                         incoming().documentId == existing().documentId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['documentName', 'materialHash', 'status', 'totalBatches', 'completedBatches', 'lastCompletedBatchIndex', 'lastError', 'overview', 'totalTopics', 'updatedAt']);
+      }
+
+      // 8. Hierarchical Knowledge Topics
+      match /knowledgeTopics/{topicId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(topicId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(topicId) &&
+                         incoming().keys().hasAll(['userId', 'mapId', 'subjectId', 'documentId', 'parentTopicId', 'level', 'orderIndex', 'title', 'normalizedTitle', 'summary', 'nodeType', 'pageNumbers', 'blockIds', 'definitions', 'terminology', 'mechanisms', 'equations', 'tables', 'figures', 'examples', 'comparisons', 'clinicalApps', 'relatedTopicIds', 'crossReferences', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'mapId', 'subjectId', 'documentId', 'parentTopicId', 'level', 'orderIndex', 'title', 'normalizedTitle', 'summary', 'nodeType', 'pageNumbers', 'blockIds', 'definitions', 'terminology', 'mechanisms', 'equations', 'tables', 'figures', 'examples', 'comparisons', 'clinicalApps', 'relatedTopicIds', 'crossReferences', 'createdAt', 'updatedAt']) &&
+                         isValidKnowledgeTopic(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(topicId) &&
+                         isValidKnowledgeTopic(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().mapId == existing().mapId &&
+                         incoming().subjectId == existing().subjectId &&
+                         incoming().documentId == existing().documentId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['parentTopicId', 'level', 'orderIndex', 'title', 'normalizedTitle', 'summary', 'nodeType', 'pageNumbers', 'blockIds', 'definitions', 'terminology', 'mechanisms', 'equations', 'tables', 'figures', 'examples', 'comparisons', 'clinicalApps', 'relatedTopicIds', 'crossReferences', 'updatedAt']);
+      }
+
+      // 9. Document Extraction & Indexing Coverage Ledger
+      match /documentCoverage/{coverageId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(coverageId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(coverageId) &&
+                         incoming().keys().hasAll(['userId', 'subjectId', 'documentId', 'documentName', 'totalPages', 'extractedPages', 'ocrPendingPages', 'ocrCompletedPages', 'failedPages', 'totalBlocks', 'analyzedBlocks', 'indexedBlocks', 'unprocessedBlocks', 'failedBlocks', 'tablesProcessed', 'figuresProcessed', 'equationsProcessed', 'fullyComplete', 'incompleteReasons', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'subjectId', 'documentId', 'documentName', 'totalPages', 'extractedPages', 'ocrPendingPages', 'ocrCompletedPages', 'failedPages', 'totalBlocks', 'analyzedBlocks', 'indexedBlocks', 'unprocessedBlocks', 'failedBlocks', 'tablesProcessed', 'figuresProcessed', 'equationsProcessed', 'fullyComplete', 'incompleteReasons', 'createdAt', 'updatedAt']) &&
+                         isValidDocumentCoverage(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(coverageId) &&
+                         isValidDocumentCoverage(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().subjectId == existing().subjectId &&
+                         incoming().documentId == existing().documentId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['documentName', 'totalPages', 'extractedPages', 'ocrPendingPages', 'ocrCompletedPages', 'failedPages', 'totalBlocks', 'analyzedBlocks', 'indexedBlocks', 'unprocessedBlocks', 'failedBlocks', 'tablesProcessed', 'figuresProcessed', 'equationsProcessed', 'fullyComplete', 'incompleteReasons', 'updatedAt']);
+      }
+
+      // 10. Cached Deep Topic & Complete Page Explanations
+      match /topicExplanations/{explanationId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(explanationId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(explanationId) &&
+                         incoming().keys().hasAll(['userId', 'subjectId', 'documentId', 'workflowType', 'topicId', 'topicQuery', 'pageNumber', 'materialHash', 'languageCode', 'title', 'fullMarkdown', 'sourcePageNumbers', 'retrievedBlockIds', 'coveredBlockIds', 'uncoveredReasons', 'coveragePercent', 'modelUsed', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'subjectId', 'documentId', 'workflowType', 'topicId', 'topicQuery', 'pageNumber', 'materialHash', 'languageCode', 'title', 'fullMarkdown', 'sourcePageNumbers', 'retrievedBlockIds', 'coveredBlockIds', 'uncoveredReasons', 'coveragePercent', 'modelUsed', 'createdAt', 'updatedAt']) &&
+                         isValidTopicExplanation(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(explanationId) &&
+                         isValidTopicExplanation(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().subjectId == existing().subjectId &&
+                         incoming().documentId == existing().documentId &&
+                         incoming().workflowType == existing().workflowType &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['topicId', 'topicQuery', 'pageNumber', 'materialHash', 'languageCode', 'title', 'fullMarkdown', 'sourcePageNumbers', 'retrievedBlockIds', 'coveredBlockIds', 'uncoveredReasons', 'coveragePercent', 'modelUsed', 'updatedAt']);
       }
     }
   }

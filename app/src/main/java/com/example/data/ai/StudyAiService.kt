@@ -2687,6 +2687,295 @@ class StudyAiService(
         }
     }
 
+    private val knowledgeMapBatchSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "batchSummary" to Schema.string(description = "Concise academic summary of what this document batch covers"),
+                "topics" to Schema.array(
+                    description = "All main topics, subtopics, and nested concepts discovered in this batch without arbitrary count limits",
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "title" to Schema.string(description = "Clear academic title of the topic, subtopic, or concept"),
+                            "parentTitle" to Schema.string(description = "Exact title of parent Main Topic or Subtopic, or empty string for top-level Main Topic"),
+                            "level" to Schema.integer(description = "0 for Main Topic, 1 for Subtopic, 2 for Nested Concept"),
+                            "nodeType" to Schema.enumeration(
+                                values = listOf(
+                                    "MAIN_TOPIC", "SUBTOPIC", "CONCEPT", "DEFINITION", "PROCESS",
+                                    "EQUATION", "TABLE", "FIGURE", "CLASSIFICATION", "EXAMPLE",
+                                    "COMPARISON", "CLINICAL"
+                                ),
+                                description = "Semantic category of this knowledge node"
+                            ),
+                            "summary" to Schema.string(description = "Detailed factual summary grounded in the source blocks"),
+                            "pageNumbers" to Schema.array(items = Schema.integer(), description = "1-based original PDF page numbers where this topic appears in this batch"),
+                            "blockIds" to Schema.array(items = Schema.string(), description = "Exact [BLOCK:...] identifiers from the batch supporting this node"),
+                            "definitions" to Schema.array(items = Schema.string(), description = "Explicit definitions found in this batch"),
+                            "terminology" to Schema.array(items = Schema.string(), description = "Key scientific terms and bilingual terminology"),
+                            "mechanisms" to Schema.array(items = Schema.string(), description = "Mechanisms, pathways, steps, or biological/physical processes"),
+                            "equations" to Schema.array(items = Schema.string(), description = "Mathematical/chemical equations and formulas with variable meanings"),
+                            "tables" to Schema.array(items = Schema.string(), description = "Descriptions/key values of tables referencing this topic"),
+                            "figures" to Schema.array(items = Schema.string(), description = "Descriptions/captions of diagrams or figures"),
+                            "examples" to Schema.array(items = Schema.string(), description = "Worked examples or illustrations"),
+                            "comparisons" to Schema.array(items = Schema.string(), description = "Important contrasts or comparisons"),
+                            "clinicalApps" to Schema.array(items = Schema.string(), description = "Clinical, practical, or real-world applications when present"),
+                            "crossReferences" to Schema.array(items = Schema.string(), description = "References to related concepts or other chapters/sections")
+                        ),
+                        optionalProperties = listOf(
+                            "parentTitle", "definitions", "terminology", "mechanisms", "equations",
+                            "tables", "figures", "examples", "comparisons", "clinicalApps", "crossReferences"
+                        )
+                    )
+                )
+            ),
+            optionalProperties = listOf("batchSummary")
+        )
+    }
+
+    private val knowledgeMapCrossLinksSchema by lazy {
+        Schema.obj(
+            properties = mapOf(
+                "documentOverview" to Schema.string(description = "Comprehensive academic overview of the entire document's structure and scope"),
+                "crossLinks" to Schema.array(
+                    description = "Meaningful conceptual links connecting topics across different sections or chapters",
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "sourceTopic" to Schema.string(description = "Exact title of the first topic"),
+                            "targetTopic" to Schema.string(description = "Exact title of the related distant topic"),
+                            "relationship" to Schema.string(description = "How these two topics connect academically")
+                        )
+                    )
+                )
+            ),
+            optionalProperties = listOf("crossLinks")
+        )
+    }
+
+    /**
+     * Analyzes one manageable semantic batch of a document to extract hierarchical topics,
+     * subtopics, nested concepts, definitions, terminology, mechanisms, equations, tables,
+     * figures, comparisons, clinical notes, exact page numbers, and block IDs.
+     */
+    suspend fun analyzeKnowledgeMapBatch(
+        documentName: String,
+        batchIndex: Int,
+        totalBatches: Int,
+        batchContent: String,
+        existingMainTopicTitles: List<String>,
+        language: AppLanguage,
+        userSelectedModel: GeminiModelOption,
+        denseBatch: Boolean = false
+    ): String {
+        val model = DocumentIntelligenceModelConfig.batchIndexingModel(userSelectedModel, denseBatch)
+        val existingHint = if (existingMainTopicTitles.isNotEmpty()) {
+            "EXISTING MAIN TOPICS FROM EARLIER BATCHES (reuse exact title when a topic continues across pages):\n" +
+                existingMainTopicTitles.take(40).joinToString("\n") { "- $it" }
+        } else {
+            "This is the first batch of the document."
+        }
+        val langHint = if (language == AppLanguage.AR) {
+            "Write summaries and Arabic headings clearly while preserving exact original English/Latin scientific terminology (e.g., Glycolysis, Aldoses, Epimers) alongside Arabic when applicable."
+        } else {
+            "Write all titles, summaries, and terminology clearly in academic English while preserving original scientific terms."
+        }
+
+        val prompt = """
+            You are a Senior Academic Knowledge Architect indexing batch ${batchIndex + 1} of $totalBatches from "$documentName".
+            $langHint
+
+            CRITICAL INDEXING RULES:
+            1. This is NOT a short summary. Build a thorough hierarchical semantic index of EVERY important topic, subtopic, concept, definition, equation, table, figure, mechanism, classification, comparison, example, and clinical application in this batch.
+            2. Do NOT artificially cap the number of topics. Cover ALL substantive content blocks in the batch.
+            3. Use 3 hierarchy levels: level=0 (Main Topic), level=1 (Subtopic under a Main Topic), level=2 (Nested Concept / Mechanism / Definition under a Subtopic).
+            4. If a topic continues from an earlier batch, reuse the EXACT parentTitle / title from EXISTING MAIN TOPICS so information distributed across non-consecutive pages merges cleanly.
+            5. Attach exact [BLOCK:...] IDs and 1-based [PAGE:...] numbers from the source headers to every node. Never invent page numbers or block IDs.
+            6. Preserve scientific equations, enzymes, pathways, variable names, table data, and figure captions faithfully.
+
+            $existingHint
+
+            BATCH CONTENT TO INDEX:
+            $batchContent
+        """.trimIndent()
+
+        return generateWithResilientFallback(
+            selectedModel = model,
+            schemaKey = "doc_km_batch",
+            schema = knowledgeMapBatchSchema,
+            pdfSources = emptyList(),
+            pageSnapshots = emptyList(),
+            textPrompt = prompt,
+            taskLabel = "KnowledgeMapBatch_${batchIndex + 1}_of_$totalBatches"
+        )
+    }
+
+    /**
+     * Synthesizes cross-chapter relationships and an authoritative document overview
+     * across all merged topics of a document's Knowledge Map.
+     */
+    suspend fun synthesizeKnowledgeMapCrossLinks(
+        documentName: String,
+        topicOutlineDigest: String,
+        language: AppLanguage,
+        userSelectedModel: GeminiModelOption
+    ): String {
+        val model = DocumentIntelligenceModelConfig.crossTopicSynthesisModel(userSelectedModel)
+        val langHint = languagePrompt(language)
+        val prompt = """
+            You are a Senior Academic Curriculum Architect finalizing the Knowledge Map for "$documentName".
+            $langHint
+            Below is the complete merged topic hierarchy extracted across all batches of this document.
+            Tasks:
+            1. Write a clear, scholarly documentOverview describing the document's full scope and major knowledge pillars.
+            2. Identify the most important cross-chapter / cross-section conceptual relationships (crossLinks) linking distant topics (e.g., how a foundational chemistry concept connects to a later metabolic pathway or clinical application).
+            3. Use ONLY exact topic titles from the outline below. Never fabricate topics.
+
+            MERGED KNOWLEDGE MAP OUTLINE:
+            $topicOutlineDigest
+        """.trimIndent()
+
+        return generateWithResilientFallback(
+            selectedModel = model,
+            schemaKey = "doc_km_links",
+            schema = knowledgeMapCrossLinksSchema,
+            pdfSources = emptyList(),
+            pageSnapshots = emptyList(),
+            textPrompt = prompt,
+            taskLabel = "KnowledgeMapSynthesis"
+        )
+    }
+
+    /**
+     * Workflow B: University-Professor Deep Topic Teaching Engine.
+     * Teaches an assembled, multi-page topic knowledge package in extreme academic detail,
+     * preserving every fact, mechanism, enzyme, equation, table, diagram, and cross-chapter
+     * relationship from the source while clearly separating:
+     *   A. Information directly from the uploaded document (with clickable page citations)
+     *   B. Additional AI pedagogical explanations
+     *   C. External scientific knowledge (clearly tagged, never falsely attributed to the PDF)
+     */
+    suspend fun generateDeepTopicTeachingSection(
+        documentName: String,
+        topicTitle: String,
+        sectionTitle: String,
+        sectionIndex: Int,
+        totalSections: Int,
+        assembledEvidence: String,
+        relatedTopicsContext: String,
+        language: AppLanguage,
+        userSelectedModel: GeminiModelOption,
+        includeExternalKnowledge: Boolean = false
+    ): String {
+        val model = DocumentIntelligenceModelConfig.deepTeachingModel(userSelectedModel)
+        val citationFmt = if (language == AppLanguage.AR) {
+            "[$documentName - صفحة X]"
+        } else {
+            "[$documentName - p. X]"
+        }
+        val provenanceLegend = if (language == AppLanguage.AR) {
+            """
+            قواعد التمييز الصارمة بين المصادر (إلزامية):
+            - (أ) المعلومات المباشرة من المستند: ضع بعدها دائماً المرجع الدقيق $citationFmt واذكر جميع التفاصيل العلمية والأرقام والإنزيمات والمعادلات والجداول الواردة فيها دون اختصار مخل.
+            - (ب) الشرح التوضيحي والتبسيط من الأستاذ الذكي: ميّزه بوسم **[توضيح الأستاذ]** لتبسيط الآلية أو ربط المفاهيم.
+            - (ج) المعرفة العلمية الخارجية غير الموجودة في الملف: ${if (includeExternalKnowledge) "أضفها فقط عند الضرورة القصوى وميّزها بوضوح بوسم **[معرفة علمية خارجية]** ولا تنسبها للمستند أبداً." else "لا تضف معرفة خارجية إلا لسد فجوة أساسية ضرورية للفهم، وإن أضفتها فميّزها بصراحة بوسم **[معرفة علمية خارجية]**."}
+            """.trimIndent()
+        } else {
+            """
+            STRICT PROVENANCE DISTINCTION (MANDATORY):
+            - (A) Document-sourced facts: Always cite exact original page $citationFmt and preserve EVERY scientific term, step, enzyme, variable, table value, and detail from the provided blocks.
+            - (B) AI pedagogical explanations/intuition: Label clearly with **[Professor Explanation]**.
+            - (C) External scientific knowledge not in the PDF: ${if (includeExternalKnowledge) "Include only where genuinely helpful and tag explicitly as **[External Scientific Knowledge]**." else "Prioritize the uploaded document strictly; only add minimal external context if essential for comprehension, tagged explicitly as **[External Scientific Knowledge]**."}
+            """.trimIndent()
+        }
+
+        val sectionDirective = if (totalSections > 1) {
+            "This is Part ${sectionIndex + 1} of $totalSections ($sectionTitle) of a comprehensive multi-part university lecture on \"$topicTitle\". Cover ALL source blocks provided in this part thoroughly without skipping ahead or leaving gaps."
+        } else {
+            "Deliver a COMPLETE, university-professor-level deep explanation of \"$topicTitle\" covering EVERY single source block provided below."
+        }
+
+        val prompt = """
+            You are an elite University Professor teaching "$topicTitle" from "$documentName".
+            ${languagePrompt(language, assembledEvidence.take(1200))}
+            $sectionDirective
+
+            DEEP ACADEMIC TEACHING STANDARDS:
+            1. Teach from the foundations upward so the student can master the topic completely without needing to hunt through dozens of pages.
+            2. Define every important scientific term and explain HOW and WHY each mechanism or process occurs.
+            3. Break complex pathways/mechanisms into numbered, crystal-clear sequential steps (including substrates, enzymes, products, energy balance, reversible vs irreversible steps, and regulation whenever present in the source).
+            4. Write every equation on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines and explain EVERY variable and unit.
+            5. Explicitly interpret all tables, figures, classifications, comparisons, worked examples, and clinical/practical applications found in the source blocks.
+            6. Connect distributed information across different chapters/pages and highlight common student misconceptions.
+            7. NEVER invent facts and claim they came from the PDF. If an OCR_PENDING or FAILED block appears in the evidence, explicitly inform the student which page needs OCR instead of guessing its content.
+
+            $provenanceLegend
+
+            ${if (relatedTopicsContext.isNotBlank()) "RELATED KNOWLEDGE MAP CONTEXT:\n$relatedTopicsContext\n" else ""}
+            ASSEMBLED ORIGINAL DOCUMENT BLOCKS (SOURCE OF TRUTH):
+            $assembledEvidence
+        """.trimIndent()
+
+        var accumulated = ""
+        streamWithResilientFallback(
+            selectedModel = model,
+            pdfSources = emptyList(),
+            pageSnapshots = emptyList(),
+            textPrompt = prompt,
+            taskLabel = "DeepTopicTeach_${sectionIndex + 1}_of_$totalSections"
+        ).collect { partial ->
+            accumulated = partial
+        }
+        return accumulated.trim()
+    }
+
+    /**
+     * Workflow A: Complete Page-Based Explanation.
+     * Retrieves and teaches ALL content blocks belonging strictly to [pageNumber] without
+     * reprocessing the entire document.
+     */
+    suspend fun generateCompletePageExplanation(
+        documentName: String,
+        pageNumber: Int,
+        pageBlocksContent: String,
+        pageSnapshot: PdfPageSnapshot?,
+        language: AppLanguage,
+        userSelectedModel: GeminiModelOption
+    ): String {
+        val model = DocumentIntelligenceModelConfig.deepTeachingModel(userSelectedModel)
+        val citationFmt = if (language == AppLanguage.AR) {
+            "[$documentName - صفحة $pageNumber]"
+        } else {
+            "[$documentName - p. $pageNumber]"
+        }
+        val prompt = """
+            You are an elite University Professor delivering a COMPLETE, thorough explanation of Page $pageNumber of "$documentName".
+            ${languagePrompt(language, pageBlocksContent.take(1000))}
+
+            WORKFLOW A — COMPLETE PAGE EXPLANATION RULES:
+            1. Explain EVERY heading, paragraph, definition, scientific term, list item, equation, table, and diagram on Page $pageNumber. Do not skip or oversimplify any section.
+            2. Place mathematical/chemical equations on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines and explain every symbol.
+            3. Cite exact source provenance as $citationFmt.
+            4. Clearly distinguish:
+               - Facts directly from Page $pageNumber $citationFmt
+               - Additional clarifying intuition tagged as ${if (language == AppLanguage.AR) "**[توضيح الأستاذ]**" else "**[Professor Explanation]**"}
+               - Any external background tagged as ${if (language == AppLanguage.AR) "**[معرفة علمية خارجية]**" else "**[External Scientific Knowledge]**"}
+            5. If any diagram/table/scanned area on this page is marked OCR_PENDING or FAILED and no visual image makes it legible, explicitly inform the student instead of guessing.
+
+            COMPLETE EXTRACTED BLOCKS OF PAGE $pageNumber:
+            $pageBlocksContent
+        """.trimIndent()
+
+        var accumulated = ""
+        streamWithResilientFallback(
+            selectedModel = model,
+            pdfSources = emptyList(),
+            pageSnapshots = listOfNotNull(pageSnapshot),
+            textPrompt = prompt,
+            taskLabel = "CompletePageExplain_p$pageNumber"
+        ).collect { partial ->
+            accumulated = partial
+        }
+        return accumulated.trim()
+    }
+
     /**
      * Runs the independent 4-stage Language Quality Control pipeline (AI contextual review + local rules)
      * on any generated summary, explanation, or lesson text and returns structured display + speech output.

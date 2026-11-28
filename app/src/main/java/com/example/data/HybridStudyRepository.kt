@@ -4,7 +4,12 @@ import com.example.data.local.AiAnalysisCacheEntity
 import com.example.data.local.AiUsageLogEntity
 import com.example.data.local.AutonomousTutorSessionEntity
 import com.example.data.local.CourseTopicEntity
+import com.example.data.local.DocumentCoverageEntity
+import com.example.data.local.DocumentIntelligenceDao
 import com.example.data.local.HomeworkSolutionEntity
+import com.example.data.local.KnowledgeMapEntity
+import com.example.data.local.KnowledgeTopicEntity
+import com.example.data.local.TopicExplanationEntity
 import com.example.data.local.LocalActivityEntity
 import com.example.data.local.LocalArtifactEntity
 import com.example.data.local.LocalChatMessageEntity
@@ -43,7 +48,8 @@ import java.util.UUID
 class HybridStudyRepository(
     private val cloudRepo: StudyCloudRepository,
     private val localWorkspaceDao: StudyWorkspaceLocalDao,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val docIntelligenceDao: DocumentIntelligenceDao? = null
 ) {
     private fun activeCloudUid(expectedUserId: String? = null): String? {
         val current = auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return null
@@ -185,6 +191,12 @@ class HybridStudyRepository(
             localWorkspaceDao.deleteExtractionReport(subjectId)
             localWorkspaceDao.deleteAutonomousSession(subjectId)
             localWorkspaceDao.deleteDocumentAiMemoryBySubject(subjectId)
+            docIntelligenceDao?.let { dao ->
+                dao.deleteKnowledgeMapsForSubject(subjectId)
+                dao.deleteTopicsForSubject(subjectId)
+                dao.deleteCoverageForSubject(subjectId)
+                dao.deleteExplanationsForSubject(subjectId)
+            }
             localWorkspaceDao.deleteSubject(subjectId)
             if (activeCloudUid() != null) {
                 cloudRepo.deleteSubject(subjectId)
@@ -664,6 +676,56 @@ class HybridStudyRepository(
     suspend fun deleteDocumentAiMemory(pdfFileId: String) {
         if (pdfFileId.isBlank()) return
         localWorkspaceDao.deleteDocumentAiMemory(pdfFileId)
+    }
+
+    // --- FULL DOCUMENT INTELLIGENCE CLOUD SYNC & HYDRATION ---
+    suspend fun syncKnowledgeMapAndTopics(
+        map: KnowledgeMapEntity,
+        topics: List<KnowledgeTopicEntity>,
+        coverage: DocumentCoverageEntity
+    ): Result<Unit> {
+        if (activeCloudUid() == null) return Result.success(Unit)
+        return cloudRepo.syncKnowledgeMapAndTopics(map, topics, coverage)
+    }
+
+    suspend fun syncTopicExplanation(explanation: TopicExplanationEntity): Result<Unit> {
+        if (activeCloudUid() == null) return Result.success(Unit)
+        return cloudRepo.syncTopicExplanation(explanation)
+    }
+
+    suspend fun hydrateDocumentIntelligenceFromCloud(subjectId: String): Result<Unit> {
+        if (activeCloudUid() == null || subjectId.isBlank()) return Result.success(Unit)
+        val dao = docIntelligenceDao ?: return Result.success(Unit)
+        return cloudRepo.fetchDocumentIntelligenceForSubject(subjectId).map { snap ->
+            snap.maps.forEach { cloudMap ->
+                val localMap = dao.getKnowledgeMapForDocument(cloudMap.documentId)
+                if (localMap == null || cloudMap.updatedAtMillis > localMap.updatedAtMillis) {
+                    dao.upsertKnowledgeMap(cloudMap)
+                }
+            }
+            if (snap.topics.isNotEmpty()) {
+                val localTopics = dao.getTopicsForSubject(subjectId).associateBy { it.topicId }
+                val newer = snap.topics.filter { t ->
+                    val existing = localTopics[t.topicId]
+                    existing == null || t.updatedAtMillis > existing.updatedAtMillis
+                }
+                if (newer.isNotEmpty()) {
+                    dao.upsertTopics(newer)
+                }
+            }
+            snap.coverages.forEach { cloudCov ->
+                val localCov = dao.getCoverageForDocument(cloudCov.documentId)
+                if (localCov == null || cloudCov.updatedAtMillis > localCov.updatedAtMillis) {
+                    dao.upsertCoverage(cloudCov)
+                }
+            }
+            snap.explanations.forEach { cloudExp ->
+                val localExp = dao.getTopicExplanationById(cloudExp.explanationId)
+                if (localExp == null || cloudExp.updatedAtMillis > localExp.updatedAtMillis) {
+                    dao.upsertTopicExplanation(cloudExp)
+                }
+            }
+        }
     }
 }
 
