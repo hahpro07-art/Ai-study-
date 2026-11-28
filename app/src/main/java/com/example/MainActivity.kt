@@ -793,6 +793,7 @@ private fun StudyAppShell(
                 viewModel.buildOrResumeDocumentKnowledgeMap(pdfFileId = fileId, forceRebuild = force)
             },
             onCancelKnowledgeMapIndexing = { viewModel.cancelDocumentKnowledgeMapIndexing() },
+            onCancelTopicTeaching = { viewModel.cancelDeepTopicTeaching() },
             onTeachTopicDeeply = { query, topicId, fileId, force ->
                 viewModel.teachTopicInExtremeDetail(
                     topicQuery = query,

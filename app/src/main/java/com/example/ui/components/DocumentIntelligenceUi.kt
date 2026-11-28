@@ -122,6 +122,7 @@ fun InteractiveKnowledgeMapSection(
     currentPageNumber: Int,
     onBuildOrResumeMap: (pdfFileId: String?, forceRebuild: Boolean) -> Unit,
     onCancelIndexing: () -> Unit,
+    onCancelTeaching: () -> Unit = {},
     onTeachTopic: (topicQuery: String, topicId: String?, pdfFileId: String?, forceRegenerate: Boolean) -> Unit,
     onExplainCurrentPage: (pageNumber: Int, pdfFileId: String?) -> Unit,
     onOpenCachedExplanation: (String) -> Unit,
@@ -139,6 +140,9 @@ fun InteractiveKnowledgeMapSection(
     val activeMap: KnowledgeMapEntity? = remember(state.knowledgeMaps, activeFile) {
         state.knowledgeMaps.firstOrNull { it.documentId == activeFile?.id }
             ?: state.knowledgeMaps.firstOrNull()
+    }
+    val activeCoverage: DocumentCoverageEntity? = remember(state.coverages, activeFile, activeMap) {
+        state.coverages.firstOrNull { it.documentId == (activeFile?.id ?: activeMap?.documentId) }
     }
     val activeTopics = remember(state.knowledgeTopics, activeMap, searchQuery) {
         val scoped = if (activeMap != null) {
@@ -176,6 +180,7 @@ fun InteractiveKnowledgeMapSection(
             KnowledgeMapHeaderCard(
                 activeFile = activeFile,
                 activeMap = activeMap,
+                activeCoverage = activeCoverage,
                 state = state,
                 isAr = isAr,
                 hasFiles = hasFiles,
@@ -184,8 +189,10 @@ fun InteractiveKnowledgeMapSection(
             )
         }
 
-        // Indexing or Teaching Error
-        val errMsg = state.indexingError ?: state.teachingError
+        // Indexing or Teaching Error (including persisted map.lastError so errors are NEVER hidden!)
+        val errMsg = state.indexingError
+            ?: state.teachingError
+            ?: activeMap?.lastError?.takeIf { it.isNotBlank() && !state.isIndexing }
         if (!errMsg.isNullOrBlank()) {
             item {
                 AiActionableErrorCard(
@@ -199,7 +206,7 @@ fun InteractiveKnowledgeMapSection(
             }
         }
 
-        // Active Teaching Progress Banner
+        // Active Teaching Progress Banner with instant Cancel button
         if (state.isTeachingTopic) {
             item {
                 val prog = state.teachingProgress
@@ -213,6 +220,7 @@ fun InteractiveKnowledgeMapSection(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -220,8 +228,22 @@ fun InteractiveKnowledgeMapSection(
                             Text(
                                 text = prog?.statusLabel ?: if (isAr) "جارٍ تجميع كل المعرفة وتوليد الشرح العميق..." else "Assembling full-document knowledge & generating deep teaching...",
                                 style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
                             )
+                            OutlinedButton(
+                                onClick = onCancelTeaching,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("cancel_deep_teaching_button")
+                            ) {
+                                Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (isAr) "إيقاف" else "Cancel",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
                         }
                         if (prog != null && prog.totalSections > 1) {
                             LinearProgressIndicator(
@@ -453,6 +475,7 @@ fun InteractiveKnowledgeMapSection(
 private fun KnowledgeMapHeaderCard(
     activeFile: PdfFileEntity?,
     activeMap: KnowledgeMapEntity?,
+    activeCoverage: DocumentCoverageEntity?,
     state: DocumentIntelligenceUiState,
     isAr: Boolean,
     hasFiles: Boolean,
@@ -460,7 +483,10 @@ private fun KnowledgeMapHeaderCard(
     onCancelIndexing: () -> Unit
 ) {
     val status = activeMap?.status ?: "PENDING"
-    val canResume = status == "PARTIAL" || status == "FAILED" ||
+    val pendingOcr = activeCoverage?.ocrPendingPages ?: 0
+    val extractedPages = activeCoverage?.extractedPages ?: 0
+    val totalPages = activeCoverage?.totalPages?.takeIf { it > 0 } ?: (activeFile?.pageCount ?: 0)
+    val canResume = status == "PARTIAL" || status == "FAILED" || pendingOcr > 0 ||
         (activeMap != null && activeMap.completedBatches < activeMap.totalBatches && activeMap.totalBatches > 0)
 
     Card(
@@ -491,31 +517,61 @@ private fun KnowledgeMapHeaderCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (activeMap != null) {
-                    val statusColor = when (status) {
-                        "COMPLETED" -> MaterialTheme.colorScheme.primary
-                        "IN_PROGRESS" -> MaterialTheme.colorScheme.secondary
-                        "PARTIAL" -> MaterialTheme.colorScheme.tertiary
+                if (activeMap != null || pendingOcr > 0) {
+                    val statusColor = when {
+                        status == "COMPLETED" && pendingOcr == 0 -> MaterialTheme.colorScheme.primary
+                        status == "IN_PROGRESS" || state.isIndexing -> MaterialTheme.colorScheme.secondary
+                        status == "PARTIAL" || pendingOcr > 0 -> MaterialTheme.colorScheme.tertiary
                         else -> MaterialTheme.colorScheme.error
+                    }
+                    val badgeLabel = when {
+                        state.isIndexing || status == "IN_PROGRESS" ->
+                            if (isAr) "جارٍ الفهرسة..." else "Indexing..."
+                        status == "COMPLETED" && pendingOcr == 0 ->
+                            if (isAr) "مفهرس (${activeMap?.totalTopics ?: 0})" else "Indexed (${activeMap?.totalTopics ?: 0})"
+                        pendingOcr > 0 && totalPages > 0 ->
+                            if (isAr) "مقروء $extractedPages/$totalPages • OCR ($pendingOcr)"
+                            else "Read $extractedPages/$totalPages • $pendingOcr OCR"
+                        status == "PARTIAL" && (activeMap?.totalBatches ?: 0) > 0 ->
+                            if (isAr) "جزئي ${activeMap!!.completedBatches}/${activeMap.totalBatches}"
+                            else "Partial ${activeMap!!.completedBatches}/${activeMap.totalBatches}"
+                        status == "PARTIAL" ->
+                            if (isAr) "بانتظار OCR" else "Awaiting OCR"
+                        status == "FAILED" ->
+                            if (isAr) "متوقف (قابل للاستئناف)" else "Paused (Resumable)"
+                        else ->
+                            if (isAr) "بانتظار الفهرسة" else "Pending"
                     }
                     Surface(
                         color = statusColor.copy(alpha = 0.14f),
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         Text(
-                            text = when (status) {
-                                "COMPLETED" -> if (isAr) "مفهرس (${activeMap.totalTopics})" else "Indexed (${activeMap.totalTopics})"
-                                "PARTIAL" -> if (isAr) "جزئي ${activeMap.completedBatches}/${activeMap.totalBatches}" else "Partial ${activeMap.completedBatches}/${activeMap.totalBatches}"
-                                "IN_PROGRESS" -> if (isAr) "جارٍ الفهرسة..." else "Indexing..."
-                                "FAILED" -> if (isAr) "متوقف (قابل للاستئناف)" else "Paused (Resumable)"
-                                else -> if (isAr) "بانتظار الفهرسة" else "Pending"
-                            },
+                            text = badgeLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = statusColor,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
+                }
+            }
+
+            if (!state.isIndexing && pendingOcr > 0 && totalPages > 0) {
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (isAr)
+                            "تمت قراءة $extractedPages من $totalPages صفحة — يتبقى $pendingOcr صفحة مصوّرة. اضغط «استئناف OCR والفهرسة» لقراءتها وفهرستها تلقائياً على دفعات."
+                        else
+                            "$extractedPages of $totalPages pages extracted — $pendingOcr scanned pages remain. Tap 'Resume OCR & Indexing' to read and index them in resumable waves.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                    )
                 }
             }
 
@@ -567,13 +623,16 @@ private fun KnowledgeMapHeaderCard(
                         modifier = Modifier.testTag("build_full_knowledge_map_button")
                     ) {
                         Icon(
-                            if (canResume) Icons.Rounded.PlayArrow else Icons.Rounded.AutoAwesome,
+                            if (pendingOcr > 0) Icons.Rounded.DocumentScanner
+                            else if (canResume) Icons.Rounded.PlayArrow
+                            else Icons.Rounded.AutoAwesome,
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
                             when {
+                                pendingOcr > 0 -> if (isAr) "استئناف OCR والفهرسة" else "Resume OCR & Indexing"
                                 canResume -> if (isAr) "استئناف الفهرسة" else "Resume Indexing"
                                 activeMap == null -> if (isAr) "بناء خريطة المعرفة الكاملة" else "Build Full Knowledge Map"
                                 else -> if (isAr) "تحديث الخريطة" else "Verify / Update Map"

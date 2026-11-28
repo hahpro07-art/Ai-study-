@@ -683,6 +683,84 @@ class PdfIngestionEngine(
         return processedCount
     }
 
+    data class DocumentOcrWaveResult(
+        val processedPages: Int,
+        val remainingPendingPages: Int,
+        val lastError: Throwable? = null
+    )
+
+    /**
+     * Runs one resumable Vision OCR wave on pending scanned / image-heavy / garbled pages
+     * belonging specifically to [pdfFile]. Used by Full Document Knowledge Map indexing so
+     * tapping "Resume Indexing" on a scanned PDF automatically reads the next pages and feeds
+     * them directly into incremental Knowledge Map construction.
+     */
+    suspend fun runVisionOcrForDocumentPendingPages(
+        pdfFile: PdfFileEntity,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+        maxPages: Int = 8,
+        onPageProgress: (processedInWave: Int, waveTotal: Int, pageNumber: Int, totalRemainingBeforeWave: Int) -> Unit = { _, _, _, _ -> }
+    ): DocumentOcrWaveResult {
+        val docPages = localDao.getPagesForSubject(pdfFile.subjectId)
+            .filter { it.pdfFileId == pdfFile.id }
+            .sortedBy { it.pageNumber }
+        val allPending = docPages.filter { p ->
+            !p.ocrProcessed && (
+                p.extractedText.isBlank() ||
+                    p.extractedText.trim().startsWith("Image document:", ignoreCase = true) ||
+                    NativePdfTextExtractor.isLowQualityOrGarbledText(p.extractedText)
+                )
+        }
+        if (allPending.isEmpty()) {
+            return DocumentOcrWaveResult(processedPages = 0, remainingPendingPages = 0)
+        }
+
+        val wave = allPending.take(maxPages.coerceAtLeast(1))
+        var processedCount = 0
+        var consecutiveErrors = 0
+        var lastError: Throwable? = null
+        var fatalAuthError = false
+
+        for ((idx, page) in wave.withIndex()) {
+            currentCoroutineContext().ensureActive()
+            if (consecutiveErrors >= 3 || fatalAuthError) break
+            onPageProgress(idx + 1, wave.size, page.pageNumber, allPending.size)
+            try {
+                runVisionOcrForSinglePage(
+                    pdfFile = pdfFile,
+                    pageNumber = page.pageNumber,
+                    language = language,
+                    selectedModel = selectedModel
+                )
+                processedCount++
+                consecutiveErrors = 0
+            } catch (e: CancellationException) {
+                if (e is TimeoutCancellationException) {
+                    lastError = e
+                    consecutiveErrors++
+                    Log.w(INGEST_TAG, "Document OCR wave timed out for ${pdfFile.displayName} p.${page.pageNumber}", e)
+                } else {
+                    throw e
+                }
+            } catch (e: Exception) {
+                lastError = e
+                consecutiveErrors++
+                if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
+                    fatalAuthError = true
+                }
+                Log.w(INGEST_TAG, "Document OCR wave failed for ${pdfFile.displayName} p.${page.pageNumber}", e)
+            }
+        }
+
+        val remaining = (allPending.size - processedCount).coerceAtLeast(0)
+        return DocumentOcrWaveResult(
+            processedPages = processedCount,
+            remainingPendingPages = remaining,
+            lastError = lastError
+        )
+    }
+
     /**
      * Computes a truthful extraction completeness report across all files and pages of a subject,
      * explicitly listing any pages that could not be extracted or contain garbled CID/placeholder text.

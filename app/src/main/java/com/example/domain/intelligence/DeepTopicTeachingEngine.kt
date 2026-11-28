@@ -302,6 +302,14 @@ class DeepTopicTeachingEngine(
                 userSelectedModel = userSelectedModel,
                 includeExternalKnowledge = includeExternalKnowledge
             )
+            if (sectionMarkdown.isBlank()) {
+                throw IllegalStateException(
+                    if (language == AppLanguage.AR)
+                        "لم يُرجع نموذج الذكاء الاصطناعي نصاً للشرح. يرجى المحاولة مرة أخرى."
+                    else
+                        "The AI model returned an empty explanation. Please try again."
+                )
+            }
 
             val completedInPart = partBlocks
                 .filter { it.extractionStatus == BlockExtractionStatus.COMPLETED }
@@ -422,6 +430,14 @@ class DeepTopicTeachingEngine(
             language = language,
             userSelectedModel = userSelectedModel
         )
+        if (markdown.isBlank()) {
+            throw IllegalStateException(
+                if (language == AppLanguage.AR)
+                    "لم يُرجع نموذج الذكاء الاصطناعي شرحاً للصفحة $safePage. يرجى المحاولة مرة أخرى."
+                else
+                    "The AI model returned an empty explanation for page $safePage. Please try again."
+            )
+        }
 
         val retrievedIds = pageBlocks.map { it.blockId }
         val completedIds = pageBlocks

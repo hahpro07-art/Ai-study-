@@ -108,12 +108,7 @@ object DocumentStructureExtractor {
 
         for (pageNum in 1..totalExpectedPages) {
             val page = pagesByNum[pageNum]
-            val rawText = page?.extractedText?.replace('\r', '\n')?.trim().orEmpty()
             var blockOrderOnPage = 0
-
-            val isPlaceholder = rawText.startsWith("Image document:", ignoreCase = true)
-            val isLowQuality = rawText.isBlank() || isPlaceholder ||
-                (!page!!.ocrProcessed && NativePdfTextExtractor.isLowQualityOrGarbledText(rawText))
 
             if (page == null) {
                 blockOrderOnPage++
@@ -131,6 +126,11 @@ object DocumentStructureExtractor {
                 )
                 continue
             }
+
+            val rawText = page.extractedText.replace('\r', '\n').trim()
+            val isPlaceholder = rawText.startsWith("Image document:", ignoreCase = true)
+            val isLowQuality = rawText.isBlank() || isPlaceholder ||
+                (!page.ocrProcessed && !isCleanConciseSlideText(rawText) && NativePdfTextExtractor.isLowQualityOrGarbledText(rawText))
 
             if (isLowQuality) {
                 blockOrderOnPage++
@@ -631,5 +631,27 @@ object DocumentStructureExtractor {
         val arr = JSONArray()
         items.filter { it > 0 }.distinct().sorted().forEach { arr.put(it) }
         return arr.toString()
+    }
+
+    /**
+     * Accepts clean concise academic slide pages (e.g., title/bullet/diagram slides with 20–44
+     * alphanumeric chars and real multi-letter words) without misclassifying them as garbled CID noise,
+     * while still rejecting blank, placeholder, or symbol-garbled pages as OCR_PENDING.
+     */
+    internal fun isCleanConciseSlideText(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("Image document:", ignoreCase = true)) return false
+        val meaningfulChars = trimmed.count { it.isLetterOrDigit() }
+        if (meaningfulChars < 20) return false
+        val tokens = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (tokens.size < 3) return false
+        val multiLetterWords = tokens.count { tok -> tok.count { it.isLetter() } >= 2 }
+        if (multiLetterWords < 3) return false
+        val letterCount = trimmed.count { it.isLetter() }
+        val nonSpaceLen = trimmed.count { !it.isWhitespace() }.coerceAtLeast(1)
+        val letterRatio = letterCount.toFloat() / nonSpaceLen.toFloat()
+        val singleCharNoise = tokens.count { tok -> tok.length == 1 && !tok[0].isDigit() }
+        val noiseRatio = singleCharNoise.toFloat() / tokens.size.toFloat()
+        return letterRatio >= 0.45f && noiseRatio <= 0.35f
     }
 }

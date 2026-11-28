@@ -136,7 +136,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -6395,6 +6397,11 @@ class StudyAppViewModel(
     /**
      * Builds or resumes the complete persistent hierarchical Knowledge Map for the active PDF
      * (or all PDFs in the active subject) in resumable, checkpointed batches.
+     *
+     * For scanned/image-heavy PDFs with OCR-pending pages, automatically runs rolling Vision OCR
+     * waves (8 pages per wave -> re-extract blocks -> index new Knowledge Map batches -> checkpoint)
+     * so tapping "Resume Indexing" immediately progresses through the entire document without ever
+     * snapping back silently.
      */
     fun buildOrResumeDocumentKnowledgeMap(
         pdfFileId: String? = null,
@@ -6415,10 +6422,25 @@ class StudyAppViewModel(
         }
         if (knowledgeMapIndexingJob?.isActive == true) return
 
+        // Synchronous immediate UI response on tap (never snap back silently!)
+        _docIntelControl.update {
+            it.copy(
+                isIndexing = true,
+                indexingError = null,
+                indexingProgress = com.example.domain.intelligence.KnowledgeMapBuildProgress(
+                    documentId = pdfFileId.orEmpty(),
+                    documentName = "",
+                    currentBatch = 0,
+                    totalBatches = 0,
+                    phaseLabel = if (lang == AppLanguage.AR)
+                        "جارٍ فحص صفحات المستند واستخراج البنية..."
+                    else "Inspecting document pages & structure...",
+                    fraction = 0.05f
+                )
+            )
+        }
+
         knowledgeMapIndexingJob = viewModelScope.launch(Dispatchers.IO) {
-            _docIntelControl.update {
-                it.copy(isIndexing = true, indexingError = null, indexingProgress = null)
-            }
             try {
                 val allFiles = localDao.getPdfFiles(subjectId)
                 val targetFiles = when {
@@ -6431,6 +6453,7 @@ class StudyAppViewModel(
                     _docIntelControl.update {
                         it.copy(
                             isIndexing = false,
+                            indexingProgress = null,
                             indexingError = if (lang == AppLanguage.AR)
                                 "يرجى رفع ملف PDF واحد على الأقل لبناء خريطة المعرفة."
                             else "Please upload at least one PDF file to build its Knowledge Map."
@@ -6439,39 +6462,135 @@ class StudyAppViewModel(
                     return@launch
                 }
 
-                val pagesByFile = localDao.getPagesForSubject(subjectId).groupBy { it.pdfFileId }
                 val selectedModel = preferences.value.selectedModel
                 val subject = currentSubjectsList().firstOrNull { it.id == subjectId }
+                var terminalNotice: String? = null
 
                 for (pdf in targetFiles) {
-                    val result = engine.buildOrResumeKnowledgeMap(
-                        pdfFile = pdf,
-                        pages = pagesByFile[pdf.id].orEmpty(),
-                        language = lang,
-                        userSelectedModel = selectedModel,
-                        forceRebuild = forceRebuild,
-                        onProgress = { progress ->
-                            _docIntelControl.update { it.copy(indexingProgress = progress) }
-                        }
-                    )
-                    // Sync persistent Knowledge Map, Topics & Truthful Coverage to Firestore when signed in
-                    runCatching {
-                        cloudRepo.syncKnowledgeMapAndTopics(
-                            map = result.map,
-                            topics = result.topics,
-                            coverage = result.coverage
+                    var docPages = localDao.getPagesForSubject(subjectId)
+                        .filter { it.pdfFileId == pdf.id }
+                        .sortedBy { it.pageNumber }
+
+                    // Phase 1: Index any already-extracted text batches first (fast when text exists)
+                    var firstPassDone = false
+                    var pendingForceRebuild = forceRebuild
+                    val maxRollingWaves = ((pdf.pageCount.coerceAtLeast(1) + 7) / 8).coerceIn(1, 60) + 1
+
+                    for (waveIdx in 0 until maxRollingWaves) {
+                        currentCoroutineContext().ensureActive()
+
+                        val currentStructure = engine.ensureExtractedStructure(
+                            pdfFile = pdf,
+                            pages = docPages,
+                            forceRebuild = pendingForceRebuild || waveIdx > 0
                         )
-                    }
-                    if (subject != null && result.map.status == "COMPLETED") {
-                        val detail = if (lang == AppLanguage.AR)
-                            "تم بناء خريطة المعرفة الكاملة لملف ${pdf.displayName} (${result.topics.size} موضوع ومفهوم)"
-                        else
-                            "Built complete Knowledge Map for ${pdf.displayName} (${result.topics.size} topics & concepts)"
-                        runCatching { cloudRepo.recordActivity(subjectId, subject.title, "ANALYZE", detail) }
+                        val pendingOcrCount = currentStructure.initialCoverage.ocrPendingPages
+                        val existingMap = docIntelligenceDao?.getKnowledgeMapForDocument(pdf.id)
+                        val hasUnindexedTextBatches = currentStructure.totalBatches > 0 && (
+                            pendingForceRebuild ||
+                                existingMap == null ||
+                                existingMap.totalBatches != currentStructure.totalBatches ||
+                                existingMap.completedBatches < currentStructure.totalBatches ||
+                                existingMap.lastCompletedBatchIndex < currentStructure.totalBatches - 1 ||
+                                !firstPassDone
+                            )
+
+                        // If we have extractable text batches ready, index them before running the next OCR wave
+                        if (hasUnindexedTextBatches && currentStructure.totalBatches > 0) {
+                            val result = engine.buildOrResumeKnowledgeMap(
+                                pdfFile = pdf,
+                                pages = docPages,
+                                language = lang,
+                                userSelectedModel = selectedModel,
+                                forceRebuild = pendingForceRebuild,
+                                onProgress = { progress ->
+                                    _docIntelControl.update { it.copy(indexingProgress = progress) }
+                                }
+                            )
+                            firstPassDone = true
+                            pendingForceRebuild = false
+
+                            // Sync persistent Knowledge Map, Topics & Truthful Coverage to Firestore
+                            runCatching {
+                                cloudRepo.syncKnowledgeMapAndTopics(
+                                    map = result.map,
+                                    topics = result.topics,
+                                    coverage = result.coverage
+                                )
+                            }
+                            if (subject != null && result.map.status == "COMPLETED") {
+                                val detail = if (lang == AppLanguage.AR)
+                                    "تم بناء خريطة المعرفة الكاملة لملف ${pdf.displayName} (${result.topics.size} موضوع ومفهوم)"
+                                else
+                                    "Built complete Knowledge Map for ${pdf.displayName} (${result.topics.size} topics & concepts)"
+                                runCatching { cloudRepo.recordActivity(subjectId, subject.title, "ANALYZE", detail) }
+                            }
+                            if (result.coverage.ocrPendingPages <= 0) {
+                                break
+                            }
+                        }
+
+                        // Phase 2: Automatically run a rolling Vision OCR wave on remaining scanned/image pages!
+                        if (pendingOcrCount > 0) {
+                            val ocrWave = ingestionEngine.runVisionOcrForDocumentPendingPages(
+                                pdfFile = pdf,
+                                language = lang,
+                                selectedModel = selectedModel,
+                                maxPages = 8,
+                                onPageProgress = { inWave, waveTotal, pageNum, totalPending ->
+                                    val doneBefore = (pdf.pageCount - totalPending).coerceAtLeast(0)
+                                    val approxFrac = ((doneBefore + inWave).toFloat() / pdf.pageCount.coerceAtLeast(1))
+                                        .coerceIn(0.06f, 0.94f)
+                                    _docIntelControl.update {
+                                        it.copy(
+                                            indexingProgress = com.example.domain.intelligence.KnowledgeMapBuildProgress(
+                                                documentId = pdf.id,
+                                                documentName = pdf.displayName,
+                                                currentBatch = inWave,
+                                                totalBatches = waveTotal,
+                                                phaseLabel = if (lang == AppLanguage.AR)
+                                                    "قراءة بصرية (OCR) لصفحة $pageNum من ${pdf.pageCount} ($inWave/$waveTotal — متبقي $totalPending صفحة مصوّرة)..."
+                                                else
+                                                    "Vision OCR page $pageNum of ${pdf.pageCount} ($inWave/$waveTotal — $totalPending scanned pages left)...",
+                                                fraction = approxFrac
+                                            )
+                                        )
+                                    }
+                                }
+                            )
+                            // Reload freshly OCR'd pages and extraction report
+                            docPages = localDao.getPagesForSubject(subjectId)
+                                .filter { it.pdfFileId == pdf.id }
+                                .sortedBy { it.pageNumber }
+                            refreshExtractionReport(subjectId)
+
+                            if (ocrWave.processedPages == 0) {
+                                val err = ocrWave.lastError
+                                if (err != null) {
+                                    throw err
+                                }
+                                // Ensure map & coverage reflect latest state truthfully
+                                val fallbackRes = engine.buildOrResumeKnowledgeMap(
+                                    pdfFile = pdf,
+                                    pages = docPages,
+                                    language = lang,
+                                    userSelectedModel = selectedModel,
+                                    forceRebuild = false
+                                )
+                                if (fallbackRes.map.lastError.isNotBlank()) {
+                                    terminalNotice = fallbackRes.map.lastError
+                                }
+                                break
+                            }
+                            // Loop immediately to extract blocks & index the newly OCR'd wave into Knowledge Map!
+                            firstPassDone = false
+                        } else {
+                            break
+                        }
                     }
                 }
                 _docIntelControl.update {
-                    it.copy(isIndexing = false, indexingProgress = null, indexingError = null)
+                    it.copy(isIndexing = false, indexingProgress = null, indexingError = terminalNotice)
                 }
             } catch (e: CancellationException) {
                 _docIntelControl.update {
@@ -6479,7 +6598,7 @@ class StudyAppViewModel(
                         isIndexing = false,
                         indexingProgress = null,
                         indexingError = if (lang == AppLanguage.AR)
-                            "تم إيقاف الفهرسة مؤقتاً — تم حفظ آخر دفعة ويمكنك الاستئناف في أي وقت."
+                            "تم إيقاف الفهرسة مؤقتاً — تم حفظ آخر دفعة والصفحات المقروءة ويمكنك الاستئناف في أي وقت."
                         else "Indexing paused — progress was saved and you can resume anytime."
                     )
                 }
@@ -6506,6 +6625,42 @@ class StudyAppViewModel(
         knowledgeMapIndexingJob = null
     }
 
+    fun cancelDeepTopicTeaching() {
+        deepTopicTeachingJob?.cancel()
+        deepTopicTeachingJob = null
+        _docIntelControl.update {
+            it.copy(isTeachingTopic = false, teachingProgress = null, teachingError = null)
+        }
+    }
+
+    private suspend fun renderSinglePageSnapshot(
+        doc: PdfFileEntity,
+        pageNumber: Int
+    ): PdfPageSnapshot? = withContext(Dispatchers.IO) {
+        val file = File(doc.localPath)
+        if (!file.exists() || doc.pageCount <= 0) return@withContext null
+        val fmt = DocumentFormat.fromStored(doc.docFormat)
+        val bmp: Bitmap? = when (fmt) {
+            DocumentFormat.IMAGE -> MultiFormatDocumentExtractor.decodeSampledImageBitmap(file, maxDimensionPx = 1152)
+            DocumentFormat.PDF -> pageRenderer.renderPageBitmap(
+                file = file,
+                pageIndexZeroBased = (pageNumber - 1).coerceIn(0, (doc.pageCount - 1).coerceAtLeast(0)),
+                targetWidthPx = 1152
+            )
+            else -> null
+        }
+        if (bmp == null) return@withContext null
+        try {
+            val bytes = ByteArrayOutputStream().use { out ->
+                bmp.compress(Bitmap.CompressFormat.JPEG, 78, out)
+                out.toByteArray()
+            }
+            if (bytes.isNotEmpty()) PdfPageSnapshot(doc.displayName, pageNumber, bytes) else null
+        } finally {
+            if (!bmp.isRecycled) bmp.recycle()
+        }
+    }
+
     /**
      * WORKFLOW B: Topic-Based Deep Teaching.
      * Assembles ALL relevant blocks across the entire document (non-consecutive pages, nested subtopics,
@@ -6525,10 +6680,21 @@ class StudyAppViewModel(
         val lang = preferences.value.language
 
         deepTopicTeachingJob?.cancel()
+        _docIntelControl.update {
+            it.copy(
+                isTeachingTopic = true,
+                teachingError = null,
+                teachingProgress = com.example.domain.intelligence.DeepTeachingProgress(
+                    topicTitle = cleanQuery,
+                    currentSection = 0,
+                    totalSections = 1,
+                    statusLabel = if (lang == AppLanguage.AR)
+                        "جارٍ تجميع كل مقاطع الموضوع من كامل المستند..."
+                    else "Assembling all topic sections across the document..."
+                )
+            )
+        }
         deepTopicTeachingJob = viewModelScope.launch(Dispatchers.IO) {
-            _docIntelControl.update {
-                it.copy(isTeachingTopic = true, teachingError = null, teachingProgress = null)
-            }
             try {
                 val allFiles = localDao.getPdfFiles(subjectId)
                 val targetFile = allFiles.firstOrNull { it.id == (pdfFileId ?: _workspace.value.scopeFileId ?: _workspace.value.selectedPdfFileId) }
@@ -6588,8 +6754,9 @@ class StudyAppViewModel(
 
     /**
      * WORKFLOW A: Complete Page Explanation.
-     * Retrieves ALL extracted blocks of [pageNumber] without reprocessing the entire PDF,
-     * explains every single element on the page with provenance tags, and caches the result.
+     * Retrieves ALL extracted blocks of [pageNumber] AND attaches a live rendered visual snapshot
+     * of the page so diagrams, equations, tables, handwritten notes, and scanned slides are explained
+     * accurately without reprocessing the entire PDF.
      */
     fun explainPageCompletely(
         pageNumber: Int,
@@ -6601,10 +6768,21 @@ class StudyAppViewModel(
         val lang = preferences.value.language
 
         deepTopicTeachingJob?.cancel()
+        _docIntelControl.update {
+            it.copy(
+                isTeachingTopic = true,
+                teachingError = null,
+                teachingProgress = com.example.domain.intelligence.DeepTeachingProgress(
+                    topicTitle = if (lang == AppLanguage.AR) "صفحة $pageNumber" else "Page $pageNumber",
+                    currentSection = 1,
+                    totalSections = 1,
+                    statusLabel = if (lang == AppLanguage.AR)
+                        "جارٍ قراءة الصفحة $pageNumber ومخططاتها وتوليد الشرح الكامل..."
+                    else "Reading page $pageNumber & diagrams to generate complete explanation..."
+                )
+            )
+        }
         deepTopicTeachingJob = viewModelScope.launch(Dispatchers.IO) {
-            _docIntelControl.update {
-                it.copy(isTeachingTopic = true, teachingError = null, teachingProgress = null)
-            }
             try {
                 val allFiles = localDao.getPdfFiles(subjectId)
                 val targetFile = allFiles.firstOrNull { it.id == (pdfFileId ?: _workspace.value.selectedPdfFileId) }
@@ -6612,13 +6790,18 @@ class StudyAppViewModel(
                     ?: throw IllegalStateException(
                         if (lang == AppLanguage.AR) "لا يوجد ملف PDF محدد." else "No PDF file selected."
                     )
+                val safePage = pageNumber.coerceIn(1, targetFile.pageCount.coerceAtLeast(1))
                 val filePages = localDao.getPagesForSubject(subjectId).filter { it.pdfFileId == targetFile.id }
+
+                // Render a crisp visual snapshot of the exact page so Workflow A sees diagrams,
+                // handwritten slide annotations, and scanned slides immediately!
+                val snapshot = runCatching { renderSinglePageSnapshot(targetFile, safePage) }.getOrNull()
 
                 val explanation = engine.explainCompletePage(
                     pdfFile = targetFile,
                     pages = filePages,
-                    pageNumber = pageNumber.coerceIn(1, targetFile.pageCount.coerceAtLeast(1)),
-                    pageSnapshot = null,
+                    pageNumber = safePage,
+                    pageSnapshot = snapshot,
                     language = lang,
                     userSelectedModel = preferences.value.selectedModel,
                     forceRegenerate = forceRegenerate

@@ -171,15 +171,23 @@ class DocumentIntelligenceEngine(
             return KnowledgeMapBuildResult(existingMap, existingTopics, existingCoverage)
         }
 
-        val canResume = !forceRebuild &&
+        val canExactResume = !forceRebuild &&
             existingMap != null &&
             existingMap.materialHash == materialHash &&
             existingMap.lastCompletedBatchIndex >= 0
+        // Incremental page-aware merge: when new scanned pages finish Vision OCR, materialHash
+        // updates, so we preserve all previously indexed topics and only index batches containing
+        // newly extracted/OCR'd pages instead of discarding progress or re-sending old pages!
+        val canIncrementalPageMerge = !forceRebuild &&
+            !canExactResume &&
+            existingMap != null &&
+            existingTopics.isNotEmpty()
+        val preserveExistingTopics = canExactResume || canIncrementalPageMerge
 
         val structure = ensureExtractedStructure(
             pdfFile = pdfFile,
             pages = docPages,
-            forceRebuild = forceRebuild || !canResume
+            forceRebuild = forceRebuild || !canExactResume
         )
 
         val mapId = existingMap?.mapId ?: "km_${pdfFile.id}"
@@ -187,6 +195,24 @@ class DocumentIntelligenceEngine(
         val totalBatches = chunksByBatch.size
 
         if (totalBatches == 0) {
+            if (forceRebuild) {
+                dao.deleteTopicsForMap(mapId)
+            }
+            val pendingOcr = structure.initialCoverage.ocrPendingPages
+            val preservedTopics = if (forceRebuild) emptyList() else existingTopics
+            val errDetail = if (language == AppLanguage.AR) {
+                if (pendingOcr > 0) {
+                    "تحتوي الوثيقة على $pendingOcr صفحة مصوّرة بانتظار القراءة البصرية (OCR) قبل فهرسة المواضيع."
+                } else {
+                    "لا توجد كتل نصية مستخرجة بعد؛ يرجى تشغيل OCR للصفحات المصوّرة أولاً."
+                }
+            } else {
+                if (pendingOcr > 0) {
+                    "$pendingOcr scanned/image pages require Vision OCR before topics can be indexed."
+                } else {
+                    "No extractable text blocks yet; run Vision OCR on scanned pages first."
+                }
+            }
             val emptyMap = KnowledgeMapEntity(
                 mapId = mapId,
                 subjectId = pdfFile.subjectId,
@@ -197,20 +223,22 @@ class DocumentIntelligenceEngine(
                 totalBatches = 0,
                 completedBatches = 0,
                 lastCompletedBatchIndex = -1,
-                lastError = if (language == AppLanguage.AR)
-                    "لا توجد كتل نصية مستخرجة بعد؛ يرجى تشغيل OCR للصفحات المصوّرة أولاً."
-                else
-                    "No extractable text blocks yet; run Vision OCR on scanned pages first.",
-                overview = "",
-                totalTopics = 0,
+                lastError = errDetail,
+                overview = existingMap?.overview.orEmpty(),
+                totalTopics = preservedTopics.size,
                 updatedAtMillis = System.currentTimeMillis()
             )
             dao.upsertKnowledgeMap(emptyMap)
-            return KnowledgeMapBuildResult(emptyMap, emptyList(), structure.initialCoverage)
+            return KnowledgeMapBuildResult(emptyMap, preservedTopics, structure.initialCoverage)
         }
 
-        val startBatchIndex = if (canResume) existingMap!!.lastCompletedBatchIndex + 1 else 0
-        if (!canResume) {
+        val startBatchIndex = if (canExactResume) existingMap!!.lastCompletedBatchIndex + 1 else 0
+        val alreadyIndexedPages: Set<Int> = if (canIncrementalPageMerge) {
+            existingTopics.flatMap { DocumentStructureExtractor.parseJsonIntList(it.pageNumbersJson) }.toSet()
+        } else {
+            emptySet()
+        }
+        if (!preserveExistingTopics) {
             dao.deleteTopicsForMap(mapId)
         }
 
@@ -222,23 +250,39 @@ class DocumentIntelligenceEngine(
             materialHash = materialHash,
             status = "IN_PROGRESS",
             totalBatches = totalBatches,
-            completedBatches = startBatchIndex.coerceAtLeast(0),
-            lastCompletedBatchIndex = startBatchIndex - 1,
+            completedBatches = startBatchIndex.coerceIn(0, totalBatches),
+            lastCompletedBatchIndex = (startBatchIndex - 1).coerceAtLeast(-1),
             lastError = "",
-            overview = if (canResume) existingMap?.overview.orEmpty() else "",
-            totalTopics = if (canResume) existingTopics.size else 0,
+            overview = if (preserveExistingTopics) existingMap?.overview.orEmpty() else "",
+            totalTopics = if (preserveExistingTopics) existingTopics.size else 0,
             updatedAtMillis = System.currentTimeMillis()
         )
         dao.upsertKnowledgeMap(workingMap)
 
-        val workingTopics = if (canResume) existingTopics.toMutableList() else mutableListOf()
+        val workingTopics = if (preserveExistingTopics) existingTopics.toMutableList() else mutableListOf()
         val batchSummaries = mutableListOf<String>()
         val validBlockIds = structure.blocks.map { it.blockId }.toSet()
+        var newlyAnalyzedBatches = 0
 
         // Step 2: Process each semantic batch sequentially with retry & persistent checkpointing
         for ((batchIndex, batchChunks) in chunksByBatch) {
             currentCoroutineContext().ensureActive()
             if (batchIndex < startBatchIndex) continue
+
+            val batchPages = batchChunks.flatMap { it.pageNumbers() }.distinct().sorted()
+            val batchBlockIds = batchChunks.flatMap { DocumentStructureExtractor.parseJsonStringList(it.blockIdsJson) }.distinct()
+
+            // Skip batches whose pages were ALREADY indexed in an earlier OCR wave
+            if (canIncrementalPageMerge && batchPages.isNotEmpty() && batchPages.all { it in alreadyIndexedPages }) {
+                dao.markBatchChunksAnalyzed(pdfFile.id, batchIndex)
+                batchBlockIds.chunked(400).forEach { slice -> dao.markBlocksIndexed(slice) }
+                workingMap = workingMap.copy(
+                    completedBatches = (batchIndex + 1).coerceAtMost(totalBatches),
+                    lastCompletedBatchIndex = batchIndex,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+                continue
+            }
 
             val progressFraction = ((batchIndex.toFloat() + 0.15f) / (totalBatches.toFloat() + 1f)).coerceIn(0.05f, 0.90f)
             onProgress(
@@ -248,9 +292,9 @@ class DocumentIntelligenceEngine(
                     currentBatch = batchIndex + 1,
                     totalBatches = totalBatches,
                     phaseLabel = if (language == AppLanguage.AR)
-                        "تحليل الدفعة ${batchIndex + 1} من $totalBatches (صفحات ${batchChunks.flatMap { it.pageNumbers() }.distinct().sorted().let { p -> if (p.isEmpty()) "-" else "${p.first()}–${p.last()}" }})"
+                        "تحليل الدفعة ${batchIndex + 1} من $totalBatches (صفحات ${batchPages.let { p -> if (p.isEmpty()) "-" else "${p.first()}–${p.last()}" }})"
                     else
-                        "Analyzing batch ${batchIndex + 1} of $totalBatches (pages ${batchChunks.flatMap { it.pageNumbers() }.distinct().sorted().let { p -> if (p.isEmpty()) "-" else "${p.first()}–${p.last()}" }})",
+                        "Analyzing batch ${batchIndex + 1} of $totalBatches (pages ${batchPages.let { p -> if (p.isEmpty()) "-" else "${p.first()}–${p.last()}" }})",
                     fraction = progressFraction,
                     topicsDiscovered = workingTopics.size
                 )
@@ -318,8 +362,7 @@ class DocumentIntelligenceEngine(
             }
 
             val batchChunkIds = batchChunks.map { it.chunkId }
-            val batchBlockIds = batchChunks.flatMap { DocumentStructureExtractor.parseJsonStringList(it.blockIdsJson) }.distinct()
-            val batchPages = batchChunks.flatMap { it.pageNumbers() }.distinct().sorted()
+            newlyAnalyzedBatches++
 
             val (batchSummary, parsedDrafts) = parseBatchTopicsJson(
                 rawJson = rawBatchJson,
@@ -379,8 +422,9 @@ class DocumentIntelligenceEngine(
 
         val linkedTopics = linkRelatedTopicsDeterministically(workingTopics).toMutableList()
         var finalOverview = batchSummaries.take(5).joinToString(" ").take(1_800)
+            .ifBlank { existingMap?.overview.orEmpty() }
 
-        if (linkedTopics.size >= 2) {
+        if (linkedTopics.size >= 2 && (newlyAnalyzedBatches > 0 || finalOverview.isBlank())) {
             runCatching {
                 val outlineDigest = linkedTopics.take(90).joinToString("\n") { t ->
                     val indent = "  ".repeat(t.level.coerceIn(0, 2))

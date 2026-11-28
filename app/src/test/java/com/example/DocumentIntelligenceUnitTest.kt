@@ -4,6 +4,7 @@ import com.example.data.local.DocumentBlockEntity
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
 import com.example.domain.intelligence.BatchTopicDraft
+import com.example.domain.intelligence.BlockExtractionStatus
 import com.example.domain.intelligence.DeepTopicTeachingEngine
 import com.example.domain.intelligence.DocumentBlockType
 import com.example.domain.intelligence.DocumentIntelligenceEngine
@@ -291,5 +292,107 @@ class DocumentIntelligenceUnitTest {
         assertTrue("Expected multi-section partitioning for large topic", partitions.size >= 3)
         // Verify zero blocks were dropped across all partitions
         assertEquals(largeBlocks.size, partitions.sumOf { it.size })
+    }
+
+    @Test
+    fun conciseSlideTextIsExtractedWhileScannedBlankAndGarbledPagesStayOcrPending() {
+        val pdf = samplePdfFile(id = "pdf_neuro_slides", pages = 4)
+        val pages = listOf(
+            // Concise slide (<45 chars, 4 real words) must NOT be falsely rejected as OCR_PENDING
+            PdfPageEntity(
+                subjectId = pdf.subjectId,
+                pdfFileId = pdf.id,
+                fileName = pdf.displayName,
+                pageNumber = 1,
+                extractedText = "A. The Membrane Potential Basics",
+                headings = "",
+                hasDiagramOrImage = false,
+                ocrProcessed = false
+            ),
+            // OCR-processed short slide must always be preserved
+            PdfPageEntity(
+                subjectId = pdf.subjectId,
+                pdfFileId = pdf.id,
+                fileName = pdf.displayName,
+                pageNumber = 2,
+                extractedText = "Resting Potential -70 mV",
+                headings = "",
+                hasDiagramOrImage = true,
+                ocrProcessed = true
+            ),
+            // Blank scanned image slide MUST stay OCR_PENDING
+            PdfPageEntity(
+                subjectId = pdf.subjectId,
+                pdfFileId = pdf.id,
+                fileName = pdf.displayName,
+                pageNumber = 3,
+                extractedText = "",
+                headings = "",
+                hasDiagramOrImage = true,
+                ocrProcessed = false
+            ),
+            // Garbled CID noise MUST stay OCR_PENDING
+            PdfPageEntity(
+                subjectId = pdf.subjectId,
+                pdfFileId = pdf.id,
+                fileName = pdf.displayName,
+                pageNumber = 4,
+                extractedText = "a b ! @ # 1 x ? * $ q w",
+                headings = "",
+                hasDiagramOrImage = false,
+                ocrProcessed = false
+            )
+        )
+
+        val structure = DocumentStructureExtractor.extractStructureForDocument(pdf, pages)
+        val p1Blocks = structure.blocks.filter { it.pageNumber == 1 }
+        val p2Blocks = structure.blocks.filter { it.pageNumber == 2 }
+        val p3Blocks = structure.blocks.filter { it.pageNumber == 3 }
+        val p4Blocks = structure.blocks.filter { it.pageNumber == 4 }
+
+        assertTrue(p1Blocks.any { it.extractionStatus == BlockExtractionStatus.COMPLETED })
+        assertTrue(p2Blocks.any { it.extractionStatus == BlockExtractionStatus.COMPLETED })
+        assertTrue(p3Blocks.all { it.blockType == DocumentBlockType.OCR_PENDING })
+        assertTrue(p4Blocks.all { it.blockType == DocumentBlockType.OCR_PENDING })
+        assertEquals(2, structure.initialCoverage.extractedPages)
+        assertEquals(2, structure.initialCoverage.ocrPendingPages)
+        assertTrue(structure.totalBatches >= 1)
+    }
+
+    @Test
+    fun scanned75PagePdfReportsTruthfulOcrPendingCountAndNonZeroBatchesAfterInitialOcr() {
+        val pdf = samplePdfFile(id = "pdf_neuro_75", pages = 75)
+        val pages = (1..75).map { num ->
+            if (num <= 4) {
+                PdfPageEntity(
+                    subjectId = pdf.subjectId,
+                    pdfFileId = pdf.id,
+                    fileName = pdf.displayName,
+                    pageNumber = num,
+                    extractedText = "Slide $num: Resting Membrane Potential depends on Na+/K+ pump permeability and fixed anions inside the cell.",
+                    headings = "Membrane Potential",
+                    hasDiagramOrImage = true,
+                    ocrProcessed = true
+                )
+            } else {
+                PdfPageEntity(
+                    subjectId = pdf.subjectId,
+                    pdfFileId = pdf.id,
+                    fileName = pdf.displayName,
+                    pageNumber = num,
+                    extractedText = "",
+                    headings = "",
+                    hasDiagramOrImage = true,
+                    ocrProcessed = false
+                )
+            }
+        }
+
+        val structure = DocumentStructureExtractor.extractStructureForDocument(pdf, pages)
+        assertEquals(75, structure.initialCoverage.totalPages)
+        assertEquals(4, structure.initialCoverage.extractedPages)
+        assertEquals(71, structure.initialCoverage.ocrPendingPages)
+        assertFalse(structure.initialCoverage.isTrulyComplete)
+        assertTrue(structure.totalBatches >= 1)
     }
 }
