@@ -33,9 +33,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         KnowledgeMapEntity::class,
         KnowledgeTopicEntity::class,
         DocumentCoverageEntity::class,
-        TopicExplanationEntity::class
+        TopicExplanationEntity::class,
+        PageProcessingCheckpointEntity::class,
+        OcrResultCacheEntity::class,
+        DocumentProcessingJobEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class StudyLocalDatabase : RoomDatabase() {
@@ -553,6 +556,114 @@ abstract class StudyLocalDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Non-destructive expansion of ai_usage_logs for full token ledger & diagnostics
+                db.execSQL("ALTER TABLE `ai_usage_logs` ADD COLUMN `requestId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ai_usage_logs` ADD COLUMN `parentOperationId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ai_usage_logs` ADD COLUMN `documentId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ai_usage_logs` ADD COLUMN `documentFingerprint` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ai_usage_logs` ADD COLUMN `stage` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ai_usage_logs` ADD COLUMN `pageNumbersCsv` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ai_usage_logs` ADD COLUMN `batchIndex` INTEGER NOT NULL DEFAULT -1")
+                db.execSQL("ALTER TABLE `ai_usage_logs` ADD COLUMN `waveIndex` INTEGER NOT NULL DEFAULT -1")
+                db.execSQL("ALTER TABLE `ai_usage_logs` ADD COLUMN `thinkingConfigLabel` TEXT NOT NULL DEFAULT 'DEFAULT'")
+                db.execSQL("ALTER TABLE `ai_usage_logs` ADD COLUMN `transport` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ai_usage_logs` ADD COLUMN `retryAttempt` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `ai_usage_logs` ADD COLUMN `estimatedInputTokens` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `ai_usage_logs` ADD COLUMN `thoughtsTokens` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `ai_usage_logs` ADD COLUMN `cachedContentTokens` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `ai_usage_logs` ADD COLUMN `finishReason` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ai_usage_logs` ADD COLUMN `payloadHash` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `ai_usage_logs` ADD COLUMN `errorMessage` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ai_usage_logs_documentId` ON `ai_usage_logs` (`documentId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ai_usage_logs_stage` ON `ai_usage_logs` (`stage`)")
+
+                // Deterministic per-page checkpoints
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `page_processing_checkpoints` (
+                        `checkpointId` TEXT NOT NULL,
+                        `documentId` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        `pageNumber` INTEGER NOT NULL,
+                        `stage` TEXT NOT NULL,
+                        `processingVersion` INTEGER NOT NULL,
+                        `inputHash` TEXT NOT NULL,
+                        `outputHash` TEXT NOT NULL,
+                        `indexedContentHash` TEXT NOT NULL,
+                        `extractionMethod` TEXT NOT NULL,
+                        `extractionQualityScore` INTEGER NOT NULL,
+                        `ocrConfidence` INTEGER NOT NULL,
+                        `modelUsed` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `retryCount` INTEGER NOT NULL,
+                        `processCount` INTEGER NOT NULL,
+                        `lastReprocessReason` TEXT NOT NULL,
+                        `lastError` TEXT NOT NULL,
+                        `lastUsageJson` TEXT NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`checkpointId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_page_processing_checkpoints_documentId_pageNumber` ON `page_processing_checkpoints` (`documentId`, `pageNumber`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_page_processing_checkpoints_subjectId` ON `page_processing_checkpoints` (`subjectId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_page_processing_checkpoints_stage` ON `page_processing_checkpoints` (`stage`)")
+
+                // Layer-2 page-level OCR result cache
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ocr_result_cache` (
+                        `cacheKey` TEXT NOT NULL,
+                        `documentFingerprint` TEXT NOT NULL,
+                        `pageNumber` INTEGER NOT NULL,
+                        `imageFingerprint` TEXT NOT NULL,
+                        `ocrModel` TEXT NOT NULL,
+                        `ocrConfigKey` TEXT NOT NULL,
+                        `processingVersion` INTEGER NOT NULL,
+                        `extractedText` TEXT NOT NULL,
+                        `hasDiagram` INTEGER NOT NULL,
+                        `ocrConfidence` INTEGER NOT NULL,
+                        `qualityWarningsJson` TEXT NOT NULL,
+                        `tokensUsed` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`cacheKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ocr_result_cache_documentFingerprint_pageNumber` ON `ocr_result_cache` (`documentFingerprint`, `pageNumber`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_ocr_result_cache_updatedAtMillis` ON `ocr_result_cache` (`updatedAtMillis`)")
+
+                // Document processing job state & cross-link hash cache
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `document_processing_jobs` (
+                        `documentId` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        `documentName` TEXT NOT NULL,
+                        `documentFingerprint` TEXT NOT NULL,
+                        `processingVersion` INTEGER NOT NULL,
+                        `currentStage` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `totalPages` INTEGER NOT NULL,
+                        `completedPages` INTEGER NOT NULL,
+                        `ocrRequiredPages` INTEGER NOT NULL,
+                        `ocrCompletedPages` INTEGER NOT NULL,
+                        `failedPages` INTEGER NOT NULL,
+                        `needsReviewPages` INTEGER NOT NULL,
+                        `crossLinksTopicsHash` TEXT NOT NULL,
+                        `lastError` TEXT NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`documentId`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_processing_jobs_subjectId` ON `document_processing_jobs` (`subjectId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_document_processing_jobs_documentFingerprint` ON `document_processing_jobs` (`documentFingerprint`)")
+            }
+        }
+
         fun getInstance(context: Context): StudyLocalDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -567,7 +678,8 @@ abstract class StudyLocalDatabase : RoomDatabase() {
                     MIGRATION_5_6,
                     MIGRATION_6_7,
                     MIGRATION_7_8,
-                    MIGRATION_8_9
+                    MIGRATION_8_9,
+                    MIGRATION_9_10
                 )
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()

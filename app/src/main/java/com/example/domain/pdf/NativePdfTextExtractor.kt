@@ -1,5 +1,9 @@
 package com.example.domain.pdf
 
+import android.util.Log
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -14,15 +18,19 @@ data class ExtractedPageDraft(
     val text: String,
     val headings: String,
     val hasDiagramOrImage: Boolean,
-    val needsVisionOcr: Boolean
+    val needsVisionOcr: Boolean,
+    val extractionMethod: String = "PDFBOX",
+    val qualityReport: PageExtractionQualityReport? = null
 )
 
 /**
- * Lightweight, zero-dependency Kotlin PDF stream parser.
- * Extracts digital text streams (FlateDecode & plain, including Arabic UTF-16BE hex strings),
- * maps /Type /Page -> /Contents references when available so pages never shift out of order,
- * detects embedded figures/images and compressed object streams (/ObjStm), and flags
- * sparse, scanned, or CID-garbled pages so Vision OCR reads them accurately.
+ * Production native PDF text extractor:
+ * 1. Primary engine: PDFBox-Android (`PDDocument` + `PDFTextStripper(sortByPosition = true)`),
+ *    supporting Unicode, Arabic, CID fonts, `/ToUnicode` CMaps, compressed `/ObjStm` object streams,
+ *    multi-column text positioning, tables, and per-page embedded `PDImageXObject` detection at 0 AI tokens.
+ * 2. Fallback engine: Pure-Kotlin FlateDecode stream parser if PDFBox fails on a malformed file.
+ * 3. Quality Gate: Evaluates every page via [PageExtractionQualityEvaluator] so clean digital pages
+ *    never waste Vision OCR tokens while scanned/annotated/garbled pages are conservatively flagged.
  */
 class NativePdfTextExtractor {
 
@@ -34,18 +42,106 @@ class NativePdfTextExtractor {
 
     private fun buildOcrFallbackDrafts(pageCount: Int): List<ExtractedPageDraft> =
         (1..pageCount).map { pageNum ->
+            val quality = PageExtractionQualityEvaluator.evaluateNativeExtraction(
+                pageNumber = pageNum,
+                extractedText = "",
+                hasVisualGraphics = true,
+                extractionMethod = "FALLBACK_EMPTY"
+            )
             ExtractedPageDraft(
                 pageNumber = pageNum,
                 text = "",
                 headings = "",
                 hasDiagramOrImage = true,
-                needsVisionOcr = true
+                needsVisionOcr = true,
+                extractionMethod = "FALLBACK_EMPTY",
+                qualityReport = quality
             )
         }
+
+    private suspend fun tryExtractWithPdfBox(file: File, expectedPageCount: Int): List<ExtractedPageDraft>? {
+        return try {
+            PDDocument.load(file).use { doc ->
+                val actualPages = doc.numberOfPages.coerceAtLeast(0)
+                if (actualPages <= 0) return null
+                val targetCount = expectedPageCount.coerceAtLeast(actualPages)
+                val stripper = PDFTextStripper().apply {
+                    sortByPosition = true
+                    addMoreFormatting = true
+                }
+                val results = ArrayList<ExtractedPageDraft>(targetCount)
+                for (pageNum in 1..targetCount) {
+                    currentCoroutineContext().ensureActive()
+                    if (pageNum > actualPages) {
+                        val emptyReport = PageExtractionQualityEvaluator.evaluateNativeExtraction(
+                            pageNumber = pageNum,
+                            extractedText = "",
+                            hasVisualGraphics = true,
+                            extractionMethod = "PDFBOX"
+                        )
+                        results.add(
+                            ExtractedPageDraft(
+                                pageNumber = pageNum,
+                                text = "",
+                                headings = "",
+                                hasDiagramOrImage = true,
+                                needsVisionOcr = true,
+                                extractionMethod = "PDFBOX",
+                                qualityReport = emptyReport
+                            )
+                        )
+                        continue
+                    }
+                    stripper.startPage = pageNum
+                    stripper.endPage = pageNum
+                    val rawText = runCatching { stripper.getText(doc) }.getOrDefault("")
+                    val cleanText = cleanExtractedText(rawText)
+                    val pdPage = doc.getPage(pageNum - 1)
+                    val hasEmbeddedImage = runCatching {
+                        val resources = pdPage.resources
+                        val xNames = resources?.xObjectNames
+                        xNames?.any { name ->
+                            runCatching { resources.getXObject(name) is PDImageXObject }.getOrDefault(false)
+                        } ?: false
+                    }.getOrDefault(false)
+
+                    val quality = PageExtractionQualityEvaluator.evaluateNativeExtraction(
+                        pageNumber = pageNum,
+                        extractedText = cleanText,
+                        hasVisualGraphics = hasEmbeddedImage,
+                        extractionMethod = "PDFBOX"
+                    )
+                    val readableQuality = !isLowQualityOrGarbledText(cleanText)
+                    val meaningfulChars = cleanText.count { it.isLetterOrDigit() }
+                    results.add(
+                        ExtractedPageDraft(
+                            pageNumber = pageNum,
+                            text = if (readableQuality || meaningfulChars >= 12) cleanText else "",
+                            headings = if (readableQuality) extractHeadings(cleanText) else "",
+                            hasDiagramOrImage = hasEmbeddedImage || quality.hasVisualGraphics,
+                            needsVisionOcr = quality.requiresOcr,
+                            extractionMethod = "PDFBOX",
+                            qualityReport = quality
+                        )
+                    )
+                }
+                results
+            }
+        } catch (e: Throwable) {
+            runCatching {
+                Log.w("NativePdfExtractor", "PDFBox extraction failed; falling back to stream parser: ${e.message}")
+            }
+            null
+        }
+    }
 
     suspend fun extractPages(file: File, pageCount: Int): List<ExtractedPageDraft> =
         withContext(Dispatchers.IO) {
             if (!file.exists() || pageCount <= 0) return@withContext emptyList()
+            val pdfBoxDrafts = tryExtractWithPdfBox(file, pageCount)
+            if (pdfBoxDrafts != null && pdfBoxDrafts.isNotEmpty()) {
+                return@withContext pdfBoxDrafts
+            }
             val fileLength = runCatching { file.length() }.getOrDefault(0L)
             if (fileLength <= 0L || fileLength > MAX_IN_MEMORY_PDF_BYTES) {
                 return@withContext buildOcrFallbackDrafts(pageCount)
@@ -153,9 +249,15 @@ class NativePdfTextExtractor {
                 val hasDiagram = pageDrawsImage ||
                     ((imageObjectsCount > 0 || hasCompressedObjStreams) && meaningfulChars < 120)
 
-                // Trigger Vision OCR whenever text is missing, sparse, or garbled CID/glyph encoding,
-                // even if compressed /ObjStm hid explicit /Subtype /Image tokens from the raw scan.
-                val needsOcr = !readableQuality ||
+                val quality = PageExtractionQualityEvaluator.evaluateNativeExtraction(
+                    pageNumber = pageNum,
+                    extractedText = cleanText,
+                    hasVisualGraphics = hasDiagram,
+                    extractionMethod = "REGEX_FALLBACK"
+                )
+
+                // Trigger Vision OCR whenever quality gate flags it or garbled CID/compressed streams hid text
+                val needsOcr = quality.requiresOcr || !readableQuality ||
                     (meaningfulChars < 45 && (hasDiagram || imageObjectsCount > 0 || customFontEncodingCount > 0 || hasCompressedObjStreams))
 
                 ExtractedPageDraft(
@@ -163,7 +265,9 @@ class NativePdfTextExtractor {
                     text = if (readableQuality || meaningfulChars >= 12) cleanText else "",
                     headings = if (readableQuality) extractHeadings(cleanText) else "",
                     hasDiagramOrImage = hasDiagram,
-                    needsVisionOcr = needsOcr
+                    needsVisionOcr = needsOcr,
+                    extractionMethod = "REGEX_FALLBACK",
+                    qualityReport = quality
                 )
             }
         }

@@ -54,12 +54,17 @@ object EducationalTextFormatter {
         RegexOption.IGNORE_CASE
     )
 
-    // Detects embedded Latin scientific terms, acronyms, chemical symbols, parenthetical English terms, or inline math inside Arabic text
+    // Linear-time non-backtracking detector for embedded Latin scientific terms, acronyms, chemical symbols, or parenthetical English terms inside Arabic text
     private val embeddedLtrSpanRegex = Regex(
-        """(?:\([A-Za-z][A-Za-z0-9\s\-_/+.,°'αβγδεθλμπσωΔΣΩ²³⁺⁻]*\))|(?:[A-Za-z][A-Za-z0-9\-_]*(?:[\s/·\-]+[A-Za-z0-9°²³⁺⁻]+)*)"""
+        """(?:\([A-Za-z][A-Za-z0-9\s\-_/+.,°'αβγδεθλμπσωΔΣΩ²³⁺⁻]{0,90}\))|(?:[A-Za-z][A-Za-z0-9_°²³⁺⁻]*(?:[ /·\-][A-Za-z0-9_°²³⁺⁻]+){0,6})"""
     )
     private val arabicCharRegex = Regex("""[\u0600-\u06FF]""")
     private val latinCharRegex = Regex("""[A-Za-z]""")
+    private val inlineParenLatexRegex = Regex("""\\\(([^)\n]{1,120})\\\)""")
+    private val inlineDollarMathRegex = Regex("""(?<!\$)\$([^$\n]{1,65})\$(?!\$)""")
+    private val multiNewlineRegex = Regex("""\n{3,}""")
+    private val whitespaceSplitRegex = Regex("""\s+""")
+    private val mathWordOpRegex = Regex("""\b(?:equals|plus|minus|times|divided by|squared|cubed)\b""", RegexOption.IGNORE_CASE)
 
     // Standalone equation / reaction detector
     private val displayMathFenceRegex = Regex("""^\s*(?:\$\$|\\\[)(.*?)(?:\$\$|\\\])\s*$""")
@@ -97,18 +102,22 @@ object EducationalTextFormatter {
             // If line contains inline \( ... \) or $ ... $ inside a prose sentence (not a standalone $$ equation),
             // convert the inline math span to clean Unicode symbols
             if (!trimmed.startsWith("$$") && !trimmed.startsWith("\\[") && !looksLikeStandaloneEquation(trimmed)) {
-                cleaned = Regex("""\\\((.+?)\\\)""").replace(cleaned) { m ->
-                    com.example.ui.components.MathExpressionParser.toPlainReadableUnicode(m.groupValues[1])
+                if (cleaned.contains("\\(")) {
+                    cleaned = inlineParenLatexRegex.replace(cleaned) { m ->
+                        com.example.ui.components.MathExpressionParser.toPlainReadableUnicode(m.groupValues[1])
+                    }
                 }
-                cleaned = Regex("""(?<!\$)\$([^$\n]{1,65})\$(?!\$)""").replace(cleaned) { m ->
-                    com.example.ui.components.MathExpressionParser.toPlainReadableUnicode(m.groupValues[1])
+                if (cleaned.contains('$')) {
+                    cleaned = inlineDollarMathRegex.replace(cleaned) { m ->
+                        com.example.ui.components.MathExpressionParser.toPlainReadableUnicode(m.groupValues[1])
+                    }
                 }
             }
             cleaned
         }
 
         return cleanedLines.joinToString("\n")
-            .replace(Regex("\n{3,}"), "\n\n")
+            .replace(multiNewlineRegex, "\n\n")
             .trim()
     }
 
@@ -360,7 +369,8 @@ object EducationalTextFormatter {
         val trimmed = line.trim()
         if (trimmed.length !in 4..140) return false
         // Exclude normal Arabic sentences with lots of Arabic prose words
-        val arabicWords = trimmed.split(Regex("\\s+")).count { arabicCharRegex.containsMatchIn(it) }
+        val tokens = trimmed.split(whitespaceSplitRegex)
+        val arabicWords = tokens.count { arabicCharRegex.containsMatchIn(it) }
         if (arabicWords >= 4) return false
         val hasLatexCommand = trimmed.contains("\\frac") ||
             trimmed.contains("\\sqrt") ||
@@ -373,12 +383,11 @@ object EducationalTextFormatter {
             trimmed.contains("<->") ||
             trimmed.contains("<=") ||
             trimmed.contains(">=") ||
-            Regex("""\b(?:equals|plus|minus|times|divided by|squared|cubed)\b""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)
+            mathWordOpRegex.containsMatchIn(trimmed)
         if (!hasMathOp) return false
         // Must contain at least one variable/number/chemical symbol around the operator
         val hasSymbolOrDigit = trimmed.any { it.isDigit() || it in 'A'..'Z' || it in 'a'..'z' || it in "αβγδεθλμπσωΔΣ" }
         if (!hasSymbolOrDigit) return false
-        val wordCount = trimmed.split(Regex("\\s+")).size
-        return wordCount <= 15 || hasLatexCommand
+        return tokens.size <= 15 || hasLatexCommand
     }
 }

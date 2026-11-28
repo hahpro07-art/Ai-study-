@@ -221,7 +221,11 @@ data class SubjectMemoryEntity(
 
 @Entity(
     tableName = "ai_usage_logs",
-    indices = [Index(value = ["createdAtMillis"])]
+    indices = [
+        Index(value = ["createdAtMillis"]),
+        Index(value = ["documentId"]),
+        Index(value = ["stage"])
+    ]
 )
 data class AiUsageLogEntity(
     @PrimaryKey val id: String,
@@ -239,7 +243,24 @@ data class AiUsageLogEntity(
     val retried: Boolean = false,
     val retryReason: String = "",
     val status: String = "SUCCESS",
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val requestId: String = "",
+    val parentOperationId: String = "",
+    val documentId: String = "",
+    val documentFingerprint: String = "",
+    val stage: String = "",
+    val pageNumbersCsv: String = "",
+    val batchIndex: Int = -1,
+    val waveIndex: Int = -1,
+    val thinkingConfigLabel: String = "DEFAULT",
+    val transport: String = "",
+    val retryAttempt: Int = 0,
+    val estimatedInputTokens: Int = 0,
+    val thoughtsTokens: Int = 0,
+    val cachedContentTokens: Int = 0,
+    val finishReason: String = "",
+    val payloadHash: String = "",
+    val errorMessage: String = ""
 )
 
 @Entity(

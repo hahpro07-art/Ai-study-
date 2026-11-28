@@ -10,9 +10,12 @@ import com.example.data.local.DocumentIntelligenceDao
 import com.example.data.local.KnowledgeTopicEntity
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
+import com.example.data.local.ProcessingPipelineVersion
 import com.example.data.local.SemanticChunkEntity
 import com.example.data.local.TopicExplanationEntity
+import com.example.domain.ai.AiCallAuditContext
 import com.example.domain.ai.ContentHashUtil
+import com.example.domain.ai.TokenEstimator
 import com.example.domain.rag.RagRetriever
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -175,14 +178,7 @@ class DeepTopicTeachingEngine(
             .replace(Regex("\\s+"), "_")
             .take(64)
         val explanationId = "exp_topic_${pdfFile.id.take(20)}_${normKey}_${language.code}_${if (includeExternalKnowledge) "ext" else "doc"}"
-
-        // Smart cache lookup: 0 Gemini calls if topic was already explained for this exact materialHash!
-        if (!forceRegenerate) {
-            val cached = dao.getTopicExplanationById(explanationId)
-            if (cached != null && cached.materialHash == materialHash && cached.fullMarkdown.isNotBlank()) {
-                return cached
-            }
-        }
+        val targetModelId = DocumentIntelligenceModelConfig.deepTeachingModel(userSelectedModel).modelId
 
         val pkg = assembleTopicPackage(
             subjectId = pdfFile.subjectId,
@@ -190,6 +186,27 @@ class DeepTopicTeachingEngine(
             topicQuery = topicQuery,
             topicId = topicId
         )
+
+        // Deterministic cache hash keyed by assembled source blocks + model + pipeline version
+        val sourceBlocksHash = TokenEstimator.shortSha256(
+            buildString {
+                append(pdfFile.id).append('|').append(targetModelId).append("|v").append(ProcessingPipelineVersion.CURRENT).append('|')
+                pkg.orderedBlocks.forEach { b ->
+                    append(b.blockId).append(':').append(b.content.hashCode()).append(',')
+                }
+            }
+        )
+
+        // Smart cache lookup: 0 Gemini calls if topic was already explained for these exact source blocks!
+        if (!forceRegenerate) {
+            val cached = dao.getTopicExplanationById(explanationId)
+            if (cached != null &&
+                cached.fullMarkdown.isNotBlank() &&
+                (cached.materialHash == sourceBlocksHash || cached.materialHash == materialHash)
+            ) {
+                return cached
+            }
+        }
 
         if (pkg.orderedBlocks.isEmpty()) {
             val emptyMsg = if (language == AppLanguage.AR) {
@@ -287,7 +304,8 @@ class DeepTopicTeachingEngine(
             )
 
             val formattedEvidence = partBlocks.joinToString("\n\n") { b ->
-                "[BLOCK:${b.blockId} | DOC:${b.fileName} | PAGE:${b.pageNumber} | TYPE:${b.blockType} | STATUS:${b.extractionStatus}]\n${b.content}"
+                val compactId = DocumentStructureExtractor.formatCompactBlockId(b.pageNumber, b.readingOrder)
+                "[B:$compactId|P${b.pageNumber}|${DocumentStructureExtractor.shortTypeCode(b.blockType)}|${b.extractionStatus}]\n${b.content}"
             }
 
             val sectionMarkdown = aiService.generateDeepTopicTeachingSection(
@@ -300,7 +318,14 @@ class DeepTopicTeachingEngine(
                 relatedTopicsContext = relatedContext,
                 language = language,
                 userSelectedModel = userSelectedModel,
-                includeExternalKnowledge = includeExternalKnowledge
+                includeExternalKnowledge = includeExternalKnowledge,
+                auditContext = AiCallAuditContext(
+                    documentId = pdfFile.id,
+                    documentFingerprint = pdfFile.contentHash.ifBlank { pdfFile.id },
+                    stage = "DEEP_TEACHING",
+                    pageNumbersCsv = partPages.joinToString(","),
+                    batchIndex = idx
+                )
             )
             if (sectionMarkdown.isBlank()) {
                 throw IllegalStateException(
@@ -325,6 +350,52 @@ class DeepTopicTeachingEngine(
             )
         }
 
+        var unifiedMarkdown = if (generatedSections.size == 1) {
+            generatedSections.first().contentMarkdown
+        } else {
+            generatedSections.joinToString("\n\n---\n\n") { sec ->
+                "## ${sec.title} (${sec.pageRangeLabel})\n\n${sec.contentMarkdown}"
+            }
+        }
+
+        // Post-generation coverage verification: if >= 2 critical source blocks (equations, tables, definitions, figures)
+        // were omitted from the generated lecture, run ONE targeted gap-fill sending ONLY those uncovered blocks!
+        val missedCriticalBlocks = findUncoveredCriticalBlocks(pkg.orderedBlocks, unifiedMarkdown)
+        if (missedCriticalBlocks.size >= 2) {
+            val gapFillSlice = missedCriticalBlocks.take(8)
+            val gapEvidence = gapFillSlice.joinToString("\n\n") { b ->
+                val compactId = DocumentStructureExtractor.formatCompactBlockId(b.pageNumber, b.readingOrder)
+                "[B:$compactId|P${b.pageNumber}|${DocumentStructureExtractor.shortTypeCode(b.blockType)}]\n${b.content}"
+            }
+            if (gapEvidence.length <= 6_500) {
+                runCatching {
+                    val gapMarkdown = aiService.generateDeepTopicGapFill(
+                        documentName = pdfFile.displayName,
+                        topicTitle = pkg.resolvedTitle,
+                        uncoveredEvidence = gapEvidence,
+                        language = language,
+                        userSelectedModel = userSelectedModel,
+                        auditContext = AiCallAuditContext(
+                            documentId = pdfFile.id,
+                            documentFingerprint = pdfFile.contentHash.ifBlank { pdfFile.id },
+                            stage = "DEEP_TEACHING_GAP_FILL",
+                            pageNumbersCsv = gapFillSlice.map { it.pageNumber }.distinct().sorted().joinToString(",")
+                        )
+                    )
+                    if (gapMarkdown.isNotBlank()) {
+                        unifiedMarkdown = "$unifiedMarkdown\n\n---\n\n$gapMarkdown"
+                        generatedSections += DeepTeachingSection(
+                            sectionIndex = generatedSections.size,
+                            title = if (language == AppLanguage.AR) "استكمال المعادلات والجداول والتفاصيل" else "Additional Equations, Tables & Details",
+                            pageRangeLabel = gapFillSlice.map { it.pageNumber }.distinct().sorted().joinToString(",") { "p.$it" },
+                            contentMarkdown = gapMarkdown,
+                            coveredBlockIds = gapFillSlice.map { it.blockId }
+                        )
+                    }
+                }
+            }
+        }
+
         val retrievedIds = pkg.orderedBlocks.map { it.blockId }.distinct()
         val uncoveredReasons = mutableListOf<String>()
         if (pkg.missingOrOcrPendingPages.isNotEmpty()) {
@@ -338,14 +409,6 @@ class DeepTopicTeachingEngine(
             ((coveredBlockIds.size * 100) / retrievedIds.size).coerceIn(0, 100)
         }
 
-        val unifiedMarkdown = if (generatedSections.size == 1) {
-            generatedSections.first().contentMarkdown
-        } else {
-            generatedSections.joinToString("\n\n---\n\n") { sec ->
-                "## ${sec.title} (${sec.pageRangeLabel})\n\n${sec.contentMarkdown}"
-            }
-        }
-
         val entity = TopicExplanationEntity(
             explanationId = explanationId,
             subjectId = pdfFile.subjectId,
@@ -354,7 +417,7 @@ class DeepTopicTeachingEngine(
             topicId = pkg.primaryTopic?.topicId.orEmpty(),
             topicQuery = topicQuery,
             pageNumber = 0,
-            materialHash = materialHash,
+            materialHash = sourceBlocksHash,
             languageCode = language.code,
             title = pkg.resolvedTitle,
             fullMarkdown = unifiedMarkdown,
@@ -364,7 +427,7 @@ class DeepTopicTeachingEngine(
             coveredBlockIdsJson = DocumentStructureExtractor.encodeStringList(coveredBlockIds.toList(), 500),
             uncoveredReasonsJson = DocumentStructureExtractor.encodeStringList(uncoveredReasons),
             coveragePercent = coveragePct,
-            modelUsed = DocumentIntelligenceModelConfig.deepTeachingModel(userSelectedModel).modelId,
+            modelUsed = targetModelId,
             updatedAtMillis = System.currentTimeMillis()
         )
         dao.upsertTopicExplanation(entity)
@@ -428,7 +491,13 @@ class DeepTopicTeachingEngine(
             pageBlocksContent = formattedBlocks,
             pageSnapshot = pageSnapshot,
             language = language,
-            userSelectedModel = userSelectedModel
+            userSelectedModel = userSelectedModel,
+            auditContext = AiCallAuditContext(
+                documentId = pdfFile.id,
+                documentFingerprint = pdfFile.contentHash.ifBlank { pdfFile.id },
+                stage = "PAGE_EXPLANATION",
+                pageNumbersCsv = safePage.toString()
+            )
         )
         if (markdown.isBlank()) {
             throw IllegalStateException(
@@ -816,6 +885,43 @@ class DeepTopicTeachingEngine(
                 }
             }
             return out
+        }
+        /**
+         * Verifies whether critical retrieved blocks (equations, tables, definitions, figures/captions)
+         * were reflected in [generatedMarkdown], returning only blocks that appear completely omitted.
+         */
+        internal fun findUncoveredCriticalBlocks(
+            blocks: List<DocumentBlockEntity>,
+            generatedMarkdown: String
+        ): List<DocumentBlockEntity> {
+            val normOut = RagRetriever.normalizeForSearch(generatedMarkdown)
+            if (normOut.isBlank()) return emptyList()
+            val criticalTypes = setOf(
+                DocumentBlockType.EQUATION,
+                DocumentBlockType.TABLE,
+                DocumentBlockType.DEFINITION,
+                DocumentBlockType.FIGURE,
+                DocumentBlockType.CAPTION
+            )
+            return blocks.filter { b ->
+                b.extractionStatus == BlockExtractionStatus.COMPLETED &&
+                    b.blockType in criticalTypes &&
+                    b.content.length >= 25 &&
+                    !b.content.startsWith("[Visual diagram/figure")
+            }.filter { block ->
+                val tokens = RagRetriever.normalizeForSearch(block.content)
+                    .split(' ')
+                    .filter { it.length >= 4 }
+                    .distinct()
+                    .take(8)
+                if (tokens.isEmpty()) {
+                    false
+                } else {
+                    val matched = tokens.count { tok -> normOut.contains(tok) }
+                    val minNeeded = if (tokens.size <= 3) 1 else 2
+                    matched < minNeeded
+                }
+            }
         }
     }
 }

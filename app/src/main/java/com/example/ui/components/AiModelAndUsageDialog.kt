@@ -90,6 +90,7 @@ import com.example.data.ai.GeminiBillingTier
 import com.example.data.ai.GeminiModelOption
 import com.example.data.ai.ModelQuotaStatus
 import com.example.data.local.AiUsageLogEntity
+import com.example.domain.ai.TokenDiagnosticsAggregator
 import com.example.ui.theme.MidnightNavy
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ScholarAmberLight
@@ -240,8 +241,16 @@ fun AiModelAndUsageDialog(
                     // Section 1: Live Usage Summary Hero Card
                     UsageSummaryHeroCard(
                         strings = strings,
+                        isArabic = isAr,
                         selectedModel = selectedModel,
                         usageStats = usageStats
+                    )
+
+                    // Section 1.1: Collapsible Token & Pipeline Diagnostics (Stage Breakdown + Anomalies)
+                    TokenPipelineDiagnosticsCard(
+                        isArabic = isAr,
+                        usageStats = usageStats,
+                        logs = usageLogs
                     )
 
                     // Section 1.2: Per-Operation Telemetry Logs
@@ -763,6 +772,7 @@ private fun AppCheckDiagnosticsCard(
 @Composable
 private fun UsageSummaryHeroCard(
     strings: StudyStrings,
+    isArabic: Boolean,
     selectedModel: GeminiModelOption,
     usageStats: AiUsageStats
 ) {
@@ -916,7 +926,12 @@ private fun UsageSummaryHeroCard(
                         val breakdownText = when {
                             usageStats.lastUsedCache -> "${strings.aiCachedBadge} • 0 API req • 0 tokens"
                             !usageStats.lastHasActualUsageMetadata -> strings.aiMetadataUnavailable
-                            else -> "In: ${usageStats.lastPromptTokens}  •  Out: ${usageStats.lastOutputTokens}  •  Total: ${usageStats.lastTotalTokens}"
+                            else -> buildString {
+                                append("In: ${usageStats.lastPromptTokens}  •  Out: ${usageStats.lastOutputTokens}")
+                                if (usageStats.lastThoughtsTokens > 0) append("  •  Think: ${usageStats.lastThoughtsTokens}")
+                                if (usageStats.lastCachedTokens > 0) append("  •  Cached: ${usageStats.lastCachedTokens}")
+                                append("  •  Total: ${usageStats.lastTotalTokens}")
+                            }
                         }
                         Text(
                             text = breakdownText,
@@ -931,6 +946,168 @@ private fun UsageSummaryHeroCard(
                         color = Color.White.copy(alpha = 0.78f),
                         modifier = Modifier.padding(10.dp)
                     )
+                }
+            }
+
+            // Secondary Accounting Strip: Thinking, Cached, Failed, Retried, Truncated
+            if (usageStats.totalThoughtsTokens > 0L ||
+                usageStats.totalCachedTokens > 0L ||
+                usageStats.failedRequestCount > 0L ||
+                usageStats.retryCount > 0L ||
+                usageStats.truncatedCount > 0L ||
+                usageStats.totalEstimatedTokens > 0L
+            ) {
+                Text(
+                    text = buildString {
+                        if (isArabic) {
+                            append("التفكير: ${usageStats.formatCompactTokens(usageStats.totalThoughtsTokens)}")
+                            append(" • المخزّن: ${usageStats.formatCompactTokens(usageStats.totalCachedTokens)}")
+                            if (usageStats.totalEstimatedTokens > 0L) {
+                                append(" • تقديري: ${usageStats.formatCompactTokens(usageStats.totalEstimatedTokens)}")
+                            }
+                            if (usageStats.failedRequestCount > 0L || usageStats.retryCount > 0L || usageStats.truncatedCount > 0L) {
+                                append("\nفشل: ${usageStats.failedRequestCount} • إعادة محاولة: ${usageStats.retryCount} • اقتطاع: ${usageStats.truncatedCount}")
+                            }
+                        } else {
+                            append("Thinking: ${usageStats.formatCompactTokens(usageStats.totalThoughtsTokens)}")
+                            append(" • Cached: ${usageStats.formatCompactTokens(usageStats.totalCachedTokens)}")
+                            if (usageStats.totalEstimatedTokens > 0L) {
+                                append(" • Est: ${usageStats.formatCompactTokens(usageStats.totalEstimatedTokens)}")
+                            }
+                            if (usageStats.failedRequestCount > 0L || usageStats.retryCount > 0L || usageStats.truncatedCount > 0L) {
+                                append("\nFailed: ${usageStats.failedRequestCount} • Retries: ${usageStats.retryCount} • Truncated: ${usageStats.truncatedCount}")
+                            }
+                        }
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                    color = Color.White.copy(alpha = 0.82f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TokenPipelineDiagnosticsCard(
+    isArabic: Boolean,
+    usageStats: AiUsageStats,
+    logs: List<AiUsageLogEntity>
+) {
+    if (logs.isEmpty()) return
+    var expanded by remember { mutableStateOf(false) }
+    val snapshot = remember(logs) { TokenDiagnosticsAggregator.aggregate(logs) }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.38f),
+        border = studioHairlineBorder(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("token_pipeline_diagnostics_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (isArabic) "تشخيص استهلاك التوكنز حسب المرحلة" else "Token & Pipeline Stage Diagnostics",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (isArabic) {
+                            "المراحل: ${snapshot.stageBreakdowns.size} • فعلي: ${usageStats.formatCompactTokens(snapshot.actualTokens)} • تقديري: ${usageStats.formatCompactTokens(snapshot.estimatedTokens)} • تفكير: ${usageStats.formatCompactTokens(snapshot.thoughtsTokens)}"
+                        } else {
+                            "Stages: ${snapshot.stageBreakdowns.size} • Actual: ${usageStats.formatCompactTokens(snapshot.actualTokens)} • Est: ${usageStats.formatCompactTokens(snapshot.estimatedTokens)} • Think: ${usageStats.formatCompactTokens(snapshot.thoughtsTokens)}"
+                        },
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    text = if (expanded) (if (isArabic) "إخفاء" else "Hide") else (if (isArabic) "تفاصيل" else "Details"),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            if (expanded) {
+                HorizontalDivider()
+                if (snapshot.topStageName.isNotBlank() || snapshot.topModelId.isNotBlank()) {
+                    Text(
+                        text = if (isArabic) {
+                            "الأعلى استهلاكاً: ${snapshot.topStageName} (${usageStats.formatCompactTokens(snapshot.topStageTokens)}) • النموذج الأعلى: ${snapshot.topModelId} • تكرار الطلبات: ${snapshot.repeatedPayloadCount}"
+                        } else {
+                            "Top stage: ${snapshot.topStageName} (${usageStats.formatCompactTokens(snapshot.topStageTokens)}) • Top model: ${snapshot.topModelId} • Repeated payloads: ${snapshot.repeatedPayloadCount}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                snapshot.stageBreakdowns.take(8).forEach { stage ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = stage.stageName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${usageStats.formatCompactTokens(stage.totalTokens)} (${stage.requestCount} req)",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Text(
+                                text = "In ${usageStats.formatCompactTokens(stage.inputTokens)} • Out ${usageStats.formatCompactTokens(stage.outputTokens)} • Think ${usageStats.formatCompactTokens(stage.thoughtsTokens)} • Fail ${stage.failedCount} • Retry ${stage.retryCount}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                if (snapshot.qualityWarnings.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            snapshot.qualityWarnings.take(4).forEach { warn ->
+                                Text(
+                                    text = "• $warn",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1005,19 +1182,43 @@ private fun PerOperationTelemetrySection(
                             }
                             Text(
                                 text = buildString {
+                                    if (log.stage.isNotBlank()) append("[${log.stage}] ")
                                     append(log.modelId.ifBlank { "-" })
+                                    if (log.thinkingConfigLabel.isNotBlank()) append(" (${log.thinkingConfigLabel})")
                                     append(" • ")
-                                    append(if (isArabic) "طلبات API: ${log.apiRequestCount}" else "API reqs: ${log.apiRequestCount}")
+                                    append(if (isArabic) "طلبات: ${log.apiRequestCount}" else "Reqs: ${log.apiRequestCount}")
                                     append(" • ")
                                     when {
                                         log.usedCache -> append(strings.aiCachedBadge)
-                                        !log.hasActualUsageMetadata -> append(strings.aiMetadataUnavailable)
-                                        else -> append("In ${log.inputTokens} / Out ${log.outputTokens} / Total ${log.totalTokens}")
+                                        !log.hasActualUsageMetadata -> {
+                                            if (log.estimatedInputTokens > 0) {
+                                                append("Est ~${log.estimatedInputTokens} tok")
+                                            } else {
+                                                append(strings.aiMetadataUnavailable)
+                                            }
+                                        }
+                                        else -> {
+                                            append("In ${log.inputTokens} / Out ${log.outputTokens}")
+                                            if (log.thoughtsTokens > 0) append(" / Think ${log.thoughtsTokens}")
+                                            append(" / Total ${log.totalTokens}")
+                                        }
+                                    }
+                                    if (log.finishReason.isNotBlank() && log.finishReason != "STOP") {
+                                        append(" • ${log.finishReason}")
                                     }
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (log.errorMessage.isNotBlank()) {
+                                Text(
+                                    text = log.errorMessage.take(140),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically

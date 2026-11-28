@@ -589,6 +589,7 @@ private fun StudyAppShell(
                         com.example.core.AiFallbackPolicy.restoreExhaustedModels(savedExhausted)
                     }
                 }
+                runCatching { com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(app) }
                 val aiService = StudyAiService(
                     customApiKeyProvider = { prefsRepo.getCustomGeminiApiKeyNow() },
                     isOnlineProvider = { networkMonitor.isCurrentlyOnline() },
@@ -597,7 +598,9 @@ private fun StudyAppShell(
                             prefsRepo.recordAiUsage(event)
                             hybridRepo.recordAiUsageLog(
                                 AiUsageLogEntity(
-                                    id = "log_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(6)}",
+                                    id = event.requestId.ifBlank {
+                                        "log_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(6)}"
+                                    },
                                     operationName = event.taskLabel,
                                     subjectId = event.subjectId,
                                     modelId = event.modelId,
@@ -611,7 +614,26 @@ private fun StudyAppShell(
                                     reusedPreviousResult = event.reusedPreviousResult,
                                     retried = event.retried,
                                     retryReason = event.retryReason,
-                                    status = event.status
+                                    status = event.status,
+                                    requestId = event.requestId,
+                                    parentOperationId = event.parentOperationId,
+                                    documentId = event.documentId,
+                                    documentFingerprint = event.documentFingerprint,
+                                    stage = event.stage.ifBlank {
+                                        com.example.domain.ai.AiTaskProfile.inferFromTaskLabel(event.taskLabel).stageName
+                                    },
+                                    pageNumbersCsv = event.pageNumbersCsv,
+                                    batchIndex = event.batchIndex,
+                                    waveIndex = event.waveIndex,
+                                    thinkingConfigLabel = event.thinkingConfigLabel,
+                                    transport = event.transport,
+                                    retryAttempt = event.retryAttempt,
+                                    estimatedInputTokens = event.estimatedInputTokens,
+                                    thoughtsTokens = event.thoughtsTokens,
+                                    cachedContentTokens = event.cachedContentTokens,
+                                    finishReason = event.finishReason,
+                                    payloadHash = event.payloadHash,
+                                    errorMessage = event.errorMessage
                                 )
                             )
                         }
@@ -622,7 +644,8 @@ private fun StudyAppShell(
                     localDao = localDao,
                     pageRenderer = pageRenderer,
                     textExtractor = textExtractor,
-                    aiService = aiService
+                    aiService = aiService,
+                    docIntelligenceDao = docIntelligenceDao
                 )
                 val annotationRepo = PdfAnnotationRepository(
                     context = app,

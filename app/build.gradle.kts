@@ -121,6 +121,7 @@ dependencies {
     artifact { type = "aar" }
   }
   implementation(libs.commons.compress)
+  implementation(libs.pdfbox.android)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   // implementation(libs.okhttp)

@@ -147,4 +147,68 @@ interface DocumentIntelligenceDao {
 
     @Query("DELETE FROM topic_explanations WHERE subjectId = :subjectId")
     suspend fun deleteExplanationsForSubject(subjectId: String)
+
+    @Query("DELETE FROM semantic_chunks WHERE chunkId IN (:chunkIds)")
+    suspend fun deleteSemanticChunksByIds(chunkIds: List<String>)
+
+    @Query("UPDATE semantic_chunks SET isAnalyzed = 1 WHERE chunkId IN (:chunkIds)")
+    suspend fun markChunksAnalyzedByIds(chunkIds: List<String>)
+
+    // --- DETERMINISTIC PAGE PROCESSING CHECKPOINTS ---
+    @Query("SELECT * FROM page_processing_checkpoints WHERE documentId = :documentId ORDER BY pageNumber ASC")
+    suspend fun getPageCheckpointsForDocument(documentId: String): List<PageProcessingCheckpointEntity>
+
+    @Query("SELECT * FROM page_processing_checkpoints WHERE documentId = :documentId ORDER BY pageNumber ASC")
+    fun observePageCheckpointsForDocument(documentId: String): Flow<List<PageProcessingCheckpointEntity>>
+
+    @Query("SELECT * FROM page_processing_checkpoints WHERE subjectId = :subjectId ORDER BY documentId ASC, pageNumber ASC")
+    fun observePageCheckpointsForSubject(subjectId: String): Flow<List<PageProcessingCheckpointEntity>>
+
+    @Query("SELECT * FROM page_processing_checkpoints WHERE documentId = :documentId AND pageNumber = :pageNumber LIMIT 1")
+    suspend fun getPageCheckpoint(documentId: String, pageNumber: Int): PageProcessingCheckpointEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPageCheckpoint(checkpoint: PageProcessingCheckpointEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPageCheckpoints(checkpoints: List<PageProcessingCheckpointEntity>)
+
+    @Query("DELETE FROM page_processing_checkpoints WHERE documentId = :documentId")
+    suspend fun deletePageCheckpointsForDocument(documentId: String)
+
+    // --- LAYER 2: PAGE-LEVEL OCR RESULT CACHE ---
+    @Query("SELECT * FROM ocr_result_cache WHERE cacheKey = :cacheKey LIMIT 1")
+    suspend fun getOcrCacheByKey(cacheKey: String): OcrResultCacheEntity?
+
+    @Query(
+        "SELECT * FROM ocr_result_cache WHERE documentFingerprint = :docFingerprint " +
+            "AND pageNumber = :pageNumber AND processingVersion = :version ORDER BY updatedAtMillis DESC LIMIT 1"
+    )
+    suspend fun getLatestOcrCacheForPage(
+        docFingerprint: String,
+        pageNumber: Int,
+        version: Int = ProcessingPipelineVersion.CURRENT
+    ): OcrResultCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertOcrCache(entry: OcrResultCacheEntity)
+
+    // --- DOCUMENT PROCESSING JOBS ---
+    @Query("SELECT * FROM document_processing_jobs WHERE documentId = :documentId LIMIT 1")
+    suspend fun getProcessingJob(documentId: String): DocumentProcessingJobEntity?
+
+    @Query("SELECT * FROM document_processing_jobs WHERE documentId = :documentId LIMIT 1")
+    fun observeProcessingJob(documentId: String): Flow<DocumentProcessingJobEntity?>
+
+    @Query("SELECT * FROM document_processing_jobs WHERE subjectId = :subjectId ORDER BY updatedAtMillis DESC")
+    fun observeProcessingJobsForSubject(subjectId: String): Flow<List<DocumentProcessingJobEntity>>
+
+    @Query("SELECT * FROM document_processing_jobs WHERE documentFingerprint = :fingerprint AND status = 'COMPLETED' LIMIT 1")
+    suspend fun findCompletedJobByFingerprint(fingerprint: String): DocumentProcessingJobEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProcessingJob(job: DocumentProcessingJobEntity)
+
+    @Query("DELETE FROM document_processing_jobs WHERE documentId = :documentId")
+    suspend fun deleteProcessingJob(documentId: String)
 }

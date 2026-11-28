@@ -1267,6 +1267,23 @@ fun DeepTopicExplanationReaderView(
             ?: pdfFiles.firstOrNull()?.displayName.orEmpty()
     }
 
+    val fileSignature = remember(pdfFiles) { pdfFiles.map { "${it.id}:${it.displayName}:${it.pageCount}" } }
+    val preparedBlocks by androidx.compose.runtime.produceState<List<PreparedEducationalBlock>?>(
+        initialValue = null,
+        key1 = explanation.explanationId,
+        key2 = explanation.fullMarkdown,
+        key3 = Pair(language, fileSignature)
+    ) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            parsePreparedEducationalBlocks(
+                rawText = explanation.fullMarkdown,
+                language = language,
+                pdfFiles = pdfFiles,
+                enableCitations = true
+            )
+        }
+    }
+
     LazyColumn(
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1275,7 +1292,7 @@ fun DeepTopicExplanationReaderView(
             .testTag("deep_topic_explanation_reader")
     ) {
         // Header bar
-        item {
+        item(key = "deep_exp_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1321,7 +1338,7 @@ fun DeepTopicExplanationReaderView(
         }
 
         // Truthful Coverage Verification & Provenance Legend Card
-        item {
+        item(key = "deep_exp_coverage_card") {
             Card(
                 shape = RoundedCornerShape(16.dp),
                 border = studioHairlineBorder(),
@@ -1450,27 +1467,54 @@ fun DeepTopicExplanationReaderView(
             }
         }
 
-        // Full Bilingual Academic Explanation Body with Clickable Citations
-        item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                border = studioHairlineBorder(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Box(modifier = Modifier.padding(16.dp)) {
-                    BilingualEducationalText(
-                        rawText = explanation.fullMarkdown,
-                        language = language,
-                        pdfFiles = pdfFiles,
-                        pdfPages = pdfPages,
-                        pdfChunks = pdfChunks,
-                        onNavigateToSourceAnchor = onNavigateToSourceAnchor
-                    )
+        // Virtualized Full Bilingual Academic Explanation Body (zero main-thread freeze on huge explanations!)
+        val readyBlocks = preparedBlocks
+        if (readyBlocks == null) {
+            item(key = "deep_exp_loading") {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    border = studioHairlineBorder(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                        Text(
+                            text = if (isAr) "جارٍ تحميل الشرح الجامعي العميق..." else "Loading deep university explanation...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        } else {
+            items(
+                count = readyBlocks.size,
+                key = { idx -> "deep_exp_blk_${explanation.explanationId}_$idx" }
+            ) { idx ->
+                val blockItem = readyBlocks[idx]
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                        BilingualEducationalBlockItem(
+                            prepared = blockItem,
+                            language = language,
+                            onNavigateToSourceAnchor = onNavigateToSourceAnchor
+                        )
+                    }
                 }
             }
         }
 
-        item { Spacer(Modifier.height(24.dp)) }
+        item(key = "deep_exp_footer_spacer") { Spacer(Modifier.height(24.dp)) }
     }
 }
 

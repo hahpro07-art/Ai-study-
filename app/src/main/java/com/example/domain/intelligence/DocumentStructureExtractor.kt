@@ -6,6 +6,7 @@ import com.example.data.local.DocumentCoverageEntity
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
 import com.example.data.local.SemanticChunkEntity
+import com.example.domain.ai.TokenEstimator
 import com.example.domain.pdf.NativePdfTextExtractor
 import com.example.domain.rag.RagRetriever
 import org.json.JSONArray
@@ -74,6 +75,40 @@ object DocumentStructureExtractor {
         val pStr = pageNumber.coerceAtLeast(1).toString().padStart(3, '0')
         val bStr = blockIndex.coerceAtLeast(1).toString().padStart(3, '0')
         return "${safeDoc}_block_${pStr}_${bStr}"
+    }
+
+    /** Compact prompt-side block reference (e.g. "p7_4") that maps 1:1 back to the full Room blockId. */
+    fun formatCompactBlockId(pageNumber: Int, readingOrder: Int): String =
+        "p${pageNumber.coerceAtLeast(1)}_${readingOrder.coerceAtLeast(1)}"
+
+    fun shortTypeCode(blockType: String): String = when (blockType) {
+        DocumentBlockType.HEADING -> "H"
+        DocumentBlockType.DEFINITION -> "DEF"
+        DocumentBlockType.EQUATION -> "EQ"
+        DocumentBlockType.TABLE -> "TBL"
+        DocumentBlockType.FIGURE -> "FIG"
+        DocumentBlockType.CAPTION -> "CAP"
+        DocumentBlockType.LIST -> "LST"
+        DocumentBlockType.OCR_PENDING -> "OCR"
+        DocumentBlockType.EXTRACTION_FAILED -> "ERR"
+        else -> "P"
+    }
+
+    /**
+     * Resolves either a compact block reference (`p7_4`) or a full Room `blockId`
+     * losslessly back to the exact canonical [DocumentBlockEntity.blockId].
+     */
+    fun resolveBlockIdReference(
+        rawRef: String,
+        compactToFullMap: Map<String, String>,
+        validFullIds: Set<String>
+    ): String? {
+        val cleaned = rawRef.trim().removePrefix("B:").removePrefix("BLOCK:").trim()
+        if (cleaned.isEmpty()) return null
+        if (cleaned in validFullIds) return cleaned
+        compactToFullMap[cleaned]?.let { return it }
+        compactToFullMap[cleaned.lowercase()]?.let { return it }
+        return null
     }
 
     fun formatChunkId(documentId: String, chunkOrder: Int): String {
@@ -454,10 +489,14 @@ object DocumentStructureExtractor {
         }
         flushGroup()
 
-        // Assign semantic batches bounded by batchMaxChars and batchMaxChunks
+        // Assign semantic batches bounded by token budget, batchMaxChars, and batchMaxChunks
+        val batchTokenTarget = DocumentIntelligenceModelConfig.BATCH_TARGET_INPUT_TOKENS
         var batchIdx = 0
         var batchChars = 0
+        var batchTokens = 0
         var batchChunkCount = 0
+        val batchPages = mutableSetOf<Int>()
+        val maxPagesPerBatch = 32
 
         return rawChunks.mapIndexed { order, group ->
             val distinctBlocks = group.distinctBy { it.blockId }
@@ -469,18 +508,30 @@ object DocumentStructureExtractor {
             val pageNums = distinctBlocks.map { it.pageNumber }.distinct().sorted()
             val blockIdsJson = JSONArray().apply { distinctBlocks.forEach { put(it.blockId) } }.toString()
 
+            // Compact lossless block headers: cuts structural token overhead by ~70% while mapping 1:1 to full blockId
             val formattedContent = distinctBlocks.joinToString("\n\n") { b ->
-                "[BLOCK:${b.blockId} | PAGE:${b.pageNumber} | TYPE:${b.blockType}]\n${b.content}"
+                val compactId = formatCompactBlockId(b.pageNumber, b.readingOrder)
+                "[B:$compactId|P${b.pageNumber}|${shortTypeCode(b.blockType)}]\n${b.content}"
             }
+            val chunkTokens = TokenEstimator.estimateTextTokens(formattedContent)
 
-            if (batchChunkCount > 0 && (batchChars + formattedContent.length > batchMaxChars || batchChunkCount >= batchMaxChunks)) {
+            val projectedPagesCount = (batchPages + pageNums).size
+            val exceedsBudget = batchChars + formattedContent.length > batchMaxChars ||
+                batchTokens + chunkTokens > batchTokenTarget ||
+                batchChunkCount >= batchMaxChunks ||
+                projectedPagesCount > maxPagesPerBatch
+            if (batchChunkCount > 0 && exceedsBudget) {
                 batchIdx++
                 batchChars = 0
+                batchTokens = 0
                 batchChunkCount = 0
+                batchPages.clear()
             }
             val assignedBatch = batchIdx
             batchChars += formattedContent.length
+            batchTokens += chunkTokens
             batchChunkCount++
+            batchPages.addAll(pageNums)
 
             SemanticChunkEntity(
                 chunkId = formatChunkId(pdfFile.id, order),

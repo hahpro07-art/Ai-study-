@@ -1406,12 +1406,14 @@ class StudyAppViewModel(
 
             val pages = withContext(Dispatchers.IO) { localDao.getPagesForSubject(subjectId) }
             val chunks = withContext(Dispatchers.IO) { localDao.getChunksForSubject(subjectId) }
-            val resolvedAnchor = PdfSourceNavigator.resolveAnchorAgainstMaterial(
-                anchor = anchor,
-                files = files,
-                pages = pages,
-                chunks = chunks
-            )
+            val resolvedAnchor = withContext(Dispatchers.Default) {
+                PdfSourceNavigator.resolveAnchorAgainstMaterial(
+                    anchor = anchor,
+                    files = files,
+                    pages = pages,
+                    chunks = chunks
+                )
+            }
 
             val matchedFile = PdfSourceNavigator.resolveDocument(
                 documentId = resolvedAnchor.documentId,
@@ -1708,16 +1710,19 @@ class StudyAppViewModel(
             }
             _workspace.update { it.copy(isRunningPageOcr = true, statusBannerMessage = null) }
             try {
-                ingestionEngine.runVisionOcrForSinglePage(
-                    pdfFile = pdfFile,
-                    pageNumber = pageNum,
-                    language = lang,
-                    selectedModel = preferences.value.selectedModel
-                )
+                com.example.domain.intelligence.DocumentProcessingCoordinator.withDocumentLock(pdfFile.id) {
+                    ingestionEngine.runVisionOcrForSinglePage(
+                        pdfFile = pdfFile,
+                        pageNumber = pageNum,
+                        language = lang,
+                        selectedModel = preferences.value.selectedModel
+                    )
+                }
                 cloudRepo.invalidateSubjectAnalysisCache(pdfFile.subjectId)
                 val updatedPage = localDao.getPage(fileId, pageNum)
                 refreshExtractionReport(pdfFile.subjectId)
-                refreshDocumentIntelligenceStructure(pdfFile.subjectId, forceRebuild = true, targetFileId = pdfFile.id)
+                // Incremental structure refresh: preserves isIndexed on all other pages!
+                refreshDocumentIntelligenceStructure(pdfFile.subjectId, forceRebuild = false, targetFileId = pdfFile.id)
                 _workspace.update {
                     it.copy(isRunningPageOcr = false, currentPageEntity = updatedPage)
                 }
@@ -3666,6 +3671,21 @@ class StudyAppViewModel(
         chunks: List<com.example.data.local.PdfChunkEntity>,
         maxSnapshots: Int
     ): Pair<List<PdfInlineSource>, List<PdfPageSnapshot>> {
+        val scopedPages = if (!scopeFileId.isNullOrBlank()) {
+            pages.filter { it.pdfFileId == scopeFileId }
+        } else {
+            pages
+        }
+        // Avoid re-attaching multi-megabyte raw PDF binaries when extracted/OCR text already covers >= 70% of scoped pages cleanly
+        if (scopedPages.isNotEmpty()) {
+            val cleanTextPages = scopedPages.count { p ->
+                !com.example.domain.intelligence.DocumentStructureExtractor.pageNeedsVisionOcr(p) &&
+                    p.extractedText.trim().length >= 120
+            }
+            if ((cleanTextPages.toFloat() / scopedPages.size.toFloat()) >= 0.70f) {
+                return emptyList<PdfInlineSource>() to emptyList()
+            }
+        }
         val needsMultimodal = SmartPdfPageFilter.shouldAttachMultimodalFallback(
             files = files,
             pages = pages,
@@ -6482,87 +6502,30 @@ class StudyAppViewModel(
                 var terminalNotice: String? = null
 
                 for (pdf in targetFiles) {
-                    // Self-heal any missing pdf_pages rows so 100% of 1..pageCount are visible to OCR & structure extraction
-                    var docPages = ingestionEngine.ensureAllPdfPageRowsExist(pdf)
+                    val executed = com.example.domain.intelligence.DocumentProcessingCoordinator.tryWithDocumentLock(pdf.id) {
+                        // Self-heal any missing pdf_pages rows so 100% of 1..pageCount are visible to OCR & structure extraction
+                        var docPages = ingestionEngine.ensureAllPdfPageRowsExist(pdf)
 
-                    var pendingForceRebuild = forceRebuild
-                    val maxRollingWaves = ((pdf.pageCount.coerceAtLeast(1) + 8) / 9).coerceIn(1, 60) + 2
-
-                    for (waveIdx in 0 until maxRollingWaves) {
-                        currentCoroutineContext().ensureActive()
-
-                        val currentStructure = engine.ensureExtractedStructure(
-                            pdfFile = pdf,
-                            pages = docPages,
-                            forceRebuild = true
-                        )
-                        val pendingOcrCount = currentStructure.initialCoverage.ocrPendingPages +
-                            currentStructure.initialCoverage.failedPages
-                        val existingMap = docIntelligenceDao?.getKnowledgeMapForDocument(pdf.id)
-                        val existingTopics = existingMap?.let { docIntelligenceDao.getTopicsForMap(it.mapId) }.orEmpty()
-                        val alreadyIndexedPages = existingTopics
-                            .flatMap { com.example.domain.intelligence.DocumentStructureExtractor.parseJsonIntList(it.pageNumbersJson) }
-                            .toSet()
-                        val extractablePagesNow = currentStructure.chunks
-                            .flatMap { it.pageNumbers() }
-                            .distinct()
-                        val hasUncoveredExtractedPages = extractablePagesNow.any { it !in alreadyIndexedPages }
-                        val hasUnindexedTextBatches = currentStructure.totalBatches > 0 && (
-                            pendingForceRebuild ||
-                                existingMap == null ||
-                                existingTopics.isEmpty() ||
-                                existingMap.totalBatches != currentStructure.totalBatches ||
-                                existingMap.completedBatches < currentStructure.totalBatches ||
-                                hasUncoveredExtractedPages ||
-                                (pendingOcrCount == 0 && existingMap.status != "COMPLETED")
-                            )
-
-                        // Phase 1: Index any newly extracted / unindexed text batches into the Knowledge Map
-                        if (hasUnindexedTextBatches) {
-                            val result = engine.buildOrResumeKnowledgeMap(
-                                pdfFile = pdf,
-                                pages = docPages,
-                                language = lang,
-                                userSelectedModel = selectedModel,
-                                forceRebuild = pendingForceRebuild,
-                                onProgress = { progress ->
-                                    _docIntelControl.update { it.copy(indexingProgress = progress) }
-                                }
-                            )
-                            pendingForceRebuild = false
-
-                            // Sync persistent Knowledge Map, Topics & Truthful Coverage to Firestore
-                            runCatching {
-                                cloudRepo.syncKnowledgeMapAndTopics(
-                                    map = result.map,
-                                    topics = result.topics,
-                                    coverage = result.coverage
-                                )
+                        // PHASE 1 — COMPLETE ALL PENDING VISION OCR WAVES FIRST (0 Knowledge Map rebuilds or cross-link calls between waves!)
+                        val maxOcrWaves = ((pdf.pageCount.coerceAtLeast(1) + 8) / 9).coerceIn(1, 60) + 2
+                        for (waveIdx in 0 until maxOcrWaves) {
+                            currentCoroutineContext().ensureActive()
+                            val pendingOcrPages = docPages.count { p ->
+                                com.example.domain.intelligence.DocumentStructureExtractor.pageNeedsVisionOcr(p)
                             }
-                            if (subject != null && result.map.status == "COMPLETED") {
-                                val detail = if (lang == AppLanguage.AR)
-                                    "تم بناء خريطة المعرفة الكاملة لملف ${pdf.displayName} (${result.topics.size} موضوع ومفهوم)"
-                                else
-                                    "Built complete Knowledge Map for ${pdf.displayName} (${result.topics.size} topics & concepts)"
-                                runCatching { cloudRepo.recordActivity(subjectId, subject.title, "ANALYZE", detail) }
-                            }
-                            if (result.coverage.ocrPendingPages + result.coverage.failedPages <= 0) {
-                                break
-                            }
-                        }
+                            if (pendingOcrPages <= 0) break
 
-                        // Phase 2: Automatically run fast 3x-parallel Vision OCR on remaining scanned/image pages!
-                        if (pendingOcrCount > 0) {
                             val ocrWave = ingestionEngine.runVisionOcrForDocumentPendingPages(
                                 pdfFile = pdf,
                                 language = lang,
                                 selectedModel = selectedModel,
                                 maxPages = 9,
                                 maxConcurrency = 3,
+                                holdLock = false,
                                 onPageProgress = { inWave, waveTotal, pageNum, totalPending ->
                                     val doneBefore = (pdf.pageCount - totalPending).coerceAtLeast(0)
-                                    val approxFrac = ((doneBefore + inWave).toFloat() / pdf.pageCount.coerceAtLeast(1))
-                                        .coerceIn(0.06f, 0.94f)
+                                    val approxFrac = (((doneBefore + inWave).toFloat() / pdf.pageCount.coerceAtLeast(1)) * 0.45f)
+                                        .coerceIn(0.06f, 0.48f)
                                     _docIntelControl.update {
                                         it.copy(
                                             indexingProgress = com.example.domain.intelligence.KnowledgeMapBuildProgress(
@@ -6571,16 +6534,16 @@ class StudyAppViewModel(
                                                 currentBatch = doneBefore + inWave,
                                                 totalBatches = pdf.pageCount.coerceAtLeast(waveTotal),
                                                 phaseLabel = if (lang == AppLanguage.AR)
-                                                    "قراءة بصرية (OCR) لصفحة $pageNum من ${pdf.pageCount} (الموجة $inWave/$waveTotal — متبقي ${(totalPending - inWave).coerceAtLeast(0)} صفحة)..."
+                                                    "قراءة بصرية (OCR) لصفحة $pageNum من ${pdf.pageCount} (متبقي ${(totalPending - inWave).coerceAtLeast(0)} صفحة)..."
                                                 else
-                                                    "Vision OCR page $pageNum of ${pdf.pageCount} (wave $inWave/$waveTotal — ${(totalPending - inWave).coerceAtLeast(0)} pages left)...",
+                                                    "Vision OCR page $pageNum of ${pdf.pageCount} (${(totalPending - inWave).coerceAtLeast(0)} pages left)...",
                                                 fraction = approxFrac
                                             )
                                         )
                                     }
                                 }
                             )
-                            // Reload freshly OCR'd pages and extraction report
+
                             docPages = localDao.getPagesForSubject(subjectId)
                                 .filter { it.pdfFileId == pdf.id }
                                 .sortedBy { it.pageNumber }
@@ -6588,24 +6551,64 @@ class StudyAppViewModel(
 
                             if (ocrWave.processedPages == 0) {
                                 val err = ocrWave.lastError
-                                if (err != null) {
-                                    throw err
-                                }
-                                val fallbackRes = engine.buildOrResumeKnowledgeMap(
-                                    pdfFile = pdf,
-                                    pages = docPages,
-                                    language = lang,
-                                    userSelectedModel = selectedModel,
-                                    forceRebuild = false
-                                )
-                                if (fallbackRes.map.lastError.isNotBlank()) {
-                                    terminalNotice = fallbackRes.map.lastError
-                                }
+                                if (err != null) throw err
                                 break
                             }
-                            // Next iteration immediately extracts blocks & indexes the newly OCR'd wave!
+                            if (ocrWave.remainingPendingPages <= 0) break
+                        }
+
+                        // PHASE 2 — EXTRACT DOCUMENT STRUCTURE ONCE (preserving checkpoints on unchanged pages unless forceRebuild)
+                        currentCoroutineContext().ensureActive()
+                        engine.ensureExtractedStructure(
+                            pdfFile = pdf,
+                            pages = docPages,
+                            forceRebuild = forceRebuild
+                        )
+
+                        // PHASE 3 — BUILD / RESUME KNOWLEDGE MAP & SINGLE FINAL CROSS-LINK SYNTHESIS ONCE
+                        currentCoroutineContext().ensureActive()
+                        val result = engine.buildOrResumeKnowledgeMap(
+                            pdfFile = pdf,
+                            pages = docPages,
+                            language = lang,
+                            userSelectedModel = selectedModel,
+                            forceRebuild = forceRebuild,
+                            runCrossLinkSynthesis = true,
+                            onProgress = { progress ->
+                                _docIntelControl.update {
+                                    it.copy(
+                                        indexingProgress = progress.copy(
+                                            fraction = (0.48f + progress.fraction * 0.52f).coerceIn(0.05f, 1f)
+                                        )
+                                    )
+                                }
+                            }
+                        )
+                        if (result.map.lastError.isNotBlank()) {
+                            terminalNotice = result.map.lastError
+                        }
+
+                        // PHASE 4 — SYNC TO FIRESTORE ONCE AFTER COMPLETION (deduplicated by hash)
+                        runCatching {
+                            cloudRepo.syncKnowledgeMapAndTopics(
+                                map = result.map,
+                                topics = result.topics,
+                                coverage = result.coverage
+                            )
+                        }
+                        if (subject != null && result.map.status == "COMPLETED") {
+                            val detail = if (lang == AppLanguage.AR)
+                                "تم بناء خريطة المعرفة الكاملة لملف ${pdf.displayName} (${result.topics.size} موضوع ومفهوم)"
+                            else
+                                "Built complete Knowledge Map for ${pdf.displayName} (${result.topics.size} topics & concepts)"
+                            runCatching { cloudRepo.recordActivity(subjectId, subject.title, "ANALYZE", detail) }
+                        }
+                    }
+                    if (executed == null) {
+                        terminalNotice = if (lang == AppLanguage.AR) {
+                            "جاري معالجة الملف حالياً بالفعل."
                         } else {
-                            break
+                            "This document is already being processed."
                         }
                     }
                 }

@@ -12,13 +12,20 @@ import com.example.domain.language.AcademicQualityResult
 import com.example.domain.language.AcademicWritingDirectives
 import com.example.domain.language.LanguageQualityControlEngine
 import com.example.domain.rag.RagRetriever
+import com.example.domain.ai.AiCallAuditContext
+import com.example.domain.ai.AiTaskProfile
+import com.example.domain.ai.GeminiThinkingConfigResolver
+import com.example.domain.ai.StreamingUsageAccumulator
+import com.example.domain.ai.TokenEstimator
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.UsageMetadata
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -31,7 +38,6 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import com.google.firebase.ai.type.UsageMetadata
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -48,6 +54,17 @@ private const val STREAM_MAX_TOTAL_DURATION_MS = 150_000L
 private const val DEFAULT_MAX_OUTPUT_TOKENS = 8192
 private const val MAX_INLINE_PDF_TOTAL_BYTES = 4L * 1024L * 1024L // Fast & reliable inline PDF cap (4 MB)
 private const val MAX_INLINE_PDF_COUNT = 2
+private const val MAX_CASCADE_CANDIDATES = 3
+
+/**
+ * Thrown when a structured indexing response hits MAX_TOKENS so the caller can split the batch
+ * cleanly in half instead of wasting tokens retrying the same oversized batch.
+ */
+class MaxTokensTruncatedException(
+    val modelId: String,
+    val partialText: String = "",
+    cause: Throwable? = null
+) : IllegalStateException("AI response truncated at MAX_TOKENS on $modelId", cause)
 
 /**
  * Thrown when a streaming AI response cuts off mid-way after producing partial text and could not
@@ -253,8 +270,24 @@ class StudyAiService(
         usageMetadataAvailable: Boolean = true,
         durationMs: Long = 0L,
         retried: Boolean = false,
-        retryReason: String = ""
+        retryReason: String = "",
+        thoughtsTokens: Int = 0,
+        cachedContentTokens: Int = 0,
+        estimatedInputTokens: Int = 0,
+        finishReason: String = "",
+        status: String = "SUCCESS",
+        errorMessage: String = "",
+        thinkingConfigLabel: String = "DEFAULT",
+        transport: String = "FIREBASE_SDK",
+        retryAttempt: Int = 0,
+        payloadHash: String = "",
+        auditContext: AiCallAuditContext = AiCallAuditContext()
     ) {
+        val safeTotal = if (usageMetadataAvailable) {
+            if (total > 0) total else (prompt + output + thoughtsTokens)
+        } else {
+            0
+        }
         runCatching {
             onUsageRecorded(
                 AiUsageEvent(
@@ -262,38 +295,82 @@ class StudyAiService(
                     taskLabel = taskLabel,
                     promptTokens = if (usageMetadataAvailable) prompt else 0,
                     outputTokens = if (usageMetadataAvailable) output else 0,
-                    totalTokens = if (usageMetadataAvailable) total else 0,
+                    totalTokens = safeTotal,
                     usageMetadataAvailable = usageMetadataAvailable,
                     apiRequestCount = 1,
                     durationMs = durationMs,
-                    retried = retried,
-                    retryReason = retryReason
+                    retried = retried || retryAttempt > 0,
+                    retryReason = retryReason,
+                    status = status,
+                    requestId = TokenEstimator.newRequestId(),
+                    parentOperationId = auditContext.parentOperationId,
+                    documentId = auditContext.documentId,
+                    documentFingerprint = auditContext.documentFingerprint,
+                    stage = auditContext.stage.ifBlank { taskLabel },
+                    pageNumbersCsv = auditContext.pageNumbersCsv,
+                    batchIndex = auditContext.batchIndex,
+                    waveIndex = auditContext.waveIndex,
+                    thinkingConfigLabel = thinkingConfigLabel,
+                    transport = transport,
+                    retryAttempt = retryAttempt,
+                    estimatedInputTokens = estimatedInputTokens,
+                    thoughtsTokens = if (usageMetadataAvailable) thoughtsTokens else 0,
+                    cachedContentTokens = if (usageMetadataAvailable) cachedContentTokens else 0,
+                    finishReason = finishReason,
+                    payloadHash = payloadHash,
+                    errorMessage = errorMessage.take(240)
                 )
             )
         }
     }
 
-    private fun getGeneralModel(modelId: String): GenerativeModel =
-        modelCache.getOrPut("general::$modelId") {
+    private fun getGeneralModel(
+        modelId: String,
+        taskProfile: AiTaskProfile = AiTaskProfile.DEEP_TEACHING,
+        maxOutputTokensLimit: Int = DEFAULT_MAX_OUTPUT_TOKENS
+    ): GenerativeModel {
+        val resolvedThinking = GeminiThinkingConfigResolver.resolve(modelId, taskProfile)
+        val cacheKey = "general::$modelId::${resolvedThinking.label}::$maxOutputTokensLimit"
+        return modelCache.getOrPut(cacheKey) {
             Firebase.ai.generativeModel(
                 modelName = modelId,
                 generationConfig = generationConfig {
-                    maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS
+                    maxOutputTokens = maxOutputTokensLimit
+                    resolvedThinking.thinkingBudget?.let { budget ->
+                        thinkingConfig = thinkingConfig {
+                            thinkingBudget = budget
+                        }
+                    }
                 }
             )
         }
+    }
 
-    private fun getStructuredModel(modelId: String, schemaKey: String, schema: Schema): GenerativeModel =
-        modelCache.getOrPut("$schemaKey::$modelId") {
+    private fun getStructuredModel(
+        modelId: String,
+        schemaKey: String,
+        schema: Schema,
+        taskProfile: AiTaskProfile = AiTaskProfile.STRUCTURED_JSON,
+        maxOutputTokensLimit: Int = DEFAULT_MAX_OUTPUT_TOKENS
+    ): GenerativeModel {
+        val resolvedThinking = GeminiThinkingConfigResolver.resolve(modelId, taskProfile)
+        val cacheKey = "$schemaKey::$modelId::${resolvedThinking.label}::$maxOutputTokensLimit"
+        return modelCache.getOrPut(cacheKey) {
             Firebase.ai.generativeModel(
                 modelName = modelId,
                 generationConfig = generationConfig {
                     responseMimeType = "application/json"
                     responseSchema = schema
-                    maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS
+                    maxOutputTokens = maxOutputTokensLimit
+                    resolvedThinking.thinkingBudget?.let { budget ->
+                        thinkingConfig = thinkingConfig {
+                            thinkingBudget = budget
+                        }
+                    }
                 }
             )
         }
+    }
 
     private fun emitUsage(
         modelId: String,
@@ -301,32 +378,48 @@ class StudyAiService(
         meta: UsageMetadata?,
         durationMs: Long = 0L,
         retried: Boolean = false,
-        retryReason: String = ""
+        retryReason: String = "",
+        estimatedInputTokens: Int = 0,
+        finishReason: String = "",
+        status: String = "SUCCESS",
+        errorMessage: String = "",
+        thinkingConfigLabel: String = "DEFAULT",
+        transport: String = "FIREBASE_SDK",
+        retryAttempt: Int = 0,
+        payloadHash: String = "",
+        auditContext: AiCallAuditContext = AiCallAuditContext()
     ) {
         val available = meta != null
         val prompt = meta?.promptTokenCount ?: 0
         val output = meta?.candidatesTokenCount ?: 0
         val thoughts = meta?.thoughtsTokenCount ?: 0
-        val total = meta?.totalTokenCount ?: (prompt + output)
-        if (thoughts > 0) {
-            Log.d(AI_TAG, "$taskLabel ($modelId): prompt=$prompt, output=$output, thoughts=$thoughts, total=$total (${durationMs}ms)")
+        val cached = meta?.cachedContentTokenCount ?: 0
+        val total = meta?.totalTokenCount ?: (prompt + output + thoughts)
+        if (thoughts > 0 || status != "SUCCESS") {
+            Log.d(AI_TAG, "$taskLabel ($modelId) [$status/$thinkingConfigLabel]: in=$prompt, out=$output, thoughts=$thoughts, cached=$cached, total=$total (${durationMs}ms)")
         }
-        runCatching {
-            onUsageRecorded(
-                AiUsageEvent(
-                    modelId = modelId,
-                    taskLabel = taskLabel,
-                    promptTokens = prompt,
-                    outputTokens = output,
-                    totalTokens = total,
-                    usageMetadataAvailable = available,
-                    apiRequestCount = 1,
-                    durationMs = durationMs,
-                    retried = retried,
-                    retryReason = retryReason
-                )
-            )
-        }
+        emitUsageValues(
+            modelId = modelId,
+            taskLabel = taskLabel,
+            prompt = prompt,
+            output = output,
+            total = total,
+            usageMetadataAvailable = available,
+            durationMs = durationMs,
+            retried = retried,
+            retryReason = retryReason,
+            thoughtsTokens = thoughts,
+            cachedContentTokens = cached,
+            estimatedInputTokens = estimatedInputTokens,
+            finishReason = finishReason,
+            status = status,
+            errorMessage = errorMessage,
+            thinkingConfigLabel = thinkingConfigLabel,
+            transport = transport,
+            retryAttempt = retryAttempt,
+            payloadHash = payloadHash,
+            auditContext = auditContext
+        )
     }
 
     private val knowledgeBaseSchema by lazy {
@@ -849,7 +942,11 @@ class StudyAiService(
         pdfSources: List<PdfInlineSource>,
         pageSnapshots: List<PdfPageSnapshot>,
         textPrompt: String,
-        taskLabel: String
+        taskLabel: String,
+        taskProfile: AiTaskProfile = AiTaskProfile.STRUCTURED_JSON,
+        auditContext: AiCallAuditContext = AiCallAuditContext(),
+        maxOutputTokensLimit: Int = DEFAULT_MAX_OUTPUT_TOKENS,
+        propagateMaxTokens: Boolean = false
     ): String = withContext(Dispatchers.IO) {
         if (!isOnlineProvider()) {
             throw java.io.IOException("Device is offline — internet connection is required for $taskLabel.")
@@ -857,11 +954,18 @@ class StudyAiService(
         val startedMs = System.currentTimeMillis()
         var retried = false
         var retryReason = ""
+        val payloadHash = TokenEstimator.shortSha256("$schemaKey|$textPrompt")
+        val estimatedInputTokens = TokenEstimator.estimateTextTokens(textPrompt) +
+            pageSnapshots.size * 516 +
+            pdfSources.size * 1_200
+        val primaryThinking = GeminiThinkingConfigResolver.resolve(selectedModel.modelId, taskProfile)
         val customApiKey = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
         var customKeyError: Throwable? = null
+
         if (customApiKey.isNotEmpty()) {
             val primaryParts = buildPrimaryRestParts(pdfSources, pageSnapshots)
-            val candidates = GeminiDirectRestClient.candidateRestModels(selectedModel)
+            val candidates = GeminiDirectRestClient.candidateRestModels(selectedModel).take(MAX_CASCADE_CANDIDATES)
+            var restAttemptCount = 0
             try {
                 val res = withTimeout(PRIMARY_TIMEOUT_MS) {
                     GeminiDirectRestClient.generateContent(
@@ -869,9 +973,36 @@ class StudyAiService(
                         modelCandidates = candidates,
                         inlineParts = primaryParts,
                         textPrompt = textPrompt,
-                        responseSchemaKey = schemaKey
+                        responseSchemaKey = schemaKey,
+                        maxOutputTokens = maxOutputTokensLimit,
+                        thinkingBudget = primaryThinking.thinkingBudget,
+                        maxCascadeModels = MAX_CASCADE_CANDIDATES,
+                        onAttemptFailed = { failedModel, statusCode, errMsg ->
+                            restAttemptCount++
+                            emitUsageValues(
+                                modelId = failedModel,
+                                taskLabel = taskLabel,
+                                prompt = 0,
+                                output = 0,
+                                total = 0,
+                                usageMetadataAvailable = false,
+                                durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                                retried = restAttemptCount > 1,
+                                retryReason = statusCode?.let { "HTTP $it" } ?: "RestError",
+                                estimatedInputTokens = estimatedInputTokens,
+                                status = "FAILED",
+                                errorMessage = errMsg,
+                                thinkingConfigLabel = GeminiThinkingConfigResolver.resolve(failedModel, taskProfile).label,
+                                transport = "DIRECT_REST",
+                                retryAttempt = restAttemptCount,
+                                payloadHash = payloadHash,
+                                auditContext = auditContext
+                            )
+                        }
                     )
                 }
+                val usedThinkingLabel = GeminiThinkingConfigResolver.resolve(res.modelUsed, taskProfile).label
+                val isTruncated = isTokenLimitFinishReason(res.usage.finishReason)
                 emitUsageValues(
                     modelId = res.modelUsed,
                     taskLabel = taskLabel,
@@ -880,26 +1011,63 @@ class StudyAiService(
                     total = res.usage.totalTokens,
                     usageMetadataAvailable = res.usage.usageMetadataAvailable,
                     durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
-                    retried = retried,
-                    retryReason = retryReason
+                    retried = retried || restAttemptCount > 0,
+                    retryReason = retryReason,
+                    thoughtsTokens = res.usage.thoughtsTokens,
+                    cachedContentTokens = res.usage.cachedContentTokens,
+                    estimatedInputTokens = estimatedInputTokens,
+                    finishReason = res.usage.finishReason,
+                    status = if (isTruncated) "TRUNCATED" else "SUCCESS",
+                    thinkingConfigLabel = usedThinkingLabel,
+                    transport = "DIRECT_REST",
+                    retryAttempt = restAttemptCount,
+                    payloadHash = payloadHash,
+                    auditContext = auditContext
                 )
+                if (isTruncated && propagateMaxTokens) {
+                    throw MaxTokensTruncatedException(res.modelUsed, res.text.trim())
+                }
                 return@withContext extractJsonObject(res.text.trim())
+            } catch (e: MaxTokensTruncatedException) {
+                throw e
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
                 customKeyError = e
                 retried = true
                 retryReason = "Timeout"
-                Log.w(AI_TAG, "$taskLabel timed out via custom API key; retrying compact payload", e)
+                emitUsageValues(
+                    modelId = selectedModel.modelId,
+                    taskLabel = taskLabel,
+                    prompt = 0,
+                    output = 0,
+                    total = 0,
+                    usageMetadataAvailable = false,
+                    durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                    retried = true,
+                    retryReason = "Timeout",
+                    estimatedInputTokens = estimatedInputTokens,
+                    status = "FAILED",
+                    errorMessage = "REST timeout",
+                    thinkingConfigLabel = primaryThinking.label,
+                    transport = "DIRECT_REST",
+                    retryAttempt = restAttemptCount + 1,
+                    payloadHash = payloadHash,
+                    auditContext = auditContext
+                )
+                Log.w(AI_TAG, "$taskLabel timed out via custom API key; checking compact fallback", e)
                 if (pdfSources.isNotEmpty() || pageSnapshots.size > 2) {
                     val compactRes = runCatching {
                         val compact = buildCompactRestParts(pageSnapshots)
                         withTimeout(FALLBACK_TIMEOUT_MS) {
                             GeminiDirectRestClient.generateContent(
                                 apiKey = customApiKey,
-                                modelCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel),
+                                modelCandidates = candidates,
                                 inlineParts = compact,
                                 textPrompt = textPrompt,
-                                responseSchemaKey = schemaKey
+                                responseSchemaKey = schemaKey,
+                                maxOutputTokens = maxOutputTokensLimit,
+                                thinkingBudget = primaryThinking.thinkingBudget,
+                                maxCascadeModels = 2
                             )
                         }
                     }.getOrNull()
@@ -912,8 +1080,18 @@ class StudyAiService(
                             total = compactRes.usage.totalTokens,
                             usageMetadataAvailable = compactRes.usage.usageMetadataAvailable,
                             durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
-                            retried = retried,
-                            retryReason = retryReason
+                            retried = true,
+                            retryReason = "CompactTimeoutRescue",
+                            thoughtsTokens = compactRes.usage.thoughtsTokens,
+                            cachedContentTokens = compactRes.usage.cachedContentTokens,
+                            estimatedInputTokens = estimatedInputTokens,
+                            finishReason = compactRes.usage.finishReason,
+                            status = "SUCCESS",
+                            thinkingConfigLabel = GeminiThinkingConfigResolver.resolve(compactRes.modelUsed, taskProfile).label,
+                            transport = "DIRECT_REST",
+                            retryAttempt = restAttemptCount + 1,
+                            payloadHash = payloadHash,
+                            auditContext = auditContext
                         )
                         return@withContext extractJsonObject(compactRes.text.trim())
                     }
@@ -923,37 +1101,7 @@ class StudyAiService(
                 customKeyError = e
                 retried = true
                 retryReason = "HTTP ${e.statusCode}"
-                Log.w(AI_TAG, "$taskLabel REST error (${e.message}); backing off before fallback", e)
-                kotlinx.coroutines.delay(900L)
-                if (pdfSources.isNotEmpty()) {
-                    val compactRes = runCatching {
-                        val compact = buildCompactRestParts(pageSnapshots)
-                        withTimeout(FALLBACK_TIMEOUT_MS) {
-                            GeminiDirectRestClient.generateContent(
-                                apiKey = customApiKey,
-                                modelCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel),
-                                inlineParts = compact,
-                                textPrompt = textPrompt,
-                                responseSchemaKey = schemaKey
-                            )
-                        }
-                    }.getOrNull()
-                    if (compactRes != null) {
-                        emitUsageValues(
-                            modelId = compactRes.modelUsed,
-                            taskLabel = taskLabel,
-                            prompt = compactRes.usage.promptTokens,
-                            output = compactRes.usage.outputTokens,
-                            total = compactRes.usage.totalTokens,
-                            usageMetadataAvailable = compactRes.usage.usageMetadataAvailable,
-                            durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
-                            retried = retried,
-                            retryReason = retryReason
-                        )
-                        return@withContext extractJsonObject(compactRes.text.trim())
-                    }
-                }
-                Log.w(AI_TAG, "$taskLabel custom key exhausted all REST candidates; rescuing via Firebase AI Logic")
+                Log.w(AI_TAG, "$taskLabel custom key exhausted bounded REST candidates (${e.message}); falling back to Firebase AI Logic")
             } catch (e: java.io.IOException) {
                 if (e is java.net.UnknownHostException || e is java.net.ConnectException || !isOnlineProvider()) {
                     throw e
@@ -968,7 +1116,8 @@ class StudyAiService(
             throw customKeyError ?: java.io.IOException("Device is offline — internet connection is required.")
         }
 
-        val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
+        // Bounded model cascade (max 3 models) to prevent 6x token burn on bad prompts/schemas
+        val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel).take(MAX_CASCADE_CANDIDATES)
         val primaryInput = buildPrimaryContent(pdfSources, pageSnapshots, textPrompt)
         val compactInput by lazy { buildCompactFallbackContent(pageSnapshots, textPrompt) }
         val contractPrompt by lazy { GeminiDirectRestClient.appendJsonContractToPrompt(textPrompt, schemaKey) }
@@ -980,29 +1129,79 @@ class StudyAiService(
                 lastError = java.io.IOException("Connection lost during $taskLabel.")
                 break
             }
-            val model = getStructuredModel(modelId, schemaKey, schema)
+            val attemptStartedMs = System.currentTimeMillis()
+            val resolvedThinking = GeminiThinkingConfigResolver.resolve(modelId, taskProfile)
+            val model = getStructuredModel(modelId, schemaKey, schema, taskProfile, maxOutputTokensLimit)
             val inputPayload = if (idx == 0) primaryInput else compactInput
             val timeout = if (idx == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
             try {
                 val response = withTimeout(timeout) {
                     model.generateContent(inputPayload)
                 }
+                val finishReason = response.candidates.firstOrNull()?.finishReason?.name.orEmpty().trim()
                 val text = response.text?.trim()
+                val isTruncated = isTokenLimitFinishReason(finishReason)
                 if (!text.isNullOrBlank()) {
                     AiFallbackPolicy.markModelHealthy(modelId)
                     emitUsage(
                         modelId = modelId,
                         taskLabel = taskLabel,
                         meta = response.usageMetadata,
-                        durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                        durationMs = (System.currentTimeMillis() - attemptStartedMs).coerceAtLeast(1L),
                         retried = retried || idx > 0,
-                        retryReason = if (idx > 0 && retryReason.isBlank()) "ModelFallback" else retryReason
+                        retryReason = if (idx > 0 && retryReason.isBlank()) "ModelFallback" else retryReason,
+                        estimatedInputTokens = estimatedInputTokens,
+                        finishReason = finishReason,
+                        status = if (isTruncated) "TRUNCATED" else "SUCCESS",
+                        thinkingConfigLabel = resolvedThinking.label,
+                        transport = "FIREBASE_SDK",
+                        retryAttempt = idx,
+                        payloadHash = payloadHash,
+                        auditContext = auditContext
                     )
+                    if (isTruncated && propagateMaxTokens) {
+                        throw MaxTokensTruncatedException(modelId, text)
+                    }
                     return@withContext extractJsonObject(text)
                 }
+                emitUsage(
+                    modelId = modelId,
+                    taskLabel = taskLabel,
+                    meta = response.usageMetadata,
+                    durationMs = (System.currentTimeMillis() - attemptStartedMs).coerceAtLeast(1L),
+                    retried = retried || idx > 0,
+                    retryReason = "EmptyResponse",
+                    estimatedInputTokens = estimatedInputTokens,
+                    finishReason = finishReason,
+                    status = "FAILED",
+                    errorMessage = "Empty response",
+                    thinkingConfigLabel = resolvedThinking.label,
+                    transport = "FIREBASE_SDK",
+                    retryAttempt = idx,
+                    payloadHash = payloadHash,
+                    auditContext = auditContext
+                )
                 lastError = IllegalStateException("Empty response from Gemini ($taskLabel on $modelId).")
+            } catch (e: MaxTokensTruncatedException) {
+                throw e
             } catch (e: TimeoutCancellationException) {
-                Log.w(AI_TAG, "$taskLabel timed out on $modelId; cascading to next active model", e)
+                Log.w(AI_TAG, "$taskLabel timed out on $modelId; cascading", e)
+                emitUsage(
+                    modelId = modelId,
+                    taskLabel = taskLabel,
+                    meta = null,
+                    durationMs = (System.currentTimeMillis() - attemptStartedMs).coerceAtLeast(1L),
+                    retried = true,
+                    retryReason = "Timeout",
+                    estimatedInputTokens = estimatedInputTokens,
+                    status = "FAILED",
+                    errorMessage = "Timeout",
+                    thinkingConfigLabel = resolvedThinking.label,
+                    transport = "FIREBASE_SDK",
+                    retryAttempt = idx,
+                    payloadHash = payloadHash,
+                    auditContext = auditContext
+                )
                 lastError = e
                 retried = true
                 retryReason = "Timeout"
@@ -1012,15 +1211,36 @@ class StudyAiService(
                 val stoppedReason = e.response.candidates.firstOrNull()?.finishReason?.name.orEmpty().trim()
                 val partialText = runCatching { e.response.text?.trim().orEmpty() }.getOrDefault("")
                 Log.w(AI_TAG, "$taskLabel stopped early on $modelId ($stoppedReason, ${partialText.length} chars)", e)
+                emitUsage(
+                    modelId = modelId,
+                    taskLabel = taskLabel,
+                    meta = e.response.usageMetadata,
+                    durationMs = (System.currentTimeMillis() - attemptStartedMs).coerceAtLeast(1L),
+                    retried = retried || idx > 0,
+                    retryReason = stoppedReason.ifBlank { "ResponseStopped" },
+                    estimatedInputTokens = estimatedInputTokens,
+                    finishReason = stoppedReason,
+                    status = if (isTokenLimitFinishReason(stoppedReason)) "TRUNCATED" else "FAILED",
+                    errorMessage = stoppedReason,
+                    thinkingConfigLabel = resolvedThinking.label,
+                    transport = "FIREBASE_SDK",
+                    retryAttempt = idx,
+                    payloadHash = payloadHash,
+                    auditContext = auditContext
+                )
                 lastError = e
                 if (isBlockedFinishReason(stoppedReason)) {
                     break
                 }
+                if (isTokenLimitFinishReason(stoppedReason) && propagateMaxTokens) {
+                    throw MaxTokensTruncatedException(modelId, partialText, e)
+                }
                 retried = true
                 retryReason = stoppedReason.ifBlank { "ResponseStopped" }
-                if (isTokenLimitFinishReason(stoppedReason)) {
+                if (isTokenLimitFinishReason(stoppedReason) && idx == 0) {
+                    val rescueStart = System.currentTimeMillis()
                     val rescueResult = runCatching {
-                        val generalModel = getGeneralModel(modelId)
+                        val generalModel = getGeneralModel(modelId, taskProfile, maxOutputTokensLimit)
                         withTimeout(FALLBACK_TIMEOUT_MS) {
                             generalModel.generateContent(schemaFreeCompactInput)
                         }
@@ -1032,15 +1252,40 @@ class StudyAiService(
                             modelId = modelId,
                             taskLabel = taskLabel,
                             meta = rescueResult.usageMetadata,
-                            durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                            durationMs = (System.currentTimeMillis() - rescueStart).coerceAtLeast(1L),
                             retried = true,
-                            retryReason = "CompactTokenRescue"
+                            retryReason = "CompactTokenRescue",
+                            estimatedInputTokens = estimatedInputTokens,
+                            finishReason = rescueResult.candidates.firstOrNull()?.finishReason?.name.orEmpty(),
+                            status = "SUCCESS",
+                            thinkingConfigLabel = resolvedThinking.label,
+                            transport = "FIREBASE_SDK",
+                            retryAttempt = idx + 1,
+                            payloadHash = payloadHash,
+                            auditContext = auditContext
                         )
                         return@withContext extractJsonObject(rescueText)
                     }
+                    break
                 }
             } catch (e: Exception) {
                 Log.w(AI_TAG, "$taskLabel failed on $modelId (${e.message}); checking quota/cascade", e)
+                emitUsage(
+                    modelId = modelId,
+                    taskLabel = taskLabel,
+                    meta = null,
+                    durationMs = (System.currentTimeMillis() - attemptStartedMs).coerceAtLeast(1L),
+                    retried = retried || idx > 0,
+                    retryReason = e.javaClass.simpleName,
+                    estimatedInputTokens = estimatedInputTokens,
+                    status = "FAILED",
+                    errorMessage = e.message.orEmpty(),
+                    thinkingConfigLabel = resolvedThinking.label,
+                    transport = "FIREBASE_SDK",
+                    retryAttempt = idx,
+                    payloadHash = payloadHash,
+                    auditContext = auditContext
+                )
                 lastError = e
                 val errCat = AiRequestRetryPolicy.classifyError(e)
                 if (StudyErrorFormatter.isAuthOrAppCheckError(e) ||
@@ -1061,25 +1306,36 @@ class StudyAiService(
                     retryReason = if (isQuota) "429/Quota" else "ModelUnavailable"
                     continue
                 }
-                // Rescue attempt without heavy responseSchema grammar constraint on the same model
-                val rescueResult = runCatching {
-                    val generalModel = getGeneralModel(modelId)
-                    withTimeout(FALLBACK_TIMEOUT_MS) {
-                        generalModel.generateContent(schemaFreeCompactInput)
+                // Only attempt a single schema-free rescue on the primary candidate (never multiply across all 6 models!)
+                if (idx == 0) {
+                    val rescueStart = System.currentTimeMillis()
+                    val rescueResult = runCatching {
+                        val generalModel = getGeneralModel(modelId, taskProfile, maxOutputTokensLimit)
+                        withTimeout(FALLBACK_TIMEOUT_MS) {
+                            generalModel.generateContent(schemaFreeCompactInput)
+                        }
+                    }.getOrNull()
+                    val rescueText = rescueResult?.text?.trim()
+                    if (!rescueText.isNullOrBlank()) {
+                        AiFallbackPolicy.markModelHealthy(modelId)
+                        emitUsage(
+                            modelId = modelId,
+                            taskLabel = taskLabel,
+                            meta = rescueResult.usageMetadata,
+                            durationMs = (System.currentTimeMillis() - rescueStart).coerceAtLeast(1L),
+                            retried = true,
+                            retryReason = "SchemaFreeRescue",
+                            estimatedInputTokens = estimatedInputTokens,
+                            finishReason = rescueResult.candidates.firstOrNull()?.finishReason?.name.orEmpty(),
+                            status = "SUCCESS",
+                            thinkingConfigLabel = resolvedThinking.label,
+                            transport = "FIREBASE_SDK",
+                            retryAttempt = 1,
+                            payloadHash = payloadHash,
+                            auditContext = auditContext
+                        )
+                        return@withContext extractJsonObject(rescueText)
                     }
-                }.getOrNull()
-                val rescueText = rescueResult?.text?.trim()
-                if (!rescueText.isNullOrBlank()) {
-                    AiFallbackPolicy.markModelHealthy(modelId)
-                    emitUsage(
-                        modelId = modelId,
-                        taskLabel = taskLabel,
-                        meta = rescueResult.usageMetadata,
-                        durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
-                        retried = true,
-                        retryReason = "SchemaFreeRescue"
-                    )
-                    return@withContext extractJsonObject(rescueText)
                 }
             }
         }
@@ -1105,7 +1361,9 @@ class StudyAiService(
         pageSnapshots: List<PdfPageSnapshot>,
         textPrompt: String,
         taskLabel: String,
-        lazyPageSnapshots: (suspend () -> List<PdfPageSnapshot>)? = null
+        lazyPageSnapshots: (suspend () -> List<PdfPageSnapshot>)? = null,
+        taskProfile: AiTaskProfile = AiTaskProfile.DEEP_TEACHING,
+        auditContext: AiCallAuditContext = AiCallAuditContext()
     ): Flow<String> = flow {
         if (!isOnlineProvider()) {
             throw java.io.IOException("Device is offline — internet connection is required for $taskLabel.")
@@ -1113,6 +1371,11 @@ class StudyAiService(
         val startedMs = System.currentTimeMillis()
         var retried = false
         var retryReason = ""
+        val payloadHash = TokenEstimator.shortSha256(textPrompt)
+        val estimatedInputTokens = TokenEstimator.estimateTextTokens(textPrompt) +
+            pageSnapshots.size * 516 +
+            pdfSources.size * 1_200
+        val primaryThinking = GeminiThinkingConfigResolver.resolve(selectedModel.modelId, taskProfile)
         var resolvedFallbackSnapshots: List<PdfPageSnapshot>? = null
         suspend fun resolveCompactSnapshots(): List<PdfPageSnapshot> {
             if (pageSnapshots.isNotEmpty()) return pageSnapshots
@@ -1125,12 +1388,13 @@ class StudyAiService(
         val customApiKey = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
         if (customApiKey.isNotEmpty()) {
             val primaryParts = buildPrimaryRestParts(pdfSources, pageSnapshots)
-            val candidates = GeminiDirectRestClient.candidateRestModels(selectedModel)
+            val candidates = GeminiDirectRestClient.candidateRestModels(selectedModel).take(MAX_CASCADE_CANDIDATES)
             val accumulatedRest = StringBuilder()
             var restFailed = false
             var restError: Throwable? = null
             var restFinishReason = ""
             var restModelUsed = candidates.firstOrNull().orEmpty()
+            var restRetryAttempt = 0
 
             try {
                 collectWithStallTimeout(
@@ -1140,6 +1404,30 @@ class StudyAiService(
                         inlineParts = primaryParts,
                         textPrompt = textPrompt,
                         maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
+                        thinkingBudget = primaryThinking.thinkingBudget,
+                        maxCascadeModels = MAX_CASCADE_CANDIDATES,
+                        onAttemptFailed = { failedModel, statusCode, errMsg ->
+                            restRetryAttempt++
+                            emitUsageValues(
+                                modelId = failedModel,
+                                taskLabel = taskLabel,
+                                prompt = 0,
+                                output = 0,
+                                total = 0,
+                                usageMetadataAvailable = false,
+                                durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                                retried = restRetryAttempt > 1,
+                                retryReason = statusCode?.let { "HTTP $it" } ?: "StreamError",
+                                estimatedInputTokens = estimatedInputTokens,
+                                status = "FAILED",
+                                errorMessage = errMsg,
+                                thinkingConfigLabel = GeminiThinkingConfigResolver.resolve(failedModel, taskProfile).label,
+                                transport = "DIRECT_REST",
+                                retryAttempt = restRetryAttempt,
+                                payloadHash = payloadHash,
+                                auditContext = auditContext
+                            )
+                        },
                         onCompleted = { usedModel, usage ->
                             restModelUsed = usedModel
                             restFinishReason = usage.finishReason
@@ -1151,8 +1439,18 @@ class StudyAiService(
                                 total = usage.totalTokens,
                                 usageMetadataAvailable = usage.usageMetadataAvailable,
                                 durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
-                                retried = retried,
-                                retryReason = retryReason
+                                retried = retried || restRetryAttempt > 0,
+                                retryReason = retryReason,
+                                thoughtsTokens = usage.thoughtsTokens,
+                                cachedContentTokens = usage.cachedContentTokens,
+                                estimatedInputTokens = estimatedInputTokens,
+                                finishReason = usage.finishReason,
+                                status = if (isTokenLimitFinishReason(usage.finishReason)) "TRUNCATED" else "SUCCESS",
+                                thinkingConfigLabel = GeminiThinkingConfigResolver.resolve(usedModel, taskProfile).label,
+                                transport = "DIRECT_REST",
+                                retryAttempt = restRetryAttempt,
+                                payloadHash = payloadHash,
+                                auditContext = auditContext
                             )
                         }
                     ),
@@ -1200,7 +1498,7 @@ class StudyAiService(
                     throw restError ?: java.io.IOException("Device is offline.")
                 }
                 val compact = buildCompactRestParts(resolveCompactSnapshots())
-                val nextCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel)
+                val nextCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel).take(2)
                 accumulatedRest.clear()
                 restFailed = false
                 restError = null
@@ -1213,6 +1511,8 @@ class StudyAiService(
                             inlineParts = compact,
                             textPrompt = textPrompt,
                             maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
+                            thinkingBudget = primaryThinking.thinkingBudget,
+                            maxCascadeModels = 2,
                             onCompleted = { usedModel, usage ->
                                 restModelUsed = usedModel
                                 restFinishReason = usage.finishReason
@@ -1225,7 +1525,17 @@ class StudyAiService(
                                     usageMetadataAvailable = usage.usageMetadataAvailable,
                                     durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
                                     retried = true,
-                                    retryReason = retryReason
+                                    retryReason = retryReason,
+                                    thoughtsTokens = usage.thoughtsTokens,
+                                    cachedContentTokens = usage.cachedContentTokens,
+                                    estimatedInputTokens = estimatedInputTokens,
+                                    finishReason = usage.finishReason,
+                                    status = "SUCCESS",
+                                    thinkingConfigLabel = GeminiThinkingConfigResolver.resolve(usedModel, taskProfile).label,
+                                    transport = "DIRECT_REST",
+                                    retryAttempt = restRetryAttempt + 1,
+                                    payloadHash = payloadHash,
+                                    auditContext = auditContext
                                 )
                             }
                         ),
@@ -1249,8 +1559,7 @@ class StudyAiService(
                 }
             }
 
-            // Auto-continue seamlessly (up to 2 passes) whenever REST stream hit MAX_TOKENS, interrupted,
-            // closed before STOP, or left mid-word/mid-markdown output.
+            // Auto-continue seamlessly (up to 2 passes) — each continuation records its own distinct usage event!
             var restContPass = 0
             while (
                 restContPass < 2 &&
@@ -1278,6 +1587,8 @@ class StudyAiService(
                             inlineParts = emptyList(),
                             textPrompt = continuationPrompt,
                             maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
+                            thinkingBudget = GeminiThinkingConfigResolver.resolve(contCandidates.first(), AiTaskProfile.STREAM_CONTINUATION).thinkingBudget,
+                            maxCascadeModels = 2,
                             onCompleted = { usedModel, usage ->
                                 restModelUsed = usedModel
                                 contFinishReason = usage.finishReason
@@ -1290,7 +1601,17 @@ class StudyAiService(
                                     usageMetadataAvailable = usage.usageMetadataAvailable,
                                     durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
                                     retried = true,
-                                    retryReason = if (isTokenLimitFinishReason(restFinishReason)) "MaxTokensContinue" else "StreamContinue"
+                                    retryReason = if (isTokenLimitFinishReason(restFinishReason)) "MaxTokensContinue" else "StreamContinue",
+                                    thoughtsTokens = usage.thoughtsTokens,
+                                    cachedContentTokens = usage.cachedContentTokens,
+                                    estimatedInputTokens = TokenEstimator.estimateTextTokens(continuationPrompt),
+                                    finishReason = usage.finishReason,
+                                    status = "SUCCESS",
+                                    thinkingConfigLabel = GeminiThinkingConfigResolver.resolve(usedModel, AiTaskProfile.STREAM_CONTINUATION).label,
+                                    transport = "DIRECT_REST",
+                                    retryAttempt = restContPass,
+                                    payloadHash = TokenEstimator.shortSha256(continuationPrompt),
+                                    auditContext = auditContext
                                 )
                             }
                         ),
@@ -1339,12 +1660,13 @@ class StudyAiService(
             return@flow
         }
 
-        val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
+        // Firebase AI Logic SDK streaming path with StreamingUsageAccumulator across ALL passes!
+        val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel).take(MAX_CASCADE_CANDIDATES)
         val primaryInput = buildPrimaryContent(pdfSources, pageSnapshots, textPrompt)
         val accumulated = StringBuilder()
+        val usageAccumulator = StreamingUsageAccumulator()
 
         var lastError: Throwable? = null
-        var latestMeta: UsageMetadata? = null
         var actualModelId = candidateIds.first()
         var latestFinishReason = ""
         var midStreamInterrupted = false
@@ -1354,12 +1676,25 @@ class StudyAiService(
         var bestPartialMeta: UsageMetadata? = null
         var bestPartialModelId = candidateIds.first()
 
+        fun addMetaToAccumulator(meta: UsageMetadata?) {
+            if (meta != null) {
+                usageAccumulator.addPass(
+                    prompt = meta.promptTokenCount ?: 0,
+                    output = meta.candidatesTokenCount ?: 0,
+                    thoughts = meta.thoughtsTokenCount ?: 0,
+                    cached = meta.cachedContentTokenCount ?: 0,
+                    total = meta.totalTokenCount ?: ((meta.promptTokenCount ?: 0) + (meta.candidatesTokenCount ?: 0) + (meta.thoughtsTokenCount ?: 0)),
+                    metadataAvailable = true
+                )
+            }
+        }
+
         for ((idx, modelId) in candidateIds.withIndex()) {
             if (!isOnlineProvider()) {
                 lastError = java.io.IOException("Connection lost during $taskLabel.")
                 break
             }
-            val model = getGeneralModel(modelId)
+            val model = getGeneralModel(modelId, taskProfile, DEFAULT_MAX_OUTPUT_TOKENS)
             val inputPayload = if (idx == 0) {
                 primaryInput
             } else {
@@ -1368,7 +1703,6 @@ class StudyAiService(
             val attemptBuffer = StringBuilder()
             var attemptMeta: UsageMetadata? = null
             var attemptFinishReason = ""
-            var attemptCompletedStream = false
 
             fun captureBestPartial(reasonHint: String) {
                 if (attemptBuffer.length > bestPartialText.length) {
@@ -1397,10 +1731,9 @@ class StudyAiService(
                         emit(attemptBuffer.toString())
                     }
                 }
-                attemptCompletedStream = true
+                addMetaToAccumulator(attemptMeta)
                 if (attemptBuffer.isNotBlank()) {
                     actualModelId = modelId
-                    latestMeta = attemptMeta
                     latestFinishReason = attemptFinishReason
                     accumulated.clear()
                     accumulated.append(attemptBuffer)
@@ -1430,6 +1763,7 @@ class StudyAiService(
             } catch (e: com.google.firebase.ai.type.ResponseStoppedException) {
                 lastError = e
                 e.response.usageMetadata?.let { attemptMeta = it }
+                addMetaToAccumulator(attemptMeta)
                 val stoppedReason = e.response.candidates.firstOrNull()?.finishReason?.name.orEmpty().trim()
                 if (stoppedReason.isNotEmpty()) {
                     attemptFinishReason = stoppedReason
@@ -1441,7 +1775,6 @@ class StudyAiService(
                 }
                 if (isBlockedFinishReason(attemptFinishReason)) {
                     actualModelId = modelId
-                    latestMeta = attemptMeta
                     latestFinishReason = attemptFinishReason
                     accumulated.clear()
                     accumulated.append(attemptBuffer)
@@ -1452,7 +1785,6 @@ class StudyAiService(
                 retryReason = attemptFinishReason.ifBlank { "ResponseStopped" }
                 if (attemptBuffer.length >= 80 || (attemptBuffer.isNotBlank() && idx == candidateIds.lastIndex)) {
                     actualModelId = modelId
-                    latestMeta = attemptMeta
                     latestFinishReason = attemptFinishReason
                     accumulated.clear()
                     accumulated.append(attemptBuffer)
@@ -1462,27 +1794,27 @@ class StudyAiService(
                 Log.w(AI_TAG, "Streaming $taskLabel stopped ($attemptFinishReason, ${attemptBuffer.length} chars) on $modelId; cascading", e)
             } catch (e: TimeoutCancellationException) {
                 lastError = e
+                addMetaToAccumulator(attemptMeta)
                 retried = true
                 retryReason = "Timeout"
                 captureBestPartial("Timeout")
                 if (attemptBuffer.length >= 120) {
                     actualModelId = modelId
-                    latestMeta = attemptMeta
                     latestFinishReason = attemptFinishReason
                     accumulated.clear()
                     accumulated.append(attemptBuffer)
                     midStreamInterrupted = true
                     break
                 }
-                Log.w(AI_TAG, "Streaming $taskLabel stalled early on $modelId (${attemptBuffer.length} chars); cascading to next active model", e)
+                Log.w(AI_TAG, "Streaming $taskLabel stalled early on $modelId (${attemptBuffer.length} chars); cascading", e)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 lastError = e
+                addMetaToAccumulator(attemptMeta)
                 captureBestPartial("StreamInterrupted")
                 if (attemptBuffer.length >= 120) {
                     actualModelId = modelId
-                    latestMeta = attemptMeta
                     latestFinishReason = attemptFinishReason
                     accumulated.clear()
                     accumulated.append(attemptBuffer)
@@ -1490,7 +1822,7 @@ class StudyAiService(
                     retryReason = "StreamInterrupted"
                     break
                 }
-                Log.w(AI_TAG, "Streaming $taskLabel failed on $modelId (${e.message}); cascading to next active model", e)
+                Log.w(AI_TAG, "Streaming $taskLabel failed on $modelId (${e.message}); cascading", e)
                 val errCat = AiRequestRetryPolicy.classifyError(e)
                 if (StudyErrorFormatter.isAuthOrAppCheckError(e) ||
                     errCat == AiErrorCategory.INVALID_REQUEST ||
@@ -1510,36 +1842,37 @@ class StudyAiService(
                     retryReason = if (isQuota) "429/Quota" else "ModelUnavailable"
                     continue
                 }
-                // Try unary generateContent fallback on the same model before giving up
-                val compactSnaps = resolveCompactSnapshots()
-                val unaryRescue = runCatching {
-                    withTimeout(FALLBACK_TIMEOUT_MS) {
-                        model.generateContent(buildCompactFallbackContent(compactSnaps, textPrompt))
+                if (idx == 0) {
+                    val compactSnaps = resolveCompactSnapshots()
+                    val unaryRescue = runCatching {
+                        withTimeout(FALLBACK_TIMEOUT_MS) {
+                            model.generateContent(buildCompactFallbackContent(compactSnaps, textPrompt))
+                        }
+                    }.getOrNull()
+                    val rescueText = unaryRescue?.text?.trim().orEmpty()
+                    addMetaToAccumulator(unaryRescue?.usageMetadata)
+                    if (rescueText.isNotEmpty()) {
+                        actualModelId = modelId
+                        latestFinishReason = unaryRescue?.candidates?.firstOrNull()?.finishReason?.name.orEmpty().trim()
+                        retried = true
+                        accumulated.clear()
+                        accumulated.append(rescueText)
+                        emit(rescueText)
+                        val rescueTrunc = AiCompletenessValidator.detectTruncationReason(
+                            text = rescueText,
+                            finishReason = latestFinishReason,
+                            isStream = false
+                        )
+                        if (rescueTrunc == null) {
+                            AiFallbackPolicy.markModelHealthy(modelId)
+                            retryReason = "UnaryRescue"
+                            completedCleanly = true
+                        } else {
+                            retryReason = "UnaryRescue:$rescueTrunc"
+                            midStreamInterrupted = true
+                        }
+                        break
                     }
-                }.getOrNull()
-                val rescueText = unaryRescue?.text?.trim().orEmpty()
-                if (rescueText.isNotEmpty()) {
-                    actualModelId = modelId
-                    latestMeta = unaryRescue?.usageMetadata
-                    latestFinishReason = unaryRescue?.candidates?.firstOrNull()?.finishReason?.name.orEmpty().trim()
-                    retried = true
-                    accumulated.clear()
-                    accumulated.append(rescueText)
-                    emit(rescueText)
-                    val rescueTrunc = AiCompletenessValidator.detectTruncationReason(
-                        text = rescueText,
-                        finishReason = latestFinishReason,
-                        isStream = false
-                    )
-                    if (rescueTrunc == null) {
-                        AiFallbackPolicy.markModelHealthy(modelId)
-                        retryReason = "UnaryRescue"
-                        completedCleanly = true
-                    } else {
-                        retryReason = "UnaryRescue:$rescueTrunc"
-                        midStreamInterrupted = true
-                    }
-                    break
                 }
             }
         }
@@ -1547,15 +1880,10 @@ class StudyAiService(
         if (accumulated.isBlank() && bestPartialText.isNotBlank()) {
             accumulated.append(bestPartialText)
             actualModelId = bestPartialModelId
-            latestMeta = bestPartialMeta
             if (latestFinishReason.isBlank()) {
                 latestFinishReason = bestPartialReason
             }
             midStreamInterrupted = true
-        }
-
-        if (isBlockedFinishReason(latestFinishReason)) {
-            throw IncompleteStreamException(accumulated.toString(), latestFinishReason, lastError)
         }
 
         var continuationPass = 0
@@ -1576,8 +1904,9 @@ class StudyAiService(
             }
             var contFinish = ""
             var contMadeProgress = false
+            var contPassMeta: UsageMetadata? = null
             try {
-                val contModel = getGeneralModel(passModelId)
+                val contModel = getGeneralModel(passModelId, AiTaskProfile.STREAM_CONTINUATION, DEFAULT_MAX_OUTPUT_TOKENS)
                 var firstContChunk = true
                 collectWithStallTimeout(
                     source = contModel.generateContentStream(continuationPrompt),
@@ -1585,7 +1914,7 @@ class StudyAiService(
                     idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
                     maxTotalDurationMs = 90_000L
                 ) { chunk ->
-                    chunk.usageMetadata?.let { latestMeta = it }
+                    chunk.usageMetadata?.let { contPassMeta = it }
                     val reason = chunk.candidates.firstOrNull()?.finishReason?.name.orEmpty().trim()
                     if (reason.isNotEmpty()) contFinish = reason
                     val piece = chunk.text.orEmpty()
@@ -1602,6 +1931,7 @@ class StudyAiService(
                         emit(nextTotal)
                     }
                 }
+                addMetaToAccumulator(contPassMeta)
                 if (contFinish.isNotEmpty()) {
                     latestFinishReason = contFinish
                 }
@@ -1615,7 +1945,7 @@ class StudyAiService(
                 }
                 if (!contMadeProgress) break
             } catch (contStopped: com.google.firebase.ai.type.ResponseStoppedException) {
-                contStopped.response.usageMetadata?.let { latestMeta = it }
+                addMetaToAccumulator(contStopped.response.usageMetadata)
                 val stoppedReason = contStopped.response.candidates.firstOrNull()?.finishReason?.name.orEmpty().trim()
                 if (stoppedReason.isNotEmpty()) contFinish = stoppedReason
                 val trailingPiece = runCatching { contStopped.response.text.orEmpty() }.getOrDefault("")
@@ -1636,30 +1966,59 @@ class StudyAiService(
         }
 
         val finalText = accumulated.toString()
+        val finalTruncReason = if (finalText.isBlank()) {
+            "EmptyResponse"
+        } else {
+            AiCompletenessValidator.detectTruncationReason(
+                text = finalText,
+                finishReason = latestFinishReason,
+                isStream = true
+            )
+        }
+        val finalFailedOrTruncated = finalText.isBlank() ||
+            isBlockedFinishReason(latestFinishReason) ||
+            midStreamInterrupted ||
+            !completedCleanly ||
+            finalTruncReason != null
+
+        // ALWAYS emit summed streaming usage (including failed/truncated/continuation passes!)
+        emitUsageValues(
+            modelId = actualModelId,
+            taskLabel = taskLabel,
+            prompt = usageAccumulator.promptTokens,
+            output = usageAccumulator.outputTokens,
+            total = usageAccumulator.totalTokens,
+            usageMetadataAvailable = usageAccumulator.hasActualMetadata,
+            durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+            retried = retried || continuationPass > 0,
+            retryReason = if (continuationPass > 0 && retryReason.isBlank()) "Continue#$continuationPass" else retryReason,
+            thoughtsTokens = usageAccumulator.thoughtsTokens,
+            cachedContentTokens = usageAccumulator.cachedContentTokens,
+            estimatedInputTokens = estimatedInputTokens,
+            finishReason = latestFinishReason,
+            status = when {
+                !finalFailedOrTruncated -> "SUCCESS"
+                isTokenLimitFinishReason(latestFinishReason) -> "TRUNCATED"
+                else -> "FAILED"
+            },
+            errorMessage = if (finalFailedOrTruncated) (finalTruncReason ?: lastError?.message.orEmpty()) else "",
+            thinkingConfigLabel = GeminiThinkingConfigResolver.resolve(actualModelId, taskProfile).label,
+            transport = "FIREBASE_SDK",
+            retryAttempt = continuationPass,
+            payloadHash = payloadHash,
+            auditContext = auditContext
+        )
+
         if (finalText.isBlank()) {
             throw lastError ?: IllegalStateException("Gemini AI returned an empty response.")
         }
-        val finalTruncReason = AiCompletenessValidator.detectTruncationReason(
-            text = finalText,
-            finishReason = latestFinishReason,
-            isStream = true
-        )
-        if (isBlockedFinishReason(latestFinishReason) || midStreamInterrupted || !completedCleanly || finalTruncReason != null) {
+        if (finalFailedOrTruncated) {
             throw IncompleteStreamException(
                 partialText = finalText,
                 reason = finalTruncReason ?: retryReason.ifBlank { latestFinishReason.ifBlank { "StreamInterrupted" } },
                 cause = lastError
             )
         }
-
-        emitUsage(
-            modelId = actualModelId,
-            taskLabel = taskLabel,
-            meta = latestMeta,
-            durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
-            retried = retried,
-            retryReason = retryReason
-        )
     }.flowOn(Dispatchers.IO)
 
     private fun isTokenLimitFinishReason(reason: String): Boolean =
@@ -1707,7 +2066,13 @@ class StudyAiService(
         pageNumber: Int,
         language: AppLanguage,
         selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
-        timeoutMs: Long = 30_000L
+        timeoutMs: Long = 30_000L,
+        adaptiveWidthPx: Int = 1280,
+        isEscalationPass: Boolean = false,
+        auditContext: AiCallAuditContext = AiCallAuditContext(
+            stage = if (isEscalationPass) "OCR_ESCALATION" else "VISION_OCR",
+            pageNumbersCsv = pageNumber.toString()
+        )
     ): Pair<String, Boolean> = withContext(Dispatchers.IO) {
         if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
             throw IllegalStateException("Page bitmap is invalid or recycled for OCR.")
@@ -1716,6 +2081,10 @@ class StudyAiService(
             throw java.io.IOException("Device is offline — internet connection is required for Vision OCR.")
         }
         val startedMs = System.currentTimeMillis()
+        val effectiveOcrModel = GeminiThinkingConfigResolver.routeOcrModel(selectedModel, isEscalationPass)
+        val ocrTaskProfile = if (isEscalationPass) AiTaskProfile.OCR_ESCALATION else AiTaskProfile.VISION_OCR
+        val resolvedThinking = GeminiThinkingConfigResolver.resolve(effectiveOcrModel.modelId, ocrTaskProfile)
+        val ocrTaskLabel = if (isEscalationPass) "VisionOCR_Escalate_p$pageNumber" else "VisionOCR_p$pageNumber"
 
         val langHint = if (language == AppLanguage.AR) "Arabic and English" else "English and Arabic"
         val prompt = """
@@ -1727,8 +2096,12 @@ class StudyAiService(
         """.trimIndent()
 
         val effectiveTimeoutMs = timeoutMs.coerceAtLeast(22_000L)
-        val primaryJpegBytes = encodeBitmapForVisionJpeg(bitmap, maxWidthPx = 1280, quality = 78)
-        val compactJpegBytes by lazy { encodeBitmapForVisionJpeg(bitmap, maxWidthPx = 840, quality = 60) }
+        val boundedWidth = adaptiveWidthPx.coerceIn(960, 1440)
+        val primaryJpegBytes = encodeBitmapForVisionJpeg(bitmap, maxWidthPx = boundedWidth, quality = 78)
+        val compactJpegBytes by lazy { encodeBitmapForVisionJpeg(bitmap, maxWidthPx = 920, quality = 64) }
+        val estInputTokens = TokenEstimator.estimateTextTokens(prompt) +
+            TokenEstimator.estimateImageTokens(boundedWidth, ((bitmap.height.toFloat() / bitmap.width.coerceAtLeast(1)) * boundedWidth).toInt())
+        val payloadHash = TokenEstimator.shortSha256("$fileName|p$pageNumber|${primaryJpegBytes.size}|$isEscalationPass")
 
         fun parseOcrOutcome(raw: String, modelLabel: String): Pair<String, Boolean> {
             val cleaned = raw
@@ -1747,7 +2120,7 @@ class StudyAiService(
 
         val customApiKey = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
         if (customApiKey.isNotEmpty()) {
-            val restCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel)
+            val restCandidates = GeminiDirectRestClient.candidateRestModels(effectiveOcrModel).take(2)
             val perRequestReadTimeout = (effectiveTimeoutMs * 0.72).toInt().coerceIn(12_000, 26_000)
             var firstError: Throwable? = null
             try {
@@ -1758,18 +2131,50 @@ class StudyAiService(
                         inlineParts = listOf(RestInlinePart(mimeType = "image/jpeg", bytes = primaryJpegBytes)),
                         textPrompt = prompt,
                         responseSchemaKey = null,
-                        readTimeoutMs = perRequestReadTimeout
+                        readTimeoutMs = perRequestReadTimeout,
+                        maxOutputTokens = 4096,
+                        thinkingBudget = resolvedThinking.thinkingBudget,
+                        maxCascadeModels = 2,
+                        onAttemptFailed = { failedModel, statusCode, errMsg ->
+                            emitUsageValues(
+                                modelId = failedModel,
+                                taskLabel = ocrTaskLabel,
+                                prompt = 0,
+                                output = 0,
+                                total = 0,
+                                usageMetadataAvailable = false,
+                                durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                                retried = false,
+                                retryReason = statusCode?.let { "HTTP $it" } ?: "OcrError",
+                                estimatedInputTokens = estInputTokens,
+                                status = "FAILED",
+                                errorMessage = errMsg,
+                                thinkingConfigLabel = resolvedThinking.label,
+                                transport = "DIRECT_REST",
+                                payloadHash = payloadHash,
+                                auditContext = auditContext
+                            )
+                        }
                     )
                 }
                 val parsed = parseOcrOutcome(res.text, res.modelUsed)
                 emitUsageValues(
                     modelId = res.modelUsed,
-                    taskLabel = "VisionOCR",
+                    taskLabel = ocrTaskLabel,
                     prompt = res.usage.promptTokens,
                     output = res.usage.outputTokens,
                     total = res.usage.totalTokens,
                     usageMetadataAvailable = res.usage.usageMetadataAvailable,
-                    durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L)
+                    durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                    thoughtsTokens = res.usage.thoughtsTokens,
+                    cachedContentTokens = res.usage.cachedContentTokens,
+                    estimatedInputTokens = estInputTokens,
+                    finishReason = res.usage.finishReason,
+                    status = "SUCCESS",
+                    thinkingConfigLabel = GeminiThinkingConfigResolver.resolve(res.modelUsed, ocrTaskProfile).label,
+                    transport = "DIRECT_REST",
+                    payloadHash = payloadHash,
+                    auditContext = auditContext
                 )
                 return@withContext parsed
             } catch (e: CancellationException) {
@@ -1791,7 +2196,6 @@ class StudyAiService(
                 Log.w(AI_TAG, "Custom API Vision OCR failed for $fileName p.$pageNumber; retrying compact image", e)
             }
 
-            // Compact JPEG retry before surfacing error
             if (!isOnlineProvider()) throw firstError ?: java.io.IOException("Device is offline.")
             return@withContext try {
                 val compactRes = withTimeout(FALLBACK_TIMEOUT_MS.coerceAtLeast(22_000L)) {
@@ -1801,20 +2205,33 @@ class StudyAiService(
                         inlineParts = listOf(RestInlinePart(mimeType = "image/jpeg", bytes = compactJpegBytes)),
                         textPrompt = prompt,
                         responseSchemaKey = null,
-                        readTimeoutMs = 18_000
+                        readTimeoutMs = 18_000,
+                        maxOutputTokens = 4096,
+                        thinkingBudget = resolvedThinking.thinkingBudget,
+                        maxCascadeModels = 2
                     )
                 }
                 val parsed = parseOcrOutcome(compactRes.text, compactRes.modelUsed)
                 emitUsageValues(
                     modelId = compactRes.modelUsed,
-                    taskLabel = "VisionOCR",
+                    taskLabel = ocrTaskLabel,
                     prompt = compactRes.usage.promptTokens,
                     output = compactRes.usage.outputTokens,
                     total = compactRes.usage.totalTokens,
                     usageMetadataAvailable = compactRes.usage.usageMetadataAvailable,
                     durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
                     retried = true,
-                    retryReason = "CompactJpegRetry"
+                    retryReason = "CompactJpegRetry",
+                    thoughtsTokens = compactRes.usage.thoughtsTokens,
+                    cachedContentTokens = compactRes.usage.cachedContentTokens,
+                    estimatedInputTokens = estInputTokens,
+                    finishReason = compactRes.usage.finishReason,
+                    status = "SUCCESS",
+                    thinkingConfigLabel = GeminiThinkingConfigResolver.resolve(compactRes.modelUsed, ocrTaskProfile).label,
+                    transport = "DIRECT_REST",
+                    retryAttempt = 1,
+                    payloadHash = payloadHash,
+                    auditContext = auditContext
                 )
                 parsed
             } catch (e: CancellationException) {
@@ -1826,14 +2243,17 @@ class StudyAiService(
             }
         }
 
-        val ocrCandidates = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
+        // Bounded OCR fallback (max 2 models, starting with cost-efficient Flash-Lite unless escalated)
+        val ocrCandidates = AiFallbackPolicy.buildCandidateModelIds(effectiveOcrModel).take(2)
         var lastError: Throwable? = null
         for ((idx, ocrModelId) in ocrCandidates.withIndex()) {
             if (!isOnlineProvider()) {
                 lastError = java.io.IOException("Connection lost during Vision OCR.")
                 break
             }
-            val ocrModel = getGeneralModel(ocrModelId)
+            val attemptStart = System.currentTimeMillis()
+            val candidateThinking = GeminiThinkingConfigResolver.resolve(ocrModelId, ocrTaskProfile)
+            val ocrModel = getGeneralModel(ocrModelId, ocrTaskProfile, maxOutputTokensLimit = 4096)
             val payloadBytes = if (idx == 0) primaryJpegBytes else compactJpegBytes
             val attemptTimeout = if (idx == 0) effectiveTimeoutMs else FALLBACK_TIMEOUT_MS
             try {
@@ -1849,19 +2269,59 @@ class StudyAiService(
                 AiFallbackPolicy.markModelHealthy(ocrModelId)
                 emitUsage(
                     modelId = ocrModelId,
-                    taskLabel = "VisionOCR",
+                    taskLabel = ocrTaskLabel,
                     meta = response.usageMetadata,
-                    durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                    durationMs = (System.currentTimeMillis() - attemptStart).coerceAtLeast(1L),
                     retried = idx > 0,
-                    retryReason = if (idx > 0) "ModelFallback" else ""
+                    retryReason = if (idx > 0) "ModelFallback" else "",
+                    estimatedInputTokens = estInputTokens,
+                    finishReason = response.candidates.firstOrNull()?.finishReason?.name.orEmpty(),
+                    status = "SUCCESS",
+                    thinkingConfigLabel = candidateThinking.label,
+                    transport = "FIREBASE_SDK",
+                    retryAttempt = idx,
+                    payloadHash = payloadHash,
+                    auditContext = auditContext
                 )
                 return@withContext parsed
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
                 lastError = e
+                emitUsage(
+                    modelId = ocrModelId,
+                    taskLabel = ocrTaskLabel,
+                    meta = null,
+                    durationMs = (System.currentTimeMillis() - attemptStart).coerceAtLeast(1L),
+                    retried = idx > 0,
+                    retryReason = "Timeout",
+                    estimatedInputTokens = estInputTokens,
+                    status = "FAILED",
+                    errorMessage = "OCR timeout",
+                    thinkingConfigLabel = candidateThinking.label,
+                    transport = "FIREBASE_SDK",
+                    retryAttempt = idx,
+                    payloadHash = payloadHash,
+                    auditContext = auditContext
+                )
             } catch (e: Exception) {
                 lastError = e
                 Log.w(AI_TAG, "Vision OCR failed on $ocrModelId for $fileName p.$pageNumber: ${e.message}")
+                emitUsage(
+                    modelId = ocrModelId,
+                    taskLabel = ocrTaskLabel,
+                    meta = null,
+                    durationMs = (System.currentTimeMillis() - attemptStart).coerceAtLeast(1L),
+                    retried = idx > 0,
+                    retryReason = e.javaClass.simpleName,
+                    estimatedInputTokens = estInputTokens,
+                    status = "FAILED",
+                    errorMessage = e.message.orEmpty(),
+                    thinkingConfigLabel = candidateThinking.label,
+                    transport = "FIREBASE_SDK",
+                    retryAttempt = idx,
+                    payloadHash = payloadHash,
+                    auditContext = auditContext
+                )
                 val errCat = AiRequestRetryPolicy.classifyError(e)
                 if (StudyErrorFormatter.isAuthOrAppCheckError(e) ||
                     errCat == AiErrorCategory.INVALID_REQUEST ||
@@ -2763,7 +3223,11 @@ class StudyAiService(
         existingMainTopicTitles: List<String>,
         language: AppLanguage,
         userSelectedModel: GeminiModelOption,
-        denseBatch: Boolean = false
+        denseBatch: Boolean = false,
+        auditContext: AiCallAuditContext = AiCallAuditContext(
+            stage = "KNOWLEDGE_MAP_BATCH",
+            batchIndex = batchIndex
+        )
     ): String {
         val model = DocumentIntelligenceModelConfig.batchIndexingModel(userSelectedModel, denseBatch)
         val existingHint = if (existingMainTopicTitles.isNotEmpty()) {
@@ -2787,7 +3251,7 @@ class StudyAiService(
             2. Do NOT artificially cap the number of topics. Cover ALL substantive content blocks in the batch.
             3. Use 3 hierarchy levels: level=0 (Main Topic), level=1 (Subtopic under a Main Topic), level=2 (Nested Concept / Mechanism / Definition under a Subtopic).
             4. If a topic continues from an earlier batch, reuse the EXACT parentTitle / title from EXISTING MAIN TOPICS so information distributed across non-consecutive pages merges cleanly.
-            5. Attach exact [BLOCK:...] IDs and 1-based [PAGE:...] numbers from the source headers to every node. Never invent page numbers or block IDs.
+            5. Attach exact block IDs from the [B:...|P...|...] headers (e.g. "p7_2") and 1-based page numbers to every node. Never invent page numbers or block IDs.
             6. Preserve scientific equations, enzymes, pathways, variable names, table data, and figure captions faithfully.
 
             $existingHint
@@ -2803,7 +3267,10 @@ class StudyAiService(
             pdfSources = emptyList(),
             pageSnapshots = emptyList(),
             textPrompt = prompt,
-            taskLabel = "KnowledgeMapBatch_${batchIndex + 1}_of_$totalBatches"
+            taskLabel = "KnowledgeMapBatch_${batchIndex + 1}_of_$totalBatches",
+            taskProfile = AiTaskProfile.KNOWLEDGE_MAP_BATCH,
+            auditContext = auditContext,
+            propagateMaxTokens = true
         )
     }
 
@@ -2815,7 +3282,8 @@ class StudyAiService(
         documentName: String,
         topicOutlineDigest: String,
         language: AppLanguage,
-        userSelectedModel: GeminiModelOption
+        userSelectedModel: GeminiModelOption,
+        auditContext: AiCallAuditContext = AiCallAuditContext(stage = "KNOWLEDGE_MAP_SYNTHESIS")
     ): String {
         val model = DocumentIntelligenceModelConfig.crossTopicSynthesisModel(userSelectedModel)
         val langHint = languagePrompt(language)
@@ -2839,18 +3307,14 @@ class StudyAiService(
             pdfSources = emptyList(),
             pageSnapshots = emptyList(),
             textPrompt = prompt,
-            taskLabel = "KnowledgeMapSynthesis"
+            taskLabel = "KnowledgeMapSynthesis",
+            taskProfile = AiTaskProfile.KNOWLEDGE_MAP_SYNTHESIS,
+            auditContext = auditContext
         )
     }
 
     /**
      * Workflow B: University-Professor Deep Topic Teaching Engine.
-     * Teaches an assembled, multi-page topic knowledge package in extreme academic detail,
-     * preserving every fact, mechanism, enzyme, equation, table, diagram, and cross-chapter
-     * relationship from the source while clearly separating:
-     *   A. Information directly from the uploaded document (with clickable page citations)
-     *   B. Additional AI pedagogical explanations
-     *   C. External scientific knowledge (clearly tagged, never falsely attributed to the PDF)
      */
     suspend fun generateDeepTopicTeachingSection(
         documentName: String,
@@ -2862,7 +3326,8 @@ class StudyAiService(
         relatedTopicsContext: String,
         language: AppLanguage,
         userSelectedModel: GeminiModelOption,
-        includeExternalKnowledge: Boolean = false
+        includeExternalKnowledge: Boolean = false,
+        auditContext: AiCallAuditContext = AiCallAuditContext(stage = "DEEP_TEACHING")
     ): String {
         val model = DocumentIntelligenceModelConfig.deepTeachingModel(userSelectedModel)
         val citationFmt = if (language == AppLanguage.AR) {
@@ -2919,7 +3384,53 @@ class StudyAiService(
             pdfSources = emptyList(),
             pageSnapshots = emptyList(),
             textPrompt = prompt,
-            taskLabel = "DeepTopicTeach_${sectionIndex + 1}_of_$totalSections"
+            taskLabel = "DeepTopicTeach_${sectionIndex + 1}_of_$totalSections",
+            taskProfile = AiTaskProfile.DEEP_TEACHING,
+            auditContext = auditContext
+        ).collect { partial ->
+            accumulated = partial
+        }
+        return accumulated.trim()
+    }
+
+    /**
+     * Targeted gap-fill pass for Deep Topic Teaching: sends ONLY uncovered critical source blocks
+     * (equations, tables, definitions, figures) that were missed in the primary pass — never resends the full PDF.
+     */
+    suspend fun generateDeepTopicGapFill(
+        documentName: String,
+        topicTitle: String,
+        uncoveredEvidence: String,
+        language: AppLanguage,
+        userSelectedModel: GeminiModelOption,
+        auditContext: AiCallAuditContext = AiCallAuditContext(stage = "DEEP_TEACHING_GAP_FILL")
+    ): String {
+        val model = DocumentIntelligenceModelConfig.deepTeachingModel(userSelectedModel)
+        val citationFmt = if (language == AppLanguage.AR) "[$documentName - صفحة X]" else "[$documentName - p. X]"
+        val heading = if (language == AppLanguage.AR) {
+            "استكمال التفاصيل العلمية والمعادلات والجداول الإضافية"
+        } else {
+            "Additional Source Details, Equations & Tables"
+        }
+        val prompt = """
+            You are an elite University Professor completing a deep academic lecture on "$topicTitle" from "$documentName".
+            ${languagePrompt(language, uncoveredEvidence.take(1000))}
+            The following source blocks (definitions, equations, tables, figures, or details) were not yet covered in the main lecture sections.
+            Explain ONLY these missing source blocks in full university depth (do NOT repeat earlier sections), cite $citationFmt for every fact, write every formula on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines, and start directly with `## $heading`.
+
+            UNCOVERED SOURCE BLOCKS:
+            $uncoveredEvidence
+        """.trimIndent()
+
+        var accumulated = ""
+        streamWithResilientFallback(
+            selectedModel = model,
+            pdfSources = emptyList(),
+            pageSnapshots = emptyList(),
+            textPrompt = prompt,
+            taskLabel = "DeepTopicGapFill",
+            taskProfile = AiTaskProfile.DEEP_TEACHING,
+            auditContext = auditContext
         ).collect { partial ->
             accumulated = partial
         }
@@ -2928,8 +3439,6 @@ class StudyAiService(
 
     /**
      * Workflow A: Complete Page-Based Explanation.
-     * Retrieves and teaches ALL content blocks belonging strictly to [pageNumber] without
-     * reprocessing the entire document.
      */
     suspend fun generateCompletePageExplanation(
         documentName: String,
@@ -2937,7 +3446,11 @@ class StudyAiService(
         pageBlocksContent: String,
         pageSnapshot: PdfPageSnapshot?,
         language: AppLanguage,
-        userSelectedModel: GeminiModelOption
+        userSelectedModel: GeminiModelOption,
+        auditContext: AiCallAuditContext = AiCallAuditContext(
+            stage = "PAGE_EXPLANATION",
+            pageNumbersCsv = pageNumber.toString()
+        )
     ): String {
         val model = DocumentIntelligenceModelConfig.deepTeachingModel(userSelectedModel)
         val citationFmt = if (language == AppLanguage.AR) {
@@ -2969,7 +3482,9 @@ class StudyAiService(
             pdfSources = emptyList(),
             pageSnapshots = listOfNotNull(pageSnapshot),
             textPrompt = prompt,
-            taskLabel = "CompletePageExplain_p$pageNumber"
+            taskLabel = "CompletePageExplain_p$pageNumber",
+            taskProfile = AiTaskProfile.DEEP_TEACHING,
+            auditContext = auditContext
         ).collect { partial ->
             accumulated = partial
         }

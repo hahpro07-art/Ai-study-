@@ -34,7 +34,8 @@ data class RestUsage(
     val totalTokens: Int = 0,
     val usageMetadataAvailable: Boolean = false,
     val finishReason: String = "",
-    val thoughtsTokens: Int = 0
+    val thoughtsTokens: Int = 0,
+    val cachedContentTokens: Int = 0
 )
 
 data class RestGenerateResult(
@@ -469,42 +470,37 @@ object GeminiDirectRestClient {
         textPrompt: String,
         responseSchemaKey: String? = null,
         readTimeoutMs: Int = 45_000,
-        maxOutputTokens: Int = 8192
+        maxOutputTokens: Int = 8192,
+        thinkingBudget: Int? = null,
+        maxCascadeModels: Int = 3,
+        onAttemptFailed: ((modelId: String, statusCode: Int?, errorMessage: String) -> Unit)? = null
     ): RestGenerateResult = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
         val effectivePrompt = appendJsonContractToPrompt(textPrompt, responseSchemaKey)
-        val jsonModeBody = buildRequestBodyJson(
+
+        fun buildBody(useJson: Boolean, budget: Int?): String = buildRequestBodyJson(
             inlineParts = inlineParts,
             textPrompt = effectivePrompt,
-            useJsonMimeType = !responseSchemaKey.isNullOrBlank(),
-            maxOutputTokens = maxOutputTokens
+            useJsonMimeType = useJson,
+            maxOutputTokens = maxOutputTokens,
+            thinkingBudget = budget
         ).toString()
-        val plainModeBody by lazy {
-            buildRequestBodyJson(
-                inlineParts = inlineParts,
-                textPrompt = effectivePrompt,
-                useJsonMimeType = false,
-                maxOutputTokens = maxOutputTokens
-            ).toString()
-        }
 
         val resolvedCandidates = resolveTextModelCandidatesFast(cleanKey, modelCandidates)
+            .take(maxCascadeModels.coerceIn(1, 6))
         var lastError: Throwable? = null
         val boundedReadTimeout = readTimeoutMs.coerceIn(10_000, 60_000)
 
         for ((index, modelId) in resolvedCandidates.withIndex()) {
             val endpoints = buildModelEndpointUrls(cleanKey, modelId, "generateContent")
             var endpointIdx = 0
-            // Try at most 2 attempts per endpoint when HTTP 400 (JSON mime fallback), HTTP 404 (v1->v1beta1), or transient 503 occurs
             var attempt = 0
-            while (endpointIdx < endpoints.size && attempt <= 1) {
+            var useJsonMime = !responseSchemaKey.isNullOrBlank()
+            var activeThinkingBudget = thinkingBudget
+            while (endpointIdx < endpoints.size && attempt <= 2) {
                 var conn: HttpURLConnection? = null
                 try {
-                    val bodyToSend = if (attempt == 1 && !responseSchemaKey.isNullOrBlank()) {
-                        plainModeBody
-                    } else {
-                        jsonModeBody
-                    }
+                    val bodyToSend = buildBody(useJsonMime, activeThinkingBudget)
                     val url = URL(endpoints[endpointIdx])
                     conn = (url.openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
@@ -524,9 +520,8 @@ object GeminiDirectRestClient {
                         val errMsg = parseErrorMessage(body, code)
                         val httpEx = GeminiApiHttpException(code, errMsg)
                         lastError = httpEx
+                        onAttemptFailed?.invoke(modelId, code, errMsg)
                         val currentUrl = endpoints[endpointIdx]
-                        // Only switch from Google AI Studio -> Vertex Express on 401/403 (auth/API-not-enabled),
-                        // or from Vertex v1 -> v1beta1 on 404. Never mask a real Google AI Studio 404 with a Vertex 403!
                         val nextUrl = endpoints.getOrNull(endpointIdx + 1)
                         val shouldTryNextEndpoint = nextUrl != null && (
                             (code == 404 && isVertexUrl(currentUrl) && isVertexUrl(nextUrl)) ||
@@ -537,9 +532,17 @@ object GeminiDirectRestClient {
                             attempt = 0
                             continue
                         }
-                        // If HTTP 400 on jsonModeBody (e.g. model doesn't support responseMimeType), retry once with plainModeBody
-                        if (code == 400 && attempt == 0 && !responseSchemaKey.isNullOrBlank()) {
+                        // If HTTP 400 rejects thinkingConfig on a model, strip thinkingConfig once and retry
+                        if (code == 400 && activeThinkingBudget != null && errMsg.contains("thinking", ignoreCase = true)) {
+                            Log.w(REST_TAG, "Model $modelId rejected thinkingConfig (HTTP 400); retrying without thinkingConfig...")
+                            activeThinkingBudget = null
+                            attempt++
+                            continue
+                        }
+                        // If HTTP 400 on jsonModeBody (e.g. model doesn't support responseMimeType), retry once without JSON mime
+                        if (code == 400 && useJsonMime) {
                             Log.w(REST_TAG, "Model $modelId rejected JSON mimeConfig (HTTP 400); retrying plain prompt JSON mode...")
+                            useJsonMime = false
                             attempt++
                             continue
                         }
@@ -550,7 +553,7 @@ object GeminiDirectRestClient {
                                 errorMessage = errMsg,
                                 isDailyOrUnavailable = code == 404 || isHardDailyQuotaZero(errMsg)
                             )
-                            Log.w(REST_TAG, "Model $modelId exhausted/unavailable (HTTP $code); cascading immediately to next version (${index + 1}/${resolvedCandidates.size})...")
+                            Log.w(REST_TAG, "Model $modelId exhausted/unavailable (HTTP $code); cascading (${index + 1}/${resolvedCandidates.size})...")
                             break
                         }
                         if (isTransientOverloadStatus(code) && attempt == 0) {
@@ -560,7 +563,7 @@ object GeminiDirectRestClient {
                             continue
                         }
                         if (isFallbackableHttpStatus(code)) {
-                            Log.w(REST_TAG, "Model $modelId returned HTTP $code; cascading to next candidate (${index + 1}/${resolvedCandidates.size})...")
+                            Log.w(REST_TAG, "Model $modelId returned HTTP $code; cascading (${index + 1}/${resolvedCandidates.size})...")
                             break
                         }
                         throw httpEx
@@ -575,7 +578,9 @@ object GeminiDirectRestClient {
                         rawText
                     }
                     if (text.isBlank()) {
-                        lastError = IllegalStateException("Gemini API returned an empty response for $modelId.")
+                        val emptyMsg = "Gemini API returned an empty response for $modelId."
+                        onAttemptFailed?.invoke(modelId, code, emptyMsg)
+                        lastError = IllegalStateException(emptyMsg)
                         break
                     }
                     AiFallbackPolicy.markModelHealthy(modelId)
@@ -591,6 +596,7 @@ object GeminiDirectRestClient {
                     break
                 } catch (e: Exception) {
                     lastError = e
+                    onAttemptFailed?.invoke(modelId, null, e.localizedMessage ?: e.javaClass.simpleName)
                     val isOfflineOrDns = e is java.net.UnknownHostException || e is java.net.ConnectException
                     if (isOfflineOrDns) throw e
                     break
@@ -876,17 +882,22 @@ object GeminiDirectRestClient {
         inlineParts: List<RestInlinePart>,
         textPrompt: String,
         maxOutputTokens: Int = 8192,
+        thinkingBudget: Int? = null,
+        maxCascadeModels: Int = 3,
+        onAttemptFailed: ((modelId: String, statusCode: Int?, errorMessage: String) -> Unit)? = null,
         onCompleted: (modelUsed: String, usage: RestUsage) -> Unit
     ): Flow<String> = flow {
         val cleanKey = apiKey.trim()
-        val requestBody = buildRequestBodyJson(
+        fun buildStreamBody(budget: Int?): String = buildRequestBodyJson(
             inlineParts = inlineParts,
             textPrompt = textPrompt,
             useJsonMimeType = false,
-            maxOutputTokens = maxOutputTokens
+            maxOutputTokens = maxOutputTokens,
+            thinkingBudget = budget
         ).toString()
 
         val resolvedCandidates = resolveTextModelCandidatesFast(cleanKey, modelCandidates)
+            .take(maxCascadeModels.coerceIn(1, 6))
         var lastError: Throwable? = null
         var succeeded = false
 
@@ -901,8 +912,11 @@ object GeminiDirectRestClient {
             val accumulated = StringBuilder()
             var latestUsage = RestUsage()
             var latestFinishReason = ""
+            var activeBudget = thinkingBudget
+            var epIdx = 0
 
-            for ((epIdx, endpointUrl) in streamEndpoints.withIndex()) {
+            while (epIdx < streamEndpoints.size) {
+                val endpointUrl = streamEndpoints[epIdx]
                 try {
                     val url = URL(endpointUrl)
                     conn = (url.openConnection() as HttpURLConnection).apply {
@@ -915,7 +929,7 @@ object GeminiDirectRestClient {
                         setRequestProperty("x-goog-api-key", cleanKey)
                     }
                     OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                        writer.write(requestBody)
+                        writer.write(buildStreamBody(activeBudget))
                         writer.flush()
                     }
                     val code = conn.responseCode
@@ -924,12 +938,19 @@ object GeminiDirectRestClient {
                         val errMsg = parseErrorMessage(errBody, code)
                         val httpEx = GeminiApiHttpException(code, errMsg)
                         lastError = httpEx
+                        onAttemptFailed?.invoke(modelId, code, errMsg)
+                        if (code == 400 && activeBudget != null && errMsg.contains("thinking", ignoreCase = true)) {
+                            Log.w(REST_TAG, "Streaming model $modelId rejected thinkingConfig (HTTP 400); retrying without thinkingConfig...")
+                            activeBudget = null
+                            continue
+                        }
                         val nextUrl = streamEndpoints.getOrNull(epIdx + 1)
                         val shouldTryNextEndpoint = nextUrl != null && (
                             (code == 404 && isVertexUrl(endpointUrl) && isVertexUrl(nextUrl)) ||
                                 ((code == 401 || code == 403) && !isVertexUrl(endpointUrl) && isVertexUrl(nextUrl))
                             )
                         if (shouldTryNextEndpoint) {
+                            epIdx++
                             continue
                         }
                         if (code == 429 || code == 404) {
@@ -938,7 +959,7 @@ object GeminiDirectRestClient {
                                 errorMessage = errMsg,
                                 isDailyOrUnavailable = code == 404 || isHardDailyQuotaZero(errMsg)
                             )
-                            Log.w(REST_TAG, "Streaming model $modelId exhausted/unavailable (HTTP $code); cascading immediately to next version...")
+                            Log.w(REST_TAG, "Streaming model $modelId exhausted/unavailable (HTTP $code); cascading...")
                             break
                         }
                         if (isFallbackableHttpStatus(code)) {
@@ -988,7 +1009,9 @@ object GeminiDirectRestClient {
                         succeeded = true
                         break
                     } else {
-                        lastError = IllegalStateException("Empty streaming response from $modelId")
+                        val emptyMsg = "Empty streaming response from $modelId"
+                        onAttemptFailed?.invoke(modelId, code, emptyMsg)
+                        lastError = IllegalStateException(emptyMsg)
                         break
                     }
                 } catch (e: CancellationException) {
@@ -999,6 +1022,7 @@ object GeminiDirectRestClient {
                     break
                 } catch (e: Exception) {
                     lastError = e
+                    onAttemptFailed?.invoke(modelId, null, e.localizedMessage ?: e.javaClass.simpleName)
                     val isOfflineOrDns = e is java.net.UnknownHostException || e is java.net.ConnectException
                     if (accumulated.isNotBlank() || isOfflineOrDns) throw e
                     break
@@ -1020,7 +1044,10 @@ object GeminiDirectRestClient {
                     textPrompt = textPrompt,
                     responseSchemaKey = null,
                     readTimeoutMs = 50_000,
-                    maxOutputTokens = maxOutputTokens
+                    maxOutputTokens = maxOutputTokens,
+                    thinkingBudget = thinkingBudget,
+                    maxCascadeModels = 2,
+                    onAttemptFailed = onAttemptFailed
                 )
             }.getOrNull()
             if (unaryRescue != null && unaryRescue.text.isNotBlank()) {
@@ -1035,11 +1062,12 @@ object GeminiDirectRestClient {
         }
     }.flowOn(Dispatchers.IO)
 
-    private fun buildRequestBodyJson(
+    internal fun buildRequestBodyJson(
         inlineParts: List<RestInlinePart>,
         textPrompt: String,
         useJsonMimeType: Boolean,
-        maxOutputTokens: Int = 8192
+        maxOutputTokens: Int = 8192,
+        thinkingBudget: Int? = null
     ): JSONObject {
         val parts = JSONArray()
         inlineParts.forEach { part ->
@@ -1066,6 +1094,9 @@ object GeminiDirectRestClient {
             .put("maxOutputTokens", maxOutputTokens.coerceAtLeast(256))
         if (useJsonMimeType) {
             genConfig.put("responseMimeType", "application/json")
+        }
+        if (thinkingBudget != null) {
+            genConfig.put("thinkingConfig", JSONObject().put("thinkingBudget", thinkingBudget.coerceAtLeast(0)))
         }
 
         return JSONObject()
@@ -1099,13 +1130,15 @@ object GeminiDirectRestClient {
         val prompt = meta.optInt("promptTokenCount", 0)
         val output = meta.optInt("candidatesTokenCount", 0)
         val thoughts = meta.optInt("thoughtsTokenCount", 0)
+        val cached = meta.optInt("cachedContentTokenCount", 0)
         val total = meta.optInt("totalTokenCount", prompt + output + thoughts)
         return RestUsage(
             promptTokens = prompt,
             outputTokens = output,
             totalTokens = total,
             usageMetadataAvailable = true,
-            thoughtsTokens = thoughts
+            thoughtsTokens = thoughts,
+            cachedContentTokens = cached
         )
     }
 

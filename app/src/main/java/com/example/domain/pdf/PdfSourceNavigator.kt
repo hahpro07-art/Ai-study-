@@ -483,7 +483,8 @@ object PdfSourceNavigator {
         files: List<PdfFileEntity>,
         pages: List<PdfPageEntity> = emptyList(),
         chunks: List<PdfChunkEntity> = emptyList(),
-        fallbackAnchors: List<PdfSourceAnchor> = emptyList()
+        fallbackAnchors: List<PdfSourceAnchor> = emptyList(),
+        resolveExactBoundingBoxes: Boolean = true
     ): ParsedAnchoredText {
         if (rawText.isBlank()) return ParsedAnchoredText(rawText, emptyList())
 
@@ -514,7 +515,8 @@ object PdfSourceNavigator {
                 files = files,
                 pages = pages,
                 chunks = chunks,
-                fallbackAnchors = fallbackAnchors
+                fallbackAnchors = fallbackAnchors,
+                resolveExactBoundingBoxes = resolveExactBoundingBoxes
             )
 
             if (parsedAnchor != null) {
@@ -536,13 +538,18 @@ object PdfSourceNavigator {
         )
     }
 
+    private val srcDotStripRegex = Regex("""⟪SRC_DOT:\d+⟫""")
+    private val markdownStripRegex = Regex("""\*\*|`|^#+\s*""")
+    private val sentenceSplitRegex = Regex("""(?<=[.!?؟؛\n])\s+""")
+    private val explicitQuotedRegex = Regex(""""([^"]{4,240})"""")
+
     private fun extractPrecedingStatement(precedingSlice: String): String {
         val cleaned = precedingSlice
-            .replace(Regex("""⟪SRC_DOT:\d+⟫"""), " ")
-            .replace(Regex("""\*\*|`|^#+\s*"""), "")
+            .replace(srcDotStripRegex, " ")
+            .replace(markdownStripRegex, "")
             .trim()
         if (cleaned.isEmpty()) return ""
-        val sentences = cleaned.split(Regex("""(?<=[.!?؟؛\n])\s+"""))
+        val sentences = cleaned.split(sentenceSplitRegex)
             .map { it.trim().trimStart('-', '*', '•', '●') }
             .filter { it.length >= 6 }
         return sentences.lastOrNull()?.take(240) ?: cleaned.takeLast(200)
@@ -554,7 +561,8 @@ object PdfSourceNavigator {
         files: List<PdfFileEntity>,
         pages: List<PdfPageEntity>,
         chunks: List<PdfChunkEntity>,
-        fallbackAnchors: List<PdfSourceAnchor>
+        fallbackAnchors: List<PdfSourceAnchor>,
+        resolveExactBoundingBoxes: Boolean = true
     ): PdfSourceAnchor? {
         val normalizedInside = normalizeDigits(inside)
 
@@ -591,7 +599,17 @@ object PdfSourceNavigator {
                     boundingBoxes = listOfNotNull(bbox),
                     anchorType = if (bbox != null) SourceAnchorType.EXACT_BBOX else SourceAnchorType.PAGE_APPROXIMATE
                 )
-                return resolveAnchorAgainstMaterial(base, files, pages, chunks)
+                return if (resolveExactBoundingBoxes) {
+                    resolveAnchorAgainstMaterial(base, files, pages, chunks)
+                } else {
+                    val matched = resolveDocument(base.documentId, base.documentName, files) ?: fallbackFile
+                    val maxP = matched?.pageCount?.coerceAtLeast(1) ?: Int.MAX_VALUE
+                    base.copy(
+                        documentId = matched?.id ?: base.documentId,
+                        documentName = matched?.displayName ?: base.documentName,
+                        pageNumber = base.pageNumber.coerceIn(1, maxP)
+                    )
+                }
             }
         }
 
@@ -601,7 +619,7 @@ object PdfSourceNavigator {
             ?: pipePageRegex.find(normalizedInside)?.groupValues?.getOrNull(1)?.toIntOrNull()
             ?: return null
 
-        val explicitQuotedMatch = Regex(""""([^"]{4,240})"""").find(normalizedInside)?.groupValues?.getOrNull(1).orEmpty()
+        val explicitQuotedMatch = explicitQuotedRegex.find(normalizedInside)?.groupValues?.getOrNull(1).orEmpty()
         val effectiveQuote = explicitQuotedMatch.ifBlank { statementQuote }
 
         val matchedById = files.firstOrNull { file ->
@@ -620,14 +638,19 @@ object PdfSourceNavigator {
             ?: extractProbableFileNameFromBracket(normalizedInside)
             ?: return null
 
+        val maxP = matchedFile?.pageCount?.coerceAtLeast(1) ?: Int.MAX_VALUE
         val base = PdfSourceAnchor(
             documentId = matchedFile?.id.orEmpty(),
             documentName = docName,
-            pageNumber = page,
+            pageNumber = page.coerceIn(1, maxP),
             exactQuote = effectiveQuote,
             anchorType = SourceAnchorType.PAGE_APPROXIMATE
         )
-        return resolveAnchorAgainstMaterial(base, files, pages, chunks)
+        return if (resolveExactBoundingBoxes) {
+            resolveAnchorAgainstMaterial(base, files, pages, chunks)
+        } else {
+            base
+        }
     }
 
     private fun extractProbableFileNameFromBracket(inside: String): String? {

@@ -1,0 +1,1441 @@
+﻿# ScholarAI — Complete Token Optimization & Intelligence Preservation Refactoring
+
+## المهمة
+
+قم بإعادة هندسة نظام معالجة الملفات الأكاديمية في ScholarAI لإصلاح استهلاك التوكنز المرتفع جدًا، والذي وصل إلى حوالي 1,100,000 tokens عند معالجة ملف PDF من 74 صفحة.
+
+أريد حلًا كاملًا من داخل المشروع نفسه، وليس تقريرًا أو اقتراحات أو تعديلات جزئية.
+
+**الهدف الأساسي: تخفيض الاستهلاك بشكل كبير مع الحفاظ على جودة الفهم الأكاديمي بنسبة 100%، دون التضحية بالتغطية العلمية أو دقة استخراج المعلومات أو جودة الشرح.**
+
+يجب أن يبقى ScholarAI قادرًا على:
+- فهم الملف الأكاديمي بالكامل، وليس مجرد تلخيصه.
+- الاحتفاظ بكل المعلومات المهمة والثانوية.
+- استخراج التعريفات والتفاصيل الدقيقة والأمثلة.
+- فهم الجداول والأشكال والرسومات والمعادلات.
+- التعامل مع الصفحات المصورة وPDF الذي يحتوي على نصوص ضعيفة أو غير قابلة للاستخراج.
+- بناء Knowledge Map شاملة وهرمية.
+- ربط الموضوعات ببعضها حتى لو كانت موزعة على صفحات بعيدة.
+- تقديم Deep Topic Teaching بمستوى جامعي متكامل.
+- إظهار المراجع الدقيقة لأرقام الصفحات.
+- منع فقدان أي معلومة عند إعادة معالجة الملف أو تحديث الفهرس.
+
+---
+
+# 1. شروط ممنوع تجاوزها
+
+هذه شروط أساسية وليست اقتراحات:
+
+1. ممنوع تقليل جودة الشرح أو جعل الذكاء الاصطناعي يعطي إجابات سطحية.
+2. ممنوع حذف أي نوع من البيانات العلمية لتقليل الاستهلاك.
+3. ممنوع تقليل عدد المعلومات أو الموضوعات التي يستطيع Knowledge Map استخراجها بهدف توفير التوكنز.
+4. ممنوع اختصار النصوص العلمية أو المعادلات أو الأمثلة بطريقة تؤدي إلى فقدان تفاصيل.
+5. ممنوع تقليل دقة OCR بشكل يؤثر على قراءة النص الصغير أو المعادلات أو الجداول.
+6. ممنوع استخدام موديل ضعيف في مهمة تتطلب فهمًا علميًا عميقًا فقط لأنه أرخص.
+7. ممنوع استخدام citations التي يولدها Gemini كوسيلة وحيدة لتحديد الصفحات التي سبق فهرستها.
+8. ممنوع إعادة إرسال الصفحات أو الـchunks التي تم استخراجها ومعالجتها بنجاح دون وجود سبب حقيقي.
+9. ممنوع إعادة بناء Knowledge Map كاملة بعد كل موجة OCR.
+10. ممنوع حذف أي ميزة موجودة في ScholarAI أو تعطيلها.
+11. ممنوع تعديل واجهة المستخدم بشكل غير ضروري.
+12. ممنوع تغيير الـprompts الأكاديمية لتصبح مختصرة أو أقل عمقًا.
+13. ممنوع اعتبار نجاح API request دليلًا على نجاح معالجة المعلومات.
+14. ممنوع إخفاء الاستهلاك الحقيقي من لوحة الاستخدام.
+15. ممنوع تنفيذ تغييرات عشوائية دون التحقق من مسارات الاستدعاء الفعلية.
+
+إذا احتجت إلى تحسين الأداء، حسّن هندسة التنفيذ والتخزين والتقسيم ومنع التكرار أولًا.
+
+---
+
+# 2. ابدأ بفهم المشروع كاملًا
+
+قبل تعديل أي ملف:
+
+- افحص كامل المشروع.
+- افحص كل ملفات Kotlin وJava ذات العلاقة.
+- افحص Gemini API clients.
+- افحص جميع طرق إرسال النصوص والصور وملفات PDF.
+- افحص OCR.
+- افحص Knowledge Map.
+- افحص Document Structure Extraction.
+- افحص Semantic Chunking.
+- افحص Deep Topic Teaching.
+- افحص جميع مسارات Study Modes وTutor وExam وغيرها.
+- افحص Room Database وFirestore.
+- افحص model selection وfallback وretry logic.
+- افحص streaming وcontinuation requests.
+- افحص جميع الأماكن التي تستدعي Gemini بصورة مباشرة أو غير مباشرة.
+
+لا تعتمد على أسماء الملفات وحدها، بل ارسم مسار التنفيذ الحقيقي.
+
+أنشئ مخططًا داخليًا يوضح:
+
+PDF → Text Extraction → OCR → Document Structure → Semantic Chunks → Knowledge Map → Cross-Linking → Retrieval → Deep Teaching
+
+وحدّد جميع العمليات التي تكرر إرسال بيانات سبق إرسالها.
+
+بعد ذلك نفّذ الإصلاح الكامل.
+
+---
+
+# 3. إعادة بناء نظام معالجة PDF
+
+## Architecture الجديدة
+
+أريد نظامًا يفصل بين مراحل المعالجة، ويضمن أن كل مرحلة تعتمد على نتائج المرحلة السابقة دون إعادة تنفيذها.
+
+المراحل:
+
+### Stage A — Document Registration
+
+عند إضافة ملف:
+
+- إنشاء documentId ثابت.
+- تسجيل الملف وحجمه وعدد صفحاته.
+- إنشاء document fingerprint باستخدام SHA-256.
+- حفظ حالة المعالجة.
+- حفظ إعدادات المعالجة والموديلات المستخدمة.
+- التحقق هل الملف نفسه تمت معالجته سابقًا.
+- إذا كان الملف مطابقًا لملف سابق، استخدم نتائج المعالجة السابقة عند إمكانية ذلك.
+
+لا تعتمد على اسم الملف فقط.
+
+### Stage B — Native Text Extraction
+
+استخرج النص من جميع الصفحات محليًا أولًا، دون استدعاء Gemini.
+
+استخدم parser موثوقًا يدعم قدر الإمكان:
+
+- PDF text extraction.
+- Unicode.
+- CID fonts.
+- ToUnicode maps.
+- Compressed object streams.
+- Text positioning.
+- Page-level extraction.
+- ترتيب النصوص.
+- Paragraphs.
+- Tables قدر الإمكان.
+- Page boundaries.
+
+إذا كان parser الحالي غير كافٍ، قم باستبداله أو دمج parser أقوى مناسب لـAndroid، مثل PDFBox-Android أو بديل موثوق، بعد التحقق من توافقه مع المشروع.
+
+لا تجعل Regex parser الحالي المصدر الوحيد للنصوص.
+
+لكل صفحة، خزّن:
+
+- page number.
+- extracted text.
+- character count.
+- extraction confidence.
+- extraction method.
+- page fingerprint.
+- النص الأصلي كما تم استخراجه.
+
+لا تعالج الملف كاملًا باستخدام Gemini إذا كان من الممكن استخراج نصه محليًا.
+
+### Stage C — Extraction Quality Assessment
+
+لا تعتمد على عدد الأحرف وحده.
+
+قيّم الصفحة باستخدام مجموعة مؤشرات:
+
+- عدد الأحرف.
+- نسبة الأحرف غير الطبيعية.
+- نسبة Unicode replacement characters.
+- الكلمات القابلة للقراءة.
+- وجود النصوص المكررة.
+- ترتيب النص.
+- وجود مؤشرات على صفحة مصورة.
+- وجود معادلات.
+- وجود جدول.
+- وجود عناصر رسومية.
+- احتمالية أن يكون النص ناقصًا.
+
+أنشئ Page Extraction Quality Score.
+
+يجب أن تكون عملية تحديد الحاجة إلى OCR ذكية ومحافظة:
+
+- الصفحة ذات النص الجيد لا تحتاج OCR كاملًا.
+- الصفحة التي تحتوي على نص وجزء مصور قد تحتاج OCR إضافيًا للجزء المصور.
+- الصفحة المصورة بالكامل تحتاج OCR.
+- الصفحة التي تحتوي على نص مستخرج لكن فيه نقص واضح تحتاج معالجة إضافية.
+- الصفحة التي تحتوي على معادلات أو جداول لا يتم اعتبارها مكتملة فقط لأن عدد الأحرف جيد.
+
+لا تتجاهل أي صفحة غير مؤكدة.
+
+---
+
+# 4. OCR دون التضحية بالدقة
+
+أعد تصميم OCR بالكامل.
+
+## المطلوب
+
+لا تجعل OCR يعيد معالجة كل صفحات الملف في كل مرة.
+
+أنشئ OCR Cache مستقل لكل صفحة.
+
+المفتاح يجب أن يعتمد على:
+
+- Document fingerprint.
+- Page number.
+- Image fingerprint.
+- OCR model.
+- OCR configuration.
+- Processing version.
+
+إذا لم تتغير الصورة أو إعدادات OCR، استخدم النتيجة المخزنة.
+
+## OCR Quality Verification
+
+بعد OCR:
+
+- قيّم جودة النص الناتج.
+- قارن النص مع Native Extraction إن وجد.
+- تحقق من الكلمات والأحرف غير الطبيعية.
+- تحقق من المعادلات.
+- تحقق من الجداول.
+- تحقق من وجود النص في الصورة لم يتم تجاهله.
+- سجّل OCR confidence.
+
+إذا كانت النتيجة غير جيدة، اسمح بمرحلة OCR ثانية باستخدام موديل أقوى أو إعداد مختلف، لكن فقط للصفحات التي تحتاج ذلك.
+
+لا تستخدم OCR fallback على كل الصفحات تلقائيًا.
+
+## Image Quality
+
+لا تقلل image resolution بشكل عشوائي.
+
+اجعل دقة الصور adaptive:
+
+- صفحات نص عادي: إعداد مناسب.
+- نص صغير: دقة أعلى.
+- معادلات: دقة أعلى.
+- جداول: دقة أعلى.
+- رسومات تحتوي على labels: دقة أعلى.
+- صفحات مزدحمة: دقة أعلى.
+
+يجب المحافظة على قابلية قراءة التفاصيل.
+
+يمكن استخدام cropping أو tiling للصفحات المعقدة، لكن يجب:
+
+- الاحتفاظ بالصورة الأصلية.
+- عدم حذف أي جزء.
+- عدم إهمال مناطق الصفحة.
+- الاحتفاظ بموقع كل crop داخل الصفحة.
+- دمج نتائج OCR مع المحافظة على ترتيب النص.
+- عدم تكرار نفس المنطقة بلا حاجة.
+
+## OCR Batching
+
+إذا كان batching للصور مدعومًا بصورة موثوقة، اختبره.
+
+لكن لا تجمع الصفحات بطريقة تؤدي إلى:
+
+- ضياع رقم الصفحة.
+- اختلاط النصوص بين الصفحات.
+- انخفاض جودة OCR.
+- فقدان المعادلات.
+- عدم القدرة على مراجعة صفحة منفردة.
+
+يجب أن تكون كل نتيجة مرتبطة بصفحة محددة.
+
+لا تعتبر batching للصور وسيلة لتقليل عدد image tokens تلقائيًا؛ قِس الاستهلاك الفعلي وقارن جودة النتائج.
+
+---
+
+# 5. نظام Checkpointing حقيقي
+
+أنشئ نظامًا دائمًا لحالة كل صفحة وكل مرحلة.
+
+يجب أن يحتوي على حالة مستقلة لكل صفحة:
+
+- registered
+- native_extracted
+- extraction_verified
+- ocr_required
+- ocr_completed
+- ocr_verified
+- structure_extracted
+- chunks_created
+- knowledge_indexed
+- failed
+- needs_review
+
+كل حالة يجب أن تحتوي على:
+
+- timestamp.
+- processing version.
+- input hash.
+- output hash.
+- model.
+- status.
+- error إن وجد.
+- usage metadata.
+- retry count.
+
+لا تستخدم pageNumbersJson الناتج من Gemini كمرجع لتحديد ما إذا كانت الصفحة تمت معالجتها.
+
+استخدم checkpoint deterministic مبنيًا على hashes وبيانات النظام نفسه.
+
+## Idempotency
+
+كل عملية يجب أن تكون idempotent.
+
+إذا أعد المستخدم فتح التطبيق أو حدث crash أو أعاد المحاولة:
+
+- لا تعالج الصفحة المكتملة مرة أخرى.
+- لا ترسل الـchunk المكتملة مرة أخرى.
+- لا تعيد OCR المكتمل.
+- لا تعيد Knowledge Map batches المكتملة.
+- لا تعيد cross-link synthesis المكتمل إلا إذا تغيرت البيانات التي يعتمد عليها.
+
+يجب أن يكون هناك Resume Processing حقيقي.
+
+---
+
+# 6. إصلاح مشكلة إعادة بناء Knowledge Map
+
+هذه من أهم المشاكل.
+
+لا تجعل كل OCR wave تؤدي إلى:
+
+- حذف document_blocks.
+- حذف semantic_chunks.
+- إعادة استخراج الملف من الصفحة الأولى.
+- إعادة إرسال batches السابقة.
+- إعادة بناء Knowledge Map كاملة.
+
+## Architecture المطلوبة
+
+نفّذ المراحل بهذا الترتيب:
+
+1. Extract native text لجميع الصفحات.
+2. تقييم جودة استخراج النص.
+3. تنفيذ OCR للصفحات التي تحتاجه.
+4. التحقق من OCR.
+5. إكمال Document Structure Extraction.
+6. بناء page-anchored blocks.
+7. بناء semantic chunks.
+8. حفظ جميع نتائج extraction.
+9. إنشاء Knowledge Map من البيانات المكتملة.
+10. تنفيذ Cross-Linking.
+11. إنشاء Final Coverage Report.
+12. الانتقال إلى Ready.
+
+يجب عدم بناء Knowledge Map نهائية قبل اكتمال extraction، إلا إذا كان هناك نظام incremental حقيقي لا يعيد العمل السابق.
+
+## Incremental Indexing
+
+إذا تغيرت صفحة واحدة فقط:
+
+- أعد معالجة الصفحة المتغيرة فقط.
+- أعد إنشاء الـblocks المرتبطة بها فقط.
+- أعد إنشاء الـchunks التي تعتمد عليها فقط.
+- أعد تحليل الموضوعات المتأثرة فقط.
+- حدّث الروابط التي تعتمد على هذه الموضوعات.
+- حافظ على جميع النتائج غير المتأثرة.
+
+لا تعيد معالجة الملف كله.
+
+---
+
+# 7. تحسين Knowledge Map دون تقليل شموليتها
+
+Knowledge Map يجب أن تظل فهرسًا معرفيًا شاملًا وليست ملخصًا.
+
+يجب أن تحتفظ بكل:
+
+- Topics.
+- Subtopics.
+- Definitions.
+- Mechanisms.
+- Processes.
+- Classifications.
+- Examples.
+- Exceptions.
+- Equations.
+- Tables.
+- Clinical correlations.
+- Important details.
+- Relationships.
+- Dependencies.
+- Comparisons.
+- Page references.
+
+## لا تضع حدًا تعسفيًا لعدد الموضوعات
+
+لا تستخدم عددًا ثابتًا صغيرًا من Topics بهدف تخفيض التوكنز.
+
+لكن امنع التكرار الدلالي.
+
+إذا ظهرت الفكرة نفسها في صفحات متعددة:
+
+- لا تحذف ظهورها من المصدر.
+- اجمعها تحت Topic موحد عند الحاجة.
+- احتفظ بمراجع كل الصفحات.
+- احتفظ بالتفاصيل المختلفة.
+- سجّل اختلاف السياق بين الصفحات.
+
+## Topic Schema Optimization
+
+راجع الـschema الحالي.
+
+قلل فقط الحقول المكررة أو التي يمكن اشتقاقها محليًا.
+
+لا تحذف الحقول التي تحتوي معلومات علمية.
+
+إذا كانت البيانات يمكن استخراجها بصورة deterministic من النص، لا تطلب من Gemini إعادة إنتاجها.
+
+مثلًا:
+
+- Page numbers.
+- Block IDs.
+- Chunk IDs.
+- Document IDs.
+- النص الأصلي.
+- Source hashes.
+- Metadata التقنية.
+
+يجب استخراجها محليًا بدل أن يولدها النموذج.
+
+اجعل Gemini مسؤولًا عن:
+
+- فهم المعنى.
+- تحديد الموضوع.
+- التصنيف الدلالي.
+- العلاقات.
+- تفسير المحتوى.
+- اكتشاف التعريفات.
+- اكتشاف آليات العمليات.
+- تحديد أهمية التفاصيل.
+- الربط العلمي.
+
+## Batch Construction
+
+أنشئ batching ذكيًا بناءً على:
+
+- token estimation.
+- context window للموديل.
+- طول النص الحقيقي.
+- تعقيد المحتوى.
+- عدد chunks.
+- حجم output المتوقع.
+- نوع المهمة.
+
+لا تعتمد فقط على character count.
+
+يجب استخدام Token Estimation إن توفر tokenizer مناسب، أو تقدير محافظ.
+
+احتفظ بمساحة كافية للـoutput.
+
+لا تضع batch كبيرة جدًا تؤدي إلى:
+
+- MAX_TOKENS.
+- truncation.
+- إعادة الطلب.
+- ضياع Topics.
+- output غير مكتمل.
+
+ولا تجعل batch صغيرة جدًا فتسبب آلاف الطلبات.
+
+أوجد الحجم الأمثل من خلال الاختبارات والقياسات.
+
+---
+
+# 8. Cross-Link Synthesis
+
+لا تنفذ Cross-Link Synthesis بعد كل OCR wave.
+
+نفّذه بعد اكتمال Knowledge Map.
+
+يجب أن يكون النظام قادرًا على:
+
+- اكتشاف العلاقات بين Topics.
+- اكتشاف prerequisite relationships.
+- اكتشاف cause/effect.
+- اكتشاف comparisons.
+- اكتشاف Topics متكررة.
+- اكتشاف مفاهيم متكاملة عبر صفحات مختلفة.
+- ربط الموضوعات التي تظهر في Chapters مختلفة.
+
+لا ترسل كل بيانات الملف مجددًا عند إنشاء العلاقات.
+
+استخدم Knowledge Map وTopic metadata والنصوص المرتبطة فقط.
+
+إذا تغيرت Topics لاحقًا، نفّذ تحديثًا incremental للعلاقات المتأثرة.
+
+---
+
+# 9. تحسين Deep Topic Teaching
+
+لا تقلل جودة Deep Topic Teaching.
+
+أريد الحفاظ على مستوى الشرح الحالي أو تحسينه.
+
+عند طلب Topic:
+
+## أولًا — Retrieval
+
+ابحث عن جميع المعلومات ذات العلاقة داخل الملف، وليس فقط أول نتيجة.
+
+استخدم:
+
+- Knowledge Map.
+- Semantic search.
+- Exact terms.
+- Synonyms.
+- Related topics.
+- Prerequisites.
+- Page blocks.
+- Relevant tables.
+- Equations.
+- Figures.
+- Examples.
+- Cross-links.
+
+## ثانيًا — Coverage Expansion
+
+قبل كتابة الشرح، أنشئ داخليًا قائمة بجميع النقاط التي يجب تغطيتها.
+
+إذا كان الموضوع موزعًا على صفحات متعددة، اجمعها.
+
+لا تعتمد على Chunk واحدة فقط.
+
+## ثالثًا — Teaching
+
+أنشئ شرحًا جامعيًا متكاملًا، حسب طبيعة المادة، يحتوي على:
+
+- Introduction.
+- Definition.
+- Explanation.
+- Mechanism.
+- Step-by-step process.
+- Components.
+- Classification.
+- Examples.
+- Important details.
+- Exceptions.
+- Comparisons.
+- Tables.
+- Equations.
+- Clinical relevance عند وجودها بالمصدر.
+- Connections to related topics.
+- Common misunderstandings.
+- Summary.
+- Review questions.
+
+لا تضف معلومات خارج الملف على أنها من الملف.
+
+إذا أضفت معلومات خارجية، افصلها بوضوح تحت External Knowledge.
+
+## رابعًا — Coverage Validation
+
+بعد إنشاء الشرح، تحقق داخليًا من أن كل النقاط المسترجعة المهمة تم تغطيتها.
+
+إذا بقيت نقاط مهمة غير مشروحة:
+
+- أضفها.
+- لا تتجاهلها.
+- لا تختصرها لإكمال الطلب بسرعة.
+
+لكن لا تعيد إرسال الملف كاملًا إلى Gemini.
+
+أرسل فقط المعلومات التي لم يتم تغطيتها، عند الحاجة.
+
+---
+
+# 10. Intelligent Model Routing
+
+أعد تنظيم Model Routing بحيث يعتمد على نوع المهمة وليس على استخدام موديل واحد لكل شيء.
+
+## مهام محلية دون AI
+
+نفّذ محليًا:
+
+- Hashing.
+- Deduplication.
+- Page counting.
+- Page indexing.
+- Text extraction.
+- Metadata extraction.
+- Chunk ID creation.
+- Page mapping.
+- Citation mapping.
+- Cache validation.
+- Usage aggregation.
+- Batch planning.
+- Coverage calculations.
+- Repeated text detection.
+- Basic quality checks.
+
+## مهام AI
+
+استخدم AI عند الحاجة إلى:
+
+- فهم دلالي.
+- استخراج Topics.
+- Classification.
+- Relationships.
+- Scientific interpretation.
+- Complex tables.
+- Ambiguous content.
+- OCR verification.
+- Deep teaching.
+- Complex synthesis.
+
+## Model Selection
+
+راجع الموديلات المتاحة حاليًا في المشروع.
+
+استخدم موديل اقتصادي سريع للمهام البسيطة عندما يحقق الجودة المطلوبة.
+
+استخدم الموديل الأقوى للمهام التي تتطلب reasoning عميقًا.
+
+لا تستخدم thinking level مرتفعًا تلقائيًا لكل عملية.
+
+اعتمد على model-specific configuration.
+
+ممنوع إرسال إعداد Thinking غير مدعوم للموديل.
+
+يجب مراعاة اختلاف إعدادات التفكير بين إصدارات Gemini.
+
+لا تستخدم thinkingBudget أو thinkingLevel بصورة عشوائية.
+
+يجب أن يكون اختيار إعداد التفكير متوافقًا مع موديل API الفعلي.
+
+## Adaptive Escalation
+
+إذا فشل الموديل الاقتصادي في الجودة:
+
+- استخدم موديل أقوى.
+- أرسل الجزء الذي فشل فقط.
+- لا تعيد إرسال كامل الملف.
+- سجّل سبب escalation.
+- احفظ النتيجة بعد نجاحها حتى لا تتكرر العملية.
+
+لا تجعل كل صفحة تتطلب reasoning مرتفعًا.
+
+---
+
+# 11. Retry System
+
+أعد بناء نظام retries وfallback.
+
+المشاكل المطلوب إصلاحها:
+
+- Nested retries.
+- Model cascade طويل.
+- إعادة نفس الطلب بصيغ مختلفة بلا ضرورة.
+- Failed requests غير محسوبة.
+- Truncated requests غير محسوبة.
+- Usage metadata يتم استبدالها بدل تجميعها.
+- إعادة إرسال بيانات ضخمة في fallback.
+
+## النظام المطلوب
+
+لكل request:
+
+- Request ID ثابت.
+- Retry counter.
+- Failure reason.
+- Model used.
+- Request hash.
+- Stage.
+- Input token estimate.
+- Actual usage إن توفر.
+- Output status.
+- Duration.
+
+اجعل retries محدودة وواضحة.
+
+لا تتجاوز حدًا معقولًا من المحاولات.
+
+استخدم exponential backoff للأخطاء المؤقتة.
+
+لا تعاود المحاولة للأخطاء غير القابلة للإصلاح مثل invalid request.
+
+إذا حدث output truncation:
+
+- اكتشفه.
+- لا تعتبر النتيجة مكتملة.
+- أعد معالجة الجزء المتأثر فقط.
+- استخدم تقسيمًا مناسبًا.
+- لا تكرر كامل batch بلا حاجة.
+
+إذا فشل موديل:
+
+- لا تنتقل تلقائيًا عبر سلسلة طويلة من الموديلات.
+- استخدم fallback محددًا.
+- لا تفقد النتائج التي تم الحصول عليها بنجاح.
+
+---
+
+# 12. Streaming Usage Aggregation
+
+إذا كانت الطلبات Streaming أو تتضمن continuation:
+
+لا تستبدل Usage Metadata السابقة باللاحقة.
+
+أنشئ aggregation صحيحًا.
+
+يجب جمع usage لجميع requests والمحاولات المرتبطة بعملية واحدة.
+
+لا تخلط usage بين:
+
+- Initial request.
+- Continuation.
+- Retry.
+- Fallback.
+- OCR.
+- Knowledge Map.
+- Teaching.
+
+كل request لها سجل مستقل.
+
+وكل process لها Summary مشتق من سجلاتها.
+
+---
+
+# 13. نظام Token Usage Ledger شامل
+
+أنشئ Usage Tracking حقيقيًا.
+
+لكل API request، سجّل:
+
+- requestId.
+- parentOperationId.
+- documentId.
+- document fingerprint.
+- stage.
+- operation.
+- page numbers.
+- chunk IDs.
+- batch index.
+- wave index إن وجد.
+- model name.
+- model configuration.
+- thinking configuration.
+- transport.
+- retry attempt.
+- request timestamp.
+- duration.
+- estimated input tokens.
+- promptTokenCount.
+- candidatesTokenCount.
+- thoughtsTokenCount.
+- cachedContentTokenCount.
+- totalTokenCount.
+- finishReason.
+- HTTP/API status.
+- error.
+- cache hit/miss.
+- request payload fingerprint.
+- response status.
+- success/failure/truncated.
+
+لا تعتمد على totalTokenCount وحده.
+
+احفظ بيانات الاستخدام الحقيقية التي تعيدها API.
+
+إذا لم تُرجع API Usage Metadata:
+
+- احسب estimate.
+- ضع علامة واضحة Estimated.
+- لا تعتبر التقدير Actual.
+
+## لا تخفِ الاستهلاك
+
+يجب أن تظهر جميع الطلبات.
+
+حتى:
+
+- Failed requests.
+- Retries.
+- Fallbacks.
+- Truncated outputs.
+- OCR requests.
+- Requests التي لم تنتج Topics.
+
+---
+
+# 14. لوحة Diagnostics
+
+أضف لوحة تشخيص داخل ScholarAI، دون تخريب الواجهة الحالية.
+
+يجب أن تعرض:
+
+## Document Summary
+
+- اسم الملف.
+- عدد الصفحات.
+- عدد الصفحات المكتملة.
+- عدد الصفحات التي تحتاج OCR.
+- عدد الصفحات التي فشل استخراجها.
+- عدد Topics.
+- عدد Chunks.
+- نسبة Coverage.
+- حالة المعالجة.
+
+## Token Summary
+
+- Total tokens.
+- Input tokens.
+- Output tokens.
+- Thinking tokens.
+- Cached tokens.
+- Estimated tokens.
+- Actual tokens.
+
+## Stage Breakdown
+
+عرض استهلاك كل مرحلة:
+
+- Text Extraction.
+- OCR.
+- Structure Extraction.
+- Chunking.
+- Knowledge Map.
+- Cross-Linking.
+- Deep Teaching.
+- Tutor.
+- Study Modes.
+- Retries.
+- Fallbacks.
+
+## Request Analytics
+
+- Total API requests.
+- Successful requests.
+- Failed requests.
+- Retries.
+- Truncated requests.
+- Cache hits.
+- Cache misses.
+- Repeated requests.
+- أكثر طلب استهلاكًا.
+- أكثر موديل استهلاكًا.
+- أعلى مرحلة تكلفة.
+
+## Reprocessing Detection
+
+أظهر:
+
+- الصفحات التي تمت معالجتها أكثر من مرة.
+- سبب إعادة المعالجة.
+- هل تغير Hash؟
+- هل تغير Model؟
+- هل تغير Processing Version؟
+- هل كانت إعادة المعالجة ضرورية؟
+
+## Quality Metrics
+
+أظهر:
+
+- Extraction quality.
+- OCR quality.
+- Indexed pages.
+- Topic coverage.
+- Citation coverage.
+- Unresolved pages.
+- Failed chunks.
+- Missing content.
+- Quality warnings.
+
+---
+
+# 15. Cache Strategy
+
+أنشئ Cache متعدد الطبقات.
+
+## Layer 1 — Raw Extraction Cache
+
+يحفظ النص المستخرج لكل صفحة.
+
+## Layer 2 — OCR Cache
+
+يحفظ OCR لكل صفحة وصورة.
+
+## Layer 3 — Structure Cache
+
+يحفظ Blocks.
+
+## Layer 4 — Semantic Chunk Cache
+
+يحفظ Chunks.
+
+## Layer 5 — Knowledge Map Cache
+
+يحفظ Topics.
+
+## Layer 6 — Cross-Link Cache
+
+يحفظ العلاقات.
+
+## Layer 7 — Teaching Cache
+
+يمكن تخزين شروحات Topics السابقة عند تطابق:
+
+- Document fingerprint.
+- Topic.
+- Source data hashes.
+- Teaching configuration.
+- Model.
+- Prompt version.
+
+إذا تغيرت بيانات المصدر، أعد إنشاء النتيجة فقط.
+
+لا تخزن إجابات قديمة إذا أصبحت بيانات المصدر مختلفة.
+
+---
+
+# 16. Database Design
+
+راجع Room Database الحالية.
+
+أضف أو عدّل Entities وDAO وMigrations حسب الحاجة.
+
+لا تحذف البيانات الموجودة.
+
+أريد جداول أو تصميمًا equivalent يغطي:
+
+- Documents.
+- Pages.
+- Page Extraction.
+- OCR Results.
+- Processing Checkpoints.
+- Document Blocks.
+- Semantic Chunks.
+- Knowledge Topics.
+- Knowledge Relationships.
+- AI Usage Events.
+- Processing Jobs.
+- Cache Metadata.
+- Quality Reports.
+
+اجعل العلاقة بين البيانات واضحة.
+
+يجب أن يكون حفظ النتائج Transactional قدر الإمكان.
+
+إذا فشل حفظ مرحلة، لا تضع الصفحة في Completed.
+
+لا تضع نتائج ناقصة على أنها نتائج مكتملة.
+
+حافظ على التوافق مع البيانات القديمة.
+
+أضف migrations آمنة.
+
+---
+
+# 17. منع التداخل والعمليات المتزامنة
+
+راجع OCR waves والـbackground jobs.
+
+لا تسمح بتشغيل:
+
+- OCR للملف نفسه مرتين.
+- Knowledge Map للملف نفسه مرتين.
+- Structure Extraction مرتين متزامنتين.
+- Cross-Linking مرتين.
+- عمليات متعارضة على نفس الصفحات.
+
+استخدم Job State وMutex أو آلية مناسبة.
+
+لكن لا تمنع معالجة ملفات مختلفة بالتوازي إذا كان ذلك آمنًا.
+
+---
+
+# 18. معالجة ملفات PDF المعقدة
+
+يجب أن يدعم النظام:
+
+- Text PDFs.
+- Scanned PDFs.
+- Mixed PDFs.
+- ملفات تحتوي صورًا.
+- Tables.
+- Equations.
+- Scientific notation.
+- Headers.
+- Footers.
+- Multi-column layouts.
+- Repeated content.
+- Pages with low-quality scans.
+
+لا تعتبر الملف جاهزًا بمجرد استخراج النص.
+
+إذا كانت هناك صفحات غير مفهومة:
+
+- ضعها في Review Queue.
+- اعرض رقم الصفحة.
+- اذكر سبب المشكلة.
+- حاول معالجة الصفحة بطريقة بديلة.
+- لا تتجاهلها بصمت.
+
+---
+
+# 19. Coverage Integrity
+
+أنشئ نظامًا يضمن أن جميع صفحات الملف تم فحصها.
+
+لكل صفحة:
+
+- هل تمت قراءة النص؟
+- هل النص موثوق؟
+- هل احتاجت OCR؟
+- هل تمت OCR؟
+- هل تم التحقق؟
+- هل دخلت إلى Structure Extraction؟
+- هل تم إنشاء Blocks؟
+- هل تم إنشاء Chunks؟
+- هل دخلت Knowledge Map؟
+- هل لها Citations؟
+- هل يوجد محتوى غير مفهرس؟
+
+أنشئ Final Coverage Report.
+
+إذا كانت صفحة لم تتم معالجتها:
+
+لا تعرض الملف على أنه Fully Indexed.
+
+يجب أن تظهر حالة:
+
+- Fully Processed.
+- Partially Processed.
+- Needs Review.
+- Failed.
+
+---
+
+# 20. جودة المخرجات العلمية
+
+أضف Quality Validation قبل اعتماد Knowledge Map.
+
+تحقق من:
+
+- Topics فارغة.
+- Topic مكرر.
+- تعريفات مفقودة.
+- Topics لا تحتوي Source Pages.
+- Topics لا تحتوي Source Blocks.
+- Citations غير صحيحة.
+- Relationships غير منطقية.
+- Topics عامة جدًا.
+- Topics تحتوي معلومات خارج المصدر.
+- Pages غير ممثلة.
+- Chunks غير مرتبطة.
+- معادلات مفقودة.
+- Tables مفقودة.
+- OCR ناقص.
+
+إذا كانت هناك مشكلة، أعد معالجة الجزء المتأثر فقط.
+
+لا تعيد بناء كل الملف.
+
+---
+
+# 21. تحسين استخدام Firebase
+
+راجع جميع العمليات التي تتعامل مع Firestore.
+
+لا تجعل كل خطوة معالجة تنشئ عددًا ضخمًا من Reads وWrites.
+
+- استخدم Local Room كقاعدة تشغيل أساسية.
+- احفظ النتائج محليًا.
+- استخدم batching مناسب للـwrites.
+- امنع تكرار عمليات الحفظ.
+- استخدم hashes للتحقق من التغيير.
+- لا ترسل البيانات نفسها إلى Firestore كل مرة.
+- لا ترفع بيانات غير ضرورية.
+- حافظ على المزامنة والميزات الحالية.
+
+لا تجعل تحسين Firebase يؤثر على جودة الفهم.
+
+---
+
+# 22. Processing Versioning
+
+أنشئ Processing Version واضحًا.
+
+إذا تغير:
+
+- OCR configuration.
+- Extraction engine.
+- Chunking algorithm.
+- Knowledge Map prompt.
+- Model.
+- Schema.
+
+لا تعيد معالجة كل البيانات تلقائيًا.
+
+حدد ما الذي تأثر بالتغيير.
+
+أنشئ migration أو selective reprocessing.
+
+لا تمسح نتائج معالجة سابقة ناجحة دون سبب.
+
+---
+
+# 23. الاختبارات المطلوبة
+
+أضف Unit Tests وIntegration Tests حيثما أمكن.
+
+## Test 1 — Duplicate Processing
+
+عند معالجة ملف مرتين بنفس البيانات:
+
+يجب ألا يتم إعادة OCR أو إعادة Knowledge Map للصفحات المكتملة.
+
+## Test 2 — Resume After Crash
+
+إذا توقفت المعالجة بعد OCR:
+
+يجب أن تبدأ من المرحلة التالية دون إعادة OCR.
+
+## Test 3 — Partial OCR
+
+إذا احتاجت 5 صفحات من 74 صفحة OCR:
+
+يجب ألا تتم OCR للـ69 صفحة التي لا تحتاجها.
+
+## Test 4 — Incremental Update
+
+إذا تغيرت صفحة واحدة:
+
+يجب أن تتأثر العمليات المرتبطة بها فقط.
+
+## Test 5 — Cross-Linking
+
+يجب ألا يحدث Cross-Link Synthesis بعد كل wave.
+
+## Test 6 — Failed Request Usage
+
+يجب أن يسجل استخدام الطلب الفاشل إن توفر.
+
+## Test 7 — Streaming Usage
+
+يجب أن يتم تجميع Usage للـcontinuations.
+
+## Test 8 — Retry Accounting
+
+يجب تسجيل جميع retries.
+
+## Test 9 — Citation Integrity
+
+يجب ألا تؤثر citations التي ينتجها Gemini على deterministic indexing checkpoints.
+
+## Test 10 — Coverage
+
+كل صفحة يجب أن تكون:
+
+- Indexed.
+- Needs Review.
+- Failed.
+
+لا توجد صفحات تختفي.
+
+## Test 11 — Scientific Content Preservation
+
+أنشئ اختبارًا يقارن:
+
+- Extracted content.
+- Original source.
+- Indexed content.
+
+يجب أن لا يؤدي Optimization إلى فقدان أي محتوى علمي.
+
+## Test 12 — Quality Regression
+
+استخدم مجموعة ملفات اختبار تشمل:
+
+- PDF نصي.
+- PDF مصور.
+- PDF مختلط.
+- PDF علمي يحتوي معادلات.
+- PDF يحتوي Tables.
+- PDF يحتوي صورًا عليها Labels.
+- ملف طويل 70+ صفحة.
+
+قارن جودة النسخة السابقة والجديدة.
+
+---
+
+# 24. Benchmark حقيقي
+
+أنشئ Benchmark للملف الذي استهلك 1,100,000 Tokens إن كانت بياناته موجودة.
+
+قارن النظام القديم والجديد على نفس الملف.
+
+قِس:
+
+- Total tokens.
+- Input tokens.
+- Output tokens.
+- Thinking tokens.
+- Number of requests.
+- OCR requests.
+- Retry count.
+- Repeated pages.
+- Repeated chunks.
+- Processing time.
+- Extraction coverage.
+- Knowledge Map coverage.
+- Citation coverage.
+- OCR quality.
+- Topic accuracy.
+- Deep Teaching completeness.
+
+لا تعتمد على تقديرات نظرية فقط.
+
+استخدم Actual API usage metadata عند توفرها.
+
+## معيار النجاح
+
+أريد تقليل الاستهلاك الناتج عن:
+
+- إعادة معالجة الصفحات.
+- إعادة إرسال النصوص.
+- تكرار OCR.
+- تكرار Knowledge Map.
+- تكرار Cross-Linking.
+- Nested retries.
+- Fallback غير الضروري.
+- التفكير العميق في مهام لا تحتاجه.
+
+مع الحفاظ على:
+
+- التغطية العلمية.
+- دقة OCR.
+- شمول Knowledge Map.
+- جودة Deep Topic Teaching.
+- Citation accuracy.
+- جميع الميزات الموجودة.
+
+إذا انخفض استهلاك التوكنز ولكن انخفضت جودة المحتوى، فهذا فشل في المهمة.
+
+---
+
+# 25. واجهة المستخدم
+
+حافظ على تصميم ScholarAI الحالي.
+
+لا تعيد تصميم التطبيق كاملًا.
+
+أضف فقط ما يحتاجه المستخدم:
+
+- Processing Status.
+- مراحل المعالجة.
+- Progress لكل مرحلة.
+- Pages processed.
+- Pages requiring OCR.
+- Quality warnings.
+- Token usage.
+- Estimated vs actual usage.
+- Retry information.
+- Resume Processing.
+- Diagnostics.
+
+لا تعرض تفاصيل تقنية مزعجة للمستخدم العادي.
+
+اجعل Diagnostics متاحة ضمن إعدادات متقدمة أو قسم متخصص.
+
+---
+
+# 26. API Safety
+
+راجع جميع Gemini API calls.
+
+تأكد من:
+
+- التعامل مع Rate Limits.
+- التعامل مع Timeout.
+- التعامل مع 429.
+- التعامل مع 500.
+- التعامل مع 400.
+- التعامل مع invalid model.
+- التعامل مع context overflow.
+- التعامل مع MAX_TOKENS.
+- التعامل مع JSON parsing errors.
+- التعامل مع malformed responses.
+- التعامل مع empty responses.
+- التعامل مع interrupted streams.
+
+يجب عدم تكرار الطلب إذا كان الخطأ لا يحتاج Retry.
+
+---
+
+# 27. تنفيذ الإصلاح
+
+لا تكتفِ بكتابة تقرير.
+
+قم بتعديل الملفات الفعلية في المشروع.
+
+لا تكتب pseudo-code.
+
+لا تترك TODOs بدل التنفيذ.
+
+لا تستبدل النظام الكامل بنموذج تجريبي.
+
+حافظ على جميع الوظائف الحالية.
+
+عند تعديل ملف:
+
+- افهم الكود السابق.
+- حافظ على dependencies.
+- حافظ على architecture.
+- لا تحذف وظائف غير مرتبطة.
+- لا تكرر الكلاسات.
+- لا تنشئ duplicate implementations.
+- لا تستخدم deprecated APIs دون ضرورة.
+- تعامل مع Android lifecycle بشكل صحيح.
+- حافظ على compatibility.
+
+---
+
+# 28. تنفيذ مرحلي داخلي مع إكمال المهمة
+
+نفّذ التغييرات بترتيب آمن:
+
+### Phase 1
+Usage Tracking + Diagnostics + Request IDs.
+
+### Phase 2
+Reliable Checkpointing + Hashes + Idempotency.
+
+### Phase 3
+PDF Extraction + OCR Cache + Quality Verification.
+
+### Phase 4
+Fix Reprocessing + Knowledge Map Pipeline.
+
+### Phase 5
+Incremental Knowledge Map + Cross-Linking.
+
+### Phase 6
+Model Routing + Retry Optimization.
+
+### Phase 7
+Deep Topic Teaching Retrieval + Coverage Validation.
+
+### Phase 8
+Database Migrations + Firebase Optimization.
+
+### Phase 9
+Tests + Benchmark + Quality Validation.
+
+لكن لا تتوقف بعد أي Phase لتطلب مني الموافقة على المرحلة التالية.
+
+نفّذ جميع المراحل المطلوبة، مع التحقق من عدم تعارضها.
+
+إذا كان هناك تعديل خطر، استخدم الحل الأكثر أمانًا مع الحفاظ على البيانات.
+
+---
+
+# 29. Build Verification
+
+بعد التعديلات:
+
+1. نفّذ Gradle Build.
+2. أصلح جميع Compilation Errors.
+3. أصلح Imports.
+4. أصلح Type Errors.
+5. أصلح Room Migrations.
+6. أصلح API incompatibilities.
+7. نفّذ Unit Tests.
+8. نفّذ Integration Tests المتاحة.
+9. تأكد أن التطبيق يبدأ.
+10. تأكد أن PDF Reader يعمل.
+11. تأكد أن OCR يعمل.
+12. تأكد أن Knowledge Map تعمل.
+13. تأكد أن Deep Topic Teaching يعمل.
+14. تأكد أن Citation navigation تعمل.
+15. تأكد أن Local Storage يعمل.
+16. تأكد أن Firebase sync لا يتعطل.
+17. تأكد أن Resume Processing يعمل.
+18. تأكد أن Usage Dashboard تعرض البيانات الصحيحة.
+
+لا تكتب أن البناء نجح إذا لم تنفذه فعليًا.
+
+إذا كان هناك اختبار لا يمكن تنفيذه، اذكره بوضوح.
+
+---
+
+# 30. التقرير النهائي
+
+بعد إكمال التنفيذ، أرسل تقريرًا مفصلًا يحتوي على:
+
+## A — Root Causes Fixed
+
+ما أسباب استهلاك التوكنز التي تم إصلاحها فعلًا؟
+
+## B — Files Changed
+
+اسم كل ملف تم تعديله، وما الذي تغير فيه.
+
+## C — New Architecture
+
+اشرح خط سير معالجة الملف الجديد.
+
+## D — Token Savings
+
+اذكر:
+
+- الاستهلاك القديم إذا كان معروفًا.
+- الاستهلاك الجديد إن تم اختباره.
+- عدد requests القديم والجديد.
+- عدد OCR requests القديم والجديد.
+- عدد retries.
+- عدد مرات إعادة المعالجة.
+- Actual tokens.
+- Estimated savings.
+
+لا تخترع أرقامًا.
+
+## E — Quality Preservation
+
+اشرح كيف تم ضمان:
+
+- عدم حذف المعلومات.
+- عدم تقليل جودة OCR.
+- عدم فقدان المعادلات.
+- عدم فقدان الجداول.
+- عدم فقدان Topics.
+- عدم فقدان Citations.
+- عدم تقليل جودة Deep Teaching.
+
+## F — Tests
+
+اذكر الاختبارات التي تم تنفيذها ونتائجها.
+
+## G — Remaining Problems
+
+اذكر أي مشكلة لم تستطع حلها.
+
+## H — Installation
+
+إذا احتاج المشروع إلى dependencies جديدة:
+
+- اذكرها.
+- اذكر سببها.
+- اذكر طريقة إضافتها.
+
+إذا احتاج Database Migration:
+
+- اشرحها.
+- تأكد أنها لا تحذف البيانات.
+
+---
+
+# القرار النهائي المطلوب
+
+أريد ScholarAI أن يصبح نظامًا يفهم المادة العلمية كاملة، لكنه لا يستهلك التوكنز في تكرار نفس العمليات.
+
+**لا تختصر العلم. اختصر العمل المكرر.**
+
+**لا تقلل قدرة الذكاء الاصطناعي. حسّن طريقة وصول المعلومات إليه.**
+
+**لا تعالج كل شيء من جديد. عالج فقط ما تغير أو ما ثبت أنه ناقص.**
+
+**لا تعتبر تقليل عدد التوكنز نجاحًا إلا إذا حافظت على جودة الفهم والتغطية العلمية.**
+
+ابدأ بفحص المشروع ثم نفّذ الإصلاح الكامل مباشرة على الملفات الموجودة، مع المحافظة على جميع الميزات والبيانات والواجهة الحالية.

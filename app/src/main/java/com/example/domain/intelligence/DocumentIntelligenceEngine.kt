@@ -4,16 +4,23 @@ import android.util.Log
 import com.example.core.AppLanguage
 import com.example.data.ai.DocumentIntelligenceModelConfig
 import com.example.data.ai.GeminiModelOption
+import com.example.data.ai.MaxTokensTruncatedException
 import com.example.data.ai.StudyAiService
 import com.example.data.local.DocumentBlockEntity
 import com.example.data.local.DocumentCoverageEntity
 import com.example.data.local.DocumentIntelligenceDao
+import com.example.data.local.DocumentProcessingJobEntity
 import com.example.data.local.KnowledgeMapEntity
 import com.example.data.local.KnowledgeTopicEntity
+import com.example.data.local.PageProcessingCheckpointEntity
+import com.example.data.local.PageProcessingStage
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
+import com.example.data.local.ProcessingPipelineVersion
 import com.example.data.local.SemanticChunkEntity
+import com.example.domain.ai.AiCallAuditContext
 import com.example.domain.ai.ContentHashUtil
+import com.example.domain.ai.TokenEstimator
 import com.example.domain.rag.RagRetriever
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -71,27 +78,67 @@ data class KnowledgeMapBuildResult(
  */
 class DocumentIntelligenceEngine(
     private val dao: DocumentIntelligenceDao,
-    private val aiService: StudyAiService
+    private val aiService: StudyAiService,
+    private val batchAnalyzerOverride: (suspend (batchIndex: Int, totalBatches: Int, batchContent: String, existingMainTitles: List<String>, denseBatch: Boolean) -> String)? = null,
+    private val crossLinkSynthesizerOverride: (suspend (outlineDigest: String) -> String)? = null
 ) {
 
     /**
      * Ensures structural blocks, semantic chunks, and truthful initial coverage exist in Room
      * for [pdfFile] whenever it is imported, updated, or OCR'd — without needing any AI call.
+     *
+     * Incremental preservation: when `!forceRebuild`, preserves `isIndexed` and `isAnalyzed`
+     * flags for all unchanged pages whose content hash matches their checkpoint, avoiding
+     * full-document re-indexing after single-page edits or partial OCR waves.
      */
     suspend fun ensureExtractedStructure(
         pdfFile: PdfFileEntity,
         pages: List<PdfPageEntity>,
         forceRebuild: Boolean = false
     ): DocumentExtractionStructure {
+        val docPages = pages.filter { it.pdfFileId == pdfFile.id }.sortedBy { it.pageNumber }
         val existingBlocks = if (!forceRebuild) dao.getBlocksForDocument(pdfFile.id) else emptyList()
         val existingChunks = if (!forceRebuild) dao.getSemanticChunksForDocument(pdfFile.id) else emptyList()
+        val checkpointsByPage = if (!forceRebuild) {
+            dao.getPageCheckpointsForDocument(pdfFile.id).associateBy { it.pageNumber }
+        } else {
+            emptyMap()
+        }
 
-        if (!forceRebuild && existingBlocks.isNotEmpty() && existingChunks.isNotEmpty()) {
+        val currentPageHashByNum = docPages.associate { p ->
+            p.pageNumber to effectivePageHash(p)
+        }
+
+        // Determine if any page changed since the existing blocks/checkpoints were built
+        val existingBlocksByPage = existingBlocks.groupBy { it.pageNumber }
+        val totalExpectedPages = maxOf(pdfFile.pageCount, docPages.maxOfOrNull { it.pageNumber } ?: 0)
+        val changedPageNums = mutableSetOf<Int>()
+        if (forceRebuild || existingBlocks.isEmpty()) {
+            changedPageNums.addAll(1..totalExpectedPages)
+        } else {
+            for (pNum in 1..totalExpectedPages) {
+                val page = docPages.firstOrNull { it.pageNumber == pNum }
+                val prevBlocks = existingBlocksByPage[pNum].orEmpty()
+                val cp = checkpointsByPage[pNum]
+                val curHash = currentPageHashByNum[pNum].orEmpty()
+                val prevWasOcrPending = prevBlocks.any { it.extractionStatus != BlockExtractionStatus.COMPLETED }
+                val nowNeedsOcr = page == null || DocumentStructureExtractor.pageNeedsVisionOcr(page)
+                val hashChanged = cp != null && cp.outputHash.isNotBlank() && curHash.isNotBlank() && cp.outputHash != curHash
+                val contentLengthDrifted = page != null && !nowNeedsOcr && prevBlocks.isNotEmpty() &&
+                    !prevWasOcrPending &&
+                    kotlin.math.abs(prevBlocks.sumOf { it.content.length } - page.extractedText.trim().length) > 120
+                if (prevBlocks.isEmpty() || (prevWasOcrPending && !nowNeedsOcr) || hashChanged || contentLengthDrifted) {
+                    changedPageNums += pNum
+                }
+            }
+        }
+
+        if (!forceRebuild && changedPageNums.isEmpty() && existingBlocks.isNotEmpty() && existingChunks.isNotEmpty()) {
             val totalBatches = existingChunks.maxOfOrNull { it.batchIndex }?.plus(1) ?: 0
             val indexedIds = existingBlocks.filter { it.isIndexed }.map { it.blockId }.toSet()
             val coverage = DocumentStructureExtractor.computeCoverage(
                 pdfFile = pdfFile,
-                pages = pages,
+                pages = docPages,
                 blocks = existingBlocks,
                 chunks = existingChunks,
                 indexedBlockIds = indexedIds
@@ -107,18 +154,78 @@ class DocumentIntelligenceEngine(
 
         val extracted = DocumentStructureExtractor.extractStructureForDocument(
             pdfFile = pdfFile,
-            pages = pages
+            pages = docPages
         )
+
+        // Preserve `isIndexed` for blocks on unchanged pages and `isAnalyzed` for chunks whose pages are all unchanged & indexed
+        val preservedIndexedBlockIds = if (!forceRebuild) {
+            existingBlocks
+                .filter { it.isIndexed && it.pageNumber !in changedPageNums }
+                .map { it.blockId }
+                .toSet()
+        } else {
+            emptySet()
+        }
+        val indexedUnchangedPages = if (!forceRebuild) {
+            checkpointsByPage.values
+                .filter { cp ->
+                    cp.pageNumber !in changedPageNums &&
+                        cp.stage == PageProcessingStage.KNOWLEDGE_INDEXED &&
+                        cp.processingVersion == ProcessingPipelineVersion.CURRENT &&
+                        cp.indexedContentHash.isNotBlank() &&
+                        cp.indexedContentHash == currentPageHashByNum[cp.pageNumber]
+                }
+                .map { it.pageNumber }
+                .toSet()
+        } else {
+            emptySet()
+        }
+
+        val finalBlocks = extracted.blocks.map { block ->
+            val keepIndexed = block.blockId in preservedIndexedBlockIds ||
+                (block.pageNumber in indexedUnchangedPages && block.extractionStatus == BlockExtractionStatus.COMPLETED)
+            if (keepIndexed) block.copy(isIndexed = true) else block
+        }
+        val finalChunks = extracted.chunks.map { chunk ->
+            val chunkPages = chunk.pageNumbers()
+            val allPagesAlreadyIndexed = chunkPages.isNotEmpty() && chunkPages.all { it in indexedUnchangedPages }
+            if (allPagesAlreadyIndexed) chunk.copy(isAnalyzed = true) else chunk
+        }
+
         dao.deleteBlocksForDocument(pdfFile.id)
         dao.deleteSemanticChunksForDocument(pdfFile.id)
-        if (extracted.blocks.isNotEmpty()) {
-            dao.upsertBlocks(extracted.blocks)
+        if (finalBlocks.isNotEmpty()) {
+            dao.upsertBlocks(finalBlocks)
         }
-        if (extracted.chunks.isNotEmpty()) {
-            dao.upsertSemanticChunks(extracted.chunks)
+        if (finalChunks.isNotEmpty()) {
+            dao.upsertSemanticChunks(finalChunks)
         }
-        dao.upsertCoverage(extracted.initialCoverage)
-        return extracted
+
+        val finalCoverage = DocumentStructureExtractor.computeCoverage(
+            pdfFile = pdfFile,
+            pages = docPages,
+            blocks = finalBlocks,
+            chunks = finalChunks,
+            indexedBlockIds = finalBlocks.filter { it.isIndexed }.map { it.blockId }.toSet()
+        )
+        dao.upsertCoverage(finalCoverage)
+        return DocumentExtractionStructure(
+            blocks = finalBlocks,
+            chunks = finalChunks,
+            totalBatches = extracted.totalBatches,
+            initialCoverage = finalCoverage
+        )
+    }
+
+    private fun effectivePageHash(page: PdfPageEntity): String {
+        return page.pageHash.ifBlank {
+            ContentHashUtil.computePageHash(
+                pageNumber = page.pageNumber,
+                extractedText = page.extractedText,
+                headings = page.headings,
+                hasDiagramOrImage = page.hasDiagramOrImage
+            )
+        }
     }
 
     /**
@@ -136,9 +243,12 @@ class DocumentIntelligenceEngine(
         language: AppLanguage,
         userSelectedModel: GeminiModelOption,
         forceRebuild: Boolean = false,
+        runCrossLinkSynthesis: Boolean = true,
         onProgress: (KnowledgeMapBuildProgress) -> Unit = {}
     ): KnowledgeMapBuildResult {
         val docPages = pages.filter { it.pdfFileId == pdfFile.id }.sortedBy { it.pageNumber }
+        val docFingerprint = pdfFile.contentHash.ifBlank { pdfFile.id }
+        val pageHashByNumber = docPages.associate { it.pageNumber to effectivePageHash(it) }
         val materialHash = ContentHashUtil.computeMaterialHash(
             files = listOf(pdfFile),
             pages = docPages,
@@ -147,13 +257,30 @@ class DocumentIntelligenceEngine(
 
         val existingMap = dao.getKnowledgeMapForDocument(pdfFile.id)
         val existingTopics = existingMap?.let { dao.getTopicsForMap(it.mapId) }.orEmpty()
+        val existingJob = dao.getProcessingJob(pdfFile.id)
+        val checkpointsByPage = dao.getPageCheckpointsForDocument(pdfFile.id)
+            .associateBy { it.pageNumber }
+            .toMutableMap()
 
-        // Smart cache hit: document already fully analyzed for this exact content hash!
+        // Smart cache hit: document already fully analyzed for this exact content hash & pipeline version!
+        val allExtractablePagesCheckpointed = docPages
+            .filter { !DocumentStructureExtractor.pageNeedsVisionOcr(it) }
+            .let { extractable ->
+                extractable.isNotEmpty() && extractable.all { p ->
+                    val cp = checkpointsByPage[p.pageNumber]
+                    cp != null &&
+                        cp.stage == PageProcessingStage.KNOWLEDGE_INDEXED &&
+                        cp.processingVersion == ProcessingPipelineVersion.CURRENT &&
+                        cp.indexedContentHash == pageHashByNumber[p.pageNumber]
+                }
+            }
+
         if (!forceRebuild &&
             existingMap != null &&
             existingMap.materialHash == materialHash &&
             existingMap.status == "COMPLETED" &&
-            existingTopics.isNotEmpty()
+            existingTopics.isNotEmpty() &&
+            (existingJob == null || existingJob.processingVersion == ProcessingPipelineVersion.CURRENT || allExtractablePagesCheckpointed)
         ) {
             val existingCoverage = dao.getCoverageForDocument(pdfFile.id)
                 ?: ensureExtractedStructure(pdfFile, docPages, forceRebuild = false).initialCoverage
@@ -175,19 +302,17 @@ class DocumentIntelligenceEngine(
             existingMap != null &&
             existingMap.materialHash == materialHash &&
             existingMap.lastCompletedBatchIndex >= 0
-        // Incremental page-aware merge: when new scanned pages finish Vision OCR, materialHash
-        // updates, so we preserve all previously indexed topics and only index batches containing
-        // newly extracted/OCR'd pages instead of discarding progress or re-sending old pages!
         val canIncrementalPageMerge = !forceRebuild &&
             !canExactResume &&
             existingMap != null &&
             existingTopics.isNotEmpty()
         val preserveExistingTopics = canExactResume || canIncrementalPageMerge
 
+        // Incremental structure update: preserves isIndexed & isAnalyzed for unchanged pages!
         val structure = ensureExtractedStructure(
             pdfFile = pdfFile,
             pages = docPages,
-            forceRebuild = forceRebuild || !canExactResume
+            forceRebuild = forceRebuild
         )
 
         val mapId = existingMap?.mapId ?: "km_${pdfFile.id}"
@@ -229,17 +354,45 @@ class DocumentIntelligenceEngine(
                 updatedAtMillis = System.currentTimeMillis()
             )
             dao.upsertKnowledgeMap(emptyMap)
+            dao.upsertProcessingJob(
+                DocumentProcessingJobEntity(
+                    documentId = pdfFile.id,
+                    subjectId = pdfFile.subjectId,
+                    documentName = pdfFile.displayName,
+                    documentFingerprint = docFingerprint,
+                    processingVersion = ProcessingPipelineVersion.CURRENT,
+                    currentStage = PageProcessingStage.OCR_REQUIRED,
+                    status = "PARTIAL",
+                    totalPages = structure.initialCoverage.totalPages,
+                    completedPages = 0,
+                    ocrRequiredPages = pendingOcr,
+                    ocrCompletedPages = structure.initialCoverage.ocrCompletedPages,
+                    failedPages = structure.initialCoverage.failedPages,
+                    crossLinksTopicsHash = existingJob?.crossLinksTopicsHash.orEmpty(),
+                    lastError = errDetail.take(300),
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            )
             return KnowledgeMapBuildResult(emptyMap, preservedTopics, structure.initialCoverage)
         }
 
         val startBatchIndex = if (canExactResume) existingMap!!.lastCompletedBatchIndex + 1 else 0
-        val alreadyIndexedPages: Set<Int> = if (canIncrementalPageMerge) {
-            existingTopics.flatMap { DocumentStructureExtractor.parseJsonIntList(it.pageNumbersJson) }.toSet()
-        } else {
-            emptySet()
-        }
         if (!preserveExistingTopics) {
             dao.deleteTopicsForMap(mapId)
+            if (forceRebuild) {
+                // Reset KNOWLEDGE_INDEXED markers while preserving OCR cache
+                val resetCheckpoints = checkpointsByPage.values.map { cp ->
+                    cp.copy(
+                        indexedContentHash = "",
+                        stage = if (cp.stage == PageProcessingStage.KNOWLEDGE_INDEXED) PageProcessingStage.EXTRACTION_VERIFIED else cp.stage,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                }
+                if (resetCheckpoints.isNotEmpty()) {
+                    dao.upsertPageCheckpoints(resetCheckpoints)
+                    resetCheckpoints.forEach { checkpointsByPage[it.pageNumber] = it }
+                }
+            }
         }
 
         var workingMap = KnowledgeMapEntity(
@@ -258,27 +411,59 @@ class DocumentIntelligenceEngine(
             updatedAtMillis = System.currentTimeMillis()
         )
         dao.upsertKnowledgeMap(workingMap)
+        dao.upsertProcessingJob(
+            DocumentProcessingJobEntity(
+                documentId = pdfFile.id,
+                subjectId = pdfFile.subjectId,
+                documentName = pdfFile.displayName,
+                documentFingerprint = docFingerprint,
+                processingVersion = ProcessingPipelineVersion.CURRENT,
+                currentStage = PageProcessingStage.KNOWLEDGE_INDEXED,
+                status = "RUNNING",
+                totalPages = structure.initialCoverage.totalPages,
+                completedPages = checkpointsByPage.values.count { it.stage == PageProcessingStage.KNOWLEDGE_INDEXED },
+                ocrRequiredPages = structure.initialCoverage.ocrPendingPages,
+                ocrCompletedPages = structure.initialCoverage.ocrCompletedPages,
+                failedPages = structure.initialCoverage.failedPages,
+                crossLinksTopicsHash = if (forceRebuild) "" else existingJob?.crossLinksTopicsHash.orEmpty(),
+                lastError = "",
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
 
         val workingTopics = if (preserveExistingTopics) existingTopics.toMutableList() else mutableListOf()
         val batchSummaries = mutableListOf<String>()
         val validBlockIds = structure.blocks.map { it.blockId }.toSet()
+        val compactToFullBlockId = structure.blocks.associate { b ->
+            DocumentStructureExtractor.formatCompactBlockId(b.pageNumber, b.readingOrder) to b.blockId
+        }
         var newlyAnalyzedBatches = 0
 
-        // Step 2: Process each semantic batch sequentially with retry & persistent checkpointing
+        // Step 2: Process each semantic batch sequentially with deterministic checkpoint skip & auto half-split
         for ((batchIndex, batchChunks) in chunksByBatch) {
             currentCoroutineContext().ensureActive()
-            if (batchIndex < startBatchIndex) continue
 
             val batchPages = batchChunks.flatMap { it.pageNumbers() }.distinct().sorted()
             val batchBlockIds = batchChunks.flatMap { DocumentStructureExtractor.parseJsonStringList(it.blockIdsJson) }.distinct()
 
-            // Skip batches whose pages were ALREADY indexed in an earlier OCR wave
-            if (canIncrementalPageMerge && batchPages.isNotEmpty() && batchPages.all { it in alreadyIndexedPages }) {
+            // Deterministic checkpoint skip: NEVER relies solely on Gemini's pageNumbersJson!
+            val allPagesDeterministicallyIndexed = !forceRebuild && batchPages.isNotEmpty() && batchPages.all { pNum ->
+                val cp = checkpointsByPage[pNum]
+                val expectedHash = pageHashByNumber[pNum].orEmpty()
+                cp != null &&
+                    cp.stage == PageProcessingStage.KNOWLEDGE_INDEXED &&
+                    cp.processingVersion == ProcessingPipelineVersion.CURRENT &&
+                    cp.indexedContentHash.isNotBlank() &&
+                    cp.indexedContentHash == expectedHash
+            }
+            val exactResumeCompleted = canExactResume && batchIndex < startBatchIndex
+
+            if (exactResumeCompleted || allPagesDeterministicallyIndexed || (!forceRebuild && batchChunks.all { it.isAnalyzed })) {
                 dao.markBatchChunksAnalyzed(pdfFile.id, batchIndex)
                 batchBlockIds.chunked(400).forEach { slice -> dao.markBlocksIndexed(slice) }
                 workingMap = workingMap.copy(
-                    completedBatches = (batchIndex + 1).coerceAtMost(totalBatches),
-                    lastCompletedBatchIndex = batchIndex,
+                    completedBatches = maxOf(workingMap.completedBatches, (batchIndex + 1).coerceAtMost(totalBatches)),
+                    lastCompletedBatchIndex = maxOf(workingMap.lastCompletedBatchIndex, batchIndex),
                     updatedAtMillis = System.currentTimeMillis()
                 )
                 continue
@@ -300,53 +485,34 @@ class DocumentIntelligenceEngine(
                 )
             )
 
-            val batchText = batchChunks.joinToString("\n\n=====\n\n") { chunk ->
-                "### SECTION: ${chunk.sectionTitle} | CHUNK: ${chunk.chunkId} | PAGES: ${chunk.pageNumbersCsv}\n${chunk.content}"
-            }
-            val denseBatch = batchChunks.any { it.hasTable || it.hasEquation }
             val existingMainTitles = workingTopics
                 .filter { it.level == 0 }
                 .map { it.title }
                 .distinct()
 
-            var rawBatchJson: String? = null
-            var batchErr: Exception? = null
-
-            for (attempt in 0..DocumentIntelligenceModelConfig.MAX_BATCH_RETRIES) {
-                currentCoroutineContext().ensureActive()
-                try {
-                    rawBatchJson = aiService.analyzeKnowledgeMapBatch(
-                        documentName = pdfFile.displayName,
-                        batchIndex = batchIndex,
-                        totalBatches = totalBatches,
-                        batchContent = batchText,
-                        existingMainTopicTitles = existingMainTitles,
-                        language = language,
-                        userSelectedModel = userSelectedModel,
-                        denseBatch = denseBatch
-                    )
-                    batchErr = null
-                    break
-                } catch (e: CancellationException) {
-                    // Save checkpoint immediately before rethrowing cooperative cancellation!
-                    val pausedMap = workingMap.copy(
-                        status = "PARTIAL",
-                        lastError = "Paused at batch ${batchIndex + 1}/$totalBatches",
-                        updatedAtMillis = System.currentTimeMillis()
-                    )
-                    dao.upsertKnowledgeMap(pausedMap)
-                    throw e
-                } catch (e: Exception) {
-                    batchErr = e
-                    Log.w(DOC_INTEL_TAG, "Batch ${batchIndex + 1}/$totalBatches attempt ${attempt + 1} failed", e)
-                    if (attempt < DocumentIntelligenceModelConfig.MAX_BATCH_RETRIES) {
-                        delay(DocumentIntelligenceModelConfig.RETRY_BASE_DELAY_MS * (attempt + 1))
-                    }
-                }
-            }
-
-            if (rawBatchJson == null) {
-                val failMsg = batchErr?.localizedMessage ?: "Batch ${batchIndex + 1} failed"
+            val batchSliceResult = try {
+                analyzeBatchSliceWithAutoSplit(
+                    pdfFile = pdfFile,
+                    docFingerprint = docFingerprint,
+                    batchIndex = batchIndex,
+                    totalBatches = totalBatches,
+                    sliceChunks = batchChunks,
+                    existingMainTitles = existingMainTitles,
+                    language = language,
+                    userSelectedModel = userSelectedModel,
+                    validBlockIds = validBlockIds,
+                    compactToFullBlockId = compactToFullBlockId
+                )
+            } catch (e: CancellationException) {
+                val pausedMap = workingMap.copy(
+                    status = "PARTIAL",
+                    lastError = "Paused at batch ${batchIndex + 1}/$totalBatches",
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+                dao.upsertKnowledgeMap(pausedMap)
+                throw e
+            } catch (e: Exception) {
+                val failMsg = e.localizedMessage ?: "Batch ${batchIndex + 1} failed"
                 workingMap = workingMap.copy(
                     status = if (workingMap.completedBatches > 0) "PARTIAL" else "FAILED",
                     lastError = failMsg.take(400),
@@ -354,24 +520,35 @@ class DocumentIntelligenceEngine(
                     updatedAtMillis = System.currentTimeMillis()
                 )
                 dao.upsertKnowledgeMap(workingMap)
-                val partialCoverage = recomputeAndSaveCoverage(pdfFile, docPages, workingTopics)
+                dao.upsertProcessingJob(
+                    DocumentProcessingJobEntity(
+                        documentId = pdfFile.id,
+                        subjectId = pdfFile.subjectId,
+                        documentName = pdfFile.displayName,
+                        documentFingerprint = docFingerprint,
+                        processingVersion = ProcessingPipelineVersion.CURRENT,
+                        currentStage = PageProcessingStage.FAILED,
+                        status = if (workingMap.completedBatches > 0) "PARTIAL" else "FAILED",
+                        totalPages = structure.initialCoverage.totalPages,
+                        completedPages = checkpointsByPage.values.count { it.stage == PageProcessingStage.KNOWLEDGE_INDEXED },
+                        ocrRequiredPages = structure.initialCoverage.ocrPendingPages,
+                        ocrCompletedPages = structure.initialCoverage.ocrCompletedPages,
+                        failedPages = structure.initialCoverage.failedPages,
+                        crossLinksTopicsHash = existingJob?.crossLinksTopicsHash.orEmpty(),
+                        lastError = failMsg.take(300),
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                )
+                recomputeAndSaveCoverage(pdfFile, docPages, workingTopics)
                 throw IllegalStateException(
                     "Batch ${batchIndex + 1}/$totalBatches failed ($failMsg). Progress saved through batch ${workingMap.completedBatches}; tap Resume to continue.",
-                    batchErr
+                    e
                 )
             }
 
-            val batchChunkIds = batchChunks.map { it.chunkId }
             newlyAnalyzedBatches++
-
-            val (batchSummary, parsedDrafts) = parseBatchTopicsJson(
-                rawJson = rawBatchJson,
-                validBlockIds = validBlockIds,
-                fallbackBlockIds = batchBlockIds,
-                fallbackChunkIds = batchChunkIds,
-                fallbackPages = batchPages
-            )
-            if (batchSummary.isNotBlank()) batchSummaries += batchSummary
+            batchSummaries.addAll(batchSliceResult.first)
+            val parsedDrafts = batchSliceResult.second
 
             // Merge parsed drafts into workingTopics (deduplicating across non-consecutive pages!)
             val merged = mergeDraftsIntoTopics(
@@ -393,18 +570,52 @@ class DocumentIntelligenceEngine(
             val blocksToMarkIndexed = (referencedBlockIds + batchBlockIds).distinct()
             blocksToMarkIndexed.chunked(400).forEach { slice -> dao.markBlocksIndexed(slice) }
 
+            // Record deterministic per-page KNOWLEDGE_INDEXED checkpoints keyed strictly by (documentId, pageNumber)
+            val nowMs = System.currentTimeMillis()
+            val updatedPageCheckpoints = batchPages.map { pNum ->
+                val prev = checkpointsByPage[pNum]
+                val pHash = pageHashByNumber[pNum].orEmpty()
+                val modelId = DocumentIntelligenceModelConfig.batchIndexingModel(
+                    userSelectedModel,
+                    denseBatch = batchChunks.any { it.hasTable || it.hasEquation }
+                ).modelId
+                (prev ?: PageProcessingCheckpointEntity(
+                    checkpointId = "${pdfFile.id}::p$pNum",
+                    documentId = pdfFile.id,
+                    subjectId = pdfFile.subjectId,
+                    pageNumber = pNum
+                )).copy(
+                    stage = PageProcessingStage.KNOWLEDGE_INDEXED,
+                    processingVersion = ProcessingPipelineVersion.CURRENT,
+                    outputHash = pHash,
+                    indexedContentHash = pHash,
+                    modelUsed = modelId,
+                    status = "COMPLETED",
+                    processCount = (prev?.processCount ?: 0) + 1,
+                    lastReprocessReason = if (prev != null && prev.stage == PageProcessingStage.KNOWLEDGE_INDEXED) {
+                        if (forceRebuild) "manual_force_rebuild" else "content_hash_changed"
+                    } else prev?.lastReprocessReason.orEmpty(),
+                    lastError = "",
+                    updatedAtMillis = nowMs
+                )
+            }
+            if (updatedPageCheckpoints.isNotEmpty()) {
+                dao.upsertPageCheckpoints(updatedPageCheckpoints)
+                updatedPageCheckpoints.forEach { checkpointsByPage[it.pageNumber] = it }
+            }
+
             workingMap = workingMap.copy(
                 completedBatches = batchIndex + 1,
                 lastCompletedBatchIndex = batchIndex,
                 totalTopics = workingTopics.size,
                 lastError = "",
-                updatedAtMillis = System.currentTimeMillis()
+                updatedAtMillis = nowMs
             )
             dao.upsertKnowledgeMap(workingMap)
             recomputeAndSaveCoverage(pdfFile, docPages, workingTopics)
         }
 
-        // Step 3: Cross-batch relationship linking & document overview synthesis
+        // Step 3: Cross-batch relationship linking & single final document overview synthesis
         onProgress(
             KnowledgeMapBuildProgress(
                 documentId = pdfFile.id,
@@ -424,24 +635,43 @@ class DocumentIntelligenceEngine(
         var finalOverview = batchSummaries.take(5).joinToString(" ").take(1_800)
             .ifBlank { existingMap?.overview.orEmpty() }
 
-        if (linkedTopics.size >= 2 && (newlyAnalyzedBatches > 0 || finalOverview.isBlank())) {
+        val topicsHash = TokenEstimator.shortSha256(
+            linkedTopics.sortedBy { it.normalizedTitle }
+                .joinToString("|") { "${it.normalizedTitle}:${it.pageNumbersJson}" }
+        )
+        var resolvedCrossLinksHash = existingJob?.crossLinksTopicsHash.orEmpty()
+
+        val shouldRunSynthesis = runCrossLinkSynthesis &&
+            linkedTopics.size >= 2 &&
+            (forceRebuild || resolvedCrossLinksHash != topicsHash || finalOverview.isBlank()) &&
+            (newlyAnalyzedBatches > 0 || finalOverview.isBlank() || resolvedCrossLinksHash != topicsHash)
+
+        if (shouldRunSynthesis) {
             runCatching {
                 val outlineDigest = linkedTopics.take(90).joinToString("\n") { t ->
                     val indent = "  ".repeat(t.level.coerceIn(0, 2))
                     val pagesList = DocumentStructureExtractor.parseJsonIntList(t.pageNumbersJson)
                     "$indent- [${t.nodeType}] ${t.title} (pages: ${pagesList.joinToString(",")}) — ${t.summary.take(140)}"
                 }
-                val synthJson = aiService.synthesizeKnowledgeMapCrossLinks(
-                    documentName = pdfFile.displayName,
-                    topicOutlineDigest = outlineDigest,
-                    language = language,
-                    userSelectedModel = userSelectedModel
-                )
+                val synthJson = crossLinkSynthesizerOverride?.invoke(outlineDigest)
+                    ?: aiService.synthesizeKnowledgeMapCrossLinks(
+                        documentName = pdfFile.displayName,
+                        topicOutlineDigest = outlineDigest,
+                        language = language,
+                        userSelectedModel = userSelectedModel,
+                        auditContext = AiCallAuditContext(
+                            documentId = pdfFile.id,
+                            documentFingerprint = docFingerprint,
+                            stage = "KNOWLEDGE_MAP_SYNTHESIS",
+                            pageNumbersCsv = "1-${pdfFile.pageCount}"
+                        )
+                    )
                 val (synthOverview, extraLinks) = parseCrossLinksJson(synthJson)
                 if (synthOverview.isNotBlank()) finalOverview = synthOverview.take(2_500)
                 if (extraLinks.isNotEmpty()) {
                     applySynthesizedCrossLinks(linkedTopics, extraLinks)
                 }
+                resolvedCrossLinksHash = topicsHash
             }.onFailure { err ->
                 if (err is CancellationException) throw err
                 Log.w(DOC_INTEL_TAG, "Cross-link synthesis skipped safely: ${err.message}")
@@ -450,6 +680,19 @@ class DocumentIntelligenceEngine(
 
         dao.upsertTopics(linkedTopics)
         val finalCoverage = recomputeAndSaveCoverage(pdfFile, docPages, linkedTopics)
+
+        // Deterministic scientific quality validation (non-destructive)
+        val currentBlocks = dao.getBlocksForDocument(pdfFile.id)
+        val currentChunks = dao.getSemanticChunksForDocument(pdfFile.id)
+        val qualityReport = KnowledgeMapQualityValidator.validate(
+            pages = docPages,
+            blocks = currentBlocks,
+            chunks = currentChunks,
+            topics = linkedTopics
+        )
+        if (!qualityReport.isValid) {
+            Log.i(DOC_INTEL_TAG, "KnowledgeMapQualityValidator notices for ${pdfFile.displayName}: ${qualityReport.warnings.joinToString("; ")}")
+        }
 
         val finalStatus = if (finalCoverage.ocrPendingPages > 0 || finalCoverage.failedPages > 0) {
             "PARTIAL"
@@ -467,6 +710,26 @@ class DocumentIntelligenceEngine(
             updatedAtMillis = System.currentTimeMillis()
         )
         dao.upsertKnowledgeMap(completedMap)
+        dao.upsertProcessingJob(
+            DocumentProcessingJobEntity(
+                documentId = pdfFile.id,
+                subjectId = pdfFile.subjectId,
+                documentName = pdfFile.displayName,
+                documentFingerprint = docFingerprint,
+                processingVersion = ProcessingPipelineVersion.CURRENT,
+                currentStage = PageProcessingStage.KNOWLEDGE_INDEXED,
+                status = finalStatus,
+                totalPages = finalCoverage.totalPages,
+                completedPages = checkpointsByPage.values.count { it.stage == PageProcessingStage.KNOWLEDGE_INDEXED },
+                ocrRequiredPages = finalCoverage.ocrPendingPages,
+                ocrCompletedPages = finalCoverage.ocrCompletedPages,
+                failedPages = finalCoverage.failedPages,
+                needsReviewPages = checkpointsByPage.values.count { it.status == "NEEDS_REVIEW" },
+                crossLinksTopicsHash = resolvedCrossLinksHash,
+                lastError = "",
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
 
         onProgress(
             KnowledgeMapBuildProgress(
@@ -485,6 +748,107 @@ class DocumentIntelligenceEngine(
             topics = linkedTopics,
             coverage = finalCoverage
         )
+    }
+
+    /**
+     * Executes Knowledge Map batch analysis on [sliceChunks].
+     * If Gemini truncates output (`MAX_TOKENS`), automatically halves [sliceChunks] and analyzes
+     * each smaller slice cleanly so zero topics/equations are lost without blind retries.
+     */
+    private suspend fun analyzeBatchSliceWithAutoSplit(
+        pdfFile: PdfFileEntity,
+        docFingerprint: String,
+        batchIndex: Int,
+        totalBatches: Int,
+        sliceChunks: List<SemanticChunkEntity>,
+        existingMainTitles: List<String>,
+        language: AppLanguage,
+        userSelectedModel: GeminiModelOption,
+        validBlockIds: Set<String>,
+        compactToFullBlockId: Map<String, String>
+    ): Pair<List<String>, List<BatchTopicDraft>> {
+        val slicePages = sliceChunks.flatMap { it.pageNumbers() }.distinct().sorted()
+        val sliceBlockIds = sliceChunks.flatMap { DocumentStructureExtractor.parseJsonStringList(it.blockIdsJson) }.distinct()
+        val sliceChunkIds = sliceChunks.map { it.chunkId }
+        val batchText = sliceChunks.joinToString("\n\n===\n\n") { chunk ->
+            "### ${chunk.sectionTitle} | P:${chunk.pageNumbersCsv}\n${chunk.content}"
+        }
+        val denseBatch = sliceChunks.any { it.hasTable || it.hasEquation }
+
+        var rawBatchJson: String? = null
+        var lastError: Exception? = null
+
+        for (attempt in 0..DocumentIntelligenceModelConfig.MAX_BATCH_RETRIES) {
+            currentCoroutineContext().ensureActive()
+            try {
+                rawBatchJson = batchAnalyzerOverride?.invoke(
+                    batchIndex,
+                    totalBatches,
+                    batchText,
+                    existingMainTitles,
+                    denseBatch
+                ) ?: aiService.analyzeKnowledgeMapBatch(
+                    documentName = pdfFile.displayName,
+                    batchIndex = batchIndex,
+                    totalBatches = totalBatches,
+                    batchContent = batchText,
+                    existingMainTopicTitles = existingMainTitles,
+                    language = language,
+                    userSelectedModel = userSelectedModel,
+                    denseBatch = denseBatch,
+                    auditContext = AiCallAuditContext(
+                        documentId = pdfFile.id,
+                        documentFingerprint = docFingerprint,
+                        stage = "KNOWLEDGE_MAP_BATCH",
+                        pageNumbersCsv = slicePages.joinToString(","),
+                        batchIndex = batchIndex
+                    )
+                )
+                lastError = null
+                break
+            } catch (e: CancellationException) {
+                throw e
+            } catch (trunc: MaxTokensTruncatedException) {
+                if (sliceChunks.size >= 2) {
+                    val mid = sliceChunks.size / 2
+                    Log.w(DOC_INTEL_TAG, "Batch ${batchIndex + 1} hit MAX_TOKENS on ${sliceChunks.size} chunks; auto-splitting into $mid + ${sliceChunks.size - mid}")
+                    val left = analyzeBatchSliceWithAutoSplit(
+                        pdfFile, docFingerprint, batchIndex, totalBatches,
+                        sliceChunks.subList(0, mid), existingMainTitles, language, userSelectedModel,
+                        validBlockIds, compactToFullBlockId
+                    )
+                    val updatedTitles = (existingMainTitles + left.second.filter { it.level == 0 }.map { it.title }).distinct()
+                    val right = analyzeBatchSliceWithAutoSplit(
+                        pdfFile, docFingerprint, batchIndex, totalBatches,
+                        sliceChunks.subList(mid, sliceChunks.size), updatedTitles, language, userSelectedModel,
+                        validBlockIds, compactToFullBlockId
+                    )
+                    return (left.first + right.first) to (left.second + right.second)
+                }
+                lastError = trunc
+                break
+            } catch (e: Exception) {
+                lastError = e
+                Log.w(DOC_INTEL_TAG, "Batch ${batchIndex + 1}/$totalBatches attempt ${attempt + 1} failed", e)
+                if (attempt < DocumentIntelligenceModelConfig.MAX_BATCH_RETRIES) {
+                    delay(DocumentIntelligenceModelConfig.RETRY_BASE_DELAY_MS * (attempt + 1))
+                }
+            }
+        }
+
+        if (rawBatchJson == null) {
+            throw lastError ?: IllegalStateException("Batch ${batchIndex + 1} returned null response")
+        }
+
+        val (summary, drafts) = parseBatchTopicsJson(
+            rawJson = rawBatchJson,
+            validBlockIds = validBlockIds,
+            compactToFullBlockId = compactToFullBlockId,
+            fallbackBlockIds = sliceBlockIds,
+            fallbackChunkIds = sliceChunkIds,
+            fallbackPages = slicePages
+        )
+        return listOfNotNull(summary.takeIf { it.isNotBlank() }) to drafts
     }
 
     private suspend fun recomputeAndSaveCoverage(
@@ -513,6 +877,7 @@ class DocumentIntelligenceEngine(
         internal fun parseBatchTopicsJson(
             rawJson: String,
             validBlockIds: Set<String>,
+            compactToFullBlockId: Map<String, String> = emptyMap(),
             fallbackBlockIds: List<String>,
             fallbackChunkIds: List<String>,
             fallbackPages: List<Int>
@@ -544,7 +909,10 @@ class DocumentIntelligenceEngine(
                 val pages = if (rawPages.isNotEmpty()) rawPages else fallbackPages
 
                 val rawBlocks = readStringArray(obj.optJSONArray("blockIds"))
-                    .filter { it in validBlockIds }
+                    .mapNotNull { ref ->
+                        DocumentStructureExtractor.resolveBlockIdReference(ref, compactToFullBlockId, validBlockIds)
+                    }
+                    .distinct()
                 val blocks = if (rawBlocks.isNotEmpty()) rawBlocks else fallbackBlockIds
 
                 drafts += BatchTopicDraft(

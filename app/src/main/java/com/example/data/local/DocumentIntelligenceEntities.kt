@@ -227,3 +227,115 @@ data class TopicExplanationEntity(
     val modelUsed: String = "",
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
+
+object ProcessingPipelineVersion {
+    const val CURRENT: Int = 2
+}
+
+object PageProcessingStage {
+    const val REGISTERED = "REGISTERED"
+    const val NATIVE_EXTRACTED = "NATIVE_EXTRACTED"
+    const val EXTRACTION_VERIFIED = "EXTRACTION_VERIFIED"
+    const val OCR_REQUIRED = "OCR_REQUIRED"
+    const val OCR_COMPLETED = "OCR_COMPLETED"
+    const val OCR_VERIFIED = "OCR_VERIFIED"
+    const val STRUCTURE_EXTRACTED = "STRUCTURE_EXTRACTED"
+    const val CHUNKS_CREATED = "CHUNKS_CREATED"
+    const val KNOWLEDGE_INDEXED = "KNOWLEDGE_INDEXED"
+    const val FAILED = "FAILED"
+    const val NEEDS_REVIEW = "NEEDS_REVIEW"
+}
+
+/**
+ * Deterministic per-page checkpoint ledger keyed strictly by (documentId, pageNumber).
+ * NEVER relies on Gemini's pageNumbersJson citations to decide whether a page was already indexed.
+ */
+@Entity(
+    tableName = "page_processing_checkpoints",
+    indices = [
+        Index(value = ["documentId", "pageNumber"], unique = true),
+        Index(value = ["subjectId"]),
+        Index(value = ["stage"])
+    ]
+)
+data class PageProcessingCheckpointEntity(
+    @PrimaryKey val checkpointId: String, // "${documentId}::p${pageNumber}"
+    val documentId: String,
+    val subjectId: String,
+    val pageNumber: Int,
+    val stage: String = PageProcessingStage.REGISTERED,
+    val processingVersion: Int = ProcessingPipelineVersion.CURRENT,
+    val inputHash: String = "",
+    val outputHash: String = "",
+    val indexedContentHash: String = "",
+    val extractionMethod: String = "",
+    val extractionQualityScore: Int = 0,
+    val ocrConfidence: Int = 0,
+    val modelUsed: String = "",
+    val status: String = "PENDING", // PENDING, COMPLETED, NEEDS_REVIEW, FAILED
+    val retryCount: Int = 0,
+    val processCount: Int = 0,
+    val lastReprocessReason: String = "",
+    val lastError: String = "",
+    val lastUsageJson: String = "",
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+/**
+ * Persistent page-level OCR result cache keyed by deterministic composite key:
+ * SHA-256(docFingerprint | pageNumber | imageFingerprint | ocrModel | ocrConfigKey | processingVersion).
+ * Prevents re-OCR on crash recovery, duplicate imports, or repeated indexing passes.
+ */
+@Entity(
+    tableName = "ocr_result_cache",
+    indices = [
+        Index(value = ["documentFingerprint", "pageNumber"]),
+        Index(value = ["updatedAtMillis"])
+    ]
+)
+data class OcrResultCacheEntity(
+    @PrimaryKey val cacheKey: String,
+    val documentFingerprint: String,
+    val pageNumber: Int,
+    val imageFingerprint: String,
+    val ocrModel: String,
+    val ocrConfigKey: String,
+    val processingVersion: Int = ProcessingPipelineVersion.CURRENT,
+    val extractedText: String,
+    val hasDiagram: Boolean = false,
+    val ocrConfidence: Int = 0,
+    val qualityWarningsJson: String = "[]",
+    val tokensUsed: Int = 0,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+/**
+ * Persistent document-level processing job & cross-link fingerprint ledger.
+ * Guarantees idempotent resume, prevents duplicate Cross-Link Synthesis, and powers Diagnostics.
+ */
+@Entity(
+    tableName = "document_processing_jobs",
+    indices = [
+        Index(value = ["subjectId"]),
+        Index(value = ["documentFingerprint"])
+    ]
+)
+data class DocumentProcessingJobEntity(
+    @PrimaryKey val documentId: String,
+    val subjectId: String,
+    val documentName: String,
+    val documentFingerprint: String,
+    val processingVersion: Int = ProcessingPipelineVersion.CURRENT,
+    val currentStage: String = PageProcessingStage.REGISTERED,
+    val status: String = "PENDING", // PENDING, RUNNING, PARTIAL, COMPLETED, NEEDS_REVIEW, FAILED
+    val totalPages: Int = 0,
+    val completedPages: Int = 0,
+    val ocrRequiredPages: Int = 0,
+    val ocrCompletedPages: Int = 0,
+    val failedPages: Int = 0,
+    val needsReviewPages: Int = 0,
+    val crossLinksTopicsHash: String = "",
+    val lastError: String = "",
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+

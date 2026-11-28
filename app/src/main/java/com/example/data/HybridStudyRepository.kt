@@ -29,10 +29,12 @@ import com.example.data.remote.StudyCloudRepository
 import com.example.data.remote.StudyFlashcard
 import com.example.data.remote.StudySubject
 import com.example.data.remote.TutorChatMessage
+import com.example.domain.ai.TokenEstimator
 import com.example.domain.study.RecallQuality
 import com.example.domain.study.Sm2Scheduler
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
+import java.util.concurrent.ConcurrentHashMap
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -678,6 +680,9 @@ class HybridStudyRepository(
         localWorkspaceDao.deleteDocumentAiMemory(pdfFileId)
     }
 
+    private val lastSyncedMapHashByDocId = ConcurrentHashMap<String, String>()
+    private val lastSyncedExplanationHashById = ConcurrentHashMap<String, String>()
+
     // --- FULL DOCUMENT INTELLIGENCE CLOUD SYNC & HYDRATION ---
     suspend fun syncKnowledgeMapAndTopics(
         map: KnowledgeMapEntity,
@@ -685,12 +690,30 @@ class HybridStudyRepository(
         coverage: DocumentCoverageEntity
     ): Result<Unit> {
         if (activeCloudUid() == null) return Result.success(Unit)
-        return cloudRepo.syncKnowledgeMapAndTopics(map, topics, coverage)
+        val syncHash = TokenEstimator.shortSha256(
+            "${map.mapId}|${map.materialHash}|${map.status}|${map.completedBatches}|${map.overview.hashCode()}|" +
+                "${topics.size}|${topics.sumOf { it.title.hashCode() + it.pageNumbersJson.hashCode() }}|" +
+                "${coverage.indexedBlocks}|${coverage.ocrPendingPages}|${coverage.isTrulyComplete}"
+        )
+        if (lastSyncedMapHashByDocId[map.documentId] == syncHash) {
+            return Result.success(Unit)
+        }
+        return cloudRepo.syncKnowledgeMapAndTopics(map, topics, coverage).onSuccess {
+            lastSyncedMapHashByDocId[map.documentId] = syncHash
+        }
     }
 
     suspend fun syncTopicExplanation(explanation: TopicExplanationEntity): Result<Unit> {
         if (activeCloudUid() == null) return Result.success(Unit)
-        return cloudRepo.syncTopicExplanation(explanation)
+        val syncHash = TokenEstimator.shortSha256(
+            "${explanation.explanationId}|${explanation.materialHash}|${explanation.fullMarkdown.hashCode()}|${explanation.coveragePercent}"
+        )
+        if (lastSyncedExplanationHashById[explanation.explanationId] == syncHash) {
+            return Result.success(Unit)
+        }
+        return cloudRepo.syncTopicExplanation(explanation).onSuccess {
+            lastSyncedExplanationHashById[explanation.explanationId] = syncHash
+        }
     }
 
     suspend fun hydrateDocumentIntelligenceFromCloud(subjectId: String): Result<Unit> {
