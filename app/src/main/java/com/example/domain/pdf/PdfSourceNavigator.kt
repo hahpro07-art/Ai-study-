@@ -555,6 +555,11 @@ object PdfSourceNavigator {
         return sentences.lastOrNull()?.take(240) ?: cleaned.takeLast(200)
     }
 
+    private val internalBracketNoiseRegex = Regex(
+        """^(?:B\s*:\s*p?\d+_\d+|BLOCK\s*:|CHUNK\s*:|P\d+\s*\|\s*(?:P|H|DEF|EQ|TBL|FIG|LIST|CAP)|PAGE\s*:\s*\d+\s*\|\s*STATUS\s*:|MAIN_TOPIC$|SUBTOPIC$|CONCEPT$|DEFINITION$|PROCESS$|EQUATION$|TABLE$|FIGURE$|CLASSIFICATION$|EXAMPLE$|COMPARISON$|CLINICAL$|p\d+_\d+(?:\s*[,،|]\s*p\d+_\d+)*$)""",
+        RegexOption.IGNORE_CASE
+    )
+
     private fun parseSingleBracketAnchor(
         inside: String,
         statementQuote: String,
@@ -564,7 +569,10 @@ object PdfSourceNavigator {
         fallbackAnchors: List<PdfSourceAnchor>,
         resolveExactBoundingBoxes: Boolean = true
     ): PdfSourceAnchor? {
-        val normalizedInside = normalizeDigits(inside)
+        val normalizedInside = normalizeDigits(inside).trim()
+        if (internalBracketNoiseRegex.containsMatchIn(normalizedInside)) {
+            return null
+        }
 
         // 1. Check structured key-value syntax: [●|docId=...|file=...|p=3|quote=...|bbox=0.1,0.2,0.8,0.06]
         if (normalizedInside.startsWith("●|") ||

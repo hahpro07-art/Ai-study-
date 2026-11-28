@@ -213,9 +213,11 @@ object MathExpressionParser {
      * ASCII arrows/operators, and chemical notation while preserving structural LaTeX commands
      * (`\frac`, `\sqrt`, `\begin{...}`, `^{...}`, `_{...}`) for the AST builder.
      */
+    private val inlineSrcDotStripRegex = Regex("""⟪\u2066?SRC_DOT:\d+\u2069?⟫""")
+
     fun normalizeForMathAst(raw: String): String {
         if (raw.isBlank()) return ""
-        var text = raw.trim()
+        var text = inlineSrcDotStripRegex.replace(raw, "").trim()
             .removePrefix("$$").removeSuffix("$$")
             .removePrefix("\\[").removeSuffix("\\]")
             .removePrefix("\\(").removeSuffix("\\)")
@@ -566,7 +568,7 @@ object MathExpressionParser {
         return text.substring(startInner) to text.length
     }
 
-    private fun toSuperscriptUnicode(s: String): String = s.map { ch ->
+    fun toSuperscriptUnicode(s: String): String = s.map { ch ->
         when (ch) {
             '0' -> '⁰'; '1' -> '¹'; '2' -> '²'; '3' -> '³'; '4' -> '⁴'
             '5' -> '⁵'; '6' -> '⁶'; '7' -> '⁷'; '8' -> '⁸'; '9' -> '⁹'
@@ -576,12 +578,12 @@ object MathExpressionParser {
         }
     }.joinToString("")
 
-    private fun toSubscriptUnicode(s: String): String = s.map { ch ->
+    fun toSubscriptUnicode(s: String): String = s.map { ch ->
         when (ch) {
             '0' -> '₀'; '1' -> '₁'; '2' -> '₂'; '3' -> '₃'; '4' -> '₄'
             '5' -> '₅'; '6' -> '₆'; '7' -> '₇'; '8' -> '₈'; '9' -> '₉'
             '+' -> '₊'; '-' -> '₋'; '−' -> '₋'; '=' -> '₌'; '(' -> '₍'; ')' -> '₎'
-            'a' -> 'ₐ'; 'e' -> 'ₑ'; 'o' -> 'ₒ'; 'x' -> 'ₓ'; 'n' -> 'ₙ'
+            'a' -> 'ₐ'; 'e' -> 'ₑ'; 'o' -> 'ₒ'; 'x' -> 'ₓ'; 'n' -> 'ₙ'; 'r' -> 'ᵣ'; 's' -> 'ₛ'; 't' -> 'ₜ'; 'i' -> 'ᵢ'
             else -> ch
         }
     }.joinToString("")

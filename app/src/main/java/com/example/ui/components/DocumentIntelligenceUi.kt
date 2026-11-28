@@ -408,9 +408,14 @@ fun InteractiveKnowledgeMapSection(
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold
                         )
-                        Text(
-                            text = activeMap.overview,
-                            style = MaterialTheme.typography.bodyMedium
+                        BilingualEducationalText(
+                            rawText = activeMap.overview,
+                            language = language,
+                            bodyStyle = MaterialTheme.typography.bodyMedium,
+                            pdfFiles = pdfFiles,
+                            onNavigateToSourceAnchor = { anchor ->
+                                onJumpToPage(activeMap.documentId, anchor.pageNumber)
+                            }
                         )
                     }
                 }
@@ -702,14 +707,17 @@ private fun KnowledgeTopicNodeCard(
                     tint = MaterialTheme.colorScheme.primary
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = topic.title,
+                    val lang = if (isAr) AppLanguage.AR else AppLanguage.EN
+                    BilingualInlineText(
+                        rawText = topic.title,
+                        language = lang,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     if (topic.summary.isNotBlank()) {
-                        Text(
-                            text = topic.summary,
+                        BilingualInlineText(
+                            rawText = topic.summary,
+                            language = lang,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = if (isExpanded) 8 else 2,
@@ -782,6 +790,7 @@ private fun KnowledgeTopicNodeCard(
             }
 
             AnimatedVisibility(visible = isExpanded) {
+                val lang = if (isAr) AppLanguage.AR else AppLanguage.EN
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.padding(top = 4.dp)
@@ -790,7 +799,8 @@ private fun KnowledgeTopicNodeCard(
                     if (definitions.isNotEmpty()) {
                         DetailBulletGroup(
                             title = if (isAr) "التعريفات الدقيقة" else "Key Definitions",
-                            items = definitions
+                            items = definitions,
+                            language = lang
                         )
                     }
                     if (terminology.isNotEmpty()) {
@@ -803,8 +813,9 @@ private fun KnowledgeTopicNodeCard(
                                     color = MaterialTheme.colorScheme.surfaceVariant,
                                     shape = RoundedCornerShape(8.dp)
                                 ) {
-                                    Text(
-                                        text = term,
+                                    BilingualInlineText(
+                                        rawText = term,
+                                        language = lang,
                                         style = MaterialTheme.typography.labelSmall,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
@@ -815,31 +826,36 @@ private fun KnowledgeTopicNodeCard(
                     if (mechanisms.isNotEmpty()) {
                         DetailBulletGroup(
                             title = if (isAr) "الآليات والمسارات" else "Mechanisms & Processes",
-                            items = mechanisms
+                            items = mechanisms,
+                            language = lang
                         )
                     }
                     if (equations.isNotEmpty()) {
                         DetailBulletGroup(
                             title = if (isAr) "المعادلات والصيغ" else "Equations & Formulas",
-                            items = equations
+                            items = equations,
+                            language = lang
                         )
                     }
                     if (tables.isNotEmpty()) {
                         DetailBulletGroup(
                             title = if (isAr) "الجداول" else "Tables",
-                            items = tables
+                            items = tables,
+                            language = lang
                         )
                     }
                     if (figures.isNotEmpty()) {
                         DetailBulletGroup(
                             title = if (isAr) "الأشكال والرسوم" else "Figures & Diagrams",
-                            items = figures
+                            items = figures,
+                            language = lang
                         )
                     }
                     if (clinicalApps.isNotEmpty()) {
                         DetailBulletGroup(
                             title = if (isAr) "التطبيقات السريرية والعملية" else "Clinical & Practical Applications",
-                            items = clinicalApps
+                            items = clinicalApps,
+                            language = lang
                         )
                     }
                     if (crossRefs.isNotEmpty()) {
@@ -861,8 +877,9 @@ private fun KnowledgeTopicNodeCard(
                             )
                         }
                         crossRefs.take(6).forEach { ref ->
-                            Text(
-                                text = "• $ref",
+                            BilingualInlineText(
+                                rawText = "• $ref",
+                                language = lang,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -892,8 +909,9 @@ private fun KnowledgeTopicNodeCard(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text(
-                                                text = sub.title,
+                                            BilingualInlineText(
+                                                rawText = sub.title,
+                                                language = lang,
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.Bold,
                                                 modifier = Modifier.weight(1f)
@@ -911,8 +929,9 @@ private fun KnowledgeTopicNodeCard(
                                             }
                                         }
                                         if (sub.summary.isNotBlank()) {
-                                            Text(
-                                                text = sub.summary,
+                                            BilingualInlineText(
+                                                rawText = sub.summary,
+                                                language = lang,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -939,8 +958,9 @@ private fun KnowledgeTopicNodeCard(
                                         }
                                         if (concepts.isNotEmpty()) {
                                             concepts.forEach { concept ->
-                                                Text(
-                                                    text = "↳ ${concept.title}",
+                                                BilingualInlineText(
+                                                    rawText = "↳ ${concept.title}",
+                                                    language = lang,
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.primary,
                                                     modifier = Modifier
@@ -978,7 +998,11 @@ private fun MiniBadge(icon: ImageVector, label: String, tint: Color) {
 }
 
 @Composable
-private fun DetailBulletGroup(title: String, items: List<String>) {
+private fun DetailBulletGroup(
+    title: String,
+    items: List<String>,
+    language: AppLanguage = AppLanguage.AR
+) {
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(
             text = title,
@@ -987,8 +1011,9 @@ private fun DetailBulletGroup(title: String, items: List<String>) {
             fontWeight = FontWeight.Bold
         )
         items.take(8).forEach { entry ->
-            Text(
-                text = "• $entry",
+            BilingualInlineText(
+                rawText = "• $entry",
+                language = language,
                 style = MaterialTheme.typography.bodySmall
             )
         }

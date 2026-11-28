@@ -2789,5 +2789,56 @@ class StudyEngineUnitTest {
         assertEquals("SPLIT", defaultPrefs.workspaceSplitDisplayMode)
         assertEquals(0.56f, defaultPrefs.workspaceSplitRatio, 0.001f)
     }
+
+    @Test
+    fun educationalTextFormatterSanitizesAiInternalTagsLatexAndMarkdownForStudents() {
+        val rawAiExplanation = """
+            ### 1. جهد الغشاء (Membrane Potential) [MAIN_TOPIC] [B:p2_1|P2|P|COMPLETED]
+            ينشأ فرق الجهد عبر الغشاء بسبب توزيع الأيونات مثل Na^+ و K^+ و Ca^{2+} و Cl^- في وجود H_2O (B:p2_2) [SUBTOPIC] | P:2,3.
+            يتحرك الأيون عبر المضخة: ATP \rightarrow ADP + P_i بمعدل \frac{3 Na^+}{2 K^+} وفولتية -70 \text{ mV} تقريباً \approx -70mV.
+            ---
+            | الأيون | التركيز داخل الخلية |
+            | :--- | :---: |
+            | K^+ | مرتفع جداً |
+            **[توضيح الأستاذ]** هذا المفهوم أساسي لفهم جهد الفعل p2_1 doc_123_p2_b1.
+        """.trimIndent()
+
+        val sanitized = com.example.domain.text.EducationalTextFormatter.sanitizeStudentText(rawAiExplanation)
+        // Must NEVER contain internal machine tags or raw LaTeX backslashes
+        assertFalse(sanitized.contains("[B:p2_1"))
+        assertFalse(sanitized.contains("[MAIN_TOPIC]"))
+        assertFalse(sanitized.contains("[SUBTOPIC]"))
+        assertFalse(sanitized.contains("(B:p2_2)"))
+        assertFalse(sanitized.contains("| P:2,3"))
+        assertFalse(sanitized.contains("p2_1"))
+        assertFalse(sanitized.contains("doc_123_p2_b1"))
+        assertFalse(sanitized.contains("\\rightarrow"))
+        assertFalse(sanitized.contains("\\frac"))
+        assertFalse(sanitized.contains("\\text"))
+        assertFalse(sanitized.contains("\\approx"))
+        assertFalse(sanitized.contains("**[توضيح الأستاذ]**"))
+
+        // Must contain clean human-readable Unicode scientific symbols
+        assertTrue(sanitized.contains("Na⁺"))
+        assertTrue(sanitized.contains("K⁺"))
+        assertTrue(sanitized.contains("Ca²⁺"))
+        assertTrue(sanitized.contains("Cl⁻"))
+        assertTrue(sanitized.contains("H₂O"))
+        assertTrue(sanitized.contains("→"))
+        assertTrue(sanitized.contains("≈"))
+
+        val blocks = com.example.domain.text.EducationalTextFormatter.parseEducationalBlocks(
+            rawAiExplanation,
+            com.example.core.AppLanguage.AR
+        )
+        // Horizontal rule `---` and table separator `| :--- | :---: |` must be skipped, not rendered as raw paragraphs
+        assertFalse(blocks.any { it is com.example.domain.text.EducationalBlock.Paragraph && it.text.contains("---") })
+        assertFalse(blocks.any { it is com.example.domain.text.EducationalBlock.Paragraph && it.text.contains(":---") })
+        // Markdown table rows are converted into clean structured BulletItems
+        assertTrue(blocks.any { it is com.example.domain.text.EducationalBlock.BulletItem && it.text.contains("K⁺") })
+        // Professor explanation callout is detected cleanly
+        assertTrue(blocks.any { it is com.example.domain.text.EducationalBlock.CalloutBlock })
+    }
 }
+
 

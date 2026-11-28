@@ -3266,8 +3266,8 @@ class StudyAiService(
             2. Do NOT artificially cap the number of topics. Cover ALL substantive content blocks in the batch.
             3. Use 3 hierarchy levels: level=0 (Main Topic), level=1 (Subtopic under a Main Topic), level=2 (Nested Concept / Mechanism / Definition under a Subtopic).
             4. If a topic continues from an earlier batch, reuse the EXACT parentTitle / title from EXISTING MAIN TOPICS so information distributed across non-consecutive pages merges cleanly.
-            5. Attach exact block IDs from the [B:...|P...|...] headers (e.g. "p7_2") and 1-based page numbers to every node. Never invent page numbers or block IDs.
-            6. Preserve scientific equations, enzymes, pathways, variable names, table data, and figure captions faithfully.
+            5. Put exact block IDs from the [B:...|P...|...] headers (e.g. "p7_2") ONLY in the JSON `blockIds` array and 1-based page numbers in `pageNumbers`. NEVER include internal block tags like [B:p2_1|...] or p2_1 inside `title`, `summary`, `batchSummary`, `definitions`, or `mechanisms`.
+            6. Preserve scientific equations, enzymes, pathways, variable names, table data, and figure captions faithfully using clean human-readable Unicode scientific symbols (→, ⇌, ±, ×, ÷, Δ, α, β, Na⁺, K⁺, Ca²⁺, Cl⁻, H₂O).
 
             $existingHint
 
@@ -3307,7 +3307,7 @@ class StudyAiService(
             $langHint
             Below is the complete merged topic hierarchy extracted across all batches of this document.
             Tasks:
-            1. Write a clear, scholarly documentOverview describing the document's full scope and major knowledge pillars.
+            1. Write a clear, scholarly, human-readable documentOverview describing the document's full scope and major knowledge pillars (NEVER include internal node labels like [MAIN_TOPIC], [SUBTOPIC], [B:...], or raw LaTeX backslashes in documentOverview).
             2. Identify the most important cross-chapter / cross-section conceptual relationships (crossLinks) linking distant topics (e.g., how a foundational chemistry concept connects to a later metabolic pathway or clinical application).
             3. Use ONLY exact topic titles from the outline below. Never fabricate topics.
 
@@ -3354,15 +3354,15 @@ class StudyAiService(
             """
             قواعد التمييز الصارمة بين المصادر (إلزامية):
             - (أ) المعلومات المباشرة من المستند: ضع بعدها دائماً المرجع الدقيق $citationFmt واذكر جميع التفاصيل العلمية والأرقام والإنزيمات والمعادلات والجداول الواردة فيها دون اختصار مخل.
-            - (ب) الشرح التوضيحي والتبسيط من الأستاذ الذكي: ميّزه بوسم **[توضيح الأستاذ]** لتبسيط الآلية أو ربط المفاهيم.
-            - (ج) المعرفة العلمية الخارجية غير الموجودة في الملف: ${if (includeExternalKnowledge) "أضفها فقط عند الضرورة القصوى وميّزها بوضوح بوسم **[معرفة علمية خارجية]** ولا تنسبها للمستند أبداً." else "لا تضف معرفة خارجية إلا لسد فجوة أساسية ضرورية للفهم، وإن أضفتها فميّزها بصراحة بوسم **[معرفة علمية خارجية]**."}
+            - (ب) الشرح التوضيحي والتبسيط من الأستاذ الذكي: ميّزه بعبارة **توضيح الأستاذ:** لتبسيط الآلية أو ربط المفاهيم.
+            - (ج) المعرفة العلمية الخارجية غير الموجودة في الملف: ${if (includeExternalKnowledge) "أضفها فقط عند الضرورة القصوى وميّزها بوضوح بعبارة **إثراء علمي خارجي:** ولا تنسبها للمستند أبداً." else "لا تضف معرفة خارجية إلا لسد فجوة أساسية ضرورية للفهم، وإن أضفتها فميّزها بصراحة بعبارة **إثراء علمي خارجي:**."}
             """.trimIndent()
         } else {
             """
             STRICT PROVENANCE DISTINCTION (MANDATORY):
             - (A) Document-sourced facts: Always cite exact original page $citationFmt and preserve EVERY scientific term, step, enzyme, variable, table value, and detail from the provided blocks.
-            - (B) AI pedagogical explanations/intuition: Label clearly with **[Professor Explanation]**.
-            - (C) External scientific knowledge not in the PDF: ${if (includeExternalKnowledge) "Include only where genuinely helpful and tag explicitly as **[External Scientific Knowledge]**." else "Prioritize the uploaded document strictly; only add minimal external context if essential for comprehension, tagged explicitly as **[External Scientific Knowledge]**."}
+            - (B) AI pedagogical explanations/intuition: Label clearly with **Professor Explanation:**.
+            - (C) External scientific knowledge not in the PDF: ${if (includeExternalKnowledge) "Include only where genuinely helpful and tag explicitly as **External Scientific Knowledge:**." else "Prioritize the uploaded document strictly; only add minimal external context if essential for comprehension, tagged explicitly as **External Scientific Knowledge:**."}
             """.trimIndent()
         }
 
@@ -3381,10 +3381,11 @@ class StudyAiService(
             1. Teach from the foundations upward so the student can master the topic completely without needing to hunt through dozens of pages.
             2. Define every important scientific term and explain HOW and WHY each mechanism or process occurs.
             3. Break complex pathways/mechanisms into numbered, crystal-clear sequential steps (including substrates, enzymes, products, energy balance, reversible vs irreversible steps, and regulation whenever present in the source).
-            4. Write every equation on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines and explain EVERY variable and unit.
+            4. Write every standalone equation on dedicated ${'$'}${'$'} ... ${'$'}${'$'} lines and explain EVERY variable and unit. Inside normal prose sentences, use clean Unicode scientific symbols (→, ⇌, ±, ×, ÷, Δ, α, β, Na⁺, K⁺, Ca²⁺, Cl⁻, H₂O) instead of raw LaTeX code.
             5. Explicitly interpret all tables, figures, classifications, comparisons, worked examples, and clinical/practical applications found in the source blocks.
             6. Connect distributed information across different chapters/pages and highlight common student misconceptions.
             7. NEVER invent facts and claim they came from the PDF. If an OCR_PENDING or FAILED block appears in the evidence, explicitly inform the student which page needs OCR instead of guessing its content.
+            8. NEVER output internal block headers like [B:p2_1|P2|P|COMPLETED] or block IDs (p2_1) in the explanation text; cite pages ONLY using $citationFmt.
 
             $provenanceLegend
 

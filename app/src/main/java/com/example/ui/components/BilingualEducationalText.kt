@@ -85,21 +85,17 @@ fun parsePreparedEducationalBlocks(
     enableCitations: Boolean = true
 ): List<PreparedEducationalBlock> {
     if (rawText.isBlank()) return emptyList()
-    val parsedAnchorsResult = if (enableCitations && (pdfFiles.isNotEmpty() || fallbackAnchors.isNotEmpty())) {
-        PdfSourceNavigator.parseTextWithInlineSourceAnchors(
-            rawText = rawText,
-            files = pdfFiles,
-            pages = emptyList(),
-            chunks = emptyList(),
-            fallbackAnchors = fallbackAnchors,
-            resolveExactBoundingBoxes = false
-        )
-    } else {
-        null
-    }
+    val parsedAnchorsResult = PdfSourceNavigator.parseTextWithInlineSourceAnchors(
+        rawText = rawText,
+        files = pdfFiles,
+        pages = emptyList(),
+        chunks = emptyList(),
+        fallbackAnchors = fallbackAnchors,
+        resolveExactBoundingBoxes = false
+    )
 
-    val effectiveRawText = parsedAnchorsResult?.textWithInlineTokens ?: rawText
-    val allInlineAnchors = parsedAnchorsResult?.anchors.orEmpty()
+    val effectiveRawText = parsedAnchorsResult.textWithInlineTokens
+    val allInlineAnchors = parsedAnchorsResult.anchors
     val blocks = EducationalTextFormatter.parseEducationalBlocks(effectiveRawText, language)
 
     return blocks.map { block ->
@@ -114,7 +110,7 @@ fun parsePreparedEducationalBlocks(
         PreparedEducationalBlock(
             block = block,
             cleanText = cleanText,
-            anchors = if (block is EducationalBlock.EquationBlock) emptyList() else blockAnchors
+            anchors = if (!enableCitations || block is EducationalBlock.EquationBlock) emptyList() else blockAnchors
         )
     }
 }
@@ -451,13 +447,14 @@ fun BilingualEducationalBlockItem(
 
 private val inlineDotTokenRegex = Regex("""⟪\u2066?SRC_DOT:(\d+)\u2069?⟫""")
 private val multiWhitespaceRegex = Regex("""\s{2,}""")
-private val inlineRichTokenRegex = Regex("""(\*\*[^*]+\*\*|`[^`]+`)""")
+private val inlineRichTokenRegex = Regex("""(\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|(?<![*A-Za-z0-9])\*[^*\n]{1,90}\*(?![*A-Za-z0-9]))""")
+private val strayMarkdownDelimiterRegex = Regex("""\*{2,}|_{2,}|`+""")
 
 private fun extractBlockAnchors(
     blockText: String,
     allAnchors: List<PdfSourceAnchor>
 ): Pair<String, List<PdfSourceAnchor>> {
-    if (allAnchors.isEmpty() || !blockText.contains("SRC_DOT:")) {
+    if (!blockText.contains("SRC_DOT:")) {
         return blockText to emptyList()
     }
     val found = mutableListOf<PdfSourceAnchor>()
@@ -482,7 +479,9 @@ fun BilingualInlineText(
     modifier: Modifier = Modifier,
     style: TextStyle = MaterialTheme.typography.bodyMedium,
     color: Color = MaterialTheme.colorScheme.onSurface,
-    fontWeight: FontWeight? = null
+    fontWeight: FontWeight? = null,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: androidx.compose.ui.text.style.TextOverflow = androidx.compose.ui.text.style.TextOverflow.Clip
 ) {
     val formatted = remember(rawText, language) {
         EducationalTextFormatter.formatInlineEducationalText(rawText, language)
@@ -497,12 +496,15 @@ fun BilingualInlineText(
         style = style.copy(lineHeight = (style.fontSize.value * 1.48f).sp),
         color = color,
         fontWeight = fontWeight,
+        maxLines = maxLines,
+        overflow = overflow,
         modifier = modifier
     )
 }
 
 /**
- * Converts inline **bold** and `code/term` tokens into crisp AnnotatedString spans
+ * Converts inline ***bold italic***, **bold**, __bold__, *italic*, and `code/term` tokens into
+ * crisp AnnotatedString spans and strips any unmatched stray markdown markers (`**`, `__`, `` ` ``)
  * so students never see ugly markdown asterisks or backticks.
  */
 private fun parseInlineRichText(
@@ -510,20 +512,40 @@ private fun parseInlineRichText(
     termBg: Color,
     termFg: Color
 ): AnnotatedString {
-    if (!input.contains("**") && !input.contains('`')) {
+    if (!input.contains('*') && !input.contains('`') && !input.contains("__")) {
         return AnnotatedString(input)
     }
     return buildAnnotatedString {
         var cursor = 0
         for (match in inlineRichTokenRegex.findAll(input)) {
             if (match.range.first > cursor) {
-                append(input.substring(cursor, match.range.first))
+                append(strayMarkdownDelimiterRegex.replace(input.substring(cursor, match.range.first), ""))
             }
             val token = match.value
             when {
+                token.startsWith("***") && token.endsWith("***") && token.length > 6 -> {
+                    pushStyle(
+                        SpanStyle(
+                            fontWeight = FontWeight.Bold,
+                            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic
+                        )
+                    )
+                    append(token.substring(3, token.length - 3))
+                    pop()
+                }
                 token.startsWith("**") && token.endsWith("**") && token.length > 4 -> {
                     pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
                     append(token.substring(2, token.length - 2))
+                    pop()
+                }
+                token.startsWith("__") && token.endsWith("__") && token.length > 4 -> {
+                    pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
+                    append(token.substring(2, token.length - 2))
+                    pop()
+                }
+                token.startsWith("*") && token.endsWith("*") && token.length > 2 -> {
+                    pushStyle(SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic))
+                    append(token.substring(1, token.length - 1))
                     pop()
                 }
                 token.startsWith("`") && token.endsWith("`") && token.length > 2 -> {
@@ -538,12 +560,12 @@ private fun parseInlineRichText(
                     append(" ${token.substring(1, token.length - 1)} ")
                     pop()
                 }
-                else -> append(token)
+                else -> append(strayMarkdownDelimiterRegex.replace(token, ""))
             }
             cursor = match.range.last + 1
         }
         if (cursor < input.length) {
-            append(input.substring(cursor))
+            append(strayMarkdownDelimiterRegex.replace(input.substring(cursor), ""))
         }
     }
 }

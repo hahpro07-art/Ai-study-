@@ -288,6 +288,7 @@ object AcademicWritingDirectives {
         val scientificPriorityBlock = """
             PRIORITY: 1. Scientific accuracy > 2. Source fidelity > 3. Grammar > 4. Natural speech flow.
             Never fabricate facts, formulas, or citations; distinguish source facts from brief clarification and flag source ambiguities.
+            ZERO AI-INTERNAL SYMBOLS IN PROSE: Never echo internal prompt metadata tags ([B:p2_1|...], [BLOCK:...], [DOC_ID:...], p2_1, [MAIN_TOPIC], [SUBTOPIC], STATUS:COMPLETED) into student-facing explanations, overviews, titles, or summaries. Inside normal prose sentences, write clean human-readable Unicode scientific notation (→, ⇌, ±, ×, ÷, ≈, ≤, ≥, Δ, α, β, Na⁺, K⁺, Ca²⁺, Cl⁻, H₂O) instead of raw LaTeX backslashes (\rightarrow, \text{...}).
         """.trimIndent()
 
         return buildString {

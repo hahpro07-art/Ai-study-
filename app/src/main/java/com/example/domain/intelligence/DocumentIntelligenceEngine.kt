@@ -892,15 +892,21 @@ class DocumentIntelligenceEngine(
                 val end = cleaned.lastIndexOf('}')
                 if (start in 0 until end) JSONObject(cleaned.substring(start, end + 1)) else JSONObject()
             }
-            val summary = root.optString("batchSummary").trim()
+            val summary = com.example.domain.text.EducationalTextFormatter.sanitizeStudentText(
+                root.optString("batchSummary").trim()
+            )
             val arr = root.optJSONArray("topics") ?: JSONArray()
             val drafts = mutableListOf<BatchTopicDraft>()
 
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                val title = obj.optString("title").trim()
+                val title = com.example.domain.text.EducationalTextFormatter.sanitizeStudentText(
+                    obj.optString("title").trim()
+                )
                 if (title.isBlank()) continue
-                val parentTitle = obj.optString("parentTitle").trim()
+                val parentTitle = com.example.domain.text.EducationalTextFormatter.sanitizeStudentText(
+                    obj.optString("parentTitle").trim()
+                )
                 val level = obj.optInt("level", if (parentTitle.isBlank()) 0 else 1).coerceIn(0, 2)
                 val nodeType = obj.optString("nodeType", if (level == 0) "MAIN_TOPIC" else if (level == 1) "SUBTOPIC" else "CONCEPT")
                     .trim().uppercase()
@@ -908,7 +914,7 @@ class DocumentIntelligenceEngine(
                 val rawPages = readIntArray(obj.optJSONArray("pageNumbers"))
                 val pages = if (rawPages.isNotEmpty()) rawPages else fallbackPages
 
-                val rawBlocks = readStringArray(obj.optJSONArray("blockIds"))
+                val rawBlocks = readRawStringArray(obj.optJSONArray("blockIds"))
                     .mapNotNull { ref ->
                         DocumentStructureExtractor.resolveBlockIdReference(ref, compactToFullBlockId, validBlockIds)
                     }
@@ -920,7 +926,9 @@ class DocumentIntelligenceEngine(
                     parentTitle = parentTitle.take(180),
                     level = level,
                     nodeType = nodeType,
-                    summary = obj.optString("summary").trim().take(1_200),
+                    summary = com.example.domain.text.EducationalTextFormatter.sanitizeStudentText(
+                        obj.optString("summary").trim()
+                    ).take(1_200),
                     pageNumbers = pages,
                     blockIds = blocks,
                     chunkIds = fallbackChunkIds,
@@ -1115,14 +1123,22 @@ class DocumentIntelligenceEngine(
         private fun parseCrossLinksJson(rawJson: String): Pair<String, List<Triple<String, String, String>>> {
             val cleaned = rawJson.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
             val root = runCatching { JSONObject(cleaned) }.getOrNull() ?: return "" to emptyList()
-            val overview = root.optString("documentOverview").trim()
+            val overview = com.example.domain.text.EducationalTextFormatter.sanitizeStudentText(
+                root.optString("documentOverview").trim()
+            )
             val arr = root.optJSONArray("crossLinks") ?: return overview to emptyList()
             val links = mutableListOf<Triple<String, String, String>>()
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                val src = obj.optString("sourceTopic").trim()
-                val dst = obj.optString("targetTopic").trim()
-                val rel = obj.optString("relationship").trim()
+                val src = com.example.domain.text.EducationalTextFormatter.sanitizeStudentText(
+                    obj.optString("sourceTopic").trim()
+                )
+                val dst = com.example.domain.text.EducationalTextFormatter.sanitizeStudentText(
+                    obj.optString("targetTopic").trim()
+                )
+                val rel = com.example.domain.text.EducationalTextFormatter.sanitizeStudentText(
+                    obj.optString("relationship").trim()
+                )
                 if (src.isNotBlank() && dst.isNotBlank() && rel.isNotBlank()) {
                     links += Triple(src, dst, rel)
                 }
@@ -1163,11 +1179,23 @@ class DocumentIntelligenceEngine(
             return DocumentStructureExtractor.encodeStringList(combined, 120)
         }
 
-        private fun readStringArray(arr: JSONArray?): List<String> {
+        private fun readRawStringArray(arr: JSONArray?): List<String> {
             if (arr == null) return emptyList()
             val out = mutableListOf<String>()
             for (i in 0 until arr.length()) {
                 val s = arr.optString(i).trim()
+                if (s.isNotEmpty()) out += s
+            }
+            return out.distinct()
+        }
+
+        private fun readStringArray(arr: JSONArray?): List<String> {
+            if (arr == null) return emptyList()
+            val out = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val s = com.example.domain.text.EducationalTextFormatter.sanitizeStudentText(
+                    arr.optString(i).trim()
+                )
                 if (s.isNotEmpty()) out += s
             }
             return out.distinct()

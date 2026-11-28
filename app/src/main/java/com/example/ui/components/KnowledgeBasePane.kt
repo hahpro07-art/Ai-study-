@@ -310,7 +310,7 @@ fun KnowledgeBasePane(
                 }
             }
         } else if (knowledgeBase != null) {
-            // Overview
+            // Overview ("المفهوم العام" / النظرة العامة)
             if (knowledgeBase.overview.isNotBlank()) {
                 item {
                     Card(
@@ -327,9 +327,14 @@ fun KnowledgeBasePane(
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold
                             )
-                            Text(
-                                text = knowledgeBase.overview,
-                                style = MaterialTheme.typography.bodyLarge
+                            BilingualEducationalText(
+                                rawText = knowledgeBase.overview,
+                                language = language,
+                                bodyStyle = MaterialTheme.typography.bodyLarge,
+                                pdfFiles = pdfFiles,
+                                pdfPages = pdfPages,
+                                pdfChunks = pdfChunks,
+                                onNavigateToSourceAnchor = effectiveNavigateToAnchor
                             )
                         }
                     }
@@ -368,8 +373,9 @@ fun KnowledgeBasePane(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = unit.unitTitle,
+                                BilingualInlineText(
+                                    rawText = unit.unitTitle,
+                                    language = language,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.weight(1f)
@@ -381,8 +387,9 @@ fun KnowledgeBasePane(
                                     )
                                 }
                             }
-                            Text(
-                                text = unit.summary,
+                            BilingualInlineText(
+                                rawText = unit.summary,
+                                language = language,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -395,8 +402,9 @@ fun KnowledgeBasePane(
                                         color = MaterialTheme.colorScheme.surfaceVariant,
                                         shape = RoundedCornerShape(8.dp)
                                     ) {
-                                        Text(
-                                            text = topic,
+                                        BilingualInlineText(
+                                            rawText = topic,
+                                            language = language,
                                             style = MaterialTheme.typography.labelSmall,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         )
@@ -440,8 +448,9 @@ fun KnowledgeBasePane(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = concept.term,
+                                BilingualInlineText(
+                                    rawText = concept.term,
+                                    language = language,
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.Bold,
@@ -454,7 +463,11 @@ fun KnowledgeBasePane(
                                     )
                                 }
                             }
-                            Text(text = concept.definition, style = MaterialTheme.typography.bodyMedium)
+                            BilingualInlineText(
+                                rawText = concept.definition,
+                                language = language,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
                         }
                     }
                 }
@@ -493,8 +506,9 @@ fun KnowledgeBasePane(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = rel.title,
+                                BilingualInlineText(
+                                    rawText = rel.title,
+                                    language = language,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.weight(1f)
@@ -506,7 +520,11 @@ fun KnowledgeBasePane(
                                     )
                                 }
                             }
-                            Text(rel.explanation, style = MaterialTheme.typography.bodyMedium)
+                            BilingualInlineText(
+                                rawText = rel.explanation,
+                                language = language,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
                         }
                     }
                 }
@@ -527,12 +545,17 @@ fun KnowledgeBasePane(
                             modifier = Modifier.padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = "${item.kind} • ${item.topic}",
+                            BilingualInlineText(
+                                rawText = "${item.kind} • ${item.topic}",
+                                language = language,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
-                            Text(item.details, style = MaterialTheme.typography.bodyMedium)
+                            BilingualInlineText(
+                                rawText = item.details,
+                                language = language,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
                         }
                     }
                 }
@@ -575,8 +598,9 @@ fun KnowledgeBasePane(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text(
-                                        text = term.termArabic,
+                                    BilingualInlineText(
+                                        rawText = term.termArabic,
+                                        language = language,
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -587,13 +611,18 @@ fun KnowledgeBasePane(
                                         )
                                     }
                                 }
-                                Text(
-                                    text = term.termEnglish,
+                                BilingualInlineText(
+                                    rawText = term.termEnglish,
+                                    language = language,
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            Text(term.meaning, style = MaterialTheme.typography.bodyMedium)
+                            BilingualInlineText(
+                                rawText = term.meaning,
+                                language = language,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
                         }
                     }
                 }
