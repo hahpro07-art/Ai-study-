@@ -2596,8 +2596,107 @@ class StudyEngineUnitTest {
         live.reconcileSavedAnnotations(pageNumber = 2, savedAnnotations = listOf(step2), nowMs = 3_100L)
         assertFalse(live.hasOptimisticChangesForPage(2))
     }
+
+    @Test
+    fun handwritingBeautifierPreservesArabicDotsAndSmoothsTremorWithDynamicBold() {
+        val disabled = com.example.domain.pdf.HandwritingBeautificationSettings(enabled = false)
+        val rawJitteryLine = (0..12).map { i ->
+            val x = 0.15f + i * 0.03f
+            val y = 0.40f + if (i % 2 == 0) 0.004f else -0.004f
+            com.example.domain.pdf.NormalizedStrokePoint(x, y, pressure = 0.8f)
+        }
+        assertEquals(rawJitteryLine, com.example.domain.pdf.HandwritingBeautifier.beautifyStroke(rawJitteryLine, disabled))
+
+        // Tiny Arabic dot (النقطة) must be preserved without geometric distortion
+        val arabicDot = listOf(
+            com.example.domain.pdf.NormalizedStrokePoint(0.500f, 0.300f, 1.0f),
+            com.example.domain.pdf.NormalizedStrokePoint(0.502f, 0.301f, 1.0f)
+        )
+        assertTrue(com.example.domain.pdf.HandwritingBeautifier.isTinyDotOrDiacritic(arabicDot))
+        val beautifyArabic = com.example.domain.pdf.HandwritingBeautificationSettings(
+            enabled = true,
+            writingFont = com.example.domain.pdf.HandwritingStylePreset.CALLIGRAPHIC_NASKH,
+            dynamicBold = false,
+            writingLanguage = com.example.domain.pdf.HandwritingLanguageMode.ARABIC,
+            snappingIntensity = com.example.domain.pdf.HandwritingBeautificationSettings.SNAP_STRONG
+        )
+        assertEquals(arabicDot, com.example.domain.pdf.HandwritingBeautifier.beautifyStroke(arabicDot, beautifyArabic))
+
+        // Strong snapping + Neat Print reduces vertical wobble on a near-horizontal stroke
+        val neatSettings = com.example.domain.pdf.HandwritingBeautificationSettings(
+            enabled = true,
+            writingFont = com.example.domain.pdf.HandwritingStylePreset.NEAT_PRINT,
+            dynamicBold = true,
+            writingLanguage = com.example.domain.pdf.HandwritingLanguageMode.AUTO,
+            snappingIntensity = com.example.domain.pdf.HandwritingBeautificationSettings.SNAP_STRONG
+        )
+        val smoothed = com.example.domain.pdf.HandwritingBeautifier.beautifyStroke(rawJitteryLine, neatSettings)
+        assertTrue(smoothed.size >= 3)
+        val rawSpreadY = rawJitteryLine.maxOf { it.y } - rawJitteryLine.minOf { it.y }
+        val smoothSpreadY = smoothed.maxOf { it.y } - smoothed.minOf { it.y }
+        assertTrue("Expected beautifier to flatten wobble ($smoothSpreadY < $rawSpreadY)", smoothSpreadY < rawSpreadY)
+        // Dynamic bold modulates pressure along the stroke
+        assertTrue(smoothed.any { kotlin.math.abs(it.pressure - 0.8f) > 0.03f })
+    }
+
+    @Test
+    fun handwritingBeautifierUnifiesBaselineAcrossStrokesOnSameLine() {
+        val existingLineStroke = com.example.domain.pdf.PdfPageAnnotation(
+            id = "line_prev_1",
+            subjectId = "s1",
+            pdfFileId = "f1",
+            pageNumber = 1,
+            tool = com.example.domain.pdf.PdfAnnotationTool.FOUNTAIN_PEN,
+            points = listOf(
+                com.example.domain.pdf.NormalizedStrokePoint(0.20f, 0.36f),
+                com.example.domain.pdf.NormalizedStrokePoint(0.23f, 0.40f),
+                com.example.domain.pdf.NormalizedStrokePoint(0.26f, 0.37f)
+            )
+        )
+        val driftedNextStroke = listOf(
+            com.example.domain.pdf.NormalizedStrokePoint(0.30f, 0.375f),
+            com.example.domain.pdf.NormalizedStrokePoint(0.33f, 0.418f),
+            com.example.domain.pdf.NormalizedStrokePoint(0.36f, 0.382f)
+        )
+        val unifySettings = com.example.domain.pdf.HandwritingBeautificationSettings(
+            enabled = true,
+            unifySizeAndSpacing = true,
+            snappingIntensity = 0.85f
+        )
+        val unified = com.example.domain.pdf.HandwritingBeautifier.beautifyStroke(
+            points = driftedNextStroke,
+            settings = unifySettings,
+            recentPageAnnotations = listOf(existingLineStroke)
+        )
+        val prevBaseline = existingLineStroke.boundingBox.y + existingLineStroke.boundingBox.height
+        val rawBaseline = driftedNextStroke.maxOf { it.y }
+        val newBaseline = unified.maxOf { it.y }
+        assertTrue(
+            "Expected unified baseline ($newBaseline) to move closer to line baseline ($prevBaseline) than raw ($rawBaseline)",
+            kotlin.math.abs(newBaseline - prevBaseline) < kotlin.math.abs(rawBaseline - prevBaseline)
+        )
+    }
+
+    @Test
+    fun multiFormatDocumentExtractorDetectsAndParsesEpubXhtmlCleanly() {
+        assertEquals(
+            com.example.domain.pdf.DocumentFormat.EPUB,
+            com.example.domain.pdf.DocumentFormat.detect("Biology_Textbook.epub", "application/epub+zip")
+        )
+        val sampleXhtml = """
+            <html>
+              <head><title>Ignored Header</title><style>body { color: black; }</style></head>
+              <body>
+                <h1>Chapter 1: Cell Membrane</h1>
+                <p>Phospholipids form a bilayer &amp; regulate transport.</p>
+                <p>Osmosis moves water across a selectively permeable membrane.</p>
+              </body>
+            </html>
+        """.trimIndent()
+        val paragraphs = com.example.domain.pdf.MultiFormatDocumentExtractor.parseXhtmlToParagraphs(sampleXhtml)
+        assertEquals(3, paragraphs.size)
+        assertEquals("Chapter 1: Cell Membrane", paragraphs[0])
+        assertTrue(paragraphs[1].contains("bilayer & regulate"))
+        assertTrue(paragraphs[2].contains("Osmosis"))
+    }
 }
-
-
-
-

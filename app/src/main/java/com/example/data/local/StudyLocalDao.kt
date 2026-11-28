@@ -8,17 +8,32 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface StudyLocalDao {
-    @Query("SELECT * FROM pdf_files WHERE subjectId = :subjectId ORDER BY sortOrder ASC, addedAtMillis ASC")
+    @Query("SELECT * FROM pdf_files WHERE subjectId = :subjectId AND isTrashed = 0 ORDER BY sortOrder ASC, addedAtMillis ASC")
     fun observePdfFiles(subjectId: String): Flow<List<PdfFileEntity>>
 
-    @Query("SELECT * FROM pdf_files WHERE subjectId = :subjectId ORDER BY sortOrder ASC, addedAtMillis ASC")
+    @Query("SELECT * FROM pdf_files WHERE subjectId = :subjectId AND isTrashed = 0 ORDER BY sortOrder ASC, addedAtMillis ASC")
     suspend fun getPdfFiles(subjectId: String): List<PdfFileEntity>
+
+    @Query("SELECT * FROM pdf_files WHERE subjectId = :subjectId ORDER BY sortOrder ASC, addedAtMillis ASC")
+    suspend fun getAllPdfFilesForSubjectIncludingTrash(subjectId: String): List<PdfFileEntity>
+
+    @Query("SELECT * FROM pdf_files WHERE isTrashed = 0 ORDER BY addedAtMillis DESC")
+    fun observeAllActivePdfFiles(): Flow<List<PdfFileEntity>>
+
+    @Query("SELECT * FROM pdf_files WHERE isTrashed = 1 ORDER BY trashedAtMillis DESC")
+    fun observeTrashedPdfFiles(): Flow<List<PdfFileEntity>>
+
+    @Query("SELECT * FROM pdf_files WHERE isTrashed = 1")
+    suspend fun getTrashedPdfFiles(): List<PdfFileEntity>
 
     @Query("SELECT * FROM pdf_files WHERE id = :pdfFileId LIMIT 1")
     suspend fun getPdfFileById(pdfFileId: String): PdfFileEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPdfFile(file: PdfFileEntity)
+
+    @Query("UPDATE pdf_files SET isTrashed = :isTrashed, trashedAtMillis = :trashedAtMillis WHERE id = :pdfFileId")
+    suspend fun setPdfTrashed(pdfFileId: String, isTrashed: Boolean, trashedAtMillis: Long)
 
     @Query("UPDATE pdf_files SET displayName = :newName WHERE id = :pdfFileId")
     suspend fun renamePdfFile(pdfFileId: String, newName: String)
@@ -37,6 +52,9 @@ interface StudyLocalDao {
 
     @Query("DELETE FROM pdf_files WHERE id = :pdfFileId")
     suspend fun deletePdfFile(pdfFileId: String)
+
+    @Query("DELETE FROM pdf_files WHERE isTrashed = 1")
+    suspend fun deleteAllTrashedPdfFiles()
 
     @Query("DELETE FROM pdf_files WHERE subjectId = :subjectId")
     suspend fun deletePdfFilesBySubject(subjectId: String)

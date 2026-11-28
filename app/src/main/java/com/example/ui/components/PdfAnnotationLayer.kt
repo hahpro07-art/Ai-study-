@@ -44,6 +44,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.example.domain.pdf.ActiveSourceHighlight
 import com.example.domain.pdf.EraserBehaviorMode
+import com.example.domain.pdf.HandwritingBeautificationSettings
+import com.example.domain.pdf.HandwritingBeautifier
 import com.example.domain.pdf.LassoSelectionState
 import com.example.domain.pdf.NormalizedStrokePoint
 import com.example.domain.pdf.PdfAnnotationGeometry
@@ -563,7 +565,9 @@ class PdfLiveDrawingState {
     fun finishStroke(
         stabilization: Float = 0f,
         autoShapeEnabled: Boolean = false,
-        commitOptimistically: Boolean = true
+        commitOptimistically: Boolean = true,
+        beautificationSettings: HandwritingBeautificationSettings = HandwritingBeautificationSettings(),
+        recentPageAnnotations: List<PdfPageAnnotation> = emptyList()
     ): PdfPageAnnotation? {
         val meta = inProgressStrokeMeta
         val rawPts = if (inProgressPoints.isNotEmpty()) inProgressPoints.toList() else emptyList()
@@ -577,21 +581,57 @@ class PdfLiveDrawingState {
             return null
         }
 
-        val finalPoints = when {
-            rawPts.size == 1 -> rawPts
-            meta.tool == PdfAnnotationTool.SHAPE_TOOL && activeShapeKind != ShapeToolKind.AUTO -> rawPts
+        val isShapeSnapped: Boolean
+        val basePoints = when {
+            rawPts.size == 1 -> {
+                isShapeSnapped = false
+                rawPts
+            }
+            meta.tool == PdfAnnotationTool.SHAPE_TOOL && activeShapeKind != ShapeToolKind.AUTO -> {
+                isShapeSnapped = true
+                rawPts
+            }
             meta.tool == PdfAnnotationTool.SHAPE_TOOL && activeShapeKind == ShapeToolKind.AUTO -> {
-                ShapeRecognitionEngine.trySnapFreehandToShape(rawPts)
-                    ?: StrokeStabilizer.stabilizeCompletedStroke(rawPts, stabilization.coerceAtLeast(0.25f))
+                val snapped = ShapeRecognitionEngine.trySnapFreehandToShape(rawPts)
+                isShapeSnapped = snapped != null
+                snapped ?: StrokeStabilizer.stabilizeCompletedStroke(rawPts, stabilization.coerceAtLeast(0.25f))
             }
             autoShapeEnabled -> {
-                ShapeRecognitionEngine.trySnapFreehandToShape(rawPts)
-                    ?: StrokeStabilizer.stabilizeCompletedStroke(rawPts, stabilization)
+                val snapped = ShapeRecognitionEngine.trySnapFreehandToShape(rawPts)
+                isShapeSnapped = snapped != null
+                snapped ?: StrokeStabilizer.stabilizeCompletedStroke(rawPts, stabilization)
             }
-            else -> StrokeStabilizer.stabilizeCompletedStroke(rawPts, stabilization)
+            else -> {
+                isShapeSnapped = false
+                StrokeStabilizer.stabilizeCompletedStroke(rawPts, stabilization)
+            }
         }
 
-        val completed = meta.copy(points = finalPoints)
+        val shouldBeautify = beautificationSettings.enabled &&
+            !isShapeSnapped &&
+            meta.tool.isDrawingTool &&
+            meta.tool != PdfAnnotationTool.HIGHLIGHTER &&
+            meta.tool != PdfAnnotationTool.MARKER &&
+            meta.tool != PdfAnnotationTool.SHAPE_TOOL
+
+        val finalPoints = if (shouldBeautify) {
+            HandwritingBeautifier.beautifyStroke(
+                points = basePoints,
+                settings = beautificationSettings,
+                recentPageAnnotations = recentPageAnnotations
+            )
+        } else {
+            basePoints
+        }
+
+        val effectivePressureSensitive = meta.pressureSensitive ||
+            (shouldBeautify && (beautificationSettings.dynamicBold ||
+                beautificationSettings.writingFont == com.example.domain.pdf.HandwritingStylePreset.CALLIGRAPHIC_NASKH))
+
+        val completed = meta.copy(
+            points = finalPoints,
+            pressureSensitive = effectivePressureSensitive
+        )
         if (commitOptimistically && completed.tool != PdfAnnotationTool.LASER_POINTER) {
             commitStrokeOptimistically(completed)
         } else {

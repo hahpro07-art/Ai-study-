@@ -19,6 +19,7 @@ enum class DocumentFormat(val badge: String, val extension: String) {
     PDF("PDF", "pdf"),
     DOCX("DOCX", "docx"),
     PPTX("PPTX", "pptx"),
+    EPUB("EPUB", "epub"),
     TXT("TXT", "txt"),
     IMAGE("IMG", "jpg");
 
@@ -30,6 +31,7 @@ enum class DocumentFormat(val badge: String, val extension: String) {
                 lower.endsWith(".pdf") || mime.contains("pdf") -> PDF
                 lower.endsWith(".docx") || mime.contains("wordprocessingml") -> DOCX
                 lower.endsWith(".pptx") || mime.contains("presentationml") -> PPTX
+                lower.endsWith(".epub") || mime.contains("epub") -> EPUB
                 lower.endsWith(".txt") || lower.endsWith(".md") || mime.startsWith("text/") -> TXT
                 lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
                     lower.endsWith(".png") || lower.endsWith(".webp") ||
@@ -113,6 +115,49 @@ object MultiFormatDocumentExtractor {
             .map { it.trim() }
             .filter { it.isNotEmpty() }
         paginateParagraphs(paragraphs)
+    }
+
+    suspend fun extractEpubPages(file: File): List<ExtractedDocumentPage> = withContext(Dispatchers.IO) {
+        val htmlEntries = sortedMapOf<String, String>()
+        ZipInputStream(FileInputStream(file)).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                val lower = entry.name.lowercase()
+                val isContentDoc = !entry.isDirectory &&
+                    (lower.endsWith(".xhtml") || lower.endsWith(".html") || lower.endsWith(".htm")) &&
+                    !lower.contains("toc") && !lower.contains("nav.")
+                if (isContentDoc) {
+                    val content = zip.bufferedReader(Charsets.UTF_8).readText()
+                    htmlEntries[entry.name] = content
+                }
+                entry = zip.nextEntry
+            }
+        }
+        val allParagraphs = mutableListOf<String>()
+        for ((_, html) in htmlEntries) {
+            allParagraphs.addAll(parseXhtmlToParagraphs(html))
+        }
+        paginateParagraphs(allParagraphs)
+    }
+
+    internal fun parseXhtmlToParagraphs(xhtml: String): List<String> {
+        if (xhtml.isBlank()) return emptyList()
+        val bodyOnly = xhtml
+            .replace(Regex("(?is)<script.*?</script>"), " ")
+            .replace(Regex("(?is)<style.*?</style>"), " ")
+            .replace(Regex("(?is)<head.*?</head>"), " ")
+            .replace(Regex("(?i)</(p|div|h1|h2|h3|h4|h5|h6|li|tr|blockquote|section)>"), "\n\n")
+            .replace(Regex("(?i)<br\\s*/?>"), "\n")
+            .replace(Regex("<[^>]+>"), " ")
+            .replace("&nbsp;", " ")
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+        return bodyOnly.split(Regex("\\r?\\n\\s*\\r?\\n"))
+            .map { it.replace(Regex("[ \\t]+"), " ").trim() }
+            .filter { it.length >= 2 }
     }
 
     suspend fun decodeSampledImageBitmap(file: File, maxDimensionPx: Int = 1280): Bitmap? = withContext(Dispatchers.IO) {

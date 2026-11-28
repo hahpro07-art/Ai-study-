@@ -134,8 +134,20 @@ private val MULTI_FORMAT_MIME_TYPES = arrayOf(
     "application/pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/epub+zip",
     "text/plain",
     "image/*"
+)
+
+private val PDF_ONLY_MIME_TYPES = arrayOf("application/pdf")
+
+private val OFFICE_AND_EPUB_MIME_TYPES = arrayOf(
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "application/epub+zip",
+    "application/msword",
+    "application/vnd.ms-powerpoint",
+    "text/plain"
 )
 
 class MainActivity : ComponentActivity() {
@@ -659,6 +671,9 @@ private fun StudyAppShell(
     val examLabState by viewModel.examLabState.collectAsStateWithLifecycle()
     val autonomousTutorState by viewModel.autonomousTutorState.collectAsStateWithLifecycle()
 
+    val allActivePdfFiles by viewModel.allActivePdfFiles.collectAsStateWithLifecycle()
+    val trashedPdfFiles by viewModel.trashedPdfFiles.collectAsStateWithLifecycle()
+
     var activeNavTab by rememberSaveable { mutableStateOf(AppNavTab.HOME) }
     var showCreateSubjectDialog by remember { mutableStateOf(false) }
     var subjectToEdit by remember { mutableStateOf<StudySubject?>(null) }
@@ -666,17 +681,39 @@ private fun StudyAppShell(
     var showAiEngineDialog by remember { mutableStateOf(false) }
     var showAccountDialog by remember { mutableStateOf(false) }
     var pendingUploadSubjectId by remember { mutableStateOf<String?>(null) }
+    var pendingImageSubjectId by remember { mutableStateOf<String?>(null) }
     var pendingReplaceTarget by remember { mutableStateOf<PdfFileEntity?>(null) }
 
-    // Zero-permission SAF Multi-Format Document Picker (PDF, DOCX, PPTX, TXT, Images)
+    val subjects = (subjectsState as? DataUiState.Success)?.data.orEmpty()
+    val activeSubject = remember(subjects, workspace.activeSubjectId) {
+        subjects.firstOrNull { it.id == workspace.activeSubjectId }
+    }
+
+    // Zero-permission SAF Multi-Format Document Picker (PDF, DOCX, PPTX, EPUB, TXT, Images)
     val multiPdfPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
-        val sid = pendingUploadSubjectId ?: workspace.activeSubjectId
+        val sid = pendingUploadSubjectId ?: workspace.activeSubjectId ?: subjects.firstOrNull()?.id
         if (!sid.isNullOrBlank() && uris.isNotEmpty()) {
             viewModel.ingestPdfsForSubject(sid, uris)
+        } else if (uris.isNotEmpty()) {
+            val defaultTitle = if (prefs.language == com.example.core.AppLanguage.AR) "ملفاتي الدراسية" else "My Study Files"
+            viewModel.createSubject(defaultTitle, "", 0, "book") { newId ->
+                viewModel.ingestPdfsForSubject(newId, uris)
+            }
         }
         pendingUploadSubjectId = null
+    }
+
+    // Zero-permission Android Photo Picker (strictly Google Play compliant — NO READ_MEDIA_IMAGES!)
+    val multiImagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 20)
+    ) { uris ->
+        val sid = pendingImageSubjectId ?: workspace.activeSubjectId
+        if (uris.isNotEmpty()) {
+            viewModel.importImagesAsPdf(context = context, subjectId = sid, uris = uris, openImmediately = true)
+        }
+        pendingImageSubjectId = null
     }
 
     // Zero-permission SAF Single-Document Replacement Picker
@@ -692,11 +729,6 @@ private fun StudyAppShell(
             )
         }
         pendingReplaceTarget = null
-    }
-
-    val subjects = (subjectsState as? DataUiState.Success)?.data.orEmpty()
-    val activeSubject = remember(subjects, workspace.activeSubjectId) {
-        subjects.firstOrNull { it.id == workspace.activeSubjectId }
     }
     val dueFlashcardsCount = remember(allLocalFlashcards) {
         allLocalFlashcards.count { Sm2Scheduler.isDue(it.nextReviewAtMillis) }
@@ -752,6 +784,44 @@ private fun StudyAppShell(
             onUploadPdfs = {
                 pendingUploadSubjectId = activeSubject.id
                 multiPdfPicker.launch(MULTI_FORMAT_MIME_TYPES)
+            },
+            onCreateQuickNote = {
+                viewModel.createQuickNote(subjectId = activeSubject.id, openImmediately = true)
+            },
+            onCreateWhiteboard = { title, template, color ->
+                viewModel.createWhiteboard(
+                    subjectId = activeSubject.id,
+                    title = title,
+                    template = template,
+                    paperColor = color,
+                    openImmediately = true
+                )
+            },
+            onCreateNotebook = { title, template, color, pageCount ->
+                viewModel.createNotebook(
+                    subjectId = activeSubject.id,
+                    title = title,
+                    template = template,
+                    paperColor = color,
+                    pageCount = pageCount,
+                    openImmediately = true
+                )
+            },
+            onImportImages = {
+                pendingImageSubjectId = activeSubject.id
+                multiImagePicker.launch(
+                    androidx.activity.result.PickVisualMediaRequest(
+                        ActivityResultContracts.PickVisualMedia.ImageOnly
+                    )
+                )
+            },
+            onImportPdfOnly = {
+                pendingUploadSubjectId = activeSubject.id
+                multiPdfPicker.launch(PDF_ONLY_MIME_TYPES)
+            },
+            onImportOfficeOrEpub = {
+                pendingUploadSubjectId = activeSubject.id
+                multiPdfPicker.launch(OFFICE_AND_EPUB_MIME_TYPES)
             },
             onReplacePdf = { file ->
                 pendingReplaceTarget = file
@@ -1074,30 +1144,71 @@ private fun StudyAppShell(
                             }
 
                             AppNavTab.MATERIALS -> {
-                                HomeDashboardScreen(
+                                com.example.ui.components.MaterialsLibraryScreen(
                                     strings = strings,
                                     language = prefs.language,
-                                    subjectsState = subjectsState,
-                                    activitiesState = activitiesState,
-                                    isOnline = isOnline,
-                                    isDarkTheme = isDarkTheme,
-                                    selectedModel = prefs.selectedModel,
-                                    aiUsageStats = aiUsageStats,
+                                    subjects = subjects,
+                                    allActivePdfFiles = allActivePdfFiles,
+                                    trashedPdfFiles = trashedPdfFiles,
+                                    pdfPageRenderer = viewModel.pageRenderer,
                                     ingestionProgress = workspace.ingestionProgress,
                                     statusBanner = workspace.statusBannerMessage,
                                     onDismissBanner = { viewModel.dismissBanner() },
-                                    onOpenAiEngineClick = { showAiEngineDialog = true },
-                                    onOpenSubject = { viewModel.openSubject(it.id) },
-                                    onAddSubjectClick = { showCreateSubjectDialog = true },
-                                    onAddPdfsToExistingClick = { showPickSubjectForPdf = true },
-                                    onEditSubject = { subjectToEdit = it },
-                                    onDeleteSubject = { viewModel.deleteSubject(it.id) },
-                                    onToggleTheme = { viewModel.toggleTheme(isDarkTheme) },
-                                    onToggleLanguage = { viewModel.toggleLanguage() },
-                                    isSignedIn = currentUser != null,
-                                    onOpenAccountClick = { showAccountDialog = true },
-                                    isMaterialsOnlyMode = true,
-                                    showTopBar = false
+                                    onOpenDocument = { sid, fileId ->
+                                        viewModel.openSubject(sid, initialPdfFileId = fileId)
+                                    },
+                                    onOpenSubjectWorkspace = { viewModel.openSubject(it.id) },
+                                    onCreateFolder = { showCreateSubjectDialog = true },
+                                    onEditFolder = { subjectToEdit = it },
+                                    onDeleteFolder = { viewModel.deleteSubject(it.id) },
+                                    onCreateQuickNote = { targetSid ->
+                                        viewModel.createQuickNote(subjectId = targetSid, openImmediately = true)
+                                    },
+                                    onCreateWhiteboard = { targetSid, title, template, color ->
+                                        viewModel.createWhiteboard(
+                                            subjectId = targetSid,
+                                            title = title,
+                                            template = template,
+                                            paperColor = color,
+                                            openImmediately = true
+                                        )
+                                    },
+                                    onCreateNotebook = { targetSid, title, template, color, pageCount ->
+                                        viewModel.createNotebook(
+                                            subjectId = targetSid,
+                                            title = title,
+                                            template = template,
+                                            paperColor = color,
+                                            pageCount = pageCount,
+                                            openImmediately = true
+                                        )
+                                    },
+                                    onImportImages = { targetSid ->
+                                        pendingImageSubjectId = targetSid
+                                        multiImagePicker.launch(
+                                            androidx.activity.result.PickVisualMediaRequest(
+                                                ActivityResultContracts.PickVisualMedia.ImageOnly
+                                            )
+                                        )
+                                    },
+                                    onImportPdf = { targetSid ->
+                                        pendingUploadSubjectId = targetSid
+                                        multiPdfPicker.launch(PDF_ONLY_MIME_TYPES)
+                                    },
+                                    onImportOfficeOrEpub = { targetSid ->
+                                        pendingUploadSubjectId = targetSid
+                                        multiPdfPicker.launch(OFFICE_AND_EPUB_MIME_TYPES)
+                                    },
+                                    onMoveToTrash = { doc ->
+                                        viewModel.movePdfToTrash(doc.subjectId, doc)
+                                    },
+                                    onRestoreFromTrash = { doc ->
+                                        viewModel.restorePdfFromTrash(doc)
+                                    },
+                                    onDeletePermanently = { doc ->
+                                        viewModel.permanentlyDeletePdf(doc)
+                                    },
+                                    onEmptyTrash = { viewModel.emptyPdfTrash() }
                                 )
                             }
 

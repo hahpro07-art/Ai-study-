@@ -148,6 +148,7 @@ class PdfIngestionEngine(
                     when (copied.format) {
                         DocumentFormat.DOCX -> extractedPages.addAll(MultiFormatDocumentExtractor.extractDocxPages(copied.localFile))
                         DocumentFormat.PPTX -> extractedPages.addAll(MultiFormatDocumentExtractor.extractPptxSlides(copied.localFile))
+                        DocumentFormat.EPUB -> extractedPages.addAll(MultiFormatDocumentExtractor.extractEpubPages(copied.localFile))
                         DocumentFormat.TXT -> extractedPages.addAll(MultiFormatDocumentExtractor.extractTxtPages(copied.localFile))
                         DocumentFormat.IMAGE -> {
                             var imgText = ""
@@ -289,7 +290,13 @@ class PdfIngestionEngine(
                             ocrApplied = anyOcr || finalPages.any { it.ocrProcessed },
                             status = "READY",
                             docFormat = copied.format.name,
-                            contentHash = fileHash
+                            contentHash = fileHash,
+                            documentKind = when (copied.format) {
+                                DocumentFormat.IMAGE -> "IMAGE"
+                                DocumentFormat.EPUB -> "EPUB"
+                                DocumentFormat.DOCX, DocumentFormat.PPTX, DocumentFormat.TXT -> "OFFICE"
+                                DocumentFormat.PDF -> "PDF"
+                            }
                         )
                     )
                     if (changedPages.isNotEmpty()) localDao.insertPages(changedPages)

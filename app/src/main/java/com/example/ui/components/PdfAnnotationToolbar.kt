@@ -59,6 +59,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.AppLanguage
 import com.example.domain.pdf.CustomPenPreset
 import com.example.domain.pdf.EraserBehaviorMode
 import com.example.domain.pdf.HandwritingToolSettings
@@ -117,16 +118,30 @@ fun PdfAnnotationToolbar(
     onCopyLassoSelection: () -> Unit = {},
     onPasteLassoSelection: () -> Unit = {},
     onQuickSwapPenEraser: () -> Unit = {},
+    language: AppLanguage = AppLanguage.AR,
     showSettingsPanel: Boolean? = null,
     onToggleSettingsPanel: ((Boolean) -> Unit)? = null,
+    showBeautifyPanel: Boolean? = null,
+    onToggleBeautifyPanel: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (interactionMode == PdfInteractionMode.READ) return
 
     var internalShowSettings by remember { mutableStateOf(false) }
+    var internalShowBeautify by remember { mutableStateOf(false) }
     val isSettingsExpanded = showSettingsPanel ?: internalShowSettings
+    val isBeautifyExpanded = showBeautifyPanel ?: internalShowBeautify
     val setSettingsExpanded: (Boolean) -> Unit = { next ->
         if (onToggleSettingsPanel != null) onToggleSettingsPanel(next) else internalShowSettings = next
+        if (next) {
+            if (onToggleBeautifyPanel != null) onToggleBeautifyPanel(false) else internalShowBeautify = false
+        }
+    }
+    val setBeautifyExpanded: (Boolean) -> Unit = { next ->
+        if (onToggleBeautifyPanel != null) onToggleBeautifyPanel(next) else internalShowBeautify = next
+        if (next) {
+            if (onToggleSettingsPanel != null) onToggleSettingsPanel(false) else internalShowSettings = false
+        }
     }
 
     Surface(
@@ -182,6 +197,53 @@ fun PdfAnnotationToolbar(
                                 },
                                 modifier = Modifier.size(16.dp)
                             )
+                        }
+                    }
+
+                    // Real-time Handwriting Beautification Toggle Pill (Screenshot 2 — Sparkle Pen + ON badge)
+                    val isBeautifyOn = handwritingSettings.beautification.enabled
+                    Surface(
+                        onClick = { setBeautifyExpanded(!isBeautifyExpanded) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = when {
+                            isBeautifyExpanded -> MaterialTheme.colorScheme.primaryContainer
+                            isBeautifyOn -> MaterialTheme.colorScheme.tertiaryContainer
+                            else -> MaterialTheme.colorScheme.surface
+                        },
+                        border = if (isBeautifyOn || isBeautifyExpanded) {
+                            BorderStroke(
+                                1.2.dp,
+                                if (isBeautifyOn) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+                            )
+                        } else null,
+                        modifier = Modifier.testTag("pdf_beautify_toggle_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AutoFixHigh,
+                                contentDescription = if (language == AppLanguage.AR) "تحسين الخط الفوري" else "Real-time handwriting beautification",
+                                tint = if (isBeautifyOn) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            if (isBeautifyOn) {
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = MaterialTheme.colorScheme.tertiary
+                                ) {
+                                    Text(
+                                        text = "ON",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.onTertiary,
+                                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.5.dp)
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -488,6 +550,20 @@ fun PdfAnnotationToolbar(
                         onOpenStylusSettings()
                     },
                     onDismiss = { setSettingsExpanded(false) }
+                )
+            }
+
+            // Expandable Real-time Handwriting Beautification Popover (Screenshot 2)
+            AnimatedVisibility(visible = isBeautifyExpanded) {
+                HandwritingBeautificationPopover(
+                    settings = handwritingSettings.beautification,
+                    language = language,
+                    onUpdateSettings = { updatedBeautify ->
+                        onUpdateHandwritingSettings(
+                            handwritingSettings.copy(beautification = updatedBeautify)
+                        )
+                    },
+                    onDismiss = { setBeautifyExpanded(false) }
                 )
             }
         }

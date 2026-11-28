@@ -60,7 +60,8 @@ data class HandwritingToolSettings(
     val stylusSwipeAction: StylusShortcutAction = StylusShortcutAction.NONE,
     val enableCanvasStylusDoubleTap: Boolean = false,
     val palmRejectionStylusOnly: Boolean = false,
-    val customDoubleTapKeyCode: Int = 0
+    val customDoubleTapKeyCode: Int = 0,
+    val beautification: HandwritingBeautificationSettings = HandwritingBeautificationSettings()
 ) {
     /**
      * Normalized minimum distance between recorded stroke points based on [penSensitivity].

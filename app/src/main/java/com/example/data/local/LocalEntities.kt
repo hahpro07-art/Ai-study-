@@ -23,8 +23,11 @@ data class PdfFileEntity(
     val status: String = "READY", // READY, PROCESSING, ERROR
     val errorMessage: String = "",
     val addedAtMillis: Long = System.currentTimeMillis(),
-    val docFormat: String = "PDF", // PDF, DOCX, PPTX, TXT, IMAGE
-    val contentHash: String = ""
+    val docFormat: String = "PDF", // PDF, DOCX, PPTX, EPUB, TXT, IMAGE
+    val contentHash: String = "",
+    val isTrashed: Boolean = false,
+    val trashedAtMillis: Long = 0L,
+    val documentKind: String = "PDF" // PDF, QUICK_NOTE, WHITEBOARD, NOTEBOOK, IMAGE, OFFICE, EPUB
 ) {
     fun diagramPages(): Set<Int> =
         diagramPageNumbersCsv.split(",")

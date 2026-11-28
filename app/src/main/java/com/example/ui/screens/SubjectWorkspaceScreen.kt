@@ -100,6 +100,8 @@ import com.example.domain.ai.DocumentAiMemory
 import com.example.domain.ai.GlobalAiMemoryConfig
 import com.example.domain.pdf.CustomPenPreset
 import com.example.domain.pdf.HandwritingToolSettings
+import com.example.domain.pdf.NotebookPaperColor
+import com.example.domain.pdf.NotebookPaperTemplate
 import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfPageAnnotation
 import com.example.domain.pdf.PdfPageRenderer
@@ -110,9 +112,11 @@ import com.example.ui.components.AiActionableErrorCard
 import com.example.ui.components.AiMemorySheetDialog
 import com.example.ui.components.AiTutorPane
 import com.example.ui.components.ClassroomActions
+import com.example.ui.components.CreationPlusDropdownMenu
 import com.example.ui.components.GeminiModelUsageChip
 import com.example.ui.components.IngestionProgressCard
 import com.example.ui.components.KnowledgeBasePane
+import com.example.ui.components.NewNotebookCreatorDialog
 import com.example.ui.components.PdfSplitWorkspace
 import com.example.ui.components.PdfViewerPane
 import com.example.ui.components.RenamePdfDialog
@@ -157,6 +161,12 @@ fun SubjectWorkspaceScreen(
     onOpenAiEngineClick: () -> Unit,
     onBack: () -> Unit,
     onUploadPdfs: () -> Unit,
+    onCreateQuickNote: () -> Unit = {},
+    onCreateWhiteboard: (title: String, template: NotebookPaperTemplate, color: NotebookPaperColor) -> Unit = { _, _, _ -> },
+    onCreateNotebook: (title: String, template: NotebookPaperTemplate, color: NotebookPaperColor, pageCount: Int) -> Unit = { _, _, _, _ -> },
+    onImportImages: () -> Unit = {},
+    onImportPdfOnly: () -> Unit = onUploadPdfs,
+    onImportOfficeOrEpub: () -> Unit = onUploadPdfs,
     onReplacePdf: (PdfFileEntity) -> Unit,
     onRenamePdf: (String, String) -> Unit,
     onReorderPdf: (String, Boolean) -> Unit,
@@ -624,6 +634,75 @@ fun SubjectWorkspaceScreen(
                                         maxLines = 1
                                     )
                                 }
+                            }
+
+                            // Compact `+` Create / Import Menu Button (QuickNote, Whiteboard, Notebook, Image, PDF, PPT/Word/EPUB)
+                            var showWorkspaceCreateMenu by remember { mutableStateOf(false) }
+                            var showWorkspaceNotebookDialog by remember { mutableStateOf(false) }
+                            var showWorkspaceWhiteboardDialog by remember { mutableStateOf(false) }
+                            Box {
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .clickable { showWorkspaceCreateMenu = true }
+                                        .testTag("workspace_plus_create_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.UploadFile,
+                                            contentDescription = if (language == AppLanguage.AR) "إنشاء أو استيراد" else "Create or Import",
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = if (language == AppLanguage.AR) "+ جديد" else "+ New",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                                CreationPlusDropdownMenu(
+                                    expanded = showWorkspaceCreateMenu,
+                                    language = language,
+                                    onDismiss = { showWorkspaceCreateMenu = false },
+                                    onCreateQuickNote = onCreateQuickNote,
+                                    onCreateWhiteboard = { showWorkspaceWhiteboardDialog = true },
+                                    onCreateNotebook = { showWorkspaceNotebookDialog = true },
+                                    onCreateFolder = null,
+                                    onImportImages = onImportImages,
+                                    onImportPdf = onImportPdfOnly,
+                                    onImportOfficeOrEpub = onImportOfficeOrEpub
+                                )
+                            }
+                            if (showWorkspaceNotebookDialog) {
+                                NewNotebookCreatorDialog(
+                                    isWhiteboard = false,
+                                    language = language,
+                                    onDismiss = { showWorkspaceNotebookDialog = false },
+                                    onConfirm = { title, template, color, pageCount ->
+                                        showWorkspaceNotebookDialog = false
+                                        onCreateNotebook(title, template, color, pageCount)
+                                    }
+                                )
+                            }
+                            if (showWorkspaceWhiteboardDialog) {
+                                NewNotebookCreatorDialog(
+                                    isWhiteboard = true,
+                                    language = language,
+                                    onDismiss = { showWorkspaceWhiteboardDialog = false },
+                                    onConfirm = { title, template, color, _ ->
+                                        showWorkspaceWhiteboardDialog = false
+                                        onCreateWhiteboard(title, template, color)
+                                    }
+                                )
                             }
 
                             // ONE Unified Grouped "القائمة / أدوات المادة" Button (Files, Upload, AI Memory, Model, Split Layout)

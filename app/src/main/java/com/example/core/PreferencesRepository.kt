@@ -74,6 +74,13 @@ class PreferencesRepository(private val context: Context) {
         val PALM_REJECTION_STYLUS_ONLY = booleanPreferencesKey("hw_palm_rejection_stylus_only")
         val STYLUS_CUSTOM_DOUBLE_TAP_KEYCODE = intPreferencesKey("hw_stylus_custom_double_tap_keycode")
 
+        val BEAUTIFY_ENABLED = booleanPreferencesKey("hw_beautify_enabled")
+        val BEAUTIFY_FONT = stringPreferencesKey("hw_beautify_font")
+        val BEAUTIFY_DYNAMIC_BOLD = booleanPreferencesKey("hw_beautify_dynamic_bold")
+        val BEAUTIFY_LANGUAGE = stringPreferencesKey("hw_beautify_language")
+        val BEAUTIFY_UNIFY_SIZE = booleanPreferencesKey("hw_beautify_unify_size")
+        val BEAUTIFY_SNAPPING = androidx.datastore.preferences.core.floatPreferencesKey("hw_beautify_snapping")
+
         val GLOBAL_AI_INSTRUCTIONS = stringPreferencesKey("ai_global_instructions")
         val GLOBAL_AI_MEMORY_ENABLED = booleanPreferencesKey("ai_global_memory_enabled")
         val DOCUMENT_AI_MEMORY_ENABLED = booleanPreferencesKey("ai_document_memory_enabled")
@@ -141,7 +148,19 @@ class PreferencesRepository(private val context: Context) {
             ),
             enableCanvasStylusDoubleTap = prefs[Keys.STYLUS_CANVAS_DOUBLE_TAP] ?: false,
             palmRejectionStylusOnly = prefs[Keys.PALM_REJECTION_STYLUS_ONLY] ?: false,
-            customDoubleTapKeyCode = prefs[Keys.STYLUS_CUSTOM_DOUBLE_TAP_KEYCODE] ?: 0
+            customDoubleTapKeyCode = prefs[Keys.STYLUS_CUSTOM_DOUBLE_TAP_KEYCODE] ?: 0,
+            beautification = com.example.domain.pdf.HandwritingBeautificationSettings(
+                enabled = prefs[Keys.BEAUTIFY_ENABLED] ?: false,
+                writingFont = com.example.domain.pdf.HandwritingStylePreset.fromKey(prefs[Keys.BEAUTIFY_FONT]),
+                dynamicBold = prefs[Keys.BEAUTIFY_DYNAMIC_BOLD] ?: false,
+                writingLanguage = com.example.domain.pdf.HandwritingLanguageMode.fromKey(prefs[Keys.BEAUTIFY_LANGUAGE]),
+                unifySizeAndSpacing = prefs[Keys.BEAUTIFY_UNIFY_SIZE] ?: false,
+                snappingIntensity = (prefs[Keys.BEAUTIFY_SNAPPING]
+                    ?: com.example.domain.pdf.HandwritingBeautificationSettings.SNAP_STANDARD).coerceIn(
+                    com.example.domain.pdf.HandwritingBeautificationSettings.MIN_SNAPPING,
+                    com.example.domain.pdf.HandwritingBeautificationSettings.MAX_SNAPPING
+                )
+            )
         )
         val globalMem = com.example.domain.ai.GlobalAiMemoryConfig(
             globalInstructions = prefs[Keys.GLOBAL_AI_INSTRUCTIONS].orEmpty(),
@@ -237,6 +256,12 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.STYLUS_CANVAS_DOUBLE_TAP] = settings.enableCanvasStylusDoubleTap
             prefs[Keys.PALM_REJECTION_STYLUS_ONLY] = settings.palmRejectionStylusOnly
             prefs[Keys.STYLUS_CUSTOM_DOUBLE_TAP_KEYCODE] = settings.customDoubleTapKeyCode
+            prefs[Keys.BEAUTIFY_ENABLED] = settings.beautification.enabled
+            prefs[Keys.BEAUTIFY_FONT] = settings.beautification.writingFont.name
+            prefs[Keys.BEAUTIFY_DYNAMIC_BOLD] = settings.beautification.dynamicBold
+            prefs[Keys.BEAUTIFY_LANGUAGE] = settings.beautification.writingLanguage.name
+            prefs[Keys.BEAUTIFY_UNIFY_SIZE] = settings.beautification.unifySizeAndSpacing
+            prefs[Keys.BEAUTIFY_SNAPPING] = settings.beautification.clampedIntensity
         }
     }
 

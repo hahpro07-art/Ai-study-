@@ -207,6 +207,7 @@ fun PdfViewerPane(
     var showToolsOverflowMenu by remember { mutableStateOf(false) }
     var showStylusSettingsDialog by remember { mutableStateOf(false) }
     var showToolSettingsPopover by remember { mutableStateOf(false) }
+    var showBeautifyPopover by remember { mutableStateOf(false) }
     var showPenStripExpanded by remember { mutableStateOf(true) }
     var stylusToastMessage by remember { mutableStateOf<String?>(null) }
 
@@ -968,8 +969,17 @@ fun PdfViewerPane(
                             stylusToastMessage = if (isAr) "الممحاة (Eraser)" else "Eraser"
                         }
                     },
+                    language = language,
                     showSettingsPanel = showToolSettingsPopover,
-                    onToggleSettingsPanel = { showToolSettingsPopover = it }
+                    onToggleSettingsPanel = { next ->
+                        showToolSettingsPopover = next
+                        if (next) showBeautifyPopover = false
+                    },
+                    showBeautifyPanel = showBeautifyPopover,
+                    onToggleBeautifyPanel = { next ->
+                        showBeautifyPopover = next
+                        if (next) showToolSettingsPopover = false
+                    }
                 )
             }
 
@@ -1279,8 +1289,9 @@ fun PdfViewerPane(
                                         liveDrawingState.collapseActiveStrokeToDot(exactPt)
                                     },
                                     onStrokeStart = { pt ->
-                                        // Auto-close pen settings popover the instant the user starts writing!
+                                        // Auto-close pen settings & beautification popovers the instant the user starts writing!
                                         if (showToolSettingsPopover) showToolSettingsPopover = false
+                                        if (showBeautifyPopover) showBeautifyPopover = false
                                         handlePenStrokeStart(
                                             pageNumber = pageNum,
                                             subjectId = selectedFile.subjectId,
@@ -1302,11 +1313,14 @@ fun PdfViewerPane(
                                         )
                                     },
                                     onStrokeMove = { pt ->
+                                        val effectiveLiveStab = (activeToolSettings.stabilization +
+                                            handwritingSettings.beautification.effectiveLiveSmoothingBoost)
+                                            .coerceIn(0f, 0.92f)
                                         handlePenStrokeMove(
                                             pageNumber = pageNum,
                                             point = pt,
                                             activeTool = effectiveTool,
-                                            stabilization = activeToolSettings.stabilization,
+                                            stabilization = effectiveLiveStab,
                                             strokeMinDistanceNorm = handwritingSettings.effectiveStrokeMinDistanceNorm,
                                             eraserRadiusNorm = handwritingSettings.effectiveEraserRadiusNorm,
                                             eraserMode = eraserBehaviorMode,
@@ -1327,6 +1341,7 @@ fun PdfViewerPane(
                                             activeTool = effectiveTool,
                                             stabilization = activeToolSettings.stabilization,
                                             autoShapeEnabled = activeToolSettings.autoShapeEnabled,
+                                            beautificationSettings = handwritingSettings.beautification,
                                             pageAnnotations = pageAnnotations,
                                             liveDrawingState = liveDrawingState,
                                             laserStrokes = laserStrokes,
@@ -1937,6 +1952,7 @@ private fun handlePenStrokeEnd(
     activeTool: PdfAnnotationTool,
     stabilization: Float,
     autoShapeEnabled: Boolean,
+    beautificationSettings: com.example.domain.pdf.HandwritingBeautificationSettings,
     pageAnnotations: List<PdfPageAnnotation>,
     liveDrawingState: PdfLiveDrawingState,
     laserStrokes: MutableList<TemporaryLaserStroke>,
@@ -1948,11 +1964,14 @@ private fun handlePenStrokeEnd(
 ) {
     when {
         activeTool.isDrawingTool -> {
+            val effectiveRecent = liveDrawingState.resolveEffectivePageAnnotations(pageNumber, pageAnnotations)
             // Zero-flicker optimistic commit: stroke stays drawn continuously while Room persists asynchronously!
             val completed = liveDrawingState.finishStroke(
                 stabilization = stabilization,
                 autoShapeEnabled = autoShapeEnabled,
-                commitOptimistically = true
+                commitOptimistically = true,
+                beautificationSettings = beautificationSettings,
+                recentPageAnnotations = effectiveRecent
             )
             if (completed != null && completed.points.isNotEmpty()) {
                 onAddAnnotation(completed)

@@ -93,6 +93,9 @@ import com.example.domain.pdf.MaterialPipelineStage
 import com.example.domain.pdf.MaterialPipelineState
 import com.example.domain.pdf.MultiFormatDocumentExtractor
 import com.example.domain.pdf.NativePdfTextExtractor
+import com.example.domain.pdf.NotebookPaperColor
+import com.example.domain.pdf.NotebookPaperTemplate
+import com.example.domain.pdf.NotebookPdfGenerator
 import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfIngestionEngine
 import com.example.domain.pdf.PdfNavigationUndoEntry
@@ -353,6 +356,14 @@ class StudyAppViewModel(
         cloudRepo.observeActivities(currentUserId)
             .asSafeUiState("Failed to load recent activity")
 
+    val allActivePdfFiles: StateFlow<List<PdfFileEntity>> =
+        localDao.observeAllActivePdfFiles()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val trashedPdfFiles: StateFlow<List<PdfFileEntity>> =
+        localDao.observeTrashedPdfFiles()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
     private val _workspace = MutableStateFlow(WorkspaceUiState())
     val workspace: StateFlow<WorkspaceUiState> = _workspace.asStateFlow()
 
@@ -558,7 +569,7 @@ class StudyAppViewModel(
     }
 
     // --- SUBJECT NAVIGATION & CRUD ---
-    fun openSubject(subjectId: String) {
+    fun openSubject(subjectId: String, initialPdfFileId: String? = null) {
         _workspace.update { prev ->
             val defaultMode = StudyMode.EXPLAIN
             val key = modeStateKey(subjectId, defaultMode)
@@ -578,9 +589,10 @@ class StudyAppViewModel(
         viewModelScope.launch {
             refreshExtractionReport(subjectId)
             val files = localDao.getPdfFiles(subjectId)
-            val first = files.firstOrNull()
-            if (first != null) {
-                selectPdfFile(first.id, first.lastReadPage.coerceIn(1, first.pageCount.coerceAtLeast(1)))
+            val target = initialPdfFileId?.let { id -> files.firstOrNull { it.id == id } }
+                ?: files.firstOrNull()
+            if (target != null) {
+                selectPdfFile(target.id, target.lastReadPage.coerceIn(1, target.pageCount.coerceAtLeast(1)))
             }
         }
     }
@@ -632,7 +644,7 @@ class StudyAppViewModel(
 
     fun deleteSubject(subjectId: String) {
         viewModelScope.launch {
-            val localFiles = localDao.getPdfFiles(subjectId)
+            val localFiles = localDao.getAllPdfFilesForSubjectIncludingTrash(subjectId)
             localFiles.forEach { file ->
                 pageRenderer.closeSession(File(file.localPath))
                 storageManager.deleteLocalPdf(file.localPath)
@@ -641,6 +653,245 @@ class StudyAppViewModel(
             cloudRepo.deleteSubject(subjectId)
             if (_workspace.value.activeSubjectId == subjectId) {
                 closeSubject()
+            }
+        }
+    }
+
+    // --- CREATION TOOLS: QUICKNOTE, WHITEBOARD, NOTEBOOK, MULTI-IMAGE PDF ---
+
+    private suspend fun ensureTargetSubjectId(preferredSubjectId: String?): String {
+        val existingSubjects = currentSubjectsList()
+        if (!preferredSubjectId.isNullOrBlank() && existingSubjects.any { it.id == preferredSubjectId }) {
+            return preferredSubjectId
+        }
+        val active = _workspace.value.activeSubjectId
+        if (!active.isNullOrBlank() && existingSubjects.any { it.id == active }) {
+            return active
+        }
+        existingSubjects.firstOrNull()?.let { return it.id }
+
+        val lang = preferences.value.language
+        val title = if (lang == AppLanguage.AR) "ملاحظاتي وملفاتي" else "My Notes & Files"
+        val desc = if (lang == AppLanguage.AR) "مجلد افتراضي للملاحظات السريعة والدفاتر" else "Default folder for quick notes and notebooks"
+        val created = cloudRepo.createSubject(title, desc, 0, "book").getOrNull()
+        return created ?: "default_notes_folder"
+    }
+
+    private suspend fun registerGeneratedPdfDocument(
+        subjectId: String,
+        fileId: String,
+        targetFile: File,
+        displayName: String,
+        pageCount: Int,
+        documentKind: String,
+        openImmediately: Boolean
+    ) {
+        val existingFiles = localDao.getPdfFiles(subjectId)
+        val nextOrder = (existingFiles.maxOfOrNull { it.sortOrder } ?: -1) + 1
+        val normalizedName = if (displayName.lowercase().endsWith(".pdf")) displayName else "$displayName.pdf"
+        val fileHash = ContentHashUtil.sha256File(targetFile)
+
+        val entity = PdfFileEntity(
+            id = fileId,
+            subjectId = subjectId,
+            displayName = normalizedName,
+            localPath = targetFile.absolutePath,
+            pageCount = pageCount.coerceAtLeast(1),
+            fileSizeBytes = targetFile.length(),
+            sortOrder = nextOrder,
+            lastReadPage = 1,
+            status = "READY",
+            docFormat = DocumentFormat.PDF.name,
+            contentHash = fileHash,
+            isTrashed = false,
+            trashedAtMillis = 0L,
+            documentKind = documentKind
+        )
+        localDao.upsertPdfFile(entity)
+
+        val pages = (1..pageCount.coerceAtLeast(1)).map { p ->
+            PdfPageEntity(
+                subjectId = subjectId,
+                pdfFileId = fileId,
+                fileName = normalizedName,
+                pageNumber = p,
+                extractedText = "",
+                headings = displayName,
+                hasDiagramOrImage = documentKind == "IMAGE" || documentKind == "WHITEBOARD",
+                ocrProcessed = false,
+                pageHash = "$fileHash:$p"
+            )
+        }
+        localDao.insertPages(pages)
+
+        val updatedFiles = localDao.getPdfFiles(subjectId)
+        cloudRepo.updateSubjectProgress(
+            subjectId = subjectId,
+            fileCount = updatedFiles.size,
+            totalPages = updatedFiles.sumOf { it.pageCount }
+        )
+        val subjectObj = currentSubjectsList().firstOrNull { it.id == subjectId }
+        if (subjectObj != null) {
+            val lang = preferences.value.language
+            val detail = if (lang == AppLanguage.AR) "إنشاء مستند جديد: $displayName" else "Created new document: $displayName"
+            cloudRepo.recordActivity(subjectId, subjectObj.title, "UPLOAD", detail)
+        }
+
+        if (openImmediately) {
+            if (_workspace.value.activeSubjectId == subjectId) {
+                selectPdfFile(fileId, 1, isExplicitNavigation = true)
+            } else {
+                openSubject(subjectId, initialPdfFileId = fileId)
+            }
+        }
+    }
+
+    fun createQuickNote(
+        subjectId: String? = null,
+        openImmediately: Boolean = true
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                val targetSubjectId = ensureTargetSubjectId(subjectId)
+                val lang = preferences.value.language
+                val stamp = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
+                val title = if (lang == AppLanguage.AR) "ملاحظة سريعة $stamp" else "QuickNote $stamp"
+                val (fileId, targetFile) = storageManager.allocateGeneratedPdfFile("qnote")
+                val pages = NotebookPdfGenerator.createQuickNotePdf(
+                    targetFile = targetFile,
+                    template = NotebookPaperTemplate.DOTTED,
+                    paperColor = NotebookPaperColor.WHITE
+                )
+                registerGeneratedPdfDocument(
+                    subjectId = targetSubjectId,
+                    fileId = fileId,
+                    targetFile = targetFile,
+                    displayName = title,
+                    pageCount = pages,
+                    documentKind = "QUICK_NOTE",
+                    openImmediately = openImmediately
+                )
+            }.onFailure { err ->
+                _workspace.update { it.copy(statusBannerMessage = err.localizedMessage) }
+            }
+        }
+    }
+
+    fun createWhiteboard(
+        subjectId: String? = null,
+        title: String = "",
+        template: NotebookPaperTemplate = NotebookPaperTemplate.DOTTED,
+        paperColor: NotebookPaperColor = NotebookPaperColor.WHITE,
+        openImmediately: Boolean = true
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                val targetSubjectId = ensureTargetSubjectId(subjectId)
+                val lang = preferences.value.language
+                val stamp = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
+                val resolvedTitle = title.trim().ifBlank {
+                    if (lang == AppLanguage.AR) "سبورة جديدة $stamp" else "Whiteboard $stamp"
+                }
+                val (fileId, targetFile) = storageManager.allocateGeneratedPdfFile("wboard")
+                val pages = NotebookPdfGenerator.createWhiteboardPdf(
+                    targetFile = targetFile,
+                    template = template,
+                    paperColor = paperColor,
+                    pageCount = 1
+                )
+                registerGeneratedPdfDocument(
+                    subjectId = targetSubjectId,
+                    fileId = fileId,
+                    targetFile = targetFile,
+                    displayName = resolvedTitle,
+                    pageCount = pages,
+                    documentKind = "WHITEBOARD",
+                    openImmediately = openImmediately
+                )
+            }.onFailure { err ->
+                _workspace.update { it.copy(statusBannerMessage = err.localizedMessage) }
+            }
+        }
+    }
+
+    fun createNotebook(
+        subjectId: String? = null,
+        title: String,
+        template: NotebookPaperTemplate = NotebookPaperTemplate.RULED,
+        paperColor: NotebookPaperColor = NotebookPaperColor.WHITE,
+        pageCount: Int = 5,
+        openImmediately: Boolean = true
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                val targetSubjectId = ensureTargetSubjectId(subjectId)
+                val lang = preferences.value.language
+                val stamp = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
+                val resolvedTitle = title.trim().ifBlank {
+                    if (lang == AppLanguage.AR) "دفتر جديد $stamp" else "Notebook $stamp"
+                }
+                val (fileId, targetFile) = storageManager.allocateGeneratedPdfFile("nbk")
+                val pages = NotebookPdfGenerator.createNotebookPdf(
+                    targetFile = targetFile,
+                    template = template,
+                    paperColor = paperColor,
+                    pageCount = pageCount
+                )
+                registerGeneratedPdfDocument(
+                    subjectId = targetSubjectId,
+                    fileId = fileId,
+                    targetFile = targetFile,
+                    displayName = resolvedTitle,
+                    pageCount = pages,
+                    documentKind = "NOTEBOOK",
+                    openImmediately = openImmediately
+                )
+            }.onFailure { err ->
+                _workspace.update { it.copy(statusBannerMessage = err.localizedMessage) }
+            }
+        }
+    }
+
+    fun importImagesAsPdf(
+        context: Context,
+        subjectId: String? = null,
+        uris: List<Uri>,
+        openImmediately: Boolean = true
+    ) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            runCatching {
+                val targetSubjectId = ensureTargetSubjectId(subjectId)
+                val lang = preferences.value.language
+                val stamp = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
+                val title = if (lang == AppLanguage.AR) {
+                    if (uris.size == 1) "صورة دراسية $stamp" else "صور مجمّعة (${uris.size}) $stamp"
+                } else {
+                    if (uris.size == 1) "Study Image $stamp" else "Images (${uris.size}) $stamp"
+                }
+                val (fileId, targetFile) = storageManager.allocateGeneratedPdfFile("imgpdf")
+                val written = NotebookPdfGenerator.createPdfFromImageUris(
+                    context = context.applicationContext,
+                    uris = uris,
+                    targetFile = targetFile
+                )
+                if (written <= 0) {
+                    storageManager.deleteLocalPdf(targetFile.absolutePath)
+                    throw IllegalStateException(
+                        if (lang == AppLanguage.AR) "تعذّر قراءة الصور المختارة." else "Could not decode selected images."
+                    )
+                }
+                registerGeneratedPdfDocument(
+                    subjectId = targetSubjectId,
+                    fileId = fileId,
+                    targetFile = targetFile,
+                    displayName = title,
+                    pageCount = written,
+                    documentKind = "IMAGE",
+                    openImmediately = openImmediately
+                )
+            }.onFailure { err ->
+                _workspace.update { it.copy(statusBannerMessage = err.localizedMessage) }
             }
         }
     }
@@ -790,11 +1041,13 @@ class StudyAppViewModel(
     }
 
     fun deletePdfFile(subjectId: String, pdfFile: PdfFileEntity) {
+        movePdfToTrash(subjectId, pdfFile)
+    }
+
+    fun movePdfToTrash(subjectId: String, pdfFile: PdfFileEntity) {
         viewModelScope.launch {
             pageRenderer.closeSession(File(pdfFile.localPath))
-            storageManager.deleteLocalPdf(pdfFile.localPath)
-            localDao.deletePdfFile(pdfFile.id)
-            cloudRepo.deleteDocumentAiMemory(pdfFile.id)
+            localDao.setPdfTrashed(pdfFile.id, isTrashed = true, trashedAtMillis = System.currentTimeMillis())
             cloudRepo.invalidateSubjectAnalysisCache(subjectId)
             val remaining = localDao.getPdfFiles(subjectId)
             cloudRepo.updateSubjectProgress(
@@ -819,6 +1072,60 @@ class StudyAppViewModel(
             if (_workspace.value.scopeFileId == pdfFile.id) {
                 _workspace.update { it.copy(scopeFileId = null) }
             }
+            val lang = preferences.value.language
+            _workspace.update {
+                it.copy(
+                    statusBannerMessage = if (lang == AppLanguage.AR) {
+                        "تم نقل \"${pdfFile.displayName}\" إلى سلة المحذوفات."
+                    } else {
+                        "Moved \"${pdfFile.displayName}\" to Trash."
+                    }
+                )
+            }
+        }
+    }
+
+    fun restorePdfFromTrash(pdfFile: PdfFileEntity) {
+        viewModelScope.launch {
+            localDao.setPdfTrashed(pdfFile.id, isTrashed = false, trashedAtMillis = 0L)
+            cloudRepo.invalidateSubjectAnalysisCache(pdfFile.subjectId)
+            val updated = localDao.getPdfFiles(pdfFile.subjectId)
+            cloudRepo.updateSubjectProgress(
+                subjectId = pdfFile.subjectId,
+                fileCount = updated.size,
+                totalPages = updated.sumOf { it.pageCount }
+            )
+            val lang = preferences.value.language
+            _workspace.update {
+                it.copy(
+                    statusBannerMessage = if (lang == AppLanguage.AR) {
+                        "تمت استعادة \"${pdfFile.displayName}\" بنجاح."
+                    } else {
+                        "Restored \"${pdfFile.displayName}\"."
+                    }
+                )
+            }
+        }
+    }
+
+    fun permanentlyDeletePdf(pdfFile: PdfFileEntity) {
+        viewModelScope.launch {
+            pageRenderer.closeSession(File(pdfFile.localPath))
+            storageManager.deleteLocalPdf(pdfFile.localPath)
+            localDao.deletePdfFile(pdfFile.id)
+            cloudRepo.deleteDocumentAiMemory(pdfFile.id)
+        }
+    }
+
+    fun emptyPdfTrash() {
+        viewModelScope.launch {
+            val trashed = localDao.getTrashedPdfFiles()
+            trashed.forEach { file ->
+                pageRenderer.closeSession(File(file.localPath))
+                storageManager.deleteLocalPdf(file.localPath)
+                cloudRepo.deleteDocumentAiMemory(file.id)
+            }
+            localDao.deleteAllTrashedPdfFiles()
         }
     }
 

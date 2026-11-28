@@ -36,7 +36,7 @@ class PdfStorageManager(private val context: Context) {
         val fileId = sanitizeFileId(existingFileId)
             ?: "doc_${UUID.randomUUID().toString().replace("-", "").take(16)}"
         val ext = when {
-            rawName.substringAfterLast('.', "").lowercase() in setOf("pdf", "docx", "pptx", "txt", "md", "jpg", "jpeg", "png", "webp") ->
+            rawName.substringAfterLast('.', "").lowercase() in setOf("pdf", "docx", "pptx", "epub", "txt", "md", "jpg", "jpeg", "png", "webp") ->
                 rawName.substringAfterLast('.').lowercase()
             else -> format.extension
         }
@@ -76,6 +76,13 @@ class PdfStorageManager(private val context: Context) {
             sizeBytes = targetFile.length(),
             format = format
         )
+    }
+
+    fun allocateGeneratedPdfFile(prefix: String = "note"): Pair<String, File> {
+        val safePrefix = prefix.replace(Regex("[^a-zA-Z0-9_]"), "").take(12).ifBlank { "note" }
+        val fileId = "${safePrefix}_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val targetFile = File(pdfDir, "$fileId.pdf")
+        return fileId to targetFile
     }
 
     fun deleteLocalPdf(localPath: String) {
