@@ -400,6 +400,110 @@ fun AiModelAndUsageDialog(
                             modifier = Modifier.padding(12.dp)
                         )
                     }
+
+                    // Section 4: Isolated Experimental AI Lab Launcher (Opt-In Developer Sandbox)
+                    var showExperimentalLabDialog by remember { mutableStateOf(false) }
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = if (isAr) "مختبر الذكاء الاصطناعي التجريبي (Experimental AI Lab)" else "Experimental AI Lab (Isolated Sandbox)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Text(
+                                text = if (isAr) {
+                                    "بيئة تجريبية معزولة ومجانية 100% لاختبار النماذج المفتوحة (Qwen 2.5 • Gemma 2 • Phi-3.5 • Ollama) والاسترجاع الهجين بدون استهلاك أي Tokens من Gemini."
+                                } else {
+                                    "100% isolated zero-cost sandbox to test open-weight models (Qwen 2.5 • Gemma 2 • Phi-3.5 • Ollama) and hybrid RAG without consuming Gemini tokens."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = { showExperimentalLabDialog = true },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("open_experimental_ai_lab_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (isAr) "فتح مختبر الذكاء الاصطناعي التجريبي" else "Open Experimental AI Lab",
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+
+                    if (showExperimentalLabDialog) {
+                        Dialog(
+                            onDismissRequest = { showExperimentalLabDialog = false },
+                            properties = DialogProperties(usePlatformDefaultWidth = false)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(24.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 8.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth(0.96f)
+                                    .widthIn(max = 720.dp)
+                                    .heightIn(max = 820.dp)
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = if (isAr) "مختبر الذكاء الاصطناعي التجريبي" else "Experimental AI Lab",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        IconButton(
+                                            onClick = { showExperimentalLabDialog = false },
+                                            modifier = Modifier.testTag("close_experimental_ai_lab_dialog")
+                                        ) {
+                                            Icon(Icons.Rounded.Close, contentDescription = strings.done)
+                                        }
+                                    }
+                                    HorizontalDivider()
+                                    com.example.experimental.ui.ExperimentalAiLabScreen(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f, fill = false)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 HorizontalDivider()
