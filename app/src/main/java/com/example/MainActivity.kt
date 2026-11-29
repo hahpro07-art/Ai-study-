@@ -103,8 +103,12 @@ import com.example.data.local.PdfStorageManager
 import com.example.data.local.StudyLocalDatabase
 import com.example.data.remote.StudyCloudRepository
 import com.example.data.remote.StudyMode
+import androidx.lifecycle.lifecycleScope
+import com.example.data.remote.InteractiveAuthUiState
 import com.example.data.remote.StudySubject
 import com.example.data.remote.attemptAutoSignIn
+import com.example.data.remote.logAuthStage9Propagated
+import com.example.data.remote.onGoogleSignInClicked
 import com.example.data.remote.signOutUser
 import com.example.domain.pdf.NativePdfTextExtractor
 import com.example.domain.pdf.PdfIngestionEngine
@@ -523,13 +527,22 @@ private fun StudyCompanionRoot() {
 
     val auth = remember { Firebase.auth }
     var currentUser by remember { mutableStateOf(auth.currentUser) }
-    val rootCredentialManager = remember { CredentialManager.create(context) }
+    val rootCredentialManager = remember(activity, context) {
+        CredentialManager.create(activity ?: context)
+    }
     val rootScope = rememberCoroutineScope()
+    val authExecutionScope = activity?.lifecycleScope ?: rootScope
     var attemptedStartupSilentRestore by remember { mutableStateOf(false) }
+    var showAccountDialog by rememberSaveable { mutableStateOf(false) }
+    var interactiveAuthState by remember { mutableStateOf(InteractiveAuthUiState()) }
 
     DisposableEffect(auth) {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
-            currentUser = firebaseAuth.currentUser
+            val nextUser = firebaseAuth.currentUser
+            currentUser = nextUser
+            if (nextUser != null && nextUser.uid.isNotBlank()) {
+                logAuthStage9Propagated(nextUser)
+            }
         }
         auth.addAuthStateListener(listener)
         onDispose { auth.removeAuthStateListener(listener) }
@@ -549,13 +562,52 @@ private fun StudyCompanionRoot() {
         ) {
             attemptedStartupSilentRestore = true
             attemptAutoSignIn(
-                context = context,
+                context = activity ?: context,
                 credentialManager = rootCredentialManager,
                 onAuthSuccess = { restoredUser ->
-                    currentUser = restoredUser ?: auth.currentUser
+                    val confirmed = restoredUser ?: auth.currentUser
+                    currentUser = confirmed
+                    logAuthStage9Propagated(confirmed)
                 },
                 onUnauthenticated = {},
-                scope = rootScope
+                scope = authExecutionScope
+            )
+        }
+    }
+
+    val startInteractiveGoogleSignIn: () -> Unit = {
+        if (!interactiveAuthState.isLoading) {
+            interactiveAuthState = InteractiveAuthUiState(isLoading = true)
+            onGoogleSignInClicked(
+                context = activity ?: context,
+                credentialManager = rootCredentialManager,
+                onAuthSuccess = { signedInUser ->
+                    val confirmed = signedInUser ?: auth.currentUser
+                    currentUser = confirmed
+                    logAuthStage9Propagated(confirmed)
+                    interactiveAuthState = InteractiveAuthUiState(isLoading = false)
+                    showAccountDialog = false
+                },
+                onAuthError = { msg ->
+                    interactiveAuthState = interactiveAuthState.copy(
+                        isLoading = false,
+                        errorMessage = msg
+                    )
+                },
+                scope = authExecutionScope,
+                onAuthCancelled = {
+                    interactiveAuthState = interactiveAuthState.copy(isLoading = false)
+                },
+                language = prefs.language,
+                onDiagnostic = { diag ->
+                    interactiveAuthState = interactiveAuthState.copy(diagnostic = diag)
+                },
+                onStageChanged = { stage ->
+                    interactiveAuthState = interactiveAuthState.copy(
+                        currentStage = stage,
+                        completedStages = (interactiveAuthState.completedStages + stage).distinct()
+                    )
+                }
             )
         }
     }
@@ -567,10 +619,28 @@ private fun StudyCompanionRoot() {
                 StudyAppShell(
                     currentUser = currentUser,
                     isDarkTheme = isDark,
-                    onAuthSuccess = { signedInUser ->
-                        currentUser = signedInUser ?: auth.currentUser
+                    showAccountDialog = showAccountDialog,
+                    onSetShowAccountDialog = { show ->
+                        if (!show && !interactiveAuthState.isLoading) {
+                            interactiveAuthState = interactiveAuthState.copy(
+                                errorMessage = null,
+                                diagnostic = null
+                            )
+                        }
+                        showAccountDialog = show
                     },
-                    onSignedOut = { currentUser = null }
+                    interactiveAuthState = interactiveAuthState,
+                    onStartGoogleSignIn = startInteractiveGoogleSignIn,
+                    onClearAuthError = {
+                        interactiveAuthState = interactiveAuthState.copy(
+                            errorMessage = null,
+                            diagnostic = null
+                        )
+                    },
+                    onSignedOut = {
+                        currentUser = null
+                        interactiveAuthState = InteractiveAuthUiState()
+                    }
                 )
             }
         }
@@ -582,7 +652,11 @@ private fun StudyCompanionRoot() {
 private fun StudyAppShell(
     currentUser: FirebaseUser?,
     isDarkTheme: Boolean,
-    onAuthSuccess: (FirebaseUser?) -> Unit,
+    showAccountDialog: Boolean,
+    onSetShowAccountDialog: (Boolean) -> Unit,
+    interactiveAuthState: InteractiveAuthUiState,
+    onStartGoogleSignIn: () -> Unit,
+    onClearAuthError: () -> Unit,
     onSignedOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -761,7 +835,6 @@ private fun StudyAppShell(
     var subjectToEdit by remember { mutableStateOf<StudySubject?>(null) }
     var showPickSubjectForPdf by remember { mutableStateOf(false) }
     var showAiEngineDialog by remember { mutableStateOf(false) }
-    var showAccountDialog by remember { mutableStateOf(false) }
     var pendingUploadSubjectId by remember { mutableStateOf<String?>(null) }
     var pendingImageSubjectId by remember { mutableStateOf<String?>(null) }
     var pendingReplaceTarget by remember { mutableStateOf<PdfFileEntity?>(null) }
@@ -893,6 +966,41 @@ private fun StudyAppShell(
             onOpenCachedExplanation = { viewModel.openCachedTopicExplanation(it) },
             onDismissActiveExplanation = { viewModel.dismissActiveTopicExplanation() },
             onToggleExternalKnowledge = { viewModel.setIncludeExternalKnowledge(it) },
+            deepTeachingReaderActions = com.example.ui.components.DeepTeachingReaderActions(
+                onMarkStoppingPoint = { explanation, sectionId, sectionTitle, sectionIndex, subsectionId, subsectionTitle, contentBlockId, positionLabel, positionIndex ->
+                    viewModel.markTeachingStoppingPoint(
+                        explanation = explanation,
+                        sectionId = sectionId,
+                        sectionTitle = sectionTitle,
+                        sectionIndex = sectionIndex,
+                        subsectionId = subsectionId,
+                        subsectionTitle = subsectionTitle,
+                        contentBlockId = contentBlockId,
+                        positionLabel = positionLabel,
+                        positionIndex = positionIndex
+                    )
+                },
+                onToggleSectionCompleted = { explanation, sectionId, sectionTitle, sectionIndex, completed ->
+                    viewModel.toggleTeachingSectionCompleted(
+                        explanation = explanation,
+                        sectionId = sectionId,
+                        sectionTitle = sectionTitle,
+                        sectionIndex = sectionIndex,
+                        completed = completed
+                    )
+                },
+                onMarkSectionVisited = { explanation, sectionId, sectionTitle, sectionIndex ->
+                    viewModel.markTeachingSectionVisited(
+                        explanation = explanation,
+                        sectionId = sectionId,
+                        sectionTitle = sectionTitle,
+                        sectionIndex = sectionIndex
+                    )
+                },
+                onToggleHideRepeatedInformation = { hide ->
+                    viewModel.setHideRepeatedInformation(hide)
+                }
+            ),
             onToggleKeepScreenOn = { viewModel.toggleKeepScreenOn() },
             onUpdateHandwritingSettings = { viewModel.updateHandwritingSettings(it) },
             onOpenAiEngineClick = { showAiEngineDialog = true },
@@ -1128,7 +1236,7 @@ private fun StudyAppShell(
                                 modifier = Modifier.padding(end = 4.dp)
                             )
                             IconButton(
-                                onClick = { showAccountDialog = true },
+                                onClick = { onSetShowAccountDialog(true) },
                                 modifier = Modifier.testTag("shell_account_button")
                             ) {
                                 Icon(
@@ -1229,7 +1337,7 @@ private fun StudyAppShell(
                                     onToggleTheme = { viewModel.toggleTheme(isDarkTheme) },
                                     onToggleLanguage = { viewModel.toggleLanguage() },
                                     isSignedIn = currentUser != null,
-                                    onOpenAccountClick = { showAccountDialog = true },
+                                    onOpenAccountClick = { onSetShowAccountDialog(true) },
                                     isMaterialsOnlyMode = false,
                                     showTopBar = false,
                                     dueFlashcardsCount = dueFlashcardsCount,
@@ -1377,7 +1485,7 @@ private fun StudyAppShell(
                                     subjectCount = subjects.size,
                                     dueFlashcardsCount = dueFlashcardsCount,
                                     solvedHomeworkCount = homeworkHistory.size,
-                                    onOpenAccountClick = { showAccountDialog = true },
+                                    onOpenAccountClick = { onSetShowAccountDialog(true) },
                                     onOpenAiEngineClick = { showAiEngineDialog = true },
                                     onToggleTheme = { viewModel.toggleTheme(isDarkTheme) },
                                     onToggleLanguage = { viewModel.toggleLanguage() },
@@ -1427,7 +1535,9 @@ private fun StudyAppShell(
             strings = strings,
             language = prefs.language,
             currentUser = currentUser,
-            onAuthSuccess = onAuthSuccess,
+            authUiState = interactiveAuthState,
+            onStartGoogleSignIn = onStartGoogleSignIn,
+            onClearAuthError = onClearAuthError,
             onSignOut = {
                 signOutUser(
                     credentialManager = credentialManager,
@@ -1436,7 +1546,7 @@ private fun StudyAppShell(
                     onSignOutComplete = onSignedOut
                 )
             },
-            onDismiss = { showAccountDialog = false }
+            onDismiss = { onSetShowAccountDialog(false) }
         )
     }
 

@@ -80,6 +80,7 @@ data class AppPreferences(
     val favoritePenColors: List<Long> = DEFAULT_FAVORITE_PEN_COLORS,
     val workspaceSplitDisplayMode: String = "SPLIT",
     val workspaceSplitRatio: Float = 0.56f,
+    val hideRepeatedInformation: Boolean = false,
     val accountIdentity: AccountIdentityPreferences = AccountIdentityPreferences(),
     val cloudBackup: CloudBackupPreferences = CloudBackupPreferences()
 ) {
@@ -117,6 +118,7 @@ class PreferencesRepository(private val context: Context) {
 
         val WORKSPACE_SPLIT_MODE = stringPreferencesKey("workspace_split_display_mode")
         val WORKSPACE_SPLIT_RATIO = androidx.datastore.preferences.core.floatPreferencesKey("workspace_split_ratio")
+        val HIDE_REPEATED_INFORMATION = booleanPreferencesKey("teaching_hide_repeated_information")
 
         val BEAUTIFY_ENABLED = booleanPreferencesKey("hw_beautify_enabled")
         val BEAUTIFY_FONT = stringPreferencesKey("hw_beautify_font")
@@ -317,6 +319,7 @@ class PreferencesRepository(private val context: Context) {
             favoritePenColors = favColors,
             workspaceSplitDisplayMode = prefs[Keys.WORKSPACE_SPLIT_MODE] ?: "SPLIT",
             workspaceSplitRatio = (prefs[Keys.WORKSPACE_SPLIT_RATIO] ?: 0.56f).coerceIn(0.25f, 0.75f),
+            hideRepeatedInformation = prefs[Keys.HIDE_REPEATED_INFORMATION] ?: false,
             accountIdentity = identityPrefs,
             cloudBackup = cloudBackupPrefs
         )
@@ -413,6 +416,12 @@ class PreferencesRepository(private val context: Context) {
         context.studyPrefsDataStore.edit { prefs ->
             prefs[Keys.WORKSPACE_SPLIT_MODE] = mode
             prefs[Keys.WORKSPACE_SPLIT_RATIO] = ratio.coerceIn(0.25f, 0.75f)
+        }
+    }
+
+    suspend fun setHideRepeatedInformation(hide: Boolean) {
+        context.studyPrefsDataStore.edit { prefs ->
+            prefs[Keys.HIDE_REPEATED_INFORMATION] = hide
         }
     }
 
@@ -766,6 +775,7 @@ class PreferencesRepository(private val context: Context) {
         setCustomPenPresets(restored.customPenPresets)
         setFavoritePenColors(restored.favoritePenColors)
         setWorkspaceSplitLayout(restored.workspaceSplitDisplayMode, restored.workspaceSplitRatio)
+        setHideRepeatedInformation(restored.hideRepeatedInformation)
     }
 }
 
@@ -790,6 +800,7 @@ object SafePreferencesBackupCodec {
         "keep_screen_on" to prefs.keepScreenOn.toString(),
         "workspace_split_mode" to prefs.workspaceSplitDisplayMode,
         "workspace_split_ratio" to prefs.workspaceSplitRatio.toString(),
+        "teaching_hide_repeated_information" to prefs.hideRepeatedInformation.toString(),
         "hw_pen_sensitivity" to prefs.handwritingSettings.penSensitivity.toString(),
         "hw_eraser_sensitivity" to prefs.handwritingSettings.eraserSensitivity.toString(),
         "hw_stylus_double_tap" to prefs.handwritingSettings.stylusDoubleTapAction.name,
@@ -826,6 +837,8 @@ object SafePreferencesBackupCodec {
         val splitMode = safeMap["workspace_split_mode"]?.takeIf { it.isNotBlank() } ?: current.workspaceSplitDisplayMode
         val splitRatio = safeMap["workspace_split_ratio"]?.toFloatOrNull()?.coerceIn(0.25f, 0.75f)
             ?: current.workspaceSplitRatio
+        val hideRepeatedInfo = safeMap["teaching_hide_repeated_information"]?.toBooleanStrictOrNull()
+            ?: current.hideRepeatedInformation
 
         val hw = current.handwritingSettings
         val restoredHw = hw.copy(
@@ -911,7 +924,8 @@ object SafePreferencesBackupCodec {
             customPenPresets = restoredPresets,
             favoritePenColors = restoredColors,
             workspaceSplitDisplayMode = splitMode,
-            workspaceSplitRatio = splitRatio
+            workspaceSplitRatio = splitRatio,
+            hideRepeatedInformation = hideRepeatedInfo
         )
     }
 }

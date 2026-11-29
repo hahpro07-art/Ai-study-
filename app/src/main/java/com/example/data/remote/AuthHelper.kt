@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -48,6 +49,27 @@ import java.security.MessageDigest
 
 private const val AUTH_TAG = "ScholarAI_Auth"
 
+/**
+ * Both Google ID Token credential types emitted by Jetpack Credential Manager + GoogleID 1.1.x:
+ * - Standard `GetGoogleIdOption` emits `TYPE_GOOGLE_ID_TOKEN_CREDENTIAL`.
+ * - Interactive `GetSignInWithGoogleOption` may emit either `TYPE_GOOGLE_ID_TOKEN_CREDENTIAL`
+ *   or `TYPE_GOOGLE_ID_TOKEN_SIWG_CREDENTIAL` depending on Play Services / device version.
+ */
+const val TYPE_GOOGLE_ID_TOKEN_SIWG_CREDENTIAL_COMPAT =
+    "com.google.android.libraries.identity.googleid.TYPE_GOOGLE_ID_TOKEN_SIWG_CREDENTIAL"
+
+enum class AuthTraceStage(val stepNumber: Int, val code: String, val labelEn: String, val labelAr: String) {
+    ACCOUNT_SELECTION_INITIATED(1, "1_INITIATED", "Google account selection initiated", "بدء اختيار حساب Google"),
+    CREDENTIAL_RETURNED(2, "2_CREDENTIAL_RETURNED", "Google credential returned", "استلام بيانات اعتماد Google"),
+    CREDENTIAL_TYPE_IDENTIFIED(3, "3_CREDENTIAL_TYPE_IDENTIFIED", "Credential type identified", "التحقق من نوع بيانات الاعتماد"),
+    ID_TOKEN_VALIDATED(4, "4_ID_TOKEN_VALIDATED", "Google ID Token validated", "التحقق من رمز Google ID Token"),
+    FIREBASE_CREDENTIAL_CREATED(5, "5_FIREBASE_CREDENTIAL_CREATED", "Firebase Google credential created", "إنشاء بيانات اعتماد Firebase"),
+    FIREBASE_SIGNIN_INITIATED(6, "6_FIREBASE_SIGNIN_INITIATED", "Firebase signInWithCredential initiated", "بدء المصادقة مع Firebase"),
+    FIREBASE_AUTH_RESULT(7, "7_FIREBASE_AUTH_RESULT", "Firebase auth result received", "نتيجة مصادقة Firebase"),
+    FIREBASE_UID_CONFIRMED(8, "8_FIREBASE_UID_CONFIRMED", "Firebase UID confirmed", "تأكيد معرّف مستخدم Firebase"),
+    UI_STATE_PROPAGATED(9, "9_UI_STATE_PROPAGATED", "Auth state propagated to UI", "تحديث حالة تسجيل الدخول في الواجهة")
+}
+
 enum class AuthFailureReason {
     CANCELLED,
     MISSING_WEB_CLIENT_ID,
@@ -70,11 +92,21 @@ data class AuthFailureDiagnostic(
     val errorCode: String,
     val userMessageAr: String,
     val userMessageEn: String,
-    val technicalHint: String = ""
+    val technicalHint: String = "",
+    val exceptionClass: String = "",
+    val traceSummary: String = ""
 ) {
     fun localizedMessage(language: AppLanguage): String =
         if (language == AppLanguage.AR) userMessageAr else userMessageEn
 }
+
+data class InteractiveAuthUiState(
+    val isLoading: Boolean = false,
+    val currentStage: AuthTraceStage? = null,
+    val completedStages: List<AuthTraceStage> = emptyList(),
+    val errorMessage: String? = null,
+    val diagnostic: AuthFailureDiagnostic? = null
+)
 
 data class RuntimeSigningInfo(
     val packageName: String,
@@ -87,6 +119,78 @@ data class RuntimeSigningInfo(
 ) {
     val isPlayServicesReady: Boolean
         get() = playServicesStatusCode == ConnectionResult.SUCCESS
+}
+
+/**
+ * Pure-Kotlin helper verifying whether a Credential Manager `CustomCredential.type`
+ * represents a Google ID Token credential (standard or Sign-In With Google variant).
+ */
+fun isSupportedGoogleIdCredentialType(credentialType: String): Boolean {
+    return credentialType == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL ||
+        credentialType == TYPE_GOOGLE_ID_TOKEN_SIWG_CREDENTIAL_COMPAT
+}
+
+/**
+ * Pure-Kotlin structural validator for a Google ID Token (JWT format: 3 non-empty segments).
+ * Never returns or logs the token content itself.
+ */
+data class IdTokenValidationResult(
+    val isValid: Boolean,
+    val segmentCount: Int,
+    val length: Int,
+    val reason: String
+)
+
+fun validateGoogleIdTokenStructure(idToken: String): IdTokenValidationResult {
+    val trimmed = idToken.trim()
+    if (trimmed.isEmpty()) {
+        return IdTokenValidationResult(
+            isValid = false,
+            segmentCount = 0,
+            length = 0,
+            reason = "EMPTY_ID_TOKEN"
+        )
+    }
+    val segments = trimmed.split('.')
+    val allSegmentsNonBlank = segments.size == 3 && segments.all { it.isNotBlank() }
+    return if (allSegmentsNonBlank) {
+        IdTokenValidationResult(
+            isValid = true,
+            segmentCount = segments.size,
+            length = trimmed.length,
+            reason = "VALID_JWT_STRUCTURE"
+        )
+    } else {
+        IdTokenValidationResult(
+            isValid = false,
+            segmentCount = segments.size,
+            length = trimmed.length,
+            reason = "MALFORMED_JWT_SEGMENTS_${segments.size}"
+        )
+    }
+}
+
+/**
+ * Strips any accidental JWT / bearer token / secret patterns before storing or displaying
+ * safe diagnostic details in logs or UI.
+ */
+fun sanitizeDiagnosticText(raw: String): String {
+    if (raw.isBlank()) return ""
+    return raw
+        .replace(Regex("eyJ[A-Za-z0-9_\\-]+\\.[A-Za-z0-9_\\-]+\\.[A-Za-z0-9_\\-]+"), "[REDACTED_JWT]")
+        .replace(Regex("ya29\\.[A-Za-z0-9_\\-]+"), "[REDACTED_TOKEN]")
+        .replace(Regex("AIza[0-9A-Za-z_\\-]{20,}"), "[REDACTED_KEY]")
+        .replace(Regex("(?i)(id_token|access_token|refresh_token|bearer)\\s*[:=]\\s*\\S+"), "$1=[REDACTED]")
+        .trim()
+        .take(220)
+}
+
+fun logAuthStage9Propagated(user: FirebaseUser?) {
+    val uidPrefix = user?.uid?.take(6)?.ifBlank { "empty" } ?: "null"
+    Log.i(
+        AUTH_TAG,
+        "[Stage 9 OK] ${AuthTraceStage.UI_STATE_PROPAGATED.code}: authenticated=${user != null && user.uid.isNotBlank()}, uid=$uidPrefix..."
+    )
 }
 
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
@@ -176,12 +280,16 @@ fun classifyAuthFailure(
     isPlayServicesReady: Boolean,
     isHuaweiOrHonorDevice: Boolean,
     buildType: String,
-    runtimeSha1: String = ""
+    runtimeSha1: String = "",
+    elapsedMs: Long = -1L,
+    traceSummary: String = ""
 ): AuthFailureDiagnostic {
-    val msgLower = rawMessage.lowercase()
+    val safeRaw = sanitizeDiagnosticText(rawMessage)
+    val msgLower = safeRaw.lowercase()
     val typeLower = errorType.lowercase()
     val codeUpper = errorCode.uppercase()
     val shaHint = if (runtimeSha1.isNotBlank()) " [APK $buildType SHA-1: $runtimeSha1]" else " [build=$buildType]"
+    val timingHint = if (elapsedMs >= 0L) " (${elapsedMs}ms)" else ""
 
     // 1. Play Services OAuth / SHA-1 / Developer error often surfaces inside GetCredentialCancellationException or NoCredentialException
     val looksLikeOAuthOrShaMismatch =
@@ -190,6 +298,8 @@ fun classifyAuthFailure(
             msgLower.contains("developer error") ||
             msgLower.contains("status code: 10") ||
             msgLower.contains("code: 10") ||
+            msgLower.contains("12500") ||
+            msgLower.contains("12502") ||
             msgLower.contains("16:") ||
             msgLower.contains("[16]") ||
             msgLower.contains("28436") ||
@@ -208,19 +318,25 @@ fun classifyAuthFailure(
             errorCode = codeUpper.ifBlank { "OAUTH_SHA_MISMATCH" },
             userMessageAr = "تعذّر التحقق من توقيع التطبيق أو إعدادات Google OAuth ($buildType). تأكد من تسجيل بصمة SHA-1 و SHA-256 لهذه النسخة في Firebase Console ثم أعد المحاولة.",
             userMessageEn = "Google Play Services rejected app OAuth configuration ($buildType build). Register this build's SHA-1 & SHA-256 fingerprints in Firebase Console and retry.",
-            technicalHint = "OAuth/SHA-1 mismatch at $stage$shaHint"
+            technicalHint = "OAuth/SHA-1 mismatch at $stage$timingHint ($exceptionClassName)$shaHint",
+            exceptionClass = exceptionClassName,
+            traceSummary = traceSummary
         )
     }
 
-    // 2. Pure user dismissal / cancellation
+    // 2. Credential Manager cancellation — NEVER return an empty/silent diagnostic!
+    // On real Android tablets, post-account-selection SHA-1/OAuth rejections or dialog/window focus losses
+    // frequently surface as GetCredentialCancellationException with generic "activity is cancelled by the user".
     if (exceptionClassName.contains("CancellationException") && !looksLikeOAuthOrShaMismatch) {
         return AuthFailureDiagnostic(
             reason = AuthFailureReason.CANCELLED,
             stage = stage,
-            errorCode = "USER_CANCELLED",
-            userMessageAr = "تم إلغاء تسجيل الدخول بحساب Google.",
-            userMessageEn = "Google Sign-In was cancelled.",
-            technicalHint = "User dismissed Credential Manager sheet at $stage"
+            errorCode = "CREDENTIAL_CANCELLED",
+            userMessageAr = "لم يكتمل تسجيل الدخول عبر Google (تم إغلاق نافذة الاختيار أو رفضتها خدمات Google Play). إذا اخترت حسابك ثم عاد التطبيق إلى هنا مباشرة، فغالباً ما تكون بصمة SHA-1 لنسخة ($buildType) غير مسجلة في Firebase Console أو تم رفض الطلب بعد اختيار الحساب.",
+            userMessageEn = "Google Sign-In did not complete (picker cancelled or rejected by Google Play Services). If you selected an account and returned here immediately, verify that this $buildType build's SHA-1 fingerprint is registered in Firebase Console.",
+            technicalHint = "$exceptionClassName at $stage$timingHint (type=${errorType.ifBlank { "CANCELLED" }})$shaHint",
+            exceptionClass = exceptionClassName,
+            traceSummary = traceSummary
         )
     }
 
@@ -232,7 +348,7 @@ fun classifyAuthFailure(
             typeLower.contains("unsupported") ||
             msgLower.contains("no provider dependencies") ||
             msgLower.contains("no credential manager provider") ||
-            (!isPlayServicesReady && stage == "credential_manager")
+            (!isPlayServicesReady && stage.contains("credential"))
 
     if (isProviderMissingError) {
         val deviceHintAr = if (isHuaweiOrHonorDevice && !isPlayServicesReady) {
@@ -251,7 +367,9 @@ fun classifyAuthFailure(
             errorCode = errorCode.ifBlank { "GMS_UNAVAILABLE" },
             userMessageAr = deviceHintAr,
             userMessageEn = deviceHintEn,
-            technicalHint = "playServicesReady=$isPlayServicesReady, type=$errorType"
+            technicalHint = "playServicesReady=$isPlayServicesReady, $exceptionClassName, type=$errorType",
+            exceptionClass = exceptionClassName,
+            traceSummary = traceSummary
         )
     }
 
@@ -263,7 +381,9 @@ fun classifyAuthFailure(
             errorCode = "NO_CREDENTIAL",
             userMessageAr = "لم يتم العثور على حساب Google جاهز على الجهاز. أضف حساب Google في إعدادات الجهاز، وتأكد من مطابقة بصمة SHA-1 لنسخة ($buildType) في Firebase.",
             userMessageEn = "No eligible Google account found on this device. Add a Google account in device Settings and verify that this $buildType build's SHA-1 is registered in Firebase.",
-            technicalHint = "NoCredentialException at $stage$shaHint"
+            technicalHint = "NoCredentialException at $stage$timingHint$shaHint",
+            exceptionClass = exceptionClassName,
+            traceSummary = traceSummary
         )
     }
 
@@ -280,7 +400,9 @@ fun classifyAuthFailure(
             errorCode = codeUpper.ifBlank { "INVALID_ID_TOKEN" },
             userMessageAr = "تعذّر التحقق من رمز Google ID Token مع Firebase. تأكد أن Web Client ID في google-services.json يطابق مشروع Firebase.",
             userMessageEn = "Firebase could not verify the Google ID Token. Verify that default_web_client_id matches the Firebase project's Web OAuth Client.",
-            technicalHint = "ID token exchange rejected at $stage ($codeUpper)"
+            technicalHint = "ID token exchange rejected at $stage ($exceptionClassName / $codeUpper)",
+            exceptionClass = exceptionClassName,
+            traceSummary = traceSummary
         )
     }
 
@@ -292,7 +414,9 @@ fun classifyAuthFailure(
             errorCode = "ERROR_OPERATION_NOT_ALLOWED",
             userMessageAr = "تسجيل الدخول عبر Google غير مفعّل في إعدادات Firebase Authentication لمشروع التطبيق.",
             userMessageEn = "Google Sign-In provider is not enabled in Firebase Authentication console.",
-            technicalHint = "Enable Google provider in Firebase Console -> Authentication -> Sign-in method"
+            technicalHint = "Enable Google provider in Firebase Console -> Authentication -> Sign-in method",
+            exceptionClass = exceptionClassName,
+            traceSummary = traceSummary
         )
     }
 
@@ -304,7 +428,9 @@ fun classifyAuthFailure(
             errorCode = codeUpper.ifBlank { "APP_CHECK_REJECTED" },
             userMessageAr = "تم رفض الجلسة بواسطة Firebase App Check. تأكد من تسجيل رمز التصحيح أو إعداد reCAPTCHA للنسخة.",
             userMessageEn = "Authentication blocked by Firebase App Check. Verify debug token registration or Release reCAPTCHA config.",
-            technicalHint = "App Check rejected token at $stage ($buildType)"
+            technicalHint = "App Check rejected token at $stage ($buildType / $exceptionClassName)",
+            exceptionClass = exceptionClassName,
+            traceSummary = traceSummary
         )
     }
 
@@ -322,7 +448,9 @@ fun classifyAuthFailure(
             errorCode = codeUpper.ifBlank { "NETWORK_ERROR" },
             userMessageAr = "تعذّر الاتصال بخوادم Google و Firebase. تحقق من اتصال الإنترنت وأعد المحاولة.",
             userMessageEn = "Network error while contacting Google/Firebase authentication servers. Check internet connectivity and retry.",
-            technicalHint = "Network failure at $stage"
+            technicalHint = "Network failure at $stage ($exceptionClassName)",
+            exceptionClass = exceptionClassName,
+            traceSummary = traceSummary
         )
     }
 
@@ -334,7 +462,9 @@ fun classifyAuthFailure(
             errorCode = codeUpper,
             userMessageAr = "تم تعطيل هذا الحساب في Firebase Authentication.",
             userMessageEn = "This user account has been disabled in Firebase Authentication.",
-            technicalHint = "User disabled"
+            technicalHint = "User disabled ($exceptionClassName)",
+            exceptionClass = exceptionClassName,
+            traceSummary = traceSummary
         )
     }
     if (exceptionClassName.contains("FirebaseAuthUserCollisionException") ||
@@ -346,19 +476,23 @@ fun classifyAuthFailure(
             errorCode = codeUpper.ifBlank { "ACCOUNT_COLLISION" },
             userMessageAr = "هذا البريد الإلكتروني مرتبط بطريقة تسجيل دخول أخرى.",
             userMessageEn = "This email is already associated with a different sign-in credential.",
-            technicalHint = "Account collision"
+            technicalHint = "Account collision ($exceptionClassName)",
+            exceptionClass = exceptionClassName,
+            traceSummary = traceSummary
         )
     }
 
     // 10. Generic fallback preserving the real error details
-    val safeDetail = rawMessage.take(180).ifBlank { exceptionClassName }
+    val safeDetail = safeRaw.take(180).ifBlank { exceptionClassName }
     return AuthFailureDiagnostic(
         reason = AuthFailureReason.UNKNOWN,
         stage = stage,
         errorCode = codeUpper.ifBlank { errorType.ifBlank { exceptionClassName } },
         userMessageAr = "فشل تسجيل الدخول بحساب Google ($safeDetail). يرجى المحاولة مرة أخرى.",
         userMessageEn = "Google Sign-In failed ($safeDetail). Please try again.",
-        technicalHint = "Unhandled auth error at $stage: $exceptionClassName$shaHint"
+        technicalHint = "Unhandled auth error at $stage: $exceptionClassName$shaHint",
+        exceptionClass = exceptionClassName,
+        traceSummary = traceSummary
     )
 }
 
@@ -375,7 +509,7 @@ fun attemptAutoSignIn(
 ) {
     Firebase.auth.currentUser?.let { existingUser ->
         if (existingUser.uid.isNotBlank()) {
-            Log.i(AUTH_TAG, "Restored persistent Firebase session for uid=${existingUser.uid.take(8)}...")
+            Log.i(AUTH_TAG, "Restored persistent Firebase session for uid=${existingUser.uid.take(6)}...")
             onAuthSuccess(existingUser)
             return
         }
@@ -401,21 +535,25 @@ fun attemptAutoSignIn(
                 onUnauthenticated()
                 return@launch
             }
-            val cred = credentialManager.getCredential(activity, request).credential
-            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+            val activeCredentialManager = CredentialManager.create(activity)
+            val cred = activeCredentialManager.getCredential(activity, request).credential
+            if (cred is CustomCredential && isSupportedGoogleIdCredentialType(cred.type)) {
                 val googleCredential = GoogleIdTokenCredential.createFrom(cred.data)
                 val token = googleCredential.idToken
-                if (token.isBlank()) {
-                    Log.w(AUTH_TAG, "Silent sign-in returned empty Google ID token")
+                val tokenCheck = validateGoogleIdTokenStructure(token)
+                if (!tokenCheck.isValid) {
+                    Log.w(AUTH_TAG, "Silent sign-in returned invalid Google ID token (${tokenCheck.reason})")
                     onUnauthenticated()
                     return@launch
                 }
-                val authResult = Firebase.auth.signInWithCredential(
-                    GoogleAuthProvider.getCredential(token, null)
-                ).await()
-                val signedInUser = authResult.user ?: Firebase.auth.currentUser
+                val signedInUser = withContext(NonCancellable) {
+                    val authResult = Firebase.auth.signInWithCredential(
+                        GoogleAuthProvider.getCredential(token, null)
+                    ).await()
+                    authResult.user ?: Firebase.auth.currentUser
+                }
                 if (signedInUser != null && signedInUser.uid.isNotBlank()) {
-                    Log.i(AUTH_TAG, "Silent Google->Firebase restore succeeded for uid=${signedInUser.uid.take(8)}...")
+                    Log.i(AUTH_TAG, "Silent Google->Firebase restore succeeded for uid=${signedInUser.uid.take(6)}...")
                     onAuthSuccess(signedInUser)
                 } else {
                     Log.w(AUTH_TAG, "Silent Firebase signInWithCredential returned null user")
@@ -434,146 +572,250 @@ fun attemptAutoSignIn(
 }
 
 /**
- * Interactive Google Sign-In flow:
- * Google account selection (`GetSignInWithGoogleOption`, single option per request)
- * -> Google ID Token acquisition & validation
- * -> Firebase `GoogleAuthProvider.getCredential(idToken, null)`
- * -> `FirebaseAuth.signInWithCredential(...)`
- * -> Confirmed non-null `FirebaseUser` with stable `uid`.
+ * Interactive Google Sign-In flow with 9-stage diagnostic tracing and zero silent failures:
+ * 1. Account selection initiated (`GetSignInWithGoogleOption`, single option per request;
+ *    auto-fallback to single-option `GetGoogleIdOption(filterByAuthorizedAccounts=false)` ONLY if
+ *    `NoCredentialException` or `GetCredentialUnsupportedException` occurs).
+ * 2. Credential returned from Credential Manager (using host `Activity` context, never Dialog context).
+ * 3. Credential type identified (accepts BOTH `TYPE_GOOGLE_ID_TOKEN_CREDENTIAL` and SIWG variant).
+ * 4. Google ID Token parsed and structurally validated as non-empty JWT (token is NEVER logged).
+ * 5. Firebase `GoogleAuthProvider.getCredential(idToken, null)` created.
+ * 6. `Firebase.auth.signInWithCredential(...)` initiated inside `NonCancellable` so UI recomposition
+ *    cannot abort Firebase token exchange mid-flight.
+ * 7. Firebase auth result received (success or exact `FirebaseAuthException` error code).
+ * 8. Non-blank `FirebaseUser.uid` confirmed.
+ * 9. Propagated to app UI via `onAuthSuccess(signedInUser)`.
  */
 fun onGoogleSignInClicked(
     context: Context,
-    credentialManager: CredentialManager,
+    credentialManager: CredentialManager? = null,
     onAuthSuccess: (FirebaseUser?) -> Unit,
     onAuthError: (String) -> Unit,
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {},
     language: AppLanguage = AppLanguage.AR,
-    onDiagnostic: (AuthFailureDiagnostic) -> Unit = {}
+    onDiagnostic: (AuthFailureDiagnostic) -> Unit = {},
+    onStageChanged: (AuthTraceStage) -> Unit = {}
 ) {
     val runtimeInfo = inspectRuntimeSigningAndGms(context)
-    val clientId = runCatching { context.getString(R.string.default_web_client_id) }.getOrNull()
+    val clientId = runCatching { context.getString(R.string.default_web_client_id).trim() }.getOrNull()
     if (clientId.isNullOrBlank()) {
         val diag = AuthFailureDiagnostic(
             reason = AuthFailureReason.MISSING_WEB_CLIENT_ID,
-            stage = "config_check",
+            stage = AuthTraceStage.ACCOUNT_SELECTION_INITIATED.code,
             errorCode = "MISSING_WEB_CLIENT_ID",
             userMessageAr = "إعدادات تسجيل الدخول عبر Google غير مكتملة: default_web_client_id غير موجود في google-services.json.",
             userMessageEn = "Google Sign-In configuration missing: default_web_client_id not found in google-services.json.",
-            technicalHint = "Verify oauth_client client_type=3 in app/google-services.json"
+            technicalHint = "Verify oauth_client client_type=3 in app/google-services.json",
+            exceptionClass = "MissingConfig",
+            traceSummary = "Failed before Stage 1"
         )
-        Log.e(AUTH_TAG, "Auth config error: ${diag.technicalHint}")
+        Log.e(AUTH_TAG, "[Stage 1 FAIL] Auth config error: ${diag.technicalHint}")
         onDiagnostic(diag)
         onAuthError(diag.localizedMessage(language))
         return
     }
 
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-    val request = GetCredentialRequest.Builder()
+    val primaryRequest = GetCredentialRequest.Builder()
         .addCredentialOption(signInOption)
         .build()
 
     scope.launch {
-        var stage = "activity_lookup"
+        val completed = mutableListOf<AuthTraceStage>()
+        var activeStage = AuthTraceStage.ACCOUNT_SELECTION_INITIATED
+        val attemptStartMs = SystemClock.elapsedRealtime()
+
+        fun markStage(stage: AuthTraceStage, detail: String = "") {
+            activeStage = stage
+            if (!completed.contains(stage)) completed.add(stage)
+            onStageChanged(stage)
+            val suffix = if (detail.isNotBlank()) " — $detail" else ""
+            Log.i(AUTH_TAG, "[Stage ${stage.stepNumber} OK] ${stage.code}$suffix")
+        }
+
+        fun traceBreadcrumb(): String =
+            if (completed.isEmpty()) "none"
+            else completed.joinToString(" -> ") { "${it.stepNumber}:${it.code.substringAfter('_')}" }
+
         try {
             val activity = context.findActivity() ?: run {
                 val diag = AuthFailureDiagnostic(
                     reason = AuthFailureReason.UNKNOWN,
-                    stage = stage,
-                    errorCode = "NO_ACTIVITY",
+                    stage = activeStage.code,
+                    errorCode = "NO_HOST_ACTIVITY",
                     userMessageAr = "تعذّر الوصول إلى الشاشة النشطة لبدء تسجيل الدخول.",
-                    userMessageEn = "Unable to resolve host Activity for Google Sign-In."
+                    userMessageEn = "Unable to resolve host Activity for Google Sign-In.",
+                    technicalHint = "Context (${context.javaClass.simpleName}) is not backed by an Activity",
+                    exceptionClass = "IllegalStateException",
+                    traceSummary = traceBreadcrumb()
                 )
+                Log.e(AUTH_TAG, "[Stage 1 FAIL] Host Activity resolution failed")
                 onDiagnostic(diag)
                 onAuthError(diag.localizedMessage(language))
                 return@launch
             }
 
-            stage = "credential_manager"
-            Log.i(
-                AUTH_TAG,
-                "Starting interactive Google Sign-In (pkg=${runtimeInfo.packageName}, build=${runtimeInfo.buildType}, gmsStatus=${runtimeInfo.playServicesStatusCode})"
-            )
-            val cred = credentialManager.getCredential(activity, request).credential
+            // Always bind CredentialManager to the real host Activity (never an AlertDialog wrapper context!)
+            val activeCredentialManager = CredentialManager.create(activity)
 
-            stage = "id_token_parse"
-            if (cred !is CustomCredential || cred.type != TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+            // Stage 1: Google account selection initiated
+            markStage(
+                AuthTraceStage.ACCOUNT_SELECTION_INITIATED,
+                "pkg=${runtimeInfo.packageName}, build=${runtimeInfo.buildType}, gms=${runtimeInfo.playServicesStatusCode}, webClientIdPresent=${runtimeInfo.hasWebClientId}, sha1Present=${runtimeInfo.sha1ColonHex.isNotBlank()}"
+            )
+
+            // Stage 2: Request credential via GetSignInWithGoogleOption (1 option per request),
+            // with single-option GetGoogleIdOption(filterByAuthorizedAccounts=false) fallback ONLY on NoCredential / Unsupported.
+            var optionUsed = "GetSignInWithGoogleOption"
+            val credentialResponse = try {
+                activeCredentialManager.getCredential(activity, primaryRequest)
+            } catch (primaryErr: GetCredentialException) {
+                if (primaryErr is NoCredentialException || primaryErr is GetCredentialUnsupportedException) {
+                    Log.w(
+                        AUTH_TAG,
+                        "[Stage 2 RETRY] $optionUsed threw ${primaryErr.javaClass.simpleName}; retrying with single-option GetGoogleIdOption(filterByAuthorizedAccounts=false)"
+                    )
+                    optionUsed = "GetGoogleIdOption(allAccounts)"
+                    val fallbackOption = GetGoogleIdOption.Builder()
+                        .setFilterByAuthorizedAccounts(false)
+                        .setServerClientId(clientId)
+                        .setAutoSelectEnabled(false)
+                        .build()
+                    val fallbackRequest = GetCredentialRequest.Builder()
+                        .addCredentialOption(fallbackOption)
+                        .build()
+                    activeCredentialManager.getCredential(activity, fallbackRequest)
+                } else {
+                    throw primaryErr
+                }
+            }
+
+            val cred = credentialResponse.credential
+            val pickerElapsedMs = SystemClock.elapsedRealtime() - attemptStartMs
+            markStage(
+                AuthTraceStage.CREDENTIAL_RETURNED,
+                "option=$optionUsed, elapsed=${pickerElapsedMs}ms, credClass=${cred.javaClass.simpleName}"
+            )
+
+            // Stage 3: Identify credential type (supports BOTH standard and SIWG Google ID Token types)
+            val isCustom = cred is CustomCredential
+            val isSupportedType = isCustom && isSupportedGoogleIdCredentialType(cred.type)
+            markStage(
+                AuthTraceStage.CREDENTIAL_TYPE_IDENTIFIED,
+                "isCustom=$isCustom, type=${cred.type}, supported=$isSupportedType"
+            )
+            if (!isSupportedType) {
                 val diag = AuthFailureDiagnostic(
                     reason = AuthFailureReason.INVALID_ID_TOKEN,
-                    stage = stage,
+                    stage = AuthTraceStage.CREDENTIAL_TYPE_IDENTIFIED.code,
                     errorCode = "UNEXPECTED_CREDENTIAL_TYPE",
                     userMessageAr = "تم استلام نوع بيانات اعتماد غير متوقع من النظام (${cred.type}).",
-                    userMessageEn = "Unexpected credential type received: ${cred.type}"
+                    userMessageEn = "Unexpected credential type received: ${cred.type}",
+                    technicalHint = "Expected Google ID Token CustomCredential, got ${cred.javaClass.simpleName}(${cred.type})",
+                    exceptionClass = "UnexpectedCredentialType",
+                    traceSummary = traceBreadcrumb()
                 )
-                Log.e(AUTH_TAG, "Auth failed at $stage: unexpected type=${cred.type}")
+                Log.e(AUTH_TAG, "[Stage 3 FAIL] Unexpected credential type=${cred.type}")
                 onDiagnostic(diag)
                 onAuthError(diag.localizedMessage(language))
                 return@launch
             }
 
-            val googleIdCredential = GoogleIdTokenCredential.createFrom(cred.data)
+            // Stage 4: Parse & validate Google ID Token (NEVER log token value)
+            val googleIdCredential = GoogleIdTokenCredential.createFrom((cred as CustomCredential).data)
             val idToken = googleIdCredential.idToken
-            if (idToken.isBlank()) {
+            val tokenValidation = validateGoogleIdTokenStructure(idToken)
+            if (!tokenValidation.isValid) {
                 val diag = AuthFailureDiagnostic(
                     reason = AuthFailureReason.INVALID_ID_TOKEN,
-                    stage = stage,
-                    errorCode = "EMPTY_ID_TOKEN",
-                    userMessageAr = "لم يتم استلام رمز Google ID Token صالح.",
-                    userMessageEn = "Google returned an empty ID Token."
+                    stage = AuthTraceStage.ID_TOKEN_VALIDATED.code,
+                    errorCode = tokenValidation.reason,
+                    userMessageAr = "لم يتم استلام رمز Google ID Token صالح (${tokenValidation.reason}).",
+                    userMessageEn = "Google returned an invalid ID Token (${tokenValidation.reason}).",
+                    technicalHint = "Token validation failed: ${tokenValidation.reason}, segments=${tokenValidation.segmentCount}",
+                    exceptionClass = "InvalidIdToken",
+                    traceSummary = traceBreadcrumb()
                 )
-                Log.e(AUTH_TAG, "Auth failed at $stage: empty Google ID token")
+                Log.e(AUTH_TAG, "[Stage 4 FAIL] Google ID token invalid: ${tokenValidation.reason}")
                 onDiagnostic(diag)
                 onAuthError(diag.localizedMessage(language))
                 return@launch
             }
+            markStage(
+                AuthTraceStage.ID_TOKEN_VALIDATED,
+                "valid=true, segments=${tokenValidation.segmentCount}, length=${tokenValidation.length}"
+            )
 
-            // NEVER treat Google account selection as login until Firebase confirms authentication!
-            stage = "firebase_exchange"
-            val authResult = Firebase.auth.signInWithCredential(
-                GoogleAuthProvider.getCredential(idToken, null)
-            ).await()
-            val signedInUser = authResult.user ?: Firebase.auth.currentUser
+            // Stage 5: Build Firebase GoogleAuthProvider credential
+            val firebaseCredential = GoogleAuthProvider.getCredential(idToken, null)
+            markStage(AuthTraceStage.FIREBASE_CREDENTIAL_CREATED, "provider=${firebaseCredential.provider}")
+
+            // Stage 6 & 7: Initiate Firebase signInWithCredential inside NonCancellable so dialog/UI
+            // recomposition after the Google picker closes CANNOT cancel the Firebase exchange!
+            markStage(AuthTraceStage.FIREBASE_SIGNIN_INITIATED, "calling Firebase.auth.signInWithCredential")
+            val signedInUser = withContext(NonCancellable) {
+                val authResult = Firebase.auth.signInWithCredential(firebaseCredential).await()
+                authResult.user ?: Firebase.auth.currentUser
+            }
+            markStage(
+                AuthTraceStage.FIREBASE_AUTH_RESULT,
+                "success=true, userPresent=${signedInUser != null}"
+            )
+
+            // Stage 8: Confirm non-blank Firebase UID (NEVER treat Google selection as login without Firebase UID!)
             if (signedInUser != null && signedInUser.uid.isNotBlank()) {
-                Log.i(
-                    AUTH_TAG,
-                    "Firebase Google Sign-In confirmed (uid=${signedInUser.uid.take(8)}..., build=${runtimeInfo.buildType})"
+                markStage(
+                    AuthTraceStage.FIREBASE_UID_CONFIRMED,
+                    "uid=${signedInUser.uid.take(6)}..., build=${runtimeInfo.buildType}"
                 )
+                // Stage 9 is logged by caller once UI state updates, and also marked here
+                onStageChanged(AuthTraceStage.UI_STATE_PROPAGATED)
                 onAuthSuccess(signedInUser)
             } else {
                 val diag = AuthFailureDiagnostic(
                     reason = AuthFailureReason.EMPTY_FIREBASE_SESSION,
-                    stage = stage,
+                    stage = AuthTraceStage.FIREBASE_UID_CONFIRMED.code,
                     errorCode = "EMPTY_FIREBASE_USER",
                     userMessageAr = "اكتمل التحقق من Google لكن جلسة Firebase لم تُنشأ. يرجى المحاولة مرة أخرى.",
-                    userMessageEn = "Google verification completed, but Firebase session was empty. Please retry."
+                    userMessageEn = "Google verification completed, but Firebase session was empty. Please retry.",
+                    technicalHint = "Firebase.auth.signInWithCredential returned null/empty UID",
+                    exceptionClass = "EmptyFirebaseSession",
+                    traceSummary = traceBreadcrumb()
                 )
-                Log.e(AUTH_TAG, "Auth failed at $stage: Firebase user session was null/blank")
+                Log.e(AUTH_TAG, "[Stage 8 FAIL] Firebase user session was null/blank")
                 onDiagnostic(diag)
                 onAuthError(diag.localizedMessage(language))
             }
         } catch (e: GetCredentialCancellationException) {
-            val rawMessage = e.message.orEmpty()
-            Log.w(AUTH_TAG, "Google Sign-In cancelled or dismissed at $stage: $rawMessage")
+            val elapsedMs = SystemClock.elapsedRealtime() - attemptStartMs
+            val safeRaw = sanitizeDiagnosticText(e.message.orEmpty())
+            Log.w(
+                AUTH_TAG,
+                "[Stage ${activeStage.stepNumber} CANCELLED] GetCredentialCancellationException after ${elapsedMs}ms (type=${e.type}, build=${runtimeInfo.buildType}, msg=$safeRaw)"
+            )
             val diag = classifyAuthFailure(
-                stage = stage,
+                stage = activeStage.code,
                 exceptionClassName = e.javaClass.simpleName,
                 errorType = e.type,
                 errorCode = "",
-                rawMessage = rawMessage,
+                rawMessage = safeRaw,
                 isPlayServicesReady = runtimeInfo.isPlayServicesReady,
                 isHuaweiOrHonorDevice = HuaweiDeviceCompat.isHuaweiOrHonorDevice(),
                 buildType = runtimeInfo.buildType,
-                runtimeSha1 = runtimeInfo.sha1ColonHex
+                runtimeSha1 = runtimeInfo.sha1ColonHex,
+                elapsedMs = elapsedMs,
+                traceSummary = traceBreadcrumb()
             )
+            // CRITICAL FIX: NEVER silently drop GetCredentialCancellationException!
+            // Always surface diagnostic + actionable message so the dialog never silently resets unauthenticated.
             onAuthCancelled()
-            if (diag.reason != AuthFailureReason.CANCELLED) {
-                Log.e(AUTH_TAG, "Sign-In cancellation hid config error: ${diag.technicalHint}")
-                onDiagnostic(diag)
-                onAuthError(diag.localizedMessage(language))
-            }
+            onDiagnostic(diag)
+            onAuthError(diag.localizedMessage(language))
         } catch (e: NoCredentialException) {
+            val elapsedMs = SystemClock.elapsedRealtime() - attemptStartMs
             val diag = classifyAuthFailure(
-                stage = stage,
+                stage = activeStage.code,
                 exceptionClassName = e.javaClass.simpleName,
                 errorType = e.type,
                 errorCode = "",
@@ -581,14 +823,17 @@ fun onGoogleSignInClicked(
                 isPlayServicesReady = runtimeInfo.isPlayServicesReady,
                 isHuaweiOrHonorDevice = HuaweiDeviceCompat.isHuaweiOrHonorDevice(),
                 buildType = runtimeInfo.buildType,
-                runtimeSha1 = runtimeInfo.sha1ColonHex
+                runtimeSha1 = runtimeInfo.sha1ColonHex,
+                elapsedMs = elapsedMs,
+                traceSummary = traceBreadcrumb()
             )
-            Log.e(AUTH_TAG, "NoCredentialException at $stage: ${diag.technicalHint}")
+            Log.e(AUTH_TAG, "[Stage ${activeStage.stepNumber} FAIL] NoCredentialException: ${diag.technicalHint}")
             onDiagnostic(diag)
             onAuthError(diag.localizedMessage(language))
         } catch (e: GetCredentialProviderConfigurationException) {
+            val elapsedMs = SystemClock.elapsedRealtime() - attemptStartMs
             val diag = classifyAuthFailure(
-                stage = stage,
+                stage = activeStage.code,
                 exceptionClassName = e.javaClass.simpleName,
                 errorType = e.type,
                 errorCode = "PROVIDER_CONFIG",
@@ -596,14 +841,17 @@ fun onGoogleSignInClicked(
                 isPlayServicesReady = runtimeInfo.isPlayServicesReady,
                 isHuaweiOrHonorDevice = HuaweiDeviceCompat.isHuaweiOrHonorDevice(),
                 buildType = runtimeInfo.buildType,
-                runtimeSha1 = runtimeInfo.sha1ColonHex
+                runtimeSha1 = runtimeInfo.sha1ColonHex,
+                elapsedMs = elapsedMs,
+                traceSummary = traceBreadcrumb()
             )
-            Log.e(AUTH_TAG, "Provider config error at $stage: ${diag.technicalHint}")
+            Log.e(AUTH_TAG, "[Stage ${activeStage.stepNumber} FAIL] Provider config error: ${diag.technicalHint}")
             onDiagnostic(diag)
             onAuthError(diag.localizedMessage(language))
         } catch (e: GetCredentialUnsupportedException) {
+            val elapsedMs = SystemClock.elapsedRealtime() - attemptStartMs
             val diag = classifyAuthFailure(
-                stage = stage,
+                stage = activeStage.code,
                 exceptionClassName = e.javaClass.simpleName,
                 errorType = e.type,
                 errorCode = "UNSUPPORTED",
@@ -611,14 +859,17 @@ fun onGoogleSignInClicked(
                 isPlayServicesReady = runtimeInfo.isPlayServicesReady,
                 isHuaweiOrHonorDevice = HuaweiDeviceCompat.isHuaweiOrHonorDevice(),
                 buildType = runtimeInfo.buildType,
-                runtimeSha1 = runtimeInfo.sha1ColonHex
+                runtimeSha1 = runtimeInfo.sha1ColonHex,
+                elapsedMs = elapsedMs,
+                traceSummary = traceBreadcrumb()
             )
-            Log.e(AUTH_TAG, "Credential Manager unsupported at $stage: ${diag.technicalHint}")
+            Log.e(AUTH_TAG, "[Stage ${activeStage.stepNumber} FAIL] Credential Manager unsupported: ${diag.technicalHint}")
             onDiagnostic(diag)
             onAuthError(diag.localizedMessage(language))
         } catch (e: GetCredentialException) {
+            val elapsedMs = SystemClock.elapsedRealtime() - attemptStartMs
             val diag = classifyAuthFailure(
-                stage = stage,
+                stage = activeStage.code,
                 exceptionClassName = e.javaClass.simpleName,
                 errorType = e.type,
                 errorCode = "",
@@ -626,14 +877,16 @@ fun onGoogleSignInClicked(
                 isPlayServicesReady = runtimeInfo.isPlayServicesReady,
                 isHuaweiOrHonorDevice = HuaweiDeviceCompat.isHuaweiOrHonorDevice(),
                 buildType = runtimeInfo.buildType,
-                runtimeSha1 = runtimeInfo.sha1ColonHex
+                runtimeSha1 = runtimeInfo.sha1ColonHex,
+                elapsedMs = elapsedMs,
+                traceSummary = traceBreadcrumb()
             )
-            Log.e(AUTH_TAG, "Credential Manager failed at $stage (type=${e.type}): ${diag.technicalHint}")
+            Log.e(AUTH_TAG, "[Stage ${activeStage.stepNumber} FAIL] GetCredentialException (type=${e.type}): ${diag.technicalHint}")
             onDiagnostic(diag)
             onAuthError(diag.localizedMessage(language))
         } catch (e: GoogleIdTokenParsingException) {
             val diag = classifyAuthFailure(
-                stage = stage,
+                stage = AuthTraceStage.ID_TOKEN_VALIDATED.code,
                 exceptionClassName = e.javaClass.simpleName,
                 errorType = "GOOGLE_ID_TOKEN_PARSE",
                 errorCode = "PARSE_ERROR",
@@ -641,14 +894,15 @@ fun onGoogleSignInClicked(
                 isPlayServicesReady = runtimeInfo.isPlayServicesReady,
                 isHuaweiOrHonorDevice = HuaweiDeviceCompat.isHuaweiOrHonorDevice(),
                 buildType = runtimeInfo.buildType,
-                runtimeSha1 = runtimeInfo.sha1ColonHex
+                runtimeSha1 = runtimeInfo.sha1ColonHex,
+                traceSummary = traceBreadcrumb()
             )
-            Log.e(AUTH_TAG, "Google ID token parsing failed at $stage")
+            Log.e(AUTH_TAG, "[Stage 4 FAIL] GoogleIdTokenParsingException")
             onDiagnostic(diag)
             onAuthError(diag.localizedMessage(language))
         } catch (e: FirebaseAuthException) {
             val diag = classifyAuthFailure(
-                stage = stage,
+                stage = AuthTraceStage.FIREBASE_AUTH_RESULT.code,
                 exceptionClassName = e.javaClass.simpleName,
                 errorType = "FIREBASE_AUTH",
                 errorCode = e.errorCode,
@@ -656,14 +910,15 @@ fun onGoogleSignInClicked(
                 isPlayServicesReady = runtimeInfo.isPlayServicesReady,
                 isHuaweiOrHonorDevice = HuaweiDeviceCompat.isHuaweiOrHonorDevice(),
                 buildType = runtimeInfo.buildType,
-                runtimeSha1 = runtimeInfo.sha1ColonHex
+                runtimeSha1 = runtimeInfo.sha1ColonHex,
+                traceSummary = traceBreadcrumb()
             )
-            Log.e(AUTH_TAG, "FirebaseAuthException at $stage (code=${e.errorCode}): ${diag.technicalHint}")
+            Log.e(AUTH_TAG, "[Stage 7 FAIL] FirebaseAuthException (code=${e.errorCode}): ${diag.technicalHint}")
             onDiagnostic(diag)
             onAuthError(diag.localizedMessage(language))
         } catch (e: FirebaseNetworkException) {
             val diag = classifyAuthFailure(
-                stage = stage,
+                stage = AuthTraceStage.FIREBASE_AUTH_RESULT.code,
                 exceptionClassName = e.javaClass.simpleName,
                 errorType = "FIREBASE_NETWORK",
                 errorCode = "ERROR_NETWORK_REQUEST_FAILED",
@@ -671,16 +926,18 @@ fun onGoogleSignInClicked(
                 isPlayServicesReady = runtimeInfo.isPlayServicesReady,
                 isHuaweiOrHonorDevice = HuaweiDeviceCompat.isHuaweiOrHonorDevice(),
                 buildType = runtimeInfo.buildType,
-                runtimeSha1 = runtimeInfo.sha1ColonHex
+                runtimeSha1 = runtimeInfo.sha1ColonHex,
+                traceSummary = traceBreadcrumb()
             )
-            Log.e(AUTH_TAG, "FirebaseNetworkException at $stage")
+            Log.e(AUTH_TAG, "[Stage 7 FAIL] FirebaseNetworkException")
             onDiagnostic(diag)
             onAuthError(diag.localizedMessage(language))
         } catch (e: CancellationException) {
+            Log.w(AUTH_TAG, "[Stage ${activeStage.stepNumber} ABORTED] Coroutine cancelled mid-auth")
             throw e
         } catch (e: Exception) {
             val diag = classifyAuthFailure(
-                stage = stage,
+                stage = activeStage.code,
                 exceptionClassName = e.javaClass.simpleName,
                 errorType = "",
                 errorCode = (e as? FirebaseAuthInvalidCredentialsException)?.errorCode
@@ -690,9 +947,10 @@ fun onGoogleSignInClicked(
                 isPlayServicesReady = runtimeInfo.isPlayServicesReady,
                 isHuaweiOrHonorDevice = HuaweiDeviceCompat.isHuaweiOrHonorDevice(),
                 buildType = runtimeInfo.buildType,
-                runtimeSha1 = runtimeInfo.sha1ColonHex
+                runtimeSha1 = runtimeInfo.sha1ColonHex,
+                traceSummary = traceBreadcrumb()
             )
-            Log.e(AUTH_TAG, "Google Sign-In failed at $stage: ${diag.technicalHint}")
+            Log.e(AUTH_TAG, "[Stage ${activeStage.stepNumber} FAIL] ${e.javaClass.simpleName}: ${diag.technicalHint}")
             onDiagnostic(diag)
             onAuthError(diag.localizedMessage(language))
         }

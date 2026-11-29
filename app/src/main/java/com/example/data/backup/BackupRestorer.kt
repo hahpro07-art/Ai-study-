@@ -53,7 +53,10 @@ object RestoreMergeEngine {
             documentCoverages = mergeByKey(local.documentCoverages, remote.documentCoverages, strategy, { it.documentId }, { it.updatedAtMillis }),
             topicExplanations = mergeByKey(local.topicExplanations, remote.topicExplanations, strategy, { it.explanationId }, { it.updatedAtMillis }),
             pageCheckpoints = mergeByKey(local.pageCheckpoints, remote.pageCheckpoints, strategy, { it.checkpointId }, { it.updatedAtMillis }),
-            processingJobs = mergeByKey(local.processingJobs, remote.processingJobs, strategy, { it.documentId }, { it.updatedAtMillis })
+            processingJobs = mergeByKey(local.processingJobs, remote.processingJobs, strategy, { it.documentId }, { it.updatedAtMillis }),
+            teachingLearningProgress = mergeByKey(local.teachingLearningProgress, remote.teachingLearningProgress, strategy, { it.progressKey }, { it.updatedAtMillis }),
+            teachingSectionProgress = mergeByKey(local.teachingSectionProgress, remote.teachingSectionProgress, strategy, { it.id }, { it.updatedAtMillis }),
+            teachingDuplicateFindings = mergeByKey(local.teachingDuplicateFindings, remote.teachingDuplicateFindings, strategy, { it.id }, { it.updatedAtMillis })
         )
     }
 
@@ -275,6 +278,9 @@ class BackupRestorer(
                     docIntelDao.deleteAllTopicExplanations()
                     docIntelDao.deleteAllPageCheckpoints()
                     docIntelDao.deleteAllProcessingJobs()
+                    docIntelDao.deleteAllTeachingLearningProgress()
+                    docIntelDao.deleteAllTeachingSectionProgress()
+                    docIntelDao.deleteAllTeachingDuplicateFindings()
 
                     localDao.deleteAllPdfAnnotations()
                     localDao.deleteAllPdfChunks()
@@ -344,6 +350,9 @@ class BackupRestorer(
                 if (mergedSnapshot.topicExplanations.isNotEmpty()) docIntelDao.upsertTopicExplanationsForRestore(mergedSnapshot.topicExplanations)
                 if (mergedSnapshot.pageCheckpoints.isNotEmpty()) docIntelDao.upsertPageCheckpoints(mergedSnapshot.pageCheckpoints)
                 if (mergedSnapshot.processingJobs.isNotEmpty()) docIntelDao.upsertProcessingJobsForRestore(mergedSnapshot.processingJobs)
+                if (mergedSnapshot.teachingLearningProgress.isNotEmpty()) docIntelDao.upsertLearningProgressList(mergedSnapshot.teachingLearningProgress)
+                if (mergedSnapshot.teachingSectionProgress.isNotEmpty()) docIntelDao.upsertSectionProgressList(mergedSnapshot.teachingSectionProgress)
+                if (mergedSnapshot.teachingDuplicateFindings.isNotEmpty()) docIntelDao.upsertDuplicateFindings(mergedSnapshot.teachingDuplicateFindings)
             }
 
             // Step 8: Restore safe user preferences (never overwriting API keys or auth tokens)

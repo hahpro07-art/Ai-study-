@@ -339,3 +339,115 @@ data class DocumentProcessingJobEntity(
     val updatedAtMillis: Long = System.currentTimeMillis()
 )
 
+object TeachingSectionStatus {
+    const val NOT_STARTED = "NOT_STARTED"
+    const val IN_PROGRESS = "IN_PROGRESS"
+    const val COMPLETED = "COMPLETED"
+}
+
+object DuplicateInfoCategory {
+    const val EXACT_DUPLICATE = "EXACT_DUPLICATE"
+    const val SEMANTIC_DUPLICATE = "SEMANTIC_DUPLICATE"
+    const val PARTIALLY_REPEATED = "PARTIALLY_REPEATED"
+    const val REFERENCE_ONLY = "REFERENCE_ONLY"
+    const val NEW_INFORMATION = "NEW_INFORMATION"
+
+    const val AUTO_HIDE_CONFIDENCE_THRESHOLD: Float = 0.78f
+
+    fun isVisibleIndicator(type: String): Boolean =
+        type == EXACT_DUPLICATE || type == SEMANTIC_DUPLICATE || type == PARTIALLY_REPEATED
+
+    fun isAutoHideEligible(type: String, confidence: Float): Boolean = when (type) {
+        EXACT_DUPLICATE -> confidence >= 0.75f
+        SEMANTIC_DUPLICATE -> confidence >= AUTO_HIDE_CONFIDENCE_THRESHOLD
+        else -> false
+    }
+}
+
+/**
+ * Persisted active stopping point ("علّم مكان توقفي" / "Mark as My Stopping Point")
+ * for a Deep Topic Teaching explanation. Strictly one active stopping point per explanation.
+ */
+@Entity(
+    tableName = "teaching_learning_progress",
+    indices = [
+        Index(value = ["subjectId", "updatedAtMillis"]),
+        Index(value = ["topicId"]),
+        Index(value = ["explanationId"])
+    ]
+)
+data class TeachingLearningProgressEntity(
+    @PrimaryKey val progressKey: String,
+    val explanationId: String,
+    val subjectId: String,
+    val documentId: String = "",
+    val topicId: String = "",
+    val topicTitle: String = "",
+    val lastSectionId: String = "",
+    val lastSectionTitle: String = "",
+    val lastSectionIndex: Int = 0,
+    val lastSubsectionId: String = "",
+    val lastSubsectionTitle: String = "",
+    val lastContentBlockId: String = "",
+    val lastPositionLabel: String = "",
+    val lastPositionIndex: Int = 0,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+/**
+ * Per-section learning progress state (`NOT_STARTED`, `IN_PROGRESS`, `COMPLETED`)
+ * keyed by stable `(explanationId, sectionId)`. Sections are NEVER auto-completed merely on open.
+ */
+@Entity(
+    tableName = "teaching_section_progress",
+    indices = [
+        Index(value = ["explanationId", "sectionIndex"]),
+        Index(value = ["subjectId"])
+    ]
+)
+data class TeachingSectionProgressEntity(
+    @PrimaryKey val id: String,
+    val explanationId: String,
+    val subjectId: String,
+    val topicId: String = "",
+    val sectionId: String,
+    val sectionTitle: String = "",
+    val sectionIndex: Int = 0,
+    val status: String = TeachingSectionStatus.NOT_STARTED,
+    val completedAtMillis: Long = 0L,
+    val lastVisitedAtMillis: Long = 0L,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+/**
+ * Cached adjacent-section repeated-information analysis finding for a specific content block
+ * inside a Deep Topic Teaching explanation, keyed by `(explanationId, contentHash)` for zero-rework reuse.
+ */
+@Entity(
+    tableName = "teaching_duplicate_findings",
+    indices = [
+        Index(value = ["explanationId", "contentHash"]),
+        Index(value = ["subjectId"])
+    ]
+)
+data class TeachingDuplicateInfoEntity(
+    @PrimaryKey val id: String,
+    val explanationId: String,
+    val subjectId: String,
+    val contentHash: String,
+    val currentSectionId: String,
+    val currentSubsectionId: String = "",
+    val currentBlockId: String,
+    val originalSectionId: String,
+    val originalSectionTitle: String,
+    val originalSubsectionId: String = "",
+    val originalBlockId: String = "",
+    val duplicateType: String,
+    val confidence: Float = 0f,
+    val explanation: String = "",
+    val matchedExcerpt: String = "",
+    val analysisSource: String = "HYBRID_LOCAL",
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+

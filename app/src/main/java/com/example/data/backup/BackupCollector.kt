@@ -74,7 +74,10 @@ class BackupCollector(
             documentCoverages = docIntelDao.getAllDocumentCoveragesForBackup(),
             topicExplanations = docIntelDao.getAllTopicExplanationsForBackup(),
             pageCheckpoints = docIntelDao.getAllPageCheckpointsForBackup(),
-            processingJobs = docIntelDao.getAllProcessingJobsForBackup()
+            processingJobs = docIntelDao.getAllProcessingJobsForBackup(),
+            teachingLearningProgress = docIntelDao.getAllTeachingLearningProgressForBackup(),
+            teachingSectionProgress = docIntelDao.getAllTeachingSectionProgressForBackup(),
+            teachingDuplicateFindings = docIntelDao.getAllTeachingDuplicateFindingsForBackup()
         )
 
         val safePrefs = preferencesRepository.exportSafePreferencesMap()

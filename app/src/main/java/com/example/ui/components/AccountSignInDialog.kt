@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
@@ -31,24 +33,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
-import com.example.data.remote.AuthFailureDiagnostic
-import com.example.data.remote.onGoogleSignInClicked
+import com.example.data.remote.InteractiveAuthUiState
 import com.example.ui.theme.MonoFontFamily
 import com.google.firebase.auth.FirebaseUser
 
@@ -57,21 +51,24 @@ fun AccountSignInDialog(
     strings: StudyStrings,
     language: AppLanguage,
     currentUser: FirebaseUser?,
-    onAuthSuccess: (FirebaseUser?) -> Unit,
+    authUiState: InteractiveAuthUiState,
+    onStartGoogleSignIn: () -> Unit,
+    onClearAuthError: () -> Unit,
     onSignOut: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember { CredentialManager.create(context) }
-    var isLoading by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var diagnostic by remember { mutableStateOf<AuthFailureDiagnostic?>(null) }
-
     val isAr = language == AppLanguage.AR
+    val isLoading = authUiState.isLoading
+    val errorMessage = authUiState.errorMessage
+    val diagnostic = authUiState.diagnostic
 
     AlertDialog(
-        onDismissRequest = { if (!isLoading) onDismiss() },
+        onDismissRequest = {
+            if (!isLoading) {
+                onClearAuthError()
+                onDismiss()
+            }
+        },
         icon = {
             Icon(
                 imageVector = if (currentUser != null) Icons.Rounded.CloudDone else Icons.Rounded.AccountCircle,
@@ -89,7 +86,9 @@ fun AccountSignInDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (currentUser != null) {
@@ -232,11 +231,45 @@ fun AccountSignInDialog(
                         }
                     }
 
+                    if (isLoading && authUiState.currentStage != null) {
+                        val st = authUiState.currentStage
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("google_sign_in_stage_progress")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                                Text(
+                                    text = if (isAr) {
+                                        "المرحلة ${st.stepNumber}/9: ${st.labelAr}"
+                                    } else {
+                                        "Stage ${st.stepNumber}/9: ${st.labelEn}"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
+
                     if (!errorMessage.isNullOrBlank()) {
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("google_sign_in_error_card")
                         ) {
                             Column(
                                 modifier = Modifier.padding(12.dp),
@@ -261,46 +294,47 @@ fun AccountSignInDialog(
                                     )
                                 }
                                 Text(
-                                    text = errorMessage.orEmpty(),
+                                    text = errorMessage,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                     style = MaterialTheme.typography.bodySmall
                                 )
+                                val stageDetail = diagnostic?.stage.orEmpty()
                                 val hint = diagnostic?.technicalHint.orEmpty()
-                                if (hint.isNotBlank()) {
-                                    Text(
-                                        text = hint,
-                                        color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = MonoFontFamily
-                                    )
+                                val trace = diagnostic?.traceSummary.orEmpty()
+                                if (stageDetail.isNotBlank() || hint.isNotBlank() || trace.isNotBlank()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        if (stageDetail.isNotBlank()) {
+                                            Text(
+                                                text = "Stage: $stageDetail",
+                                                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontFamily = MonoFontFamily
+                                            )
+                                        }
+                                        if (hint.isNotBlank()) {
+                                            Text(
+                                                text = hint,
+                                                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontFamily = MonoFontFamily
+                                            )
+                                        }
+                                        if (trace.isNotBlank() && trace != "none") {
+                                            Text(
+                                                text = "Trace: $trace",
+                                                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.78f),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontFamily = MonoFontFamily
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
 
                     Button(
-                        onClick = {
-                            errorMessage = null
-                            diagnostic = null
-                            isLoading = true
-                            onGoogleSignInClicked(
-                                context = context,
-                                credentialManager = credentialManager,
-                                onAuthSuccess = { user ->
-                                    isLoading = false
-                                    onAuthSuccess(user)
-                                    onDismiss()
-                                },
-                                onAuthError = { msg ->
-                                    isLoading = false
-                                    errorMessage = msg
-                                },
-                                scope = scope,
-                                onAuthCancelled = { isLoading = false },
-                                language = language,
-                                onDiagnostic = { diag -> diagnostic = diag }
-                            )
-                        },
+                        onClick = onStartGoogleSignIn,
                         enabled = !isLoading,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
@@ -327,7 +361,10 @@ fun AccountSignInDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = onDismiss,
+                onClick = {
+                    onClearAuthError()
+                    onDismiss()
+                },
                 enabled = !isLoading,
                 modifier = Modifier.testTag("account_dialog_close_button")
             ) {

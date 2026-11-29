@@ -38,9 +38,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TopicExplanationEntity::class,
         PageProcessingCheckpointEntity::class,
         OcrResultCacheEntity::class,
-        DocumentProcessingJobEntity::class
+        DocumentProcessingJobEntity::class,
+        TeachingLearningProgressEntity::class,
+        TeachingSectionProgressEntity::class,
+        TeachingDuplicateInfoEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 abstract class StudyLocalDatabase : RoomDatabase() {
@@ -774,6 +777,80 @@ abstract class StudyLocalDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_11_12_STATEMENTS: List<String> = listOf(
+            """
+            CREATE TABLE IF NOT EXISTS `teaching_learning_progress` (
+                `progressKey` TEXT NOT NULL,
+                `explanationId` TEXT NOT NULL,
+                `subjectId` TEXT NOT NULL,
+                `documentId` TEXT NOT NULL,
+                `topicId` TEXT NOT NULL,
+                `topicTitle` TEXT NOT NULL,
+                `lastSectionId` TEXT NOT NULL,
+                `lastSectionTitle` TEXT NOT NULL,
+                `lastSectionIndex` INTEGER NOT NULL,
+                `lastSubsectionId` TEXT NOT NULL,
+                `lastSubsectionTitle` TEXT NOT NULL,
+                `lastContentBlockId` TEXT NOT NULL,
+                `lastPositionLabel` TEXT NOT NULL,
+                `lastPositionIndex` INTEGER NOT NULL,
+                `updatedAtMillis` INTEGER NOT NULL,
+                PRIMARY KEY(`progressKey`)
+            )
+            """.trimIndent(),
+            "CREATE INDEX IF NOT EXISTS `index_teaching_learning_progress_subjectId_updatedAtMillis` ON `teaching_learning_progress` (`subjectId`, `updatedAtMillis`)",
+            "CREATE INDEX IF NOT EXISTS `index_teaching_learning_progress_topicId` ON `teaching_learning_progress` (`topicId`)",
+            "CREATE INDEX IF NOT EXISTS `index_teaching_learning_progress_explanationId` ON `teaching_learning_progress` (`explanationId`)",
+            """
+            CREATE TABLE IF NOT EXISTS `teaching_section_progress` (
+                `id` TEXT NOT NULL,
+                `explanationId` TEXT NOT NULL,
+                `subjectId` TEXT NOT NULL,
+                `topicId` TEXT NOT NULL,
+                `sectionId` TEXT NOT NULL,
+                `sectionTitle` TEXT NOT NULL,
+                `sectionIndex` INTEGER NOT NULL,
+                `status` TEXT NOT NULL,
+                `completedAtMillis` INTEGER NOT NULL,
+                `lastVisitedAtMillis` INTEGER NOT NULL,
+                `updatedAtMillis` INTEGER NOT NULL,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+            "CREATE INDEX IF NOT EXISTS `index_teaching_section_progress_explanationId_sectionIndex` ON `teaching_section_progress` (`explanationId`, `sectionIndex`)",
+            "CREATE INDEX IF NOT EXISTS `index_teaching_section_progress_subjectId` ON `teaching_section_progress` (`subjectId`)",
+            """
+            CREATE TABLE IF NOT EXISTS `teaching_duplicate_findings` (
+                `id` TEXT NOT NULL,
+                `explanationId` TEXT NOT NULL,
+                `subjectId` TEXT NOT NULL,
+                `contentHash` TEXT NOT NULL,
+                `currentSectionId` TEXT NOT NULL,
+                `currentSubsectionId` TEXT NOT NULL,
+                `currentBlockId` TEXT NOT NULL,
+                `originalSectionId` TEXT NOT NULL,
+                `originalSectionTitle` TEXT NOT NULL,
+                `originalSubsectionId` TEXT NOT NULL,
+                `originalBlockId` TEXT NOT NULL,
+                `duplicateType` TEXT NOT NULL,
+                `confidence` REAL NOT NULL,
+                `explanation` TEXT NOT NULL,
+                `matchedExcerpt` TEXT NOT NULL,
+                `analysisSource` TEXT NOT NULL,
+                `updatedAtMillis` INTEGER NOT NULL,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+            "CREATE INDEX IF NOT EXISTS `index_teaching_duplicate_findings_explanationId_contentHash` ON `teaching_duplicate_findings` (`explanationId`, `contentHash`)",
+            "CREATE INDEX IF NOT EXISTS `index_teaching_duplicate_findings_subjectId` ON `teaching_duplicate_findings` (`subjectId`)"
+        )
+
+        internal val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_11_12_STATEMENTS.forEach { sql -> db.execSQL(sql) }
+            }
+        }
+
         fun getInstance(context: Context): StudyLocalDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -790,7 +867,8 @@ abstract class StudyLocalDatabase : RoomDatabase() {
                     MIGRATION_7_8,
                     MIGRATION_8_9,
                     MIGRATION_9_10,
-                    MIGRATION_10_11
+                    MIGRATION_10_11,
+                    MIGRATION_11_12
                 )
                     .build()
                     .also { INSTANCE = it }

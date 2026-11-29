@@ -272,4 +272,74 @@ interface DocumentIntelligenceDao {
 
     @Query("DELETE FROM document_processing_jobs")
     suspend fun deleteAllProcessingJobs()
+
+    // --- DEEP TOPIC TEACHING: LEARNING PROGRESS TAGS ---
+    @Query("SELECT * FROM teaching_learning_progress WHERE subjectId = :subjectId ORDER BY updatedAtMillis DESC")
+    fun observeLearningProgressForSubject(subjectId: String): Flow<List<TeachingLearningProgressEntity>>
+
+    @Query("SELECT * FROM teaching_learning_progress WHERE explanationId = :explanationId LIMIT 1")
+    suspend fun getLearningProgressForExplanation(explanationId: String): TeachingLearningProgressEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLearningProgress(progress: TeachingLearningProgressEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLearningProgressList(items: List<TeachingLearningProgressEntity>)
+
+    @Query("DELETE FROM teaching_learning_progress WHERE explanationId = :explanationId")
+    suspend fun deleteLearningProgressForExplanation(explanationId: String)
+
+    // --- DEEP TOPIC TEACHING: SECTION PROGRESS STATES ---
+    @Query("SELECT * FROM teaching_section_progress WHERE explanationId = :explanationId ORDER BY sectionIndex ASC")
+    fun observeSectionProgressForExplanation(explanationId: String): Flow<List<TeachingSectionProgressEntity>>
+
+    @Query("SELECT * FROM teaching_section_progress WHERE explanationId = :explanationId ORDER BY sectionIndex ASC")
+    suspend fun getSectionProgressForExplanation(explanationId: String): List<TeachingSectionProgressEntity>
+
+    @Query("SELECT * FROM teaching_section_progress WHERE subjectId = :subjectId ORDER BY explanationId ASC, sectionIndex ASC")
+    fun observeSectionProgressForSubject(subjectId: String): Flow<List<TeachingSectionProgressEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSectionProgress(progress: TeachingSectionProgressEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSectionProgressList(items: List<TeachingSectionProgressEntity>)
+
+    @Query("DELETE FROM teaching_section_progress WHERE explanationId = :explanationId")
+    suspend fun deleteSectionProgressForExplanation(explanationId: String)
+
+    // --- DEEP TOPIC TEACHING: ADJACENT-SECTION DUPLICATE FINDINGS CACHE ---
+    @Query("SELECT * FROM teaching_duplicate_findings WHERE explanationId = :explanationId")
+    fun observeDuplicateFindingsForExplanation(explanationId: String): Flow<List<TeachingDuplicateInfoEntity>>
+
+    @Query("SELECT * FROM teaching_duplicate_findings WHERE explanationId = :explanationId AND contentHash = :contentHash")
+    suspend fun getCachedDuplicateFindings(
+        explanationId: String,
+        contentHash: String
+    ): List<TeachingDuplicateInfoEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDuplicateFindings(items: List<TeachingDuplicateInfoEntity>)
+
+    @Query("DELETE FROM teaching_duplicate_findings WHERE explanationId = :explanationId")
+    suspend fun deleteDuplicateFindingsForExplanation(explanationId: String)
+
+    // --- BACKUP & RESTORE QUERIES FOR LEARNING PROGRESS & DUPLICATE FINDINGS ---
+    @Query("SELECT * FROM teaching_learning_progress ORDER BY updatedAtMillis ASC")
+    suspend fun getAllTeachingLearningProgressForBackup(): List<TeachingLearningProgressEntity>
+
+    @Query("SELECT * FROM teaching_section_progress ORDER BY updatedAtMillis ASC")
+    suspend fun getAllTeachingSectionProgressForBackup(): List<TeachingSectionProgressEntity>
+
+    @Query("SELECT * FROM teaching_duplicate_findings ORDER BY updatedAtMillis ASC")
+    suspend fun getAllTeachingDuplicateFindingsForBackup(): List<TeachingDuplicateInfoEntity>
+
+    @Query("DELETE FROM teaching_learning_progress")
+    suspend fun deleteAllTeachingLearningProgress()
+
+    @Query("DELETE FROM teaching_section_progress")
+    suspend fun deleteAllTeachingSectionProgress()
+
+    @Query("DELETE FROM teaching_duplicate_findings")
+    suspend fun deleteAllTeachingDuplicateFindings()
 }

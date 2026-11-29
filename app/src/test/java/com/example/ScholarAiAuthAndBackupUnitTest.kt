@@ -28,7 +28,13 @@ import com.example.data.local.PdfAnnotationEntity
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
 import com.example.data.remote.AuthFailureReason
+import com.example.data.remote.AuthTraceStage
+import com.example.data.remote.TYPE_GOOGLE_ID_TOKEN_SIWG_CREDENTIAL_COMPAT
 import com.example.data.remote.classifyAuthFailure
+import com.example.data.remote.isSupportedGoogleIdCredentialType
+import com.example.data.remote.sanitizeDiagnosticText
+import com.example.data.remote.validateGoogleIdTokenStructure
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -82,18 +88,71 @@ class ScholarAiAuthAndBackupUnitTest {
     }
 
     @Test
-    fun classifyAuthFailure_pureUserCancellation_reportsCancelled() {
+    fun classifyAuthFailure_pureUserCancellation_neverSilentAndIncludesActionableDiagnostics() {
         val diag = classifyAuthFailure(
-            stage = "credential_manager",
+            stage = AuthTraceStage.ACCOUNT_SELECTION_INITIATED.code,
             exceptionClassName = "GetCredentialCancellationException",
             errorType = "TYPE_USER_CANCELED",
             errorCode = "",
-            rawMessage = "User cancelled the selector",
+            rawMessage = "activity is cancelled by the user.",
             isPlayServicesReady = true,
             isHuaweiOrHonorDevice = false,
-            buildType = "debug"
+            buildType = "release",
+            runtimeSha1 = "11:22:33:44",
+            elapsedMs = 1420L,
+            traceSummary = "1:INITIATED"
         )
         assertEquals(AuthFailureReason.CANCELLED, diag.reason)
+        assertEquals("CREDENTIAL_CANCELLED", diag.errorCode)
+        assertEquals("GetCredentialCancellationException", diag.exceptionClass)
+        assertTrue(diag.userMessageAr.isNotBlank())
+        assertTrue(diag.userMessageEn.contains("SHA-1", ignoreCase = true))
+        assertTrue(diag.technicalHint.contains("11:22:33:44"))
+        assertTrue(diag.technicalHint.contains("1420ms"))
+        assertEquals("1:INITIATED", diag.traceSummary)
+    }
+
+    @Test
+    fun googleIdCredentialType_acceptsBothStandardAndSiwgTypes() {
+        assertTrue(isSupportedGoogleIdCredentialType(TYPE_GOOGLE_ID_TOKEN_CREDENTIAL))
+        assertTrue(isSupportedGoogleIdCredentialType(TYPE_GOOGLE_ID_TOKEN_SIWG_CREDENTIAL_COMPAT))
+        assertFalse(isSupportedGoogleIdCredentialType("androidx.credentials.TYPE_PASSWORD_CREDENTIAL"))
+        assertFalse(isSupportedGoogleIdCredentialType(""))
+    }
+
+    @Test
+    fun idTokenValidatorAndSanitizer_validateStructureAndNeverLeakSecrets() {
+        val fakeJwt = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.signatureSegmentXYZ"
+        val ok = validateGoogleIdTokenStructure(fakeJwt)
+        assertTrue(ok.isValid)
+        assertEquals(3, ok.segmentCount)
+        assertEquals(fakeJwt.length, ok.length)
+
+        val empty = validateGoogleIdTokenStructure("   ")
+        assertFalse(empty.isValid)
+        assertEquals("EMPTY_ID_TOKEN", empty.reason)
+
+        val bad = validateGoogleIdTokenStructure("not-a-jwt-token")
+        assertFalse(bad.isValid)
+
+        val rawLog = "Error with jwt=$fakeJwt and access_token=ya29.secretTokenValue123 and key=AIzaSy1234567890abcdefghijk"
+        val sanitized = sanitizeDiagnosticText(rawLog)
+        assertFalse(sanitized.contains("eyJhbGciOiJSUzI1NiJ9"))
+        assertFalse(sanitized.contains("ya29.secretTokenValue123"))
+        assertFalse(sanitized.contains("AIzaSy1234567890"))
+        assertTrue(sanitized.contains("[REDACTED_JWT]"))
+        assertTrue(sanitized.contains("[REDACTED_KEY]"))
+    }
+
+    @Test
+    fun authTraceStages_coverAllNineDiagnosticStagesInOrder() {
+        val stages = AuthTraceStage.entries
+        assertEquals(9, stages.size)
+        stages.forEachIndexed { idx, stage ->
+            assertEquals(idx + 1, stage.stepNumber)
+            assertTrue(stage.labelEn.isNotBlank())
+            assertTrue(stage.labelAr.isNotBlank())
+        }
     }
 
     @Test

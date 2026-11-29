@@ -22,12 +22,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
+import androidx.compose.material.icons.automirrored.rounded.NavigateNext
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -64,6 +69,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -257,7 +263,8 @@ fun SubjectWorkspaceScreen(
     onExplainPageCompletely: (pageNumber: Int, pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _, _ -> },
     onOpenCachedExplanation: (String) -> Unit = {},
     onDismissActiveExplanation: () -> Unit = {},
-    onToggleExternalKnowledge: (Boolean) -> Unit = {}
+    onToggleExternalKnowledge: (Boolean) -> Unit = {},
+    deepTeachingReaderActions: com.example.ui.components.DeepTeachingReaderActions = com.example.ui.components.DeepTeachingReaderActions()
 ) {
     var isPdfFullscreen by rememberSaveable { mutableStateOf(false) }
     var showAiMemoryDialog by remember { mutableStateOf(false) }
@@ -598,7 +605,8 @@ fun SubjectWorkspaceScreen(
                             onOpenCachedExplanation = onOpenCachedExplanation,
                             onDismissActiveExplanation = onDismissActiveExplanation,
                             onToggleExternalKnowledge = onToggleExternalKnowledge,
-                            onRunRemainingOcr = onRunRemainingOcr
+                            onRunRemainingOcr = onRunRemainingOcr,
+                            deepTeachingReaderActions = deepTeachingReaderActions
                         )
                     }
                 }
@@ -981,6 +989,21 @@ fun SubjectWorkspaceScreen(
                             }
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        if (pdfFiles.isNotEmpty()) {
+                            SubjectQuickFileSwitcherBar(
+                                pdfFiles = pdfFiles,
+                                selectedFileId = selectedPdf?.id,
+                                currentPageNumber = workspace.currentPageNumber,
+                                showFilesSidebar = showFilesSidebar,
+                                language = language,
+                                onToggleSidebar = { showFilesSidebar = !showFilesSidebar },
+                                onSelectFile = { fileId ->
+                                    val targetFile = pdfFiles.firstOrNull { it.id == fileId }
+                                    onSelectPdf(fileId, targetFile?.lastReadPage?.coerceAtLeast(1) ?: 1)
+                                }
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        }
                     }
                 }
             }
@@ -1452,3 +1475,200 @@ private fun PdfFileRowItem(
         }
     }
 }
+
+@Composable
+private fun SubjectQuickFileSwitcherBar(
+    pdfFiles: List<PdfFileEntity>,
+    selectedFileId: String?,
+    currentPageNumber: Int,
+    showFilesSidebar: Boolean,
+    language: AppLanguage,
+    onToggleSidebar: () -> Unit,
+    onSelectFile: (String) -> Unit
+) {
+    val isAr = language == AppLanguage.AR
+    val selectedIndex = remember(pdfFiles, selectedFileId) {
+        pdfFiles.indexOfFirst { it.id == selectedFileId }.coerceAtLeast(0)
+    }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(selectedIndex, pdfFiles.size) {
+        if (pdfFiles.isNotEmpty() && selectedIndex in pdfFiles.indices) {
+            listState.animateScrollToItem(selectedIndex)
+        }
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+            .testTag("subject_quick_file_switcher_bar"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        // 1-tap Files & Chapters sidebar toggle chip
+        Surface(
+            shape = RoundedCornerShape(9.dp),
+            color = if (showFilesSidebar) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(
+                width = if (showFilesSidebar) 1.dp else 0.5.dp,
+                color = if (showFilesSidebar) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            ),
+            modifier = Modifier
+                .clip(RoundedCornerShape(9.dp))
+                .clickable(onClick = onToggleSidebar)
+                .testTag("quick_files_sidebar_toggle")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ViewSidebar,
+                    contentDescription = if (isAr) "قائمة ملفات المادة" else "Subject Files Sidebar",
+                    tint = if (showFilesSidebar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = "${pdfFiles.size}",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (showFilesSidebar) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (pdfFiles.size > 1) {
+            val canGoPrev = selectedIndex > 0
+            Surface(
+                shape = CircleShape,
+                color = if (canGoPrev) MaterialTheme.colorScheme.surfaceContainerHigh
+                else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f),
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = canGoPrev) {
+                        onSelectFile(pdfFiles[selectedIndex - 1].id)
+                    }
+                    .testTag("quick_prev_file_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.NavigateBefore,
+                        contentDescription = if (isAr) "الملف السابق" else "Previous File",
+                        tint = if (canGoPrev) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        LazyRow(
+            state = listState,
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            itemsIndexed(pdfFiles, key = { _, f -> f.id }) { index, file ->
+                val isSelected = file.id == selectedFileId || (selectedFileId == null && index == 0)
+                val cleanName = remember(file.displayName) {
+                    file.displayName
+                        .removeSuffix(".pdf")
+                        .removeSuffix(".PDF")
+                        .removeSuffix(".docx")
+                        .removeSuffix(".pptx")
+                }
+                val pageBadge = if (isSelected) {
+                    "$currentPageNumber/${file.pageCount.coerceAtLeast(1)}"
+                } else {
+                    if (isAr) "${file.pageCount}ص" else "${file.pageCount}p"
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(
+                        width = if (isSelected) 1.2.dp else 0.5.dp,
+                        color = if (isSelected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                    ),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onSelectFile(file.id) }
+                        .testTag("quick_file_tab_$index")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PictureAsPdf,
+                            contentDescription = null,
+                            tint = if (isSelected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "${index + 1}. $cleanName",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 175.dp)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                        ) {
+                            Text(
+                                text = pageBadge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (pdfFiles.size > 1) {
+            val canGoNext = selectedIndex < pdfFiles.lastIndex
+            Surface(
+                shape = CircleShape,
+                color = if (canGoNext) MaterialTheme.colorScheme.surfaceContainerHigh
+                else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f),
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = canGoNext) {
+                        onSelectFile(pdfFiles[selectedIndex + 1].id)
+                    }
+                    .testTag("quick_next_file_button")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.NavigateNext,
+                        contentDescription = if (isAr) "الملف التالي" else "Next File",
+                        tint = if (canGoNext) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+

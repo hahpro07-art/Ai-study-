@@ -3,6 +3,9 @@ package com.example.ui.viewmodel
 import com.example.data.local.DocumentCoverageEntity
 import com.example.data.local.KnowledgeMapEntity
 import com.example.data.local.KnowledgeTopicEntity
+import com.example.data.local.TeachingDuplicateInfoEntity
+import com.example.data.local.TeachingLearningProgressEntity
+import com.example.data.local.TeachingSectionProgressEntity
 import com.example.data.local.TopicExplanationEntity
 import com.example.domain.intelligence.DeepTeachingProgress
 import com.example.domain.intelligence.KnowledgeMapBuildProgress
@@ -23,5 +26,13 @@ data class DocumentIntelligenceUiState(
     val teachingProgress: DeepTeachingProgress? = null,
     val isTeachingTopic: Boolean = false,
     val teachingError: String? = null,
-    val includeExternalKnowledge: Boolean = false
-)
+    val includeExternalKnowledge: Boolean = false,
+    val learningProgressByExplanationId: Map<String, TeachingLearningProgressEntity> = emptyMap(),
+    val activeSectionProgressBySectionId: Map<String, TeachingSectionProgressEntity> = emptyMap(),
+    val activeDuplicateFindingsByBlockId: Map<String, TeachingDuplicateInfoEntity> = emptyMap(),
+    val isAnalyzingDuplicates: Boolean = false,
+    val hideRepeatedInformation: Boolean = false
+) {
+    val activeLearningProgress: TeachingLearningProgressEntity?
+        get() = activeExplanation?.let { learningProgressByExplanationId[it.explanationId] }
+}

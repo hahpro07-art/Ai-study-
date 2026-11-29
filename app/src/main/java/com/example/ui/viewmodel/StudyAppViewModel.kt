@@ -374,12 +374,15 @@ class StudyAppViewModel(
         val teachingProgress: DeepTeachingProgress? = null,
         val isTeachingTopic: Boolean = false,
         val teachingError: String? = null,
-        val includeExternalKnowledge: Boolean = false
+        val includeExternalKnowledge: Boolean = false,
+        val isAnalyzingDuplicates: Boolean = false
     )
 
     private val _docIntelControl = MutableStateFlow(DocIntelControlState())
     private var knowledgeMapIndexingJob: Job? = null
     private var deepTopicTeachingJob: Job? = null
+    private var duplicateAnalysisJob: Job? = null
+    private val analyzedDuplicateHashes = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     val preferences: StateFlow<AppPreferences> = prefsRepo.preferencesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AppPreferences())
@@ -482,7 +485,23 @@ class StudyAppViewModel(
             val explanationsFlow = activeSubjectIdFlow.flatMapLatest { sid ->
                 if (sid.isNullOrBlank()) flowOf(emptyList()) else docIntelligenceDao.observeTopicExplanationsForSubject(sid)
             }
-            combine(
+            val learningProgressFlow = activeSubjectIdFlow.flatMapLatest { sid ->
+                if (sid.isNullOrBlank()) flowOf(emptyList()) else docIntelligenceDao.observeLearningProgressForSubject(sid)
+            }
+            val activeExplanationIdFlow = _docIntelControl
+                .map { it.activeExplanationOverride?.explanationId ?: it.activeExplanationId }
+                .distinctUntilChanged()
+            val activeSectionProgressFlow = activeExplanationIdFlow.flatMapLatest { expId ->
+                if (expId.isNullOrBlank()) flowOf(emptyList()) else docIntelligenceDao.observeSectionProgressForExplanation(expId)
+            }
+            val activeDuplicatesFlow = activeExplanationIdFlow.flatMapLatest { expId ->
+                if (expId.isNullOrBlank()) flowOf(emptyList()) else docIntelligenceDao.observeDuplicateFindingsForExplanation(expId)
+            }
+            val hideRepeatedPrefFlow = prefsRepo.preferencesFlow
+                .map { it.hideRepeatedInformation }
+                .distinctUntilChanged()
+
+            val baseDocIntelFlow = combine(
                 mapsFlow,
                 topicsFlow,
                 coverageFlow,
@@ -503,7 +522,23 @@ class StudyAppViewModel(
                     teachingProgress = ctrl.teachingProgress,
                     isTeachingTopic = ctrl.isTeachingTopic,
                     teachingError = ctrl.teachingError,
-                    includeExternalKnowledge = ctrl.includeExternalKnowledge
+                    includeExternalKnowledge = ctrl.includeExternalKnowledge,
+                    isAnalyzingDuplicates = ctrl.isAnalyzingDuplicates
+                )
+            }
+
+            combine(
+                baseDocIntelFlow,
+                learningProgressFlow,
+                activeSectionProgressFlow,
+                activeDuplicatesFlow,
+                hideRepeatedPrefFlow
+            ) { base, progressList, sectionProgressList, duplicateFindings, hideRepeated ->
+                base.copy(
+                    learningProgressByExplanationId = progressList.associateBy { it.explanationId },
+                    activeSectionProgressBySectionId = sectionProgressList.associateBy { it.sectionId },
+                    activeDuplicateFindingsByBlockId = duplicateFindings.associateBy { it.currentBlockId },
+                    hideRepeatedInformation = hideRepeated
                 )
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DocumentIntelligenceUiState())
         }
@@ -7001,6 +7036,8 @@ class StudyAppViewModel(
                         activeExplanationOverride = explanation
                     )
                 }
+                ensureDuplicateAnalysisForExplanation(explanation)
+                onLocalDataMutated()
                 runCatching { cloudRepo.syncTopicExplanation(explanation) }
             } catch (e: CancellationException) {
                 _docIntelControl.update { it.copy(isTeachingTopic = false, teachingProgress = null) }
@@ -7086,6 +7123,8 @@ class StudyAppViewModel(
                         activeExplanationOverride = explanation
                     )
                 }
+                ensureDuplicateAnalysisForExplanation(explanation)
+                onLocalDataMutated()
                 runCatching { cloudRepo.syncTopicExplanation(explanation) }
             } catch (e: CancellationException) {
                 _docIntelControl.update { it.copy(isTeachingTopic = false, teachingProgress = null) }
@@ -7117,6 +7156,9 @@ class StudyAppViewModel(
                 teachingError = null
             )
         }
+        if (found != null) {
+            ensureDuplicateAnalysisForExplanation(found)
+        }
     }
 
     fun dismissActiveTopicExplanation() {
@@ -7133,10 +7175,160 @@ class StudyAppViewModel(
         _docIntelControl.update { it.copy(includeExternalKnowledge = enabled) }
     }
 
+    fun setHideRepeatedInformation(hide: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            prefsRepo.setHideRepeatedInformation(hide)
+            onLocalDataMutated()
+        }
+    }
+
+    /**
+     * Saves the student's active stopping point ("علّم مكان توقفي" / "Mark as My Stopping Point")
+     * using stable IDs (`explanationId`, `sectionId`, `subsectionId`, `contentBlockId`).
+     * Preserves all previously completed section statuses and triggers cloud backup sync.
+     */
+    fun markTeachingStoppingPoint(
+        explanation: com.example.data.local.TopicExplanationEntity,
+        sectionId: String,
+        sectionTitle: String,
+        sectionIndex: Int,
+        subsectionId: String,
+        subsectionTitle: String,
+        contentBlockId: String,
+        positionLabel: String,
+        positionIndex: Int
+    ) {
+        val dao = docIntelligenceDao ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val existingSections = dao.getSectionProgressForExplanation(explanation.explanationId)
+                .associateBy { it.sectionId }
+            val (stoppingPoint, updatedSection) = com.example.domain.intelligence.TeachingProgressResolver.buildStoppingPointUpdate(
+                explanation = explanation,
+                sectionId = sectionId,
+                sectionTitle = sectionTitle,
+                sectionIndex = sectionIndex,
+                subsectionId = subsectionId,
+                subsectionTitle = subsectionTitle,
+                contentBlockId = contentBlockId,
+                positionLabel = positionLabel,
+                positionIndex = positionIndex,
+                existingSectionProgress = existingSections
+            )
+            dao.upsertLearningProgress(stoppingPoint)
+            dao.upsertSectionProgress(updatedSection)
+            onLocalDataMutated()
+        }
+    }
+
+    /**
+     * Manual toggle to mark a Deep Topic Teaching section as Completed or back to In Progress.
+     * Sections are NEVER auto-completed merely on open.
+     */
+    fun toggleTeachingSectionCompleted(
+        explanation: com.example.data.local.TopicExplanationEntity,
+        sectionId: String,
+        sectionTitle: String,
+        sectionIndex: Int,
+        completed: Boolean
+    ) {
+        val dao = docIntelligenceDao ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = dao.getSectionProgressForExplanation(explanation.explanationId)
+                .firstOrNull { it.sectionId == sectionId }
+            val updated = com.example.domain.intelligence.TeachingProgressResolver.buildManualSectionCompletionToggle(
+                explanation = explanation,
+                sectionId = sectionId,
+                sectionTitle = sectionTitle,
+                sectionIndex = sectionIndex,
+                completed = completed,
+                existing = existing
+            )
+            dao.upsertSectionProgress(updated)
+            onLocalDataMutated()
+        }
+    }
+
+    /**
+     * Records a section visit (`NOT_STARTED -> IN_PROGRESS` only; NEVER auto-completes).
+     */
+    fun markTeachingSectionVisited(
+        explanation: com.example.data.local.TopicExplanationEntity,
+        sectionId: String,
+        sectionTitle: String,
+        sectionIndex: Int
+    ) {
+        val dao = docIntelligenceDao ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = dao.getSectionProgressForExplanation(explanation.explanationId)
+                .firstOrNull { it.sectionId == sectionId }
+            if (existing != null && (existing.status == com.example.data.local.TeachingSectionStatus.COMPLETED ||
+                    existing.status == com.example.data.local.TeachingSectionStatus.IN_PROGRESS)
+            ) {
+                return@launch
+            }
+            val updated = com.example.domain.intelligence.TeachingProgressResolver.buildSectionVisitUpdate(
+                explanation = explanation,
+                sectionId = sectionId,
+                sectionTitle = sectionTitle,
+                sectionIndex = sectionIndex,
+                existing = existing
+            )
+            dao.upsertSectionProgress(updated)
+        }
+    }
+
+    /**
+     * Post-generation adjacent-section duplicate analysis with persistent Room caching keyed by
+     * `(explanationId, contentHash)`. Runs asynchronously on [Dispatchers.Default] and NEVER
+     * blocks teaching generation or alters/deletes original explanation content.
+     */
+    private fun ensureDuplicateAnalysisForExplanation(
+        explanation: com.example.data.local.TopicExplanationEntity
+    ) {
+        val dao = docIntelligenceDao ?: return
+        duplicateAnalysisJob?.cancel()
+        duplicateAnalysisJob = viewModelScope.launch(Dispatchers.Default) {
+            val parsed = com.example.domain.intelligence.DeepTeachingStructureParser.parse(explanation)
+            if (parsed.sections.size < 2) {
+                _docIntelControl.update { it.copy(isAnalyzingDuplicates = false) }
+                return@launch
+            }
+            if (analyzedDuplicateHashes[explanation.explanationId] == parsed.contentHash) {
+                _docIntelControl.update { it.copy(isAnalyzingDuplicates = false) }
+                return@launch
+            }
+            val cached = withContext(Dispatchers.IO) {
+                dao.getCachedDuplicateFindings(explanation.explanationId, parsed.contentHash)
+            }
+            if (cached.isNotEmpty()) {
+                analyzedDuplicateHashes[explanation.explanationId] = parsed.contentHash
+                _docIntelControl.update { it.copy(isAnalyzingDuplicates = false) }
+                return@launch
+            }
+            _docIntelControl.update { it.copy(isAnalyzingDuplicates = true) }
+            try {
+                val findings = com.example.domain.intelligence.AdjacentSectionDuplicateDetector.analyze(
+                    parsed = parsed,
+                    subjectId = explanation.subjectId
+                )
+                withContext(Dispatchers.IO) {
+                    dao.deleteDuplicateFindingsForExplanation(explanation.explanationId)
+                    if (findings.isNotEmpty()) {
+                        dao.upsertDuplicateFindings(findings)
+                    }
+                }
+                analyzedDuplicateHashes[explanation.explanationId] = parsed.contentHash
+            } finally {
+                _docIntelControl.update { it.copy(isAnalyzingDuplicates = false) }
+            }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         knowledgeMapIndexingJob?.cancel()
         deepTopicTeachingJob?.cancel()
+        duplicateAnalysisJob?.cancel()
         // Release all open native PdfRenderer / ParcelFileDescriptor sessions & cached page bitmaps cleanly
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO).launch {
             runCatching { pageRenderer.closeAllSessions() }

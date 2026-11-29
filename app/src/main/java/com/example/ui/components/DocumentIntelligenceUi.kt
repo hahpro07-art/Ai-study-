@@ -72,17 +72,37 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import com.example.core.AppLanguage
 import com.example.data.local.DocumentCoverageEntity
+import com.example.data.local.DuplicateInfoCategory
 import com.example.data.local.KnowledgeMapEntity
 import com.example.data.local.KnowledgeTopicEntity
 import com.example.data.local.PdfChunkEntity
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
+import com.example.data.local.TeachingDuplicateInfoEntity
+import com.example.data.local.TeachingLearningProgressEntity
+import com.example.data.local.TeachingSectionProgressEntity
+import com.example.data.local.TeachingSectionStatus
 import com.example.data.local.TopicExplanationEntity
+import com.example.domain.intelligence.DeepTeachingStructureParser
+import com.example.domain.intelligence.ParsedDeepExplanation
+import com.example.domain.intelligence.ParsedTeachingBlock
+import com.example.domain.intelligence.ParsedTeachingSection
+import com.example.domain.intelligence.ParsedTeachingSubsection
+import com.example.domain.intelligence.TeachingProgressResolver
 import com.example.domain.rag.PdfSourceAnchor
 import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.DocumentIntelligenceUiState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 
 private fun decodeJsonStrings(raw: String): List<String> {
@@ -339,7 +359,23 @@ fun InteractiveKnowledgeMapSection(
             }
         }
 
-        // 3. Cached Deep Explanations (0-cost instant revisit)
+        // 3. Quick Resume Banner (most recent stopping point in this subject's saved explanations)
+        val latestResumablePair = state.cachedExplanations
+            .mapNotNull { exp ->
+                state.learningProgressByExplanationId[exp.explanationId]?.let { prog -> exp to prog }
+            }
+            .maxByOrNull { it.second.updatedAtMillis }
+        if (latestResumablePair != null) {
+            item(key = "knowledge_map_latest_resume") {
+                DeepTopicResumeBanner(
+                    progress = latestResumablePair.second,
+                    language = language,
+                    onResumeClick = { onOpenCachedExplanation(latestResumablePair.first.explanationId) }
+                )
+            }
+        }
+
+        // 4. Cached Deep Explanations (0-cost instant revisit)
         if (state.cachedExplanations.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -365,6 +401,7 @@ fun InteractiveKnowledgeMapSection(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         state.cachedExplanations.take(8).forEach { exp ->
+                            val hasStopPoint = state.learningProgressByExplanationId.containsKey(exp.explanationId)
                             FilterChip(
                                 selected = state.activeExplanation?.explanationId == exp.explanationId,
                                 onClick = { onOpenCachedExplanation(exp.explanationId) },
@@ -377,7 +414,9 @@ fun InteractiveKnowledgeMapSection(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        if (exp.workflowType == "PAGE") Icons.Rounded.Description else Icons.Rounded.School,
+                                        if (hasStopPoint) Icons.Rounded.Bookmark
+                                        else if (exp.workflowType == "PAGE") Icons.Rounded.Description
+                                        else Icons.Rounded.School,
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -1266,6 +1305,31 @@ private fun CoverageMetricTile(
     }
 }
 
+private sealed interface DeepReaderListItem {
+    val stableKey: String
+
+    data class SectionHeader(
+        val section: ParsedTeachingSection
+    ) : DeepReaderListItem {
+        override val stableKey: String = "sec_hdr_${section.sectionId}"
+    }
+
+    data class SubsectionHeader(
+        val section: ParsedTeachingSection,
+        val subsection: ParsedTeachingSubsection
+    ) : DeepReaderListItem {
+        override val stableKey: String = "sub_hdr_${subsection.subsectionId}"
+    }
+
+    data class ContentBlock(
+        val section: ParsedTeachingSection,
+        val subsection: ParsedTeachingSubsection,
+        val block: ParsedTeachingBlock
+    ) : DeepReaderListItem {
+        override val stableKey: String = "blk_${block.blockId}"
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DeepTopicExplanationReaderView(
@@ -1280,9 +1344,17 @@ fun DeepTopicExplanationReaderView(
     onRegenerate: () -> Unit,
     onDismiss: () -> Unit,
     onNavigateToSourceAnchor: (PdfSourceAnchor) -> Unit,
+    learningProgress: TeachingLearningProgressEntity? = null,
+    sectionProgressBySectionId: Map<String, TeachingSectionProgressEntity> = emptyMap(),
+    duplicateFindingsByBlockId: Map<String, TeachingDuplicateInfoEntity> = emptyMap(),
+    hideRepeatedInformation: Boolean = false,
+    isAnalyzingDuplicates: Boolean = false,
+    readerActions: DeepTeachingReaderActions = DeepTeachingReaderActions(),
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
     val sourcePages = remember(explanation.sourcePageNumbersJson) { decodeJsonInts(explanation.sourcePageNumbersJson) }
     val retrievedBlocks = remember(explanation.retrievedBlockIdsJson) { decodeJsonStrings(explanation.retrievedBlockIdsJson) }
     val coveredBlocks = remember(explanation.coveredBlockIdsJson) { decodeJsonStrings(explanation.coveredBlockIdsJson) }
@@ -1292,31 +1364,127 @@ fun DeepTopicExplanationReaderView(
             ?: pdfFiles.firstOrNull()?.displayName.orEmpty()
     }
 
-    val fileSignature = remember(pdfFiles) { pdfFiles.map { "${it.id}:${it.displayName}:${it.pageCount}" } }
-    val preparedBlocks by androidx.compose.runtime.produceState<List<PreparedEducationalBlock>?>(
+    val parsedExplanation by androidx.compose.runtime.produceState<ParsedDeepExplanation?>(
         initialValue = null,
         key1 = explanation.explanationId,
         key2 = explanation.fullMarkdown,
-        key3 = Pair(language, fileSignature)
+        key3 = explanation.sectionsJson
     ) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            parsePreparedEducationalBlocks(
-                rawText = explanation.fullMarkdown,
-                language = language,
-                pdfFiles = pdfFiles,
-                enableCitations = true
-            )
+            DeepTeachingStructureParser.parse(explanation)
         }
     }
 
+    val readerItems = remember(parsedExplanation) {
+        val parsed = parsedExplanation ?: return@remember emptyList<DeepReaderListItem>()
+        buildList {
+            parsed.sections.forEach { sec ->
+                add(DeepReaderListItem.SectionHeader(sec))
+                sec.subsections.forEach { sub ->
+                    if (sub.title.isNotBlank()) {
+                        add(DeepReaderListItem.SubsectionHeader(sec, sub))
+                    }
+                    sub.blocks.forEach { blk ->
+                        add(DeepReaderListItem.ContentBlock(sec, sub, blk))
+                    }
+                }
+            }
+        }
+    }
+
+    val hasResumeBanner = learningProgress != null && learningProgress.lastSectionId.isNotBlank()
+    // Fixed items preceding readerItems: Header (0), [ResumeBanner (1)?], Progress+DuplicateBar, CoverageCard
+    val bodyStartOffset = if (hasResumeBanner) 4 else 3
+
+    val anchorToLazyIndex = remember(readerItems, bodyStartOffset) {
+        buildMap<String, Int> {
+            readerItems.forEachIndexed { idx, item ->
+                val listIdx = bodyStartOffset + idx
+                when (item) {
+                    is DeepReaderListItem.SectionHeader -> put("sec:${item.section.sectionId}", listIdx)
+                    is DeepReaderListItem.SubsectionHeader -> put("sub:${item.subsection.subsectionId}", listIdx)
+                    is DeepReaderListItem.ContentBlock -> put("blk:${item.block.blockId}", listIdx)
+                }
+            }
+        }
+    }
+
+    val temporarilyExpandedBlockIds = remember(explanation.explanationId) {
+        mutableStateMapOf<String, Boolean>()
+    }
+    var highlightedTargetId by remember(explanation.explanationId) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(highlightedTargetId) {
+        if (highlightedTargetId != null) {
+            delay(2400L)
+            highlightedTargetId = null
+        }
+    }
+
+    fun jumpToTarget(sectionId: String, subsectionId: String = "", blockId: String = "") {
+        val targetIndex = listOfNotNull(
+            blockId.takeIf { it.isNotBlank() }?.let { anchorToLazyIndex["blk:$it"] },
+            subsectionId.takeIf { it.isNotBlank() }?.let { anchorToLazyIndex["sub:$it"] },
+            sectionId.takeIf { it.isNotBlank() }?.let { anchorToLazyIndex["sec:$it"] }
+        ).firstOrNull() ?: return
+        val highlightKey = blockId.ifBlank { subsectionId.ifBlank { sectionId } }
+        highlightedTargetId = highlightKey
+        coroutineScope.launch {
+            listState.animateScrollToItem(targetIndex)
+        }
+    }
+
+    // Gently mark scrolled-into sections as IN_PROGRESS (NEVER auto-completed!)
+    val visitedSectionIds = remember(explanation.explanationId) { mutableStateListOf<String>() }
+    LaunchedEffect(readerItems, bodyStartOffset, explanation.explanationId) {
+        if (readerItems.isEmpty()) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { firstIdx ->
+                val relIdx = firstIdx - bodyStartOffset
+                if (relIdx in readerItems.indices) {
+                    val sec = when (val item = readerItems[relIdx]) {
+                        is DeepReaderListItem.SectionHeader -> item.section
+                        is DeepReaderListItem.SubsectionHeader -> item.section
+                        is DeepReaderListItem.ContentBlock -> item.section
+                    }
+                    if (sec.sectionId !in visitedSectionIds) {
+                        visitedSectionIds.add(sec.sectionId)
+                        readerActions.onMarkSectionVisited(
+                            explanation,
+                            sec.sectionId,
+                            sec.title,
+                            sec.sectionIndex
+                        )
+                    }
+                }
+            }
+    }
+
+    val progressSummary = remember(parsedExplanation, sectionProgressBySectionId, learningProgress) {
+        TeachingProgressResolver.computeSummary(
+            sections = parsedExplanation?.sections.orEmpty(),
+            sectionProgressById = sectionProgressBySectionId,
+            activeStoppingPoint = learningProgress
+        )
+    }
+
+    val visibleDuplicateFindings = remember(duplicateFindingsByBlockId) {
+        duplicateFindingsByBlockId.values.filter { DuplicateInfoCategory.isVisibleIndicator(it.duplicateType) }
+    }
+    val autoHideableCount = remember(visibleDuplicateFindings) {
+        visibleDuplicateFindings.count { DuplicateInfoCategory.isAutoHideEligible(it.duplicateType, it.confidence) }
+    }
+
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier
             .fillMaxSize()
             .testTag("deep_topic_explanation_reader")
     ) {
-        // Header bar
+        // 0. Header bar
         item(key = "deep_exp_header") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1362,7 +1530,37 @@ fun DeepTopicExplanationReaderView(
             }
         }
 
-        // Truthful Coverage Verification & Provenance Legend Card
+        // 1. Optional "Continue Where You Left Off" / "أكمل من حيث توقفت" Banner
+        if (hasResumeBanner && learningProgress != null) {
+            item(key = "deep_exp_resume_banner") {
+                DeepTopicResumeBanner(
+                    progress = learningProgress,
+                    language = language,
+                    onResumeClick = {
+                        jumpToTarget(
+                            sectionId = learningProgress.lastSectionId,
+                            subsectionId = learningProgress.lastSubsectionId,
+                            blockId = learningProgress.lastContentBlockId
+                        )
+                    }
+                )
+            }
+        }
+
+        // 2. Learning Progress Summary + Hide Repeated Information Toggle
+        item(key = "deep_exp_progress_and_dup_bar") {
+            DeepTeachingProgressAndDuplicateBar(
+                summary = progressSummary,
+                detectedRepeatCount = visibleDuplicateFindings.size,
+                autoHideableCount = autoHideableCount,
+                hideRepeatedInformation = hideRepeatedInformation,
+                isAnalyzingDuplicates = isAnalyzingDuplicates,
+                language = language,
+                onToggleHideRepeatedInformation = readerActions.onToggleHideRepeatedInformation
+            )
+        }
+
+        // 3. Truthful Coverage Verification & Provenance Legend Card
         item(key = "deep_exp_coverage_card") {
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -1492,9 +1690,8 @@ fun DeepTopicExplanationReaderView(
             }
         }
 
-        // Virtualized Full Bilingual Academic Explanation Body (zero main-thread freeze on huge explanations!)
-        val readyBlocks = preparedBlocks
-        if (readyBlocks == null) {
+        // 4. Structured Section/Subsection/Block Explanation Body with Stopping-Point Markers & Duplicate Management
+        if (parsedExplanation == null) {
             item(key = "deep_exp_loading") {
                 Card(
                     shape = RoundedCornerShape(16.dp),
@@ -1519,19 +1716,104 @@ fun DeepTopicExplanationReaderView(
             }
         } else {
             items(
-                count = readyBlocks.size,
-                key = { idx -> "deep_exp_blk_${explanation.explanationId}_$idx" }
-            ) { idx ->
-                val blockItem = readyBlocks[idx]
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
-                        BilingualEducationalBlockItem(
-                            prepared = blockItem,
+                items = readerItems,
+                key = { item -> "${explanation.explanationId}_${item.stableKey}" }
+            ) { item ->
+                when (item) {
+                    is DeepReaderListItem.SectionHeader -> {
+                        val sec = item.section
+                        val secProg = sectionProgressBySectionId[sec.sectionId]
+                        val effectiveState = TeachingProgressResolver.resolveEffectiveSectionState(
+                            sectionId = sec.sectionId,
+                            sectionProgress = secProg,
+                            activeStoppingPoint = learningProgress
+                        )
+                        val isStop = learningProgress?.lastSectionId == sec.sectionId &&
+                            learningProgress.lastSubsectionId.isBlank()
+                        val isCompleted = secProg?.status == TeachingSectionStatus.COMPLETED
+                        val firstBlockId = sec.allBlocks.firstOrNull()?.blockId.orEmpty()
+
+                        DeepTeachingSectionHeaderCard(
+                            section = sec,
+                            effectiveState = effectiveState,
+                            isManuallyCompleted = isCompleted,
+                            isActiveStoppingPoint = isStop || learningProgress?.lastSectionId == sec.sectionId,
+                            isHighlighted = highlightedTargetId == sec.sectionId,
                             language = language,
+                            onToggleCompleted = { nextCompleted ->
+                                readerActions.onToggleSectionCompleted(
+                                    explanation,
+                                    sec.sectionId,
+                                    sec.title,
+                                    sec.sectionIndex,
+                                    nextCompleted
+                                )
+                            },
+                            onMarkStoppingPoint = {
+                                readerActions.onMarkStoppingPoint(
+                                    explanation,
+                                    sec.sectionId,
+                                    sec.title,
+                                    sec.sectionIndex,
+                                    "",
+                                    "",
+                                    firstBlockId,
+                                    sec.title,
+                                    sec.sectionIndex
+                                )
+                            }
+                        )
+                    }
+
+                    is DeepReaderListItem.SubsectionHeader -> {
+                        val sec = item.section
+                        val sub = item.subsection
+                        val isSubStop = learningProgress?.lastSectionId == sec.sectionId &&
+                            learningProgress.lastSubsectionId == sub.subsectionId
+                        val firstBlockId = sub.blocks.firstOrNull()?.blockId.orEmpty()
+
+                        DeepTeachingSubsectionHeaderRow(
+                            subsection = sub,
+                            isActiveStoppingPoint = isSubStop,
+                            isHighlighted = highlightedTargetId == sub.subsectionId,
+                            language = language,
+                            onMarkStoppingPoint = {
+                                readerActions.onMarkStoppingPoint(
+                                    explanation,
+                                    sec.sectionId,
+                                    sec.title,
+                                    sec.sectionIndex,
+                                    sub.subsectionId,
+                                    sub.title,
+                                    firstBlockId,
+                                    "${sec.title} • ${sub.title}",
+                                    sub.blocks.firstOrNull()?.globalOrder ?: sec.sectionIndex
+                                )
+                            }
+                        )
+                    }
+
+                    is DeepReaderListItem.ContentBlock -> {
+                        val blk = item.block
+                        val finding = duplicateFindingsByBlockId[blk.blockId]
+                        val isTempExpanded = temporarilyExpandedBlockIds[blk.blockId] == true
+
+                        DeepTeachingContentBlockCard(
+                            block = blk,
+                            duplicateFinding = finding,
+                            hideRepeatedInformation = hideRepeatedInformation,
+                            isTemporarilyExpanded = isTempExpanded,
+                            isHighlighted = highlightedTargetId == blk.blockId,
+                            language = language,
+                            pdfFiles = pdfFiles,
+                            pdfPages = pdfPages,
+                            pdfChunks = pdfChunks,
+                            onToggleTempExpand = {
+                                temporarilyExpandedBlockIds[blk.blockId] = !isTempExpanded
+                            },
+                            onJumpToOriginalSection = { origSectionId, origBlockId ->
+                                jumpToTarget(sectionId = origSectionId, blockId = origBlockId)
+                            },
                             onNavigateToSourceAnchor = onNavigateToSourceAnchor
                         )
                     }

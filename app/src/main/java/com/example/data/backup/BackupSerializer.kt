@@ -30,6 +30,9 @@ import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
 import com.example.data.local.SemanticChunkEntity
 import com.example.data.local.SubjectMemoryEntity
+import com.example.data.local.TeachingDuplicateInfoEntity
+import com.example.data.local.TeachingLearningProgressEntity
+import com.example.data.local.TeachingSectionProgressEntity
 import com.example.data.local.TopicExplanationEntity
 import com.example.data.local.TopicMasteryEntity
 import java.io.BufferedWriter
@@ -71,7 +74,10 @@ data class BackupDatabaseSnapshot(
     val documentCoverages: List<DocumentCoverageEntity> = emptyList(),
     val topicExplanations: List<TopicExplanationEntity> = emptyList(),
     val pageCheckpoints: List<PageProcessingCheckpointEntity> = emptyList(),
-    val processingJobs: List<DocumentProcessingJobEntity> = emptyList()
+    val processingJobs: List<DocumentProcessingJobEntity> = emptyList(),
+    val teachingLearningProgress: List<TeachingLearningProgressEntity> = emptyList(),
+    val teachingSectionProgress: List<TeachingSectionProgressEntity> = emptyList(),
+    val teachingDuplicateFindings: List<TeachingDuplicateInfoEntity> = emptyList()
 )
 
 /**
@@ -362,6 +368,48 @@ object BackupSerializer {
                     "needsReviewPages" to j.needsReviewPages,
                     "crossLinksTopicsHash" to j.crossLinksTopicsHash,
                     "lastError" to j.lastError, "updatedAtMillis" to j.updatedAtMillis
+                )
+            }
+            writeList(w, "teachingLearningProgress", snapshot.teachingLearningProgress, false) { lp ->
+                obj(
+                    "progressKey" to lp.progressKey, "explanationId" to lp.explanationId,
+                    "subjectId" to lp.subjectId, "documentId" to lp.documentId,
+                    "topicId" to lp.topicId, "topicTitle" to lp.topicTitle,
+                    "lastSectionId" to lp.lastSectionId, "lastSectionTitle" to lp.lastSectionTitle,
+                    "lastSectionIndex" to lp.lastSectionIndex,
+                    "lastSubsectionId" to lp.lastSubsectionId,
+                    "lastSubsectionTitle" to lp.lastSubsectionTitle,
+                    "lastContentBlockId" to lp.lastContentBlockId,
+                    "lastPositionLabel" to lp.lastPositionLabel,
+                    "lastPositionIndex" to lp.lastPositionIndex,
+                    "updatedAtMillis" to lp.updatedAtMillis
+                )
+            }
+            writeList(w, "teachingSectionProgress", snapshot.teachingSectionProgress, false) { sp ->
+                obj(
+                    "id" to sp.id, "explanationId" to sp.explanationId,
+                    "subjectId" to sp.subjectId, "topicId" to sp.topicId,
+                    "sectionId" to sp.sectionId, "sectionTitle" to sp.sectionTitle,
+                    "sectionIndex" to sp.sectionIndex, "status" to sp.status,
+                    "completedAtMillis" to sp.completedAtMillis,
+                    "lastVisitedAtMillis" to sp.lastVisitedAtMillis,
+                    "updatedAtMillis" to sp.updatedAtMillis
+                )
+            }
+            writeList(w, "teachingDuplicateFindings", snapshot.teachingDuplicateFindings, false) { df ->
+                obj(
+                    "id" to df.id, "explanationId" to df.explanationId,
+                    "subjectId" to df.subjectId, "contentHash" to df.contentHash,
+                    "currentSectionId" to df.currentSectionId,
+                    "currentSubsectionId" to df.currentSubsectionId,
+                    "currentBlockId" to df.currentBlockId,
+                    "originalSectionId" to df.originalSectionId,
+                    "originalSectionTitle" to df.originalSectionTitle,
+                    "originalSubsectionId" to df.originalSubsectionId,
+                    "originalBlockId" to df.originalBlockId,
+                    "duplicateType" to df.duplicateType, "confidence" to df.confidence,
+                    "explanation" to df.explanation, "matchedExcerpt" to df.matchedExcerpt,
+                    "analysisSource" to df.analysisSource, "updatedAtMillis" to df.updatedAtMillis
                 )
             }
             w.write("}")
@@ -687,6 +735,52 @@ object BackupSerializer {
                     needsReviewPages = m.intVal("needsReviewPages"),
                     crossLinksTopicsHash = m.strVal("crossLinksTopicsHash"),
                     lastError = m.strVal("lastError"), updatedAtMillis = m.longVal("updatedAtMillis")
+                )
+            },
+            teachingLearningProgress = root.mapList("teachingLearningProgress") { m ->
+                TeachingLearningProgressEntity(
+                    progressKey = m.strVal("progressKey"), explanationId = m.strVal("explanationId"),
+                    subjectId = m.strVal("subjectId"), documentId = m.strVal("documentId"),
+                    topicId = m.strVal("topicId"), topicTitle = m.strVal("topicTitle"),
+                    lastSectionId = m.strVal("lastSectionId"), lastSectionTitle = m.strVal("lastSectionTitle"),
+                    lastSectionIndex = m.intVal("lastSectionIndex"),
+                    lastSubsectionId = m.strVal("lastSubsectionId"),
+                    lastSubsectionTitle = m.strVal("lastSubsectionTitle"),
+                    lastContentBlockId = m.strVal("lastContentBlockId"),
+                    lastPositionLabel = m.strVal("lastPositionLabel"),
+                    lastPositionIndex = m.intVal("lastPositionIndex"),
+                    updatedAtMillis = m.longVal("updatedAtMillis")
+                )
+            },
+            teachingSectionProgress = root.mapList("teachingSectionProgress") { m ->
+                TeachingSectionProgressEntity(
+                    id = m.strVal("id"), explanationId = m.strVal("explanationId"),
+                    subjectId = m.strVal("subjectId"), topicId = m.strVal("topicId"),
+                    sectionId = m.strVal("sectionId"), sectionTitle = m.strVal("sectionTitle"),
+                    sectionIndex = m.intVal("sectionIndex"),
+                    status = m.strVal("status", "NOT_STARTED"),
+                    completedAtMillis = m.longVal("completedAtMillis"),
+                    lastVisitedAtMillis = m.longVal("lastVisitedAtMillis"),
+                    updatedAtMillis = m.longVal("updatedAtMillis")
+                )
+            },
+            teachingDuplicateFindings = root.mapList("teachingDuplicateFindings") { m ->
+                TeachingDuplicateInfoEntity(
+                    id = m.strVal("id"), explanationId = m.strVal("explanationId"),
+                    subjectId = m.strVal("subjectId"), contentHash = m.strVal("contentHash"),
+                    currentSectionId = m.strVal("currentSectionId"),
+                    currentSubsectionId = m.strVal("currentSubsectionId"),
+                    currentBlockId = m.strVal("currentBlockId"),
+                    originalSectionId = m.strVal("originalSectionId"),
+                    originalSectionTitle = m.strVal("originalSectionTitle"),
+                    originalSubsectionId = m.strVal("originalSubsectionId"),
+                    originalBlockId = m.strVal("originalBlockId"),
+                    duplicateType = m.strVal("duplicateType", "NEW_INFORMATION"),
+                    confidence = m.floatVal("confidence"),
+                    explanation = m.strVal("explanation"),
+                    matchedExcerpt = m.strVal("matchedExcerpt"),
+                    analysisSource = m.strVal("analysisSource", "HYBRID_LOCAL"),
+                    updatedAtMillis = m.longVal("updatedAtMillis")
                 )
             }
         )
