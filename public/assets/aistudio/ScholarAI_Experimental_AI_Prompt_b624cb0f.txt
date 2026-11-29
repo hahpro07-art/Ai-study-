@@ -1,0 +1,482 @@
+SCHOLARAI — EXPERIMENTAL INDEPENDENT AI ENGINE
+SAFE PARALLEL DEVELOPMENT SPECIFICATION
+For Google AI Studio
+
+============================================================
+1. PRIMARY OBJECTIVE
+============================================================
+
+Develop a completely separate EXPERIMENTAL AI ENGINE for the existing ScholarAI application.
+
+The purpose is to explore a free/open-source AI architecture that can operate without mandatory paid AI APIs or subscriptions.
+
+CRITICAL: This is an experiment only.
+
+The existing ScholarAI application must continue working exactly as it does today. The current AI provider, Gemini integration, existing prompts, document processing pipeline, database, authentication, UI, and all existing features must remain intact.
+
+The experimental system must be developed alongside the existing system, not instead of it.
+
+Do not migrate production traffic to the experimental engine.
+
+Do not remove the old AI system.
+
+Do not automatically activate the experimental engine for normal users.
+
+============================================================
+2. ABSOLUTE NON-DESTRUCTIVE RULES
+============================================================
+
+These rules are mandatory and take priority over all other instructions.
+
+1. Do not delete any existing file.
+2. Do not rename any existing file.
+3. Do not overwrite any existing file.
+4. Do not replace existing source code.
+5. Do not modify existing Gemini integration files.
+6. Do not modify existing AI service implementations.
+7. Do not modify existing prompts or model configurations.
+8. Do not modify existing Firebase collections, indexes, security rules, or authentication.
+9. Do not modify existing database schemas.
+10. Do not modify existing environment files or secrets.
+11. Do not change existing API routes.
+12. Do not change existing UI components or application behavior.
+13. Do not install dependencies by changing or replacing existing package versions.
+14. Do not run destructive migrations, cleanup commands, or automatic formatters across the project.
+15. Do not remove existing functionality even if you believe it is unnecessary.
+
+If the experimental system requires a new dependency, first inspect the existing package configuration and explain the dependency's purpose and compatibility. Prefer an isolated optional dependency or a separate experimental package.
+
+If a required integration cannot be implemented without modifying an existing file, STOP and explain the conflict. Do not silently modify the existing file.
+
+The original application must remain fully functional if every experimental file is deleted.
+
+============================================================
+3. FIRST ACTION: PROJECT AUDIT
+============================================================
+
+Before writing code:
+
+- Inspect the actual project structure.
+- Identify the current frontend and backend frameworks.
+- Identify the existing AI provider and all its call sites.
+- Identify PDF processing, OCR, document indexing, and retrieval modules.
+- Identify current storage and authentication mechanisms.
+- Inspect package.json and lockfiles without modifying them.
+- Identify existing environment variables without revealing their secret values.
+- Identify the safest location for an isolated experimental module.
+
+Produce a concise audit report containing:
+
+A. Existing architecture.
+B. Existing AI workflow.
+C. Existing PDF/document workflow.
+D. Existing dependencies.
+E. Potential integration conflicts.
+F. Recommended isolated experimental architecture.
+G. Exact list of new files that will be created.
+
+Do not start implementation until the audit is complete.
+
+============================================================
+4. EXPERIMENTAL DIRECTORY
+============================================================
+
+Create a separate directory with a name such as:
+
+experimental-ai/
+
+Suggested structure:
+
+experimental-ai/
+    README.md
+    config/
+        experimentalConfig.ts
+        modelRegistry.ts
+
+    core/
+        ExperimentalAIManager.ts
+        ModelRouter.ts
+        ProviderRegistry.ts
+        FallbackManager.ts
+        PromptBuilder.ts
+        ResponseValidator.ts
+
+    providers/
+        AIProvider.interface.ts
+        OllamaProvider.ts
+        OpenAICompatibleProvider.ts
+
+    documents/
+        ExperimentalPDFExtractor.ts
+        SemanticChunker.ts
+        EmbeddingManager.ts
+        RetrievalEngine.ts
+        CitationManager.ts
+
+    memory/
+        ExperimentalMemory.ts
+        ExperimentalCache.ts
+
+    evaluation/
+        TestRunner.ts
+        QualityMetrics.ts
+        test-cases/
+
+    api/
+        experimentalRoutes.ts
+
+    tests/
+        provider.test.ts
+        retrieval.test.ts
+        citation.test.ts
+        fallback.test.ts
+
+    docs/
+        ARCHITECTURE.md
+        INSTALLATION.md
+        TESTING.md
+        ROLLBACK.md
+
+This is a suggested structure, not permission to modify existing files.
+
+Adapt filenames and extensions to the actual project's language and architecture.
+
+All experimental source code must remain inside this directory unless a new isolated directory is demonstrably necessary.
+
+Do not import experimental modules into production entry points.
+
+============================================================
+5. EXPERIMENTAL AI ENGINE
+============================================================
+
+Implement an independent AI abstraction layer.
+
+The engine should support interchangeable open-weight models and inference providers.
+
+Initial model candidates:
+
+- Qwen
+- Gemma
+- Microsoft Phi
+
+Evaluate suitable model sizes and quantizations based on actual hardware constraints.
+
+Do not assume all model families have identical capabilities or licenses.
+
+Use Ollama as an optional local inference runtime.
+
+The experimental engine should support:
+
+- Text generation.
+- Question answering.
+- Summarization.
+- Scientific explanations.
+- Structured output where supported.
+- Streaming where supported.
+- Context management.
+- Timeout handling.
+- Retry handling.
+- Provider health checks.
+- Model capability reporting.
+
+Use a provider interface similar to:
+
+interface ExperimentalAIProvider {
+    generate(request: AIRequest): Promise<AIResponse>;
+
+    stream?(
+        request: AIRequest
+    ): AsyncIterable<AIStreamChunk>;
+
+    healthCheck(): Promise<ModelHealth>;
+
+    getCapabilities(): ModelCapabilities;
+}
+
+Adapt types to the actual project and avoid introducing conflicts with existing types.
+
+============================================================
+6. ZERO-MANDATORY-COST EXPERIMENT
+============================================================
+
+The experimental engine must not require a paid API key or paid subscription.
+
+Evaluate these options:
+
+- Ollama running locally.
+- Open-weight models.
+- Hugging Face free resources where available.
+- Cloudflare Pages for static frontend experiments.
+- Cloudflare Workers for lightweight routing only.
+- Other genuinely free options if their current terms permit the intended use.
+
+Important:
+
+- Do not claim free hosting is unlimited.
+- Do not assume free GPU availability.
+- Do not use temporary notebook sessions as permanent production servers.
+- Do not run large LLM inference inside Cloudflare Workers.
+- Do not silently use paid APIs.
+- Do not automatically create paid resources.
+- Do not ask the user to enter billing information.
+- Do not send private documents to an external provider without explicit user consent.
+
+If no free remote inference service is available, use local inference or report that the experiment is currently unavailable.
+
+Clearly distinguish:
+A. Free software.
+B. Free-tier infrastructure with quotas.
+C. Local computing resources.
+D. Paid infrastructure, which is excluded from this experiment.
+
+============================================================
+7. EXPERIMENTAL PDF UNDERSTANDING
+============================================================
+
+Develop an isolated document intelligence pipeline.
+
+Evaluate open-source tools such as:
+
+- PDF.js
+- PyMuPDF
+- Tesseract OCR
+- Sentence Transformers
+- FAISS
+- SQLite FTS5
+- ChromaDB
+
+Features to experiment with:
+
+1. Text extraction.
+2. Page number preservation.
+3. Heading detection.
+4. Paragraph reconstruction.
+5. Table extraction.
+6. OCR for scanned pages.
+7. Semantic chunking.
+8. Embeddings.
+9. Hybrid keyword and semantic search.
+10. Context retrieval.
+11. Source-page citations.
+
+Do not modify the existing production PDF pipeline.
+
+Use copies of test documents or read-only access to existing documents.
+
+Do not alter, overwrite, or delete user documents.
+
+Every retrieved passage must preserve its original document ID, page number, and source location.
+
+Never fabricate page numbers or citations.
+
+============================================================
+8. EXPERIMENTAL MEMORY AND STORAGE
+============================================================
+
+Implement separate experimental storage.
+
+Prefer isolated local storage or a separate experimental database namespace.
+
+Do not write experimental records into existing production collections.
+
+Do not modify existing Firebase schemas or security rules.
+
+Requirements:
+
+- Separate experimental conversation history.
+- Separate experimental document indexes.
+- Separate embeddings.
+- Separate caches.
+- User isolation.
+- Document isolation.
+- Explicit deletion of experimental data only.
+- No access to other users' documents.
+
+If an existing database is considered for testing, use a new isolated namespace only after confirming it cannot interfere with production data.
+
+============================================================
+9. EXPERIMENTAL API AND ACCESS
+============================================================
+
+Create a separate experimental API namespace.
+
+For example:
+
+/api/experimental-ai/health
+/api/experimental-ai/models
+/api/experimental-ai/chat
+/api/experimental-ai/documents
+/api/experimental-ai/evaluate
+
+These routes must not replace existing routes.
+
+If creating these routes requires changing the existing server entry point, do not do so automatically.
+
+Instead, create a standalone experimental server or provide a separate, explicit opt-in integration patch.
+
+The old application must not call these routes unless the user deliberately opens the experimental interface.
+
+============================================================
+10. EXPERIMENTAL USER INTERFACE
+============================================================
+
+Do not redesign or alter the existing ScholarAI interface.
+
+If an experimental interface is useful, create a separate isolated page or development-only route.
+
+Suggested name:
+
+Experimental AI Lab
+
+It should allow the developer to:
+
+- Select an experimental model.
+- Check provider availability.
+- Submit test prompts.
+- Compare responses.
+- Test document retrieval.
+- Inspect citations.
+- View latency.
+- View errors.
+- View resource usage when measurable.
+- Compare experimental responses against the existing system manually.
+
+The experimental interface must be hidden from normal users by default.
+
+Do not change the default AI behavior of ScholarAI.
+
+============================================================
+11. QUALITY EVALUATION
+============================================================
+
+The goal is not simply to make the model respond.
+
+The goal is to evaluate whether it can understand scientific material accurately.
+
+Build a separate test dataset.
+
+Test:
+
+- Factual accuracy.
+- Scientific terminology.
+- Multi-step reasoning.
+- Long-document retrieval.
+- Citation correctness.
+- Hallucination rate.
+- Retrieval precision.
+- Retrieval recall.
+- Response latency.
+- Memory consumption.
+- Provider failure recovery.
+
+Use known-answer questions from source documents.
+
+Do not claim that the experimental model is better than Gemini without measured results.
+
+Clearly report failures and limitations.
+
+============================================================
+12. EXPERIMENTAL ACTIVATION
+============================================================
+
+The experimental engine must be disabled by default.
+
+Use a separate configuration, for example:
+
+EXPERIMENTAL_AI_ENABLED=false
+
+EXPERIMENTAL_AI_DEFAULT_PROVIDER=ollama
+
+EXPERIMENTAL_AI_ALLOW_REMOTE=false
+
+These are illustrative names. Adapt them to the actual project without changing existing environment files.
+
+Do not set production AI to use the experimental engine.
+
+Do not activate the experiment automatically.
+
+Do not route normal user requests to experimental providers.
+
+Only the explicitly opened experimental interface or test runner may use the new engine.
+
+============================================================
+13. ROLLBACK AND ISOLATION
+============================================================
+
+Provide a documented rollback procedure.
+
+Rollback must consist of disabling or removing only the experimental directory and any separately created experimental resources.
+
+The old application must not require the experimental directory to exist.
+
+The original AI system must continue working without modification.
+
+Provide a dependency isolation strategy.
+
+If the experiment requires additional packages, document their installation and removal without replacing existing package versions or lockfiles.
+
+If safe dependency isolation is impossible, explain the exact limitation and ask before making changes.
+
+============================================================
+14. IMPLEMENTATION DELIVERABLES
+============================================================
+
+After the audit and implementation, provide:
+
+1. Project audit report.
+2. Experimental architecture.
+3. Complete code for every newly created file.
+4. Exact paths for all new files.
+5. Installation instructions.
+6. Local testing instructions.
+7. Model download instructions.
+8. Free deployment options and their actual limitations.
+9. Quality evaluation results.
+10. Rollback instructions.
+
+Do not provide incomplete pseudocode for essential modules.
+
+Do not invent successful test results.
+
+Do not claim that a feature works until it has been tested.
+
+============================================================
+15. FINAL ACCEPTANCE TESTS
+============================================================
+
+The work is accepted only if all these conditions are satisfied:
+
+[ ] No old file was deleted.
+[ ] No old file was overwritten.
+[ ] No old AI provider was removed.
+[ ] Existing Gemini integration remains intact.
+[ ] Existing API routes remain intact.
+[ ] Existing database configuration remains intact.
+[ ] Existing authentication remains intact.
+[ ] Existing UI remains intact.
+[ ] Experimental modules are isolated.
+[ ] Experimental engine is disabled by default.
+[ ] Experimental API uses separate routes.
+[ ] Experimental storage is isolated.
+[ ] No mandatory paid API is introduced.
+[ ] No automatic paid fallback exists.
+[ ] Rollback instructions are provided.
+[ ] The original application can run without experimental files.
+
+If any acceptance test cannot be satisfied, report it clearly and do not claim completion.
+
+============================================================
+FINAL INSTRUCTION
+============================================================
+
+Work carefully and incrementally.
+
+This is a parallel research and development experiment, not a production migration.
+
+Preserving the existing ScholarAI application is more important than completing the experiment quickly.
+
+Never delete, replace, overwrite, or disrupt the old system.
+
+Start with the project audit. Then create the isolated experimental implementation.
+
+Do not modify production files without explicit approval.
