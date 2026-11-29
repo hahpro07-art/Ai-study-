@@ -29,6 +29,42 @@ enum class ThemePreference(val key: String) {
     SYSTEM("system")
 }
 
+data class AccountIdentityPreferences(
+    val lastAuthenticatedUid: String = "",
+    val localDataOwnerUid: String = "",
+    val explicitlySignedOut: Boolean = false,
+    val lastAccountEmail: String = "",
+    val lastAccountDisplayName: String = "",
+    val lastAccountPhotoUrl: String = ""
+)
+
+data class CloudBackupPreferences(
+    val primaryProvider: String = "GOOGLE_DRIVE",
+    val googleDriveConnected: Boolean = false,
+    val googleDriveEmail: String = "",
+    val googleDriveRootFolderId: String = "",
+    val googleDriveBackupsFolderId: String = "",
+    val googleDriveLatestFolderId: String = "",
+    val googleDrivePreviousFolderId: String = "",
+    val googleDriveDocumentsFolderId: String = "",
+    val googleDriveAttachmentsFolderId: String = "",
+    val googleDriveSmartboardFolderId: String = "",
+    val googleDriveExportsFolderId: String = "",
+    val googleDriveManifestFileId: String = "",
+    val autoBackupEnabled: Boolean = true,
+    val wifiOnly: Boolean = true,
+    val frequencyKey: String = "ON_CHANGES", // ON_CHANGES, DAILY, WEEKLY, MANUAL_ONLY
+    val lastBackupAtMillis: Long = 0L,
+    val lastBackupSizeBytes: Long = 0L,
+    val lastBackupDocumentCount: Int = 0,
+    val lastBackupStatus: String = "IDLE",
+    val lastBackupError: String = "",
+    val lastBackupSnapshotId: String = "",
+    val oneDriveConnected: Boolean = false,
+    val oneDriveEmail: String = "",
+    val oneDriveRootFolderId: String = ""
+)
+
 data class AppPreferences(
     val language: AppLanguage = AppLanguage.AR,
     val theme: ThemePreference = ThemePreference.SYSTEM,
@@ -43,7 +79,9 @@ data class AppPreferences(
         com.example.domain.pdf.CustomPenPreset.defaultPresets(),
     val favoritePenColors: List<Long> = DEFAULT_FAVORITE_PEN_COLORS,
     val workspaceSplitDisplayMode: String = "SPLIT",
-    val workspaceSplitRatio: Float = 0.56f
+    val workspaceSplitRatio: Float = 0.56f,
+    val accountIdentity: AccountIdentityPreferences = AccountIdentityPreferences(),
+    val cloudBackup: CloudBackupPreferences = CloudBackupPreferences()
 ) {
     companion object {
         val DEFAULT_FAVORITE_PEN_COLORS: List<Long> = listOf(
@@ -126,6 +164,40 @@ class PreferencesRepository(private val context: Context) {
         fun modelTokensKey(modelId: String) = longPreferencesKey("ai_tokens_${modelId.replace('.', '_').replace('-', '_')}")
         fun modelRequestsKey(modelId: String) = longPreferencesKey("ai_reqs_${modelId.replace('.', '_').replace('-', '_')}")
         val EXHAUSTED_MODELS_JSON = stringPreferencesKey("ai_exhausted_models_json")
+
+        // Persistent Account Identity (Phase 2 — NEVER stores tokens or passwords)
+        val LAST_AUTH_UID = stringPreferencesKey("auth_last_uid")
+        val LOCAL_OWNER_UID = stringPreferencesKey("auth_local_owner_uid")
+        val EXPLICITLY_SIGNED_OUT = booleanPreferencesKey("auth_explicitly_signed_out")
+        val LAST_ACCOUNT_EMAIL = stringPreferencesKey("auth_last_email")
+        val LAST_ACCOUNT_DISPLAY_NAME = stringPreferencesKey("auth_last_display_name")
+        val LAST_ACCOUNT_PHOTO_URL = stringPreferencesKey("auth_last_photo_url")
+
+        // Cloud Backup Metadata & Settings (Phase 3-8 — NEVER stores OAuth tokens)
+        val BACKUP_PRIMARY_PROVIDER = stringPreferencesKey("backup_primary_provider")
+        val BACKUP_GDRIVE_CONNECTED = booleanPreferencesKey("backup_gdrive_connected")
+        val BACKUP_GDRIVE_EMAIL = stringPreferencesKey("backup_gdrive_email")
+        val BACKUP_GDRIVE_ROOT_ID = stringPreferencesKey("backup_gdrive_root_id")
+        val BACKUP_GDRIVE_BACKUPS_ID = stringPreferencesKey("backup_gdrive_backups_id")
+        val BACKUP_GDRIVE_LATEST_ID = stringPreferencesKey("backup_gdrive_latest_id")
+        val BACKUP_GDRIVE_PREVIOUS_ID = stringPreferencesKey("backup_gdrive_previous_id")
+        val BACKUP_GDRIVE_DOCS_ID = stringPreferencesKey("backup_gdrive_docs_id")
+        val BACKUP_GDRIVE_ATTACHMENTS_ID = stringPreferencesKey("backup_gdrive_attachments_id")
+        val BACKUP_GDRIVE_SMARTBOARD_ID = stringPreferencesKey("backup_gdrive_smartboard_id")
+        val BACKUP_GDRIVE_EXPORTS_ID = stringPreferencesKey("backup_gdrive_exports_id")
+        val BACKUP_GDRIVE_MANIFEST_ID = stringPreferencesKey("backup_gdrive_manifest_id")
+        val BACKUP_AUTO_ENABLED = booleanPreferencesKey("backup_auto_enabled")
+        val BACKUP_WIFI_ONLY = booleanPreferencesKey("backup_wifi_only")
+        val BACKUP_FREQUENCY = stringPreferencesKey("backup_frequency")
+        val BACKUP_LAST_AT_MS = longPreferencesKey("backup_last_at_ms")
+        val BACKUP_LAST_SIZE_BYTES = longPreferencesKey("backup_last_size_bytes")
+        val BACKUP_LAST_DOC_COUNT = intPreferencesKey("backup_last_doc_count")
+        val BACKUP_LAST_STATUS = stringPreferencesKey("backup_last_status")
+        val BACKUP_LAST_ERROR = stringPreferencesKey("backup_last_error")
+        val BACKUP_LAST_SNAPSHOT_ID = stringPreferencesKey("backup_last_snapshot_id")
+        val BACKUP_ONEDRIVE_CONNECTED = booleanPreferencesKey("backup_onedrive_connected")
+        val BACKUP_ONEDRIVE_EMAIL = stringPreferencesKey("backup_onedrive_email")
+        val BACKUP_ONEDRIVE_ROOT_ID = stringPreferencesKey("backup_onedrive_root_id")
     }
 
     val preferencesFlow: Flow<AppPreferences> = context.studyPrefsDataStore.data.map { prefs ->
@@ -199,6 +271,40 @@ class PreferencesRepository(private val context: Context) {
             favColorsRaw.split(",").mapNotNull { it.trim().toLongOrNull() }
                 .ifEmpty { AppPreferences.DEFAULT_FAVORITE_PEN_COLORS }
         }
+        val identityPrefs = AccountIdentityPreferences(
+            lastAuthenticatedUid = prefs[Keys.LAST_AUTH_UID].orEmpty(),
+            localDataOwnerUid = prefs[Keys.LOCAL_OWNER_UID].orEmpty(),
+            explicitlySignedOut = prefs[Keys.EXPLICITLY_SIGNED_OUT] ?: false,
+            lastAccountEmail = prefs[Keys.LAST_ACCOUNT_EMAIL].orEmpty(),
+            lastAccountDisplayName = prefs[Keys.LAST_ACCOUNT_DISPLAY_NAME].orEmpty(),
+            lastAccountPhotoUrl = prefs[Keys.LAST_ACCOUNT_PHOTO_URL].orEmpty()
+        )
+        val cloudBackupPrefs = CloudBackupPreferences(
+            primaryProvider = prefs[Keys.BACKUP_PRIMARY_PROVIDER] ?: "GOOGLE_DRIVE",
+            googleDriveConnected = prefs[Keys.BACKUP_GDRIVE_CONNECTED] ?: false,
+            googleDriveEmail = prefs[Keys.BACKUP_GDRIVE_EMAIL].orEmpty(),
+            googleDriveRootFolderId = prefs[Keys.BACKUP_GDRIVE_ROOT_ID].orEmpty(),
+            googleDriveBackupsFolderId = prefs[Keys.BACKUP_GDRIVE_BACKUPS_ID].orEmpty(),
+            googleDriveLatestFolderId = prefs[Keys.BACKUP_GDRIVE_LATEST_ID].orEmpty(),
+            googleDrivePreviousFolderId = prefs[Keys.BACKUP_GDRIVE_PREVIOUS_ID].orEmpty(),
+            googleDriveDocumentsFolderId = prefs[Keys.BACKUP_GDRIVE_DOCS_ID].orEmpty(),
+            googleDriveAttachmentsFolderId = prefs[Keys.BACKUP_GDRIVE_ATTACHMENTS_ID].orEmpty(),
+            googleDriveSmartboardFolderId = prefs[Keys.BACKUP_GDRIVE_SMARTBOARD_ID].orEmpty(),
+            googleDriveExportsFolderId = prefs[Keys.BACKUP_GDRIVE_EXPORTS_ID].orEmpty(),
+            googleDriveManifestFileId = prefs[Keys.BACKUP_GDRIVE_MANIFEST_ID].orEmpty(),
+            autoBackupEnabled = prefs[Keys.BACKUP_AUTO_ENABLED] ?: true,
+            wifiOnly = prefs[Keys.BACKUP_WIFI_ONLY] ?: true,
+            frequencyKey = prefs[Keys.BACKUP_FREQUENCY] ?: "ON_CHANGES",
+            lastBackupAtMillis = prefs[Keys.BACKUP_LAST_AT_MS] ?: 0L,
+            lastBackupSizeBytes = prefs[Keys.BACKUP_LAST_SIZE_BYTES] ?: 0L,
+            lastBackupDocumentCount = prefs[Keys.BACKUP_LAST_DOC_COUNT] ?: 0,
+            lastBackupStatus = prefs[Keys.BACKUP_LAST_STATUS] ?: "IDLE",
+            lastBackupError = prefs[Keys.BACKUP_LAST_ERROR].orEmpty(),
+            lastBackupSnapshotId = prefs[Keys.BACKUP_LAST_SNAPSHOT_ID].orEmpty(),
+            oneDriveConnected = prefs[Keys.BACKUP_ONEDRIVE_CONNECTED] ?: false,
+            oneDriveEmail = prefs[Keys.BACKUP_ONEDRIVE_EMAIL].orEmpty(),
+            oneDriveRootFolderId = prefs[Keys.BACKUP_ONEDRIVE_ROOT_ID].orEmpty()
+        )
         AppPreferences(
             language = lang,
             theme = theme,
@@ -210,7 +316,9 @@ class PreferencesRepository(private val context: Context) {
             customPenPresets = penPresets,
             favoritePenColors = favColors,
             workspaceSplitDisplayMode = prefs[Keys.WORKSPACE_SPLIT_MODE] ?: "SPLIT",
-            workspaceSplitRatio = (prefs[Keys.WORKSPACE_SPLIT_RATIO] ?: 0.56f).coerceIn(0.25f, 0.75f)
+            workspaceSplitRatio = (prefs[Keys.WORKSPACE_SPLIT_RATIO] ?: 0.56f).coerceIn(0.25f, 0.75f),
+            accountIdentity = identityPrefs,
+            cloudBackup = cloudBackupPrefs
         )
     }
 
@@ -496,5 +604,314 @@ class PreferencesRepository(private val context: Context) {
                 prefs[Keys.modelRequestsKey(option.modelId)] = 0L
             }
         }
+    }
+
+    suspend fun getPreferencesNow(): AppPreferences = preferencesFlow.first()
+
+    // --- ACCOUNT IDENTITY PERSISTENCE ---
+    suspend fun recordAuthenticatedUser(
+        uid: String,
+        email: String,
+        displayName: String,
+        photoUrl: String,
+        claimLocalOwnershipIfUnassigned: Boolean = true
+    ) {
+        if (uid.isBlank()) return
+        context.studyPrefsDataStore.edit { prefs ->
+            prefs[Keys.LAST_AUTH_UID] = uid
+            prefs[Keys.EXPLICITLY_SIGNED_OUT] = false
+            prefs[Keys.LAST_ACCOUNT_EMAIL] = email.trim().take(200)
+            prefs[Keys.LAST_ACCOUNT_DISPLAY_NAME] = displayName.trim().take(120)
+            prefs[Keys.LAST_ACCOUNT_PHOTO_URL] = photoUrl.trim().take(500)
+            val existingOwner = prefs[Keys.LOCAL_OWNER_UID].orEmpty()
+            if (claimLocalOwnershipIfUnassigned && existingOwner.isBlank()) {
+                prefs[Keys.LOCAL_OWNER_UID] = uid
+            }
+        }
+    }
+
+    suspend fun setLocalDataOwnerUid(uid: String) {
+        context.studyPrefsDataStore.edit { prefs ->
+            prefs[Keys.LOCAL_OWNER_UID] = uid.trim()
+        }
+    }
+
+    suspend fun recordExplicitSignOut() {
+        context.studyPrefsDataStore.edit { prefs ->
+            prefs[Keys.EXPLICITLY_SIGNED_OUT] = true
+            prefs[Keys.BACKUP_GDRIVE_CONNECTED] = false
+            prefs[Keys.BACKUP_GDRIVE_EMAIL] = ""
+        }
+    }
+
+    // --- CLOUD BACKUP SETTINGS & REMOTE IDS ---
+    suspend fun updateGoogleDriveConnection(
+        connected: Boolean,
+        email: String = "",
+        clearFolderIds: Boolean = false
+    ) {
+        context.studyPrefsDataStore.edit { prefs ->
+            prefs[Keys.BACKUP_GDRIVE_CONNECTED] = connected
+            if (connected && email.isNotBlank()) {
+                prefs[Keys.BACKUP_GDRIVE_EMAIL] = email.trim().take(200)
+            } else if (!connected) {
+                prefs[Keys.BACKUP_GDRIVE_EMAIL] = ""
+            }
+            if (clearFolderIds) {
+                prefs.remove(Keys.BACKUP_GDRIVE_ROOT_ID)
+                prefs.remove(Keys.BACKUP_GDRIVE_BACKUPS_ID)
+                prefs.remove(Keys.BACKUP_GDRIVE_LATEST_ID)
+                prefs.remove(Keys.BACKUP_GDRIVE_PREVIOUS_ID)
+                prefs.remove(Keys.BACKUP_GDRIVE_DOCS_ID)
+                prefs.remove(Keys.BACKUP_GDRIVE_ATTACHMENTS_ID)
+                prefs.remove(Keys.BACKUP_GDRIVE_SMARTBOARD_ID)
+                prefs.remove(Keys.BACKUP_GDRIVE_EXPORTS_ID)
+                prefs.remove(Keys.BACKUP_GDRIVE_MANIFEST_ID)
+            }
+        }
+    }
+
+    suspend fun saveGoogleDriveFolderIds(
+        rootFolderId: String,
+        backupsFolderId: String,
+        latestFolderId: String,
+        previousFolderId: String,
+        documentsFolderId: String,
+        attachmentsFolderId: String,
+        smartboardFolderId: String,
+        exportsFolderId: String,
+        manifestFileId: String
+    ) {
+        context.studyPrefsDataStore.edit { prefs ->
+            if (rootFolderId.isNotBlank()) prefs[Keys.BACKUP_GDRIVE_ROOT_ID] = rootFolderId
+            if (backupsFolderId.isNotBlank()) prefs[Keys.BACKUP_GDRIVE_BACKUPS_ID] = backupsFolderId
+            if (latestFolderId.isNotBlank()) prefs[Keys.BACKUP_GDRIVE_LATEST_ID] = latestFolderId
+            if (previousFolderId.isNotBlank()) prefs[Keys.BACKUP_GDRIVE_PREVIOUS_ID] = previousFolderId
+            if (documentsFolderId.isNotBlank()) prefs[Keys.BACKUP_GDRIVE_DOCS_ID] = documentsFolderId
+            if (attachmentsFolderId.isNotBlank()) prefs[Keys.BACKUP_GDRIVE_ATTACHMENTS_ID] = attachmentsFolderId
+            if (smartboardFolderId.isNotBlank()) prefs[Keys.BACKUP_GDRIVE_SMARTBOARD_ID] = smartboardFolderId
+            if (exportsFolderId.isNotBlank()) prefs[Keys.BACKUP_GDRIVE_EXPORTS_ID] = exportsFolderId
+            if (manifestFileId.isNotBlank()) prefs[Keys.BACKUP_GDRIVE_MANIFEST_ID] = manifestFileId
+        }
+    }
+
+    suspend fun setBackupOptions(
+        autoBackupEnabled: Boolean? = null,
+        wifiOnly: Boolean? = null,
+        frequencyKey: String? = null,
+        primaryProvider: String? = null
+    ) {
+        context.studyPrefsDataStore.edit { prefs ->
+            autoBackupEnabled?.let { prefs[Keys.BACKUP_AUTO_ENABLED] = it }
+            wifiOnly?.let { prefs[Keys.BACKUP_WIFI_ONLY] = it }
+            frequencyKey?.let { prefs[Keys.BACKUP_FREQUENCY] = it }
+            primaryProvider?.let { prefs[Keys.BACKUP_PRIMARY_PROVIDER] = it }
+        }
+    }
+
+    suspend fun recordBackupRunStatus(
+        status: String,
+        timestampMillis: Long? = null,
+        sizeBytes: Long? = null,
+        documentCount: Int? = null,
+        snapshotId: String? = null,
+        errorMessage: String = ""
+    ) {
+        context.studyPrefsDataStore.edit { prefs ->
+            prefs[Keys.BACKUP_LAST_STATUS] = status
+            prefs[Keys.BACKUP_LAST_ERROR] = errorMessage.take(300)
+            timestampMillis?.let { prefs[Keys.BACKUP_LAST_AT_MS] = it }
+            sizeBytes?.let { prefs[Keys.BACKUP_LAST_SIZE_BYTES] = it.coerceAtLeast(0L) }
+            documentCount?.let { prefs[Keys.BACKUP_LAST_DOC_COUNT] = it.coerceAtLeast(0) }
+            snapshotId?.let { prefs[Keys.BACKUP_LAST_SNAPSHOT_ID] = it.take(80) }
+        }
+    }
+
+    suspend fun updateOneDriveConnection(
+        connected: Boolean,
+        email: String = "",
+        rootFolderId: String = ""
+    ) {
+        context.studyPrefsDataStore.edit { prefs ->
+            prefs[Keys.BACKUP_ONEDRIVE_CONNECTED] = connected
+            prefs[Keys.BACKUP_ONEDRIVE_EMAIL] = if (connected) email.trim().take(200) else ""
+            if (connected && rootFolderId.isNotBlank()) {
+                prefs[Keys.BACKUP_ONEDRIVE_ROOT_ID] = rootFolderId
+            } else if (!connected) {
+                prefs.remove(Keys.BACKUP_ONEDRIVE_ROOT_ID)
+            }
+        }
+    }
+
+    /**
+     * Exports ONLY safe, non-sensitive user study/UI preferences for cloud backup.
+     * STRICTLY EXCLUDES customGeminiApiKey, auth tokens, passwords, and device-specific Drive IDs.
+     */
+    suspend fun exportSafePreferencesMap(): Map<String, String> =
+        SafePreferencesBackupCodec.toSafeExportMap(getPreferencesNow())
+
+    /**
+     * Applies restored safe user preferences WITHOUT ever touching customGeminiApiKey or auth state.
+     */
+    suspend fun applyRestoredSafePreferences(map: Map<String, String>) {
+        if (map.isEmpty()) return
+        val current = getPreferencesNow()
+        val restored = SafePreferencesBackupCodec.applySafeExportMap(current, map)
+        setLanguage(restored.language)
+        setTheme(restored.theme)
+        setSelectedModel(restored.selectedModel)
+        setKeepScreenOn(restored.keepScreenOn)
+        setHandwritingSettings(restored.handwritingSettings)
+        setGlobalAiMemory(restored.globalAiMemory)
+        setCustomPenPresets(restored.customPenPresets)
+        setFavoritePenColors(restored.favoritePenColors)
+        setWorkspaceSplitLayout(restored.workspaceSplitDisplayMode, restored.workspaceSplitRatio)
+    }
+}
+
+/**
+ * Pure-Kotlin serializer/sanitizer for backed-up user preferences.
+ * Guarantees that API keys, passwords, OAuth tokens, and secret credentials are NEVER exported or overwritten.
+ */
+object SafePreferencesBackupCodec {
+    private val FORBIDDEN_KEY_SUBSTRINGS = listOf(
+        "api_key", "apikey", "token", "secret", "password", "credential", "auth"
+    )
+
+    fun isSafePreferenceKey(key: String): Boolean {
+        val lower = key.lowercase()
+        return FORBIDDEN_KEY_SUBSTRINGS.none { lower.contains(it) }
+    }
+
+    fun toSafeExportMap(prefs: AppPreferences): Map<String, String> = linkedMapOf(
+        "language" to prefs.language.code,
+        "theme" to prefs.theme.key,
+        "selected_model" to prefs.selectedModel.modelId,
+        "keep_screen_on" to prefs.keepScreenOn.toString(),
+        "workspace_split_mode" to prefs.workspaceSplitDisplayMode,
+        "workspace_split_ratio" to prefs.workspaceSplitRatio.toString(),
+        "hw_pen_sensitivity" to prefs.handwritingSettings.penSensitivity.toString(),
+        "hw_eraser_sensitivity" to prefs.handwritingSettings.eraserSensitivity.toString(),
+        "hw_stylus_double_tap" to prefs.handwritingSettings.stylusDoubleTapAction.name,
+        "hw_stylus_long_press" to prefs.handwritingSettings.stylusButtonLongPressAction.name,
+        "hw_stylus_main_btn" to prefs.handwritingSettings.stylusMainButtonAction.name,
+        "hw_stylus_secondary_btn" to prefs.handwritingSettings.stylusSecondaryButtonAction.name,
+        "hw_stylus_swipe" to prefs.handwritingSettings.stylusSwipeAction.name,
+        "hw_stylus_canvas_double_tap" to prefs.handwritingSettings.enableCanvasStylusDoubleTap.toString(),
+        "hw_palm_rejection_stylus_only" to prefs.handwritingSettings.palmRejectionStylusOnly.toString(),
+        "hw_ink_smoothing_level" to prefs.handwritingSettings.smoothingLevel.name,
+        "hw_beautify_enabled" to prefs.handwritingSettings.beautification.enabled.toString(),
+        "hw_beautify_font" to prefs.handwritingSettings.beautification.writingFont.name,
+        "hw_beautify_dynamic_bold" to prefs.handwritingSettings.beautification.dynamicBold.toString(),
+        "hw_beautify_language" to prefs.handwritingSettings.beautification.writingLanguage.name,
+        "hw_beautify_unify_size" to prefs.handwritingSettings.beautification.unifySizeAndSpacing.toString(),
+        "hw_beautify_snapping" to prefs.handwritingSettings.beautification.snappingIntensity.toString(),
+        "ai_global_instructions" to prefs.globalAiMemory.globalInstructions,
+        "ai_global_memory_enabled" to prefs.globalAiMemory.globalMemoryEnabled.toString(),
+        "ai_document_memory_enabled" to prefs.globalAiMemory.documentMemoryEnabled.toString(),
+        "ai_session_context_enabled" to prefs.globalAiMemory.sessionContextEnabled.toString(),
+        "ai_custom_notes_enabled" to prefs.globalAiMemory.customNotesEnabled.toString(),
+        "pdf_custom_pen_presets_json" to runCatching {
+            com.example.domain.pdf.CustomPenPreset.encodeList(prefs.customPenPresets)
+        }.getOrDefault(""),
+        "pdf_favorite_pen_colors_csv" to prefs.favoritePenColors.joinToString(",")
+    ).filterKeys { isSafePreferenceKey(it) }
+
+    fun applySafeExportMap(current: AppPreferences, rawMap: Map<String, String>): AppPreferences {
+        val safeMap = rawMap.filterKeys { isSafePreferenceKey(it) }
+        val lang = AppLanguage.entries.firstOrNull { it.code == safeMap["language"] } ?: current.language
+        val theme = ThemePreference.entries.firstOrNull { it.key == safeMap["theme"] } ?: current.theme
+        val model = safeMap["selected_model"]?.let { GeminiModelOption.fromModelId(it) } ?: current.selectedModel
+        val keepScreenOn = safeMap["keep_screen_on"]?.toBooleanStrictOrNull() ?: current.keepScreenOn
+        val splitMode = safeMap["workspace_split_mode"]?.takeIf { it.isNotBlank() } ?: current.workspaceSplitDisplayMode
+        val splitRatio = safeMap["workspace_split_ratio"]?.toFloatOrNull()?.coerceIn(0.25f, 0.75f)
+            ?: current.workspaceSplitRatio
+
+        val hw = current.handwritingSettings
+        val restoredHw = hw.copy(
+            penSensitivity = safeMap["hw_pen_sensitivity"]?.toFloatOrNull() ?: hw.penSensitivity,
+            eraserSensitivity = safeMap["hw_eraser_sensitivity"]?.toFloatOrNull() ?: hw.eraserSensitivity,
+            stylusDoubleTapAction = com.example.domain.pdf.StylusShortcutAction.fromKey(
+                safeMap["hw_stylus_double_tap"],
+                hw.stylusDoubleTapAction
+            ),
+            stylusButtonLongPressAction = com.example.domain.pdf.StylusShortcutAction.fromKey(
+                safeMap["hw_stylus_long_press"],
+                hw.stylusButtonLongPressAction
+            ),
+            stylusMainButtonAction = com.example.domain.pdf.StylusShortcutAction.fromKey(
+                safeMap["hw_stylus_main_btn"],
+                hw.stylusMainButtonAction
+            ),
+            stylusSecondaryButtonAction = com.example.domain.pdf.StylusShortcutAction.fromKey(
+                safeMap["hw_stylus_secondary_btn"],
+                hw.stylusSecondaryButtonAction
+            ),
+            stylusSwipeAction = com.example.domain.pdf.StylusShortcutAction.fromKey(
+                safeMap["hw_stylus_swipe"],
+                hw.stylusSwipeAction
+            ),
+            enableCanvasStylusDoubleTap = safeMap["hw_stylus_canvas_double_tap"]?.toBooleanStrictOrNull()
+                ?: hw.enableCanvasStylusDoubleTap,
+            palmRejectionStylusOnly = safeMap["hw_palm_rejection_stylus_only"]?.toBooleanStrictOrNull()
+                ?: hw.palmRejectionStylusOnly,
+            smoothingLevel = safeMap["hw_ink_smoothing_level"]?.let {
+                com.example.domain.pdf.InkSmoothingLevel.fromKey(it)
+            } ?: hw.smoothingLevel,
+            beautification = hw.beautification.copy(
+                enabled = safeMap["hw_beautify_enabled"]?.toBooleanStrictOrNull() ?: hw.beautification.enabled,
+                writingFont = safeMap["hw_beautify_font"]?.let {
+                    com.example.domain.pdf.HandwritingStylePreset.fromKey(it)
+                } ?: hw.beautification.writingFont,
+                dynamicBold = safeMap["hw_beautify_dynamic_bold"]?.toBooleanStrictOrNull()
+                    ?: hw.beautification.dynamicBold,
+                writingLanguage = safeMap["hw_beautify_language"]?.let {
+                    com.example.domain.pdf.HandwritingLanguageMode.fromKey(it)
+                } ?: hw.beautification.writingLanguage,
+                unifySizeAndSpacing = safeMap["hw_beautify_unify_size"]?.toBooleanStrictOrNull()
+                    ?: hw.beautification.unifySizeAndSpacing,
+                snappingIntensity = safeMap["hw_beautify_snapping"]?.toFloatOrNull()
+                    ?: hw.beautification.snappingIntensity
+            )
+        )
+
+        val mem = current.globalAiMemory
+        val restoredMem = mem.copy(
+            globalInstructions = safeMap["ai_global_instructions"] ?: mem.globalInstructions,
+            globalMemoryEnabled = safeMap["ai_global_memory_enabled"]?.toBooleanStrictOrNull()
+                ?: mem.globalMemoryEnabled,
+            documentMemoryEnabled = safeMap["ai_document_memory_enabled"]?.toBooleanStrictOrNull()
+                ?: mem.documentMemoryEnabled,
+            sessionContextEnabled = safeMap["ai_session_context_enabled"]?.toBooleanStrictOrNull()
+                ?: mem.sessionContextEnabled,
+            customNotesEnabled = safeMap["ai_custom_notes_enabled"]?.toBooleanStrictOrNull()
+                ?: mem.customNotesEnabled
+        )
+
+        val restoredPresets = safeMap["pdf_custom_pen_presets_json"]
+            ?.takeIf { it.isNotBlank() }
+            ?.let { raw -> runCatching { com.example.domain.pdf.CustomPenPreset.decodeList(raw) }.getOrNull() }
+            ?: current.customPenPresets
+
+        val restoredColors = safeMap["pdf_favorite_pen_colors_csv"]
+            ?.takeIf { it.isNotBlank() }
+            ?.split(",")
+            ?.mapNotNull { it.trim().toLongOrNull() }
+            ?.takeIf { it.isNotEmpty() }
+            ?: current.favoritePenColors
+
+        // Preserve local customGeminiApiKey, accountIdentity, and cloudBackup untouched!
+        return current.copy(
+            language = lang,
+            theme = theme,
+            selectedModel = model,
+            keepScreenOn = keepScreenOn,
+            handwritingSettings = restoredHw,
+            globalAiMemory = restoredMem,
+            customPenPresets = restoredPresets,
+            favoritePenColors = restoredColors,
+            workspaceSplitDisplayMode = splitMode,
+            workspaceSplitRatio = splitRatio
+        )
     }
 }

@@ -1,0 +1,403 @@
+package com.example.data.backup
+
+import android.content.Context
+import android.util.Log
+import androidx.room.withTransaction
+import com.example.core.PreferencesRepository
+import com.example.data.local.StudyLocalDatabase
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
+
+/**
+ * Pure-Kotlin conflict resolution merge engine for deterministic restore behavior & unit testing.
+ */
+object RestoreMergeEngine {
+
+    fun mergeDatabaseSnapshots(
+        local: BackupDatabaseSnapshot,
+        remote: BackupDatabaseSnapshot,
+        strategy: ConflictResolutionStrategy
+    ): BackupDatabaseSnapshot {
+        if (strategy == ConflictResolutionStrategy.REPLACE_LOCAL) {
+            return remote
+        }
+        return BackupDatabaseSnapshot(
+            dbSchemaVersion = maxOf(local.dbSchemaVersion, remote.dbSchemaVersion),
+            exportedAtMillis = maxOf(local.exportedAtMillis, remote.exportedAtMillis),
+            firebaseUid = remote.firebaseUid.ifBlank { local.firebaseUid },
+            subjects = mergeByKey(local.subjects, remote.subjects, strategy, { it.id }, { it.updatedAtMillis }),
+            pdfFiles = mergeByKey(local.pdfFiles, remote.pdfFiles, strategy, { it.id }, { it.addedAtMillis }),
+            pdfPages = mergeByKey(local.pdfPages, remote.pdfPages, strategy, { "${it.pdfFileId}::${it.pageNumber}" }, { 0L }),
+            pdfChunks = mergeByKey(local.pdfChunks, remote.pdfChunks, strategy, { "${it.pdfFileId}::${it.pageNumber}::${it.chunkIndex}" }, { 0L }),
+            pdfAnnotations = mergeByKey(local.pdfAnnotations, remote.pdfAnnotations, strategy, { it.id }, { it.updatedAtMillis }),
+            artifacts = mergeByKey(local.artifacts, remote.artifacts, strategy, { it.id }, { it.updatedAtMillis }),
+            flashcards = mergeByKey(local.flashcards, remote.flashcards, strategy, { it.id }, { it.updatedAtMillis }),
+            quizResults = mergeByKey(local.quizResults, remote.quizResults, strategy, { it.id }, { it.createdAtMillis }),
+            conversations = mergeByKey(local.conversations, remote.conversations, strategy, { it.id }, { it.updatedAtMillis }),
+            chatMessages = mergeByKey(local.chatMessages, remote.chatMessages, strategy, { it.id }, { it.createdAtMillis }),
+            activities = mergeByKey(local.activities, remote.activities, strategy, { it.id }, { it.createdAtMillis }),
+            homeworkSolutions = mergeByKey(local.homeworkSolutions, remote.homeworkSolutions, strategy, { it.id }, { it.createdAtMillis }),
+            topicMastery = mergeByKey(local.topicMastery, remote.topicMastery, strategy, { "${it.subjectId}::${it.topicKey}" }, { it.lastTestedAtMillis }),
+            courseTopics = mergeByKey(local.courseTopics, remote.courseTopics, strategy, { it.id }, { it.updatedAtMillis }),
+            extractionReports = mergeByKey(local.extractionReports, remote.extractionReports, strategy, { it.subjectId }, { it.updatedAtMillis }),
+            autonomousSessions = mergeByKey(local.autonomousSessions, remote.autonomousSessions, strategy, { it.subjectId }, { it.updatedAtMillis }),
+            subjectMemories = mergeByKey(local.subjectMemories, remote.subjectMemories, strategy, { it.subjectId }, { it.updatedAtMillis }),
+            documentAiMemories = mergeByKey(local.documentAiMemories, remote.documentAiMemories, strategy, { it.pdfFileId }, { it.updatedAtMillis }),
+            documentBlocks = mergeByKey(local.documentBlocks, remote.documentBlocks, strategy, { it.blockId }, { it.updatedAtMillis }),
+            semanticChunks = mergeByKey(local.semanticChunks, remote.semanticChunks, strategy, { it.chunkId }, { it.updatedAtMillis }),
+            knowledgeMaps = mergeByKey(local.knowledgeMaps, remote.knowledgeMaps, strategy, { it.documentId }, { it.updatedAtMillis }),
+            knowledgeTopics = mergeByKey(local.knowledgeTopics, remote.knowledgeTopics, strategy, { it.topicId }, { it.updatedAtMillis }),
+            documentCoverages = mergeByKey(local.documentCoverages, remote.documentCoverages, strategy, { it.documentId }, { it.updatedAtMillis }),
+            topicExplanations = mergeByKey(local.topicExplanations, remote.topicExplanations, strategy, { it.explanationId }, { it.updatedAtMillis }),
+            pageCheckpoints = mergeByKey(local.pageCheckpoints, remote.pageCheckpoints, strategy, { it.checkpointId }, { it.updatedAtMillis }),
+            processingJobs = mergeByKey(local.processingJobs, remote.processingJobs, strategy, { it.documentId }, { it.updatedAtMillis })
+        )
+    }
+
+    private fun <T> mergeByKey(
+        localList: List<T>,
+        remoteList: List<T>,
+        strategy: ConflictResolutionStrategy,
+        keyOf: (T) -> String,
+        timestampOf: (T) -> Long
+    ): List<T> {
+        val merged = LinkedHashMap<String, T>()
+        localList.forEach { merged[keyOf(it)] = it }
+        for (remoteItem in remoteList) {
+            val key = keyOf(remoteItem)
+            val existing = merged[key]
+            if (existing == null) {
+                merged[key] = remoteItem
+            } else {
+                when (strategy) {
+                    ConflictResolutionStrategy.REPLACE_LOCAL -> merged[key] = remoteItem
+                    ConflictResolutionStrategy.SKIP_EXISTING -> { /* keep local */ }
+                    ConflictResolutionStrategy.KEEP_NEWER -> {
+                        if (timestampOf(remoteItem) >= timestampOf(existing)) {
+                            merged[key] = remoteItem
+                        }
+                    }
+                }
+            }
+        }
+        return merged.values.toList()
+    }
+}
+
+/**
+ * Safe, verified, transactional backup restorer with automatic rollback on failure:
+ * 1. Downloads snapshot archive into a temporary staging directory.
+ * 2. Verifies SHA-256 checksum & schema compatibility BEFORE extracting.
+ * 3. Extracts with strict Zip Slip / path-traversal protection.
+ * 4. Downloads missing/modified binary files and verifies every asset SHA-256.
+ * 5. Copies binary files into app storage with rollback backups for overwritten files.
+ * 6. Executes transactional Room restoration (`withTransaction`) in foreign-key parent-first order.
+ * 7. Restores safe preferences (NEVER overwriting API keys or auth tokens).
+ * 8. On ANY failure, Room rolls back its transaction and overwritten files are restored automatically.
+ */
+class BackupRestorer(
+    private val context: Context,
+    private val database: StudyLocalDatabase,
+    private val preferencesRepository: PreferencesRepository
+) {
+    companion object {
+        private const val TAG = "ScholarAI_Restorer"
+    }
+
+    suspend fun restoreSnapshot(
+        provider: CloudStorageProvider,
+        manifest: BackupManifest,
+        snapshot: BackupSnapshotEntry,
+        strategy: ConflictResolutionStrategy,
+        onProgress: (BackupProgress) -> Unit
+    ): RestoreResult = withContext(Dispatchers.IO) {
+        val stagingDir = File(context.cacheDir, "backup_restore_${UUID.randomUUID().toString().take(8)}")
+        val rollbackFilesDir = File(stagingDir, "rollback_files")
+        val overwrittenTargets = mutableListOf<Pair<File, File?>>() // target -> backupCopy (null if newly created)
+        stagingDir.mkdirs()
+        rollbackFilesDir.mkdirs()
+
+        try {
+            BackupVerifier.validateManifestCompatibility(manifest).getOrThrow()
+            BackupVerifier.validateSnapshotSchema(snapshot).getOrThrow()
+
+            // Step 1: Download metadata archive into staging
+            onProgress(
+                BackupProgress(
+                    state = BackupState.RESTORING,
+                    fraction = 0.12f,
+                    messageAr = "جارٍ تنزيل أرشيف النسخة الاحتياطية...",
+                    messageEn = "Downloading backup archive..."
+                )
+            )
+            val archiveFile = File(stagingDir, "downloaded_snapshot.zip")
+            provider.downloadFileStreaming(
+                remoteFileId = snapshot.archiveRemoteFileId,
+                destinationFile = archiveFile
+            ).getOrThrow()
+
+            // Step 2: Verify archive SHA-256 integrity BEFORE extracting
+            onProgress(
+                BackupProgress(
+                    state = BackupState.VERIFYING,
+                    fraction = 0.25f,
+                    messageAr = "جارٍ التحقق من سلامة الأرشيف (SHA-256)...",
+                    messageEn = "Verifying archive integrity (SHA-256)..."
+                )
+            )
+            val verification = BackupVerifier.verifyFileChecksum(archiveFile, snapshot.archiveSha256)
+            if (!verification.isValid) {
+                throw SecurityException("Backup verification failed: ${verification.errorReason}")
+            }
+
+            // Step 3: Safe extraction with strict path-traversal protection
+            val extractedDir = File(stagingDir, "extracted")
+            BackupCompressor.extractZipArchiveSafely(archiveFile, extractedDir)
+            val dbExportFile = File(extractedDir, "database_export.json")
+            if (!dbExportFile.exists()) {
+                throw IllegalStateException("Corrupted backup archive: database_export.json missing.")
+            }
+            val remoteDbSnapshot = BackupSerializer.readDatabaseSnapshotFromFile(dbExportFile)
+            val prefsExportFile = File(extractedDir, "preferences_export.json")
+            val safePrefsMap = if (prefsExportFile.exists()) {
+                BackupJsonCodec.decodeStringMap(prefsExportFile.readText(Charsets.UTF_8))
+            } else {
+                emptyMap()
+            }
+
+            // Step 4: Download & verify required binary assets (PDFs, smartboard images, attachments)
+            val filesRoot = context.applicationContext.filesDir
+            val stagedAssetsDir = File(stagingDir, "staged_assets").apply { mkdirs() }
+            val assetsToRestore = manifest.assetIndex.values.filter { it.remoteFileId.isNotBlank() }
+            val downloadedAssetPairs = mutableListOf<Pair<BackupFileAsset, File>>()
+
+            assetsToRestore.forEachIndexed { idx, asset ->
+                val targetFile = BackupVerifier.resolveConfinedTarget(filesRoot, asset.relativePath)
+                val alreadyIdenticalLocally = targetFile.exists() &&
+                    targetFile.length() == asset.sizeBytes &&
+                    asset.sha256.isNotBlank() &&
+                    BackupVerifier.computeSha256(targetFile).equals(asset.sha256, ignoreCase = true)
+
+                if (!alreadyIdenticalLocally) {
+                    val frac = 0.30f + (0.40f * (idx.toFloat() / assetsToRestore.size.coerceAtLeast(1)))
+                    onProgress(
+                        BackupProgress(
+                            state = BackupState.RESTORING,
+                            fraction = frac,
+                            messageAr = "جارٍ استعادة الملف (${idx + 1}/${assetsToRestore.size}): ${asset.fileName}",
+                            messageEn = "Restoring file (${idx + 1}/${assetsToRestore.size}): ${asset.fileName}"
+                        )
+                    )
+                    val stagedFile = File(stagedAssetsDir, "${idx}_${asset.fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_")}")
+                    provider.downloadFileStreaming(asset.remoteFileId, stagedFile).getOrThrow()
+                    val assetCheck = BackupVerifier.verifyFileChecksum(stagedFile, asset.sha256)
+                    if (!assetCheck.isValid) {
+                        throw SecurityException("Restored asset checksum mismatch for ${asset.fileName}: ${assetCheck.errorReason}")
+                    }
+                    downloadedAssetPairs.add(asset to stagedFile)
+                }
+            }
+
+            // Step 5: Compute final merged DB snapshot (respecting ConflictResolutionStrategy)
+            val currentLocalSnapshot = if (strategy == ConflictResolutionStrategy.REPLACE_LOCAL) {
+                BackupDatabaseSnapshot()
+            } else {
+                BackupCollector(context, database, preferencesRepository)
+                    .collectAll(remoteDbSnapshot.firebaseUid)
+                    .databaseSnapshot
+            }
+            val mergedSnapshot = RestoreMergeEngine.mergeDatabaseSnapshots(
+                local = currentLocalSnapshot,
+                remote = remoteDbSnapshot,
+                strategy = strategy
+            )
+
+            // Remap portable relative paths to current device's filesDir
+            val remappedPdfFiles = mergedSnapshot.pdfFiles.map { f ->
+                f.copy(localPath = BackupCollector.resolveRestoredLocalPath(f.localPath, filesRoot))
+            }
+            val remappedHomeworks = mergedSnapshot.homeworkSolutions.map { hw ->
+                hw.copy(imagePath = BackupCollector.resolveRestoredLocalPath(hw.imagePath, filesRoot))
+            }
+
+            // Step 6: Restore binary files first (saving rollback copies of any overwritten files)
+            onProgress(
+                BackupProgress(
+                    state = BackupState.RESTORING,
+                    fraction = 0.78f,
+                    messageAr = "جارٍ حفظ المستندات والملفات المستعادة...",
+                    messageEn = "Installing restored study files..."
+                )
+            )
+            var restoredFileCount = 0
+            for ((asset, stagedFile) in downloadedAssetPairs) {
+                val targetFile = BackupVerifier.resolveConfinedTarget(filesRoot, asset.relativePath)
+                if (targetFile.exists() && strategy == ConflictResolutionStrategy.SKIP_EXISTING) {
+                    continue
+                }
+                val backupCopy = if (targetFile.exists()) {
+                    File(rollbackFilesDir, "bak_${overwrittenTargets.size}_${targetFile.name}").also { bak ->
+                        targetFile.copyTo(bak, overwrite = true)
+                    }
+                } else {
+                    null
+                }
+                overwrittenTargets.add(targetFile to backupCopy)
+                targetFile.parentFile?.mkdirs()
+                stagedFile.copyTo(targetFile, overwrite = true)
+                restoredFileCount++
+            }
+
+            // Step 7: Transactional Room DB restoration (parent-before-child foreign key order!)
+            onProgress(
+                BackupProgress(
+                    state = BackupState.RESTORING,
+                    fraction = 0.88f,
+                    messageAr = "جارٍ استعادة قاعدة البيانات والمحادثات بشكل آمن...",
+                    messageEn = "Restoring database and conversations transactionally..."
+                )
+            )
+            val localDao = database.studyLocalDao()
+            val workspaceDao = database.workspaceLocalDao()
+            val docIntelDao = database.documentIntelligenceDao()
+
+            database.withTransaction {
+                if (strategy == ConflictResolutionStrategy.REPLACE_LOCAL) {
+                    // Delete child tables before parent tables (pdf_files has FK children)
+                    docIntelDao.deleteAllBlocks()
+                    docIntelDao.deleteAllSemanticChunks()
+                    docIntelDao.deleteAllKnowledgeTopics()
+                    docIntelDao.deleteAllKnowledgeMaps()
+                    docIntelDao.deleteAllDocumentCoverages()
+                    docIntelDao.deleteAllTopicExplanations()
+                    docIntelDao.deleteAllPageCheckpoints()
+                    docIntelDao.deleteAllProcessingJobs()
+
+                    localDao.deleteAllPdfAnnotations()
+                    localDao.deleteAllPdfChunks()
+                    localDao.deleteAllPdfPages()
+                    localDao.deleteAllPdfFiles()
+
+                    workspaceDao.deleteAllChatMessages()
+                    workspaceDao.deleteAllConversations()
+                    workspaceDao.deleteAllArtifacts()
+                    workspaceDao.deleteAllFlashcards()
+                    workspaceDao.deleteAllQuizResults()
+                    workspaceDao.deleteAllActivities()
+                    workspaceDao.deleteAllHomeworkSolutions()
+                    workspaceDao.deleteAllTopicMastery()
+                    workspaceDao.deleteAllCourseTopics()
+                    workspaceDao.deleteAllExtractionReports()
+                    workspaceDao.deleteAllAutonomousSessions()
+                    workspaceDao.deleteAllSubjectMemories()
+                    workspaceDao.deleteAllDocumentAiMemories()
+                    workspaceDao.deleteAllSubjects()
+                }
+
+                // Insert parent tables first!
+                if (mergedSnapshot.subjects.isNotEmpty()) {
+                    workspaceDao.upsertSubjectsForRestore(mergedSnapshot.subjects)
+                }
+                if (remappedPdfFiles.isNotEmpty()) {
+                    localDao.insertPdfFilesForRestore(remappedPdfFiles)
+                }
+                val validPdfIds = remappedPdfFiles.map { it.id }.toHashSet()
+
+                // Child tables referencing pdf_files(id)
+                val safePages = mergedSnapshot.pdfPages.filter { it.pdfFileId in validPdfIds }
+                if (safePages.isNotEmpty()) localDao.insertPages(safePages)
+
+                val safeChunks = mergedSnapshot.pdfChunks.filter { it.pdfFileId in validPdfIds }
+                if (safeChunks.isNotEmpty()) localDao.insertChunks(safeChunks)
+
+                val safeAnnotations = mergedSnapshot.pdfAnnotations.filter { it.pdfFileId in validPdfIds }
+                if (safeAnnotations.isNotEmpty()) localDao.upsertAnnotations(safeAnnotations)
+
+                val safeBlocks = mergedSnapshot.documentBlocks.filter { it.documentId in validPdfIds }
+                if (safeBlocks.isNotEmpty()) docIntelDao.upsertBlocks(safeBlocks)
+
+                val safeSemChunks = mergedSnapshot.semanticChunks.filter { it.documentId in validPdfIds }
+                if (safeSemChunks.isNotEmpty()) docIntelDao.upsertSemanticChunks(safeSemChunks)
+
+                // Workspace & study progress tables
+                if (mergedSnapshot.artifacts.isNotEmpty()) workspaceDao.upsertArtifactsForRestore(mergedSnapshot.artifacts)
+                if (mergedSnapshot.flashcards.isNotEmpty()) workspaceDao.insertFlashcards(mergedSnapshot.flashcards)
+                if (mergedSnapshot.quizResults.isNotEmpty()) workspaceDao.upsertQuizResultsForRestore(mergedSnapshot.quizResults)
+                if (mergedSnapshot.conversations.isNotEmpty()) workspaceDao.upsertConversationsForRestore(mergedSnapshot.conversations)
+                if (mergedSnapshot.chatMessages.isNotEmpty()) workspaceDao.upsertChatMessagesForRestore(mergedSnapshot.chatMessages)
+                if (mergedSnapshot.activities.isNotEmpty()) workspaceDao.upsertActivitiesForRestore(mergedSnapshot.activities)
+                if (remappedHomeworks.isNotEmpty()) workspaceDao.upsertHomeworkSolutionsForRestore(remappedHomeworks)
+                if (mergedSnapshot.topicMastery.isNotEmpty()) workspaceDao.upsertTopicMasteryForRestore(mergedSnapshot.topicMastery)
+                if (mergedSnapshot.courseTopics.isNotEmpty()) workspaceDao.upsertCourseTopics(mergedSnapshot.courseTopics)
+                if (mergedSnapshot.extractionReports.isNotEmpty()) workspaceDao.upsertExtractionReportsForRestore(mergedSnapshot.extractionReports)
+                if (mergedSnapshot.autonomousSessions.isNotEmpty()) workspaceDao.upsertAutonomousSessionsForRestore(mergedSnapshot.autonomousSessions)
+                if (mergedSnapshot.subjectMemories.isNotEmpty()) workspaceDao.upsertSubjectMemoriesForRestore(mergedSnapshot.subjectMemories)
+                if (mergedSnapshot.documentAiMemories.isNotEmpty()) workspaceDao.upsertDocumentAiMemoriesForRestore(mergedSnapshot.documentAiMemories)
+
+                // Knowledge maps, topics, coverage, explanations, checkpoints, jobs
+                if (mergedSnapshot.knowledgeMaps.isNotEmpty()) docIntelDao.upsertKnowledgeMapsForRestore(mergedSnapshot.knowledgeMaps)
+                if (mergedSnapshot.knowledgeTopics.isNotEmpty()) docIntelDao.upsertTopics(mergedSnapshot.knowledgeTopics)
+                if (mergedSnapshot.documentCoverages.isNotEmpty()) docIntelDao.upsertDocumentCoveragesForRestore(mergedSnapshot.documentCoverages)
+                if (mergedSnapshot.topicExplanations.isNotEmpty()) docIntelDao.upsertTopicExplanationsForRestore(mergedSnapshot.topicExplanations)
+                if (mergedSnapshot.pageCheckpoints.isNotEmpty()) docIntelDao.upsertPageCheckpoints(mergedSnapshot.pageCheckpoints)
+                if (mergedSnapshot.processingJobs.isNotEmpty()) docIntelDao.upsertProcessingJobsForRestore(mergedSnapshot.processingJobs)
+            }
+
+            // Step 8: Restore safe user preferences (never overwriting API keys or auth tokens)
+            if (safePrefsMap.isNotEmpty()) {
+                preferencesRepository.applyRestoredSafePreferences(safePrefsMap)
+            }
+
+            onProgress(
+                BackupProgress(
+                    state = BackupState.SUCCESS,
+                    fraction = 1f,
+                    messageAr = "اكتملت الاستعادة بنجاح.",
+                    messageEn = "Restore completed successfully."
+                )
+            )
+            Log.i(
+                TAG,
+                "Restore succeeded: subjects=${mergedSnapshot.subjects.size}, docs=${remappedPdfFiles.size}, convs=${mergedSnapshot.conversations.size}, msgs=${mergedSnapshot.chatMessages.size}, files=$restoredFileCount"
+            )
+            RestoreResult(
+                success = true,
+                restoredSubjects = mergedSnapshot.subjects.size,
+                restoredDocuments = remappedPdfFiles.size,
+                restoredConversations = mergedSnapshot.conversations.size,
+                restoredMessages = mergedSnapshot.chatMessages.size,
+                restoredFiles = restoredFileCount
+            )
+        } catch (e: CancellationException) {
+            rollbackOverwrittenFiles(overwrittenTargets)
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Restore failed — rolling back restored files & Room transaction: ${e.javaClass.simpleName}: ${e.message}")
+            rollbackOverwrittenFiles(overwrittenTargets)
+            val detail = e.localizedMessage?.take(160).orEmpty()
+            RestoreResult(
+                success = false,
+                rolledBackOnFailure = true,
+                errorMessageAr = "تعذّرت الاستعادة ($detail). تم التراجع تلقائياً والحفاظ على بياناتك المحلية الحالية سليمة.",
+                errorMessageEn = "Restore failed ($detail). Automatically rolled back; your existing local data is intact."
+            )
+        } finally {
+            stagingDir.deleteRecursively()
+        }
+    }
+
+    private fun rollbackOverwrittenFiles(entries: List<Pair<File, File?>>) {
+        entries.asReversed().forEach { (target, backupCopy) ->
+            runCatching {
+                if (backupCopy != null && backupCopy.exists()) {
+                    backupCopy.copyTo(target, overwrite = true)
+                } else if (target.exists()) {
+                    target.delete()
+                }
+            }
+        }
+    }
+}

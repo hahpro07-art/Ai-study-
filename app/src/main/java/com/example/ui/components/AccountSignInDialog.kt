@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,12 +11,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -33,14 +38,18 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
+import com.example.data.remote.AuthFailureDiagnostic
 import com.example.data.remote.onGoogleSignInClicked
+import com.example.ui.theme.MonoFontFamily
 import com.google.firebase.auth.FirebaseUser
 
 @Composable
@@ -57,6 +66,7 @@ fun AccountSignInDialog(
     val credentialManager = remember { CredentialManager.create(context) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var diagnostic by remember { mutableStateOf<AuthFailureDiagnostic?>(null) }
 
     val isAr = language == AppLanguage.AR
 
@@ -72,7 +82,7 @@ fun AccountSignInDialog(
         },
         title = {
             Text(
-                text = if (isAr) "الحساب والمزامنة السحابية (اختياري)" else "Account & Cloud Sync (Optional)",
+                text = if (isAr) "حساب Google والمزامنة السحابية" else "Google Account & Cloud Sync",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
@@ -83,6 +93,11 @@ fun AccountSignInDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (currentUser != null) {
+                    val displayName = currentUser.displayName?.takeIf { it.isNotBlank() }
+                        ?: currentUser.email?.substringBefore("@")
+                        ?: if (isAr) "مستخدم Google" else "Google User"
+                    val initial = displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "G"
+
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                         shape = RoundedCornerShape(14.dp),
@@ -90,27 +105,71 @@ fun AccountSignInDialog(
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = currentUser.displayName?.takeIf { it.isNotBlank() }
-                                    ?: if (isAr) "حساب Google متصل" else "Google Account Connected",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                            if (!currentUser.email.isNullOrBlank()) {
-                                Text(
-                                    text = currentUser.email.orEmpty(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
-                                )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = initial,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = displayName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (!currentUser.email.isNullOrBlank()) {
+                                        Text(
+                                            text = currentUser.email.orEmpty(),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.VerifiedUser,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "UID: ${currentUser.uid.take(10)}…",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = MonoFontFamily,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                                        )
+                                    }
+                                }
                             }
                             Text(
                                 text = if (isAr) {
-                                    "المزامنة السحابية مفعّلة — موادك وملخصاتك محفوظة في حسابك."
+                                    "الجلسة نشطة ومستمرة عبر حساب Google. يمكنك تفعيل النسخ الاحتياطي الكامل على Google Drive من الإعدادات. تسجيل الخروج لن يحذف أي بيانات دراسية محفوظة محلياً على جهازك."
                                 } else {
-                                    "Cloud sync is active — your subjects and study artifacts are backed up."
+                                    "Your Google session is active and persistent. Manage personal Google Drive backups in Settings. Signing out preserves all local study data on your device."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
@@ -129,9 +188,13 @@ fun AccountSignInDialog(
                             .height(48.dp)
                             .testTag("dialog_sign_out_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(
+                            Icons.AutoMirrored.Rounded.Logout,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Spacer(Modifier.width(8.dp))
-                        Text(if (isAr) "تسجيل الخروج والعودة للوضع المحلي" else "Sign out to Local Mode")
+                        Text(if (isAr) "تسجيل الخروج (مع حفظ بيانات الجهاز)" else "Sign Out (Keep Local Data)")
                     }
                 } else {
                     Surface(
@@ -158,9 +221,9 @@ fun AccountSignInDialog(
                                 )
                                 Text(
                                     text = if (isAr) {
-                                        "جميع المزايا (إدارة المواد، ملفات PDF، الذكاء الاصطناعي Gemini، الشرح 3D، الاختبارات، والبطاقات) تعمل بالكامل على جهازك بدون الحاجة لتسجيل الدخول. تسجيل الدخول عبر Google اختياري فقط للمزامنة السحابية."
+                                        "سجّل الدخول بحساب Google فقط لحفظ هويتك وتفعيل النسخ الاحتياطي التلقائي والاستعادة الكاملة لملفاتك ومحادثاتك على Google Drive. لن تُفقد بياناتك المحلية الحالية عند تسجيل الدخول."
                                     } else {
-                                        "All features (subjects, PDFs, Gemini AI, 3D explanations, quizzes, and flashcards) work fully on your device without signing in. Google Sign-In is optional for cloud sync."
+                                        "Sign in exclusively with Google to keep a persistent session and enable complete personal Google Drive backup & restore. Your existing local study data is preserved safely."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -175,18 +238,50 @@ fun AccountSignInDialog(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = errorMessage.orEmpty(),
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(12.dp)
-                            )
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = diagnostic?.errorCode?.takeIf { it.isNotBlank() }
+                                            ?: if (isAr) "تعذّر تسجيل الدخول" else "Sign-In Failed",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                                Text(
+                                    text = errorMessage.orEmpty(),
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                val hint = diagnostic?.technicalHint.orEmpty()
+                                if (hint.isNotBlank()) {
+                                    Text(
+                                        text = hint,
+                                        color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = MonoFontFamily
+                                    )
+                                }
+                            }
                         }
                     }
 
                     Button(
                         onClick = {
                             errorMessage = null
+                            diagnostic = null
                             isLoading = true
                             onGoogleSignInClicked(
                                 context = context,
@@ -201,7 +296,9 @@ fun AccountSignInDialog(
                                     errorMessage = msg
                                 },
                                 scope = scope,
-                                onAuthCancelled = { isLoading = false }
+                                onAuthCancelled = { isLoading = false },
+                                language = language,
+                                onDiagnostic = { diag -> diagnostic = diag }
                             )
                         },
                         enabled = !isLoading,
@@ -236,7 +333,7 @@ fun AccountSignInDialog(
             ) {
                 Text(
                     if (currentUser == null) {
-                        if (isAr) "متابعة بدون تسجيل دخول" else "Continue Locally"
+                        if (isAr) "متابعة محلياً" else "Continue Locally"
                     } else {
                         if (isAr) "إغلاق" else "Close"
                     }

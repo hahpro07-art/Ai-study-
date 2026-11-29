@@ -42,6 +42,7 @@ import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import java.util.UUID
 
 /**
@@ -66,7 +67,32 @@ class HybridStudyRepository(
     fun observeSubjects(signedInUserId: String?): Flow<List<StudySubject>> {
         val uid = activeCloudUid(signedInUserId)
         return if (uid != null) {
-            cloudRepo.observeSubjects(uid)
+            cloudRepo.observeSubjects(uid).onEach { cloudSubjects ->
+                // Non-destructively mirror cloud subjects into Room so Google Drive backup always captures them
+                runCatching {
+                    cloudSubjects.forEach { s ->
+                        if (s.id.isNotBlank()) {
+                            localWorkspaceDao.upsertSubject(
+                                LocalSubjectEntity(
+                                    id = s.id,
+                                    title = s.title,
+                                    description = s.description,
+                                    colorIndex = s.colorIndex,
+                                    iconKey = s.iconKey,
+                                    fileCount = s.fileCount,
+                                    totalPages = s.totalPages,
+                                    progressPercent = s.progressPercent,
+                                    lastFileName = s.lastFileName,
+                                    lastPageRead = s.lastPageRead,
+                                    knowledgeSummary = s.knowledgeSummary,
+                                    createdAtMillis = s.createdAt?.toDate()?.time ?: System.currentTimeMillis(),
+                                    updatedAtMillis = s.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+                                )
+                            )
+                        }
+                    }
+                }
+            }
         } else {
             localWorkspaceDao.observeSubjects().map { list -> list.map { it.toDomain() } }
         }
@@ -78,13 +104,30 @@ class HybridStudyRepository(
         colorIndex: Int,
         iconKey: String
     ): Result<String> {
-        if (activeCloudUid() != null) {
-            return cloudRepo.createSubject(title, description, colorIndex, iconKey)
-        }
         val trimmedTitle = title.trim().take(120)
         val trimmedDesc = description.trim().take(500)
         if (trimmedTitle.isEmpty()) {
             return Result.failure(IllegalArgumentException("Subject title cannot be empty."))
+        }
+        if (activeCloudUid() != null) {
+            val cloudResult = cloudRepo.createSubject(trimmedTitle, trimmedDesc, colorIndex, iconKey)
+            cloudResult.onSuccess { createdId ->
+                val now = System.currentTimeMillis()
+                runCatching {
+                    localWorkspaceDao.upsertSubject(
+                        LocalSubjectEntity(
+                            id = createdId,
+                            title = trimmedTitle,
+                            description = trimmedDesc,
+                            colorIndex = colorIndex.coerceIn(0, 7),
+                            iconKey = iconKey.take(40).ifBlank { "science" },
+                            createdAtMillis = now,
+                            updatedAtMillis = now
+                        )
+                    )
+                }
+            }
+            return cloudResult
         }
         return try {
             val now = System.currentTimeMillis()
@@ -236,7 +279,26 @@ class HybridStudyRepository(
         existingArtifactId: String? = null
     ): Result<String> {
         if (activeCloudUid() != null) {
-            return cloudRepo.saveArtifact(subjectId, mode, title, content, scopeLabel, existingArtifactId)
+            val cloudRes = cloudRepo.saveArtifact(subjectId, mode, title, content, scopeLabel, existingArtifactId)
+            cloudRes.onSuccess { artId ->
+                val now = System.currentTimeMillis()
+                runCatching {
+                    val existing = localWorkspaceDao.getArtifactById(artId)
+                    localWorkspaceDao.upsertArtifact(
+                        LocalArtifactEntity(
+                            id = artId,
+                            subjectId = subjectId,
+                            mode = mode,
+                            title = title.trim().take(200).ifBlank { mode },
+                            content = content.trim().take(159_000),
+                            scopeLabel = scopeLabel.trim().take(240),
+                            createdAtMillis = existing?.createdAtMillis ?: now,
+                            updatedAtMillis = now
+                        )
+                    )
+                }
+            }
+            return cloudRes
         }
         val cleanContent = content.trim().take(159_000)
         if (subjectId.isBlank() || cleanContent.isEmpty()) {
@@ -353,7 +415,27 @@ class HybridStudyRepository(
         summaryNote: String
     ): Result<Unit> {
         if (activeCloudUid() != null) {
-            return cloudRepo.recordQuizResult(subjectId, quizTitle, score, totalQuestions, summaryNote)
+            val cloudRes = cloudRepo.recordQuizResult(subjectId, quizTitle, score, totalQuestions, summaryNote)
+            cloudRes.onSuccess {
+                val safeTotal = totalQuestions.coerceIn(1, 200)
+                val safeScore = score.coerceIn(0, safeTotal)
+                val pct = ((safeScore * 100f) / safeTotal).toInt().coerceIn(0, 100)
+                runCatching {
+                    localWorkspaceDao.insertQuizResult(
+                        LocalQuizResultEntity(
+                            id = "quiz_${UUID.randomUUID().toString().replace("-", "").take(16)}",
+                            subjectId = subjectId,
+                            quizTitle = quizTitle.trim().take(200).ifBlank { "Quiz" },
+                            score = safeScore,
+                            totalQuestions = safeTotal,
+                            percentage = pct,
+                            summaryNote = summaryNote.trim().take(1500),
+                            createdAtMillis = System.currentTimeMillis()
+                        )
+                    )
+                }
+            }
+            return cloudRes
         }
         val safeTotal = totalQuestions.coerceIn(1, 200)
         val safeScore = score.coerceIn(0, safeTotal)
@@ -994,6 +1076,43 @@ class HybridStudyRepository(
                     dao.upsertTopicExplanation(cloudExp)
                 }
             }
+        }
+    }
+
+    // --- PHASE 2: SAFE LOCAL OWNERSHIP BINDING & GUEST-TO-CLOUD MIGRATION ---
+
+    /**
+     * Safely attaches unassigned guest conversations/messages to [uid] and mirrors any
+     * pre-existing local Room subjects into Firestore without deleting or resetting local data.
+     */
+    suspend fun claimLocalOwnershipAndSyncSubjects(uid: String): Result<Int> {
+        if (uid.isBlank() || activeCloudUid(uid) == null) return Result.success(0)
+        return try {
+            localWorkspaceDao.claimUnassignedConversationsOwner(uid)
+            localWorkspaceDao.claimUnassignedMessagesOwner(uid)
+            val localSubjects = localWorkspaceDao.getAllSubjectsForBackup()
+            var synced = 0
+            localSubjects.forEach { subj ->
+                val res = cloudRepo.ensureLocalSubjectInCloud(
+                    subjectId = subj.id,
+                    title = subj.title,
+                    description = subj.description,
+                    colorIndex = subj.colorIndex,
+                    iconKey = subj.iconKey,
+                    fileCount = subj.fileCount,
+                    totalPages = subj.totalPages,
+                    progressPercent = subj.progressPercent,
+                    lastFileName = subj.lastFileName,
+                    lastPageRead = subj.lastPageRead,
+                    knowledgeSummary = subj.knowledgeSummary
+                )
+                if (res.isSuccess) synced++
+            }
+            Result.success(synced)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 }

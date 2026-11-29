@@ -349,8 +349,13 @@ class StudyAppViewModel(
     private val networkMonitor: NetworkMonitor,
     val currentUserId: String?,
     val annotationRepository: PdfAnnotationRepository? = null,
-    private val docIntelligenceDao: DocumentIntelligenceDao? = null
+    private val docIntelligenceDao: DocumentIntelligenceDao? = null,
+    private val onLocalDataMutated: () -> Unit = {}
 ) : ViewModel() {
+
+    suspend fun claimLocalOwnershipAndSync(uid: String) {
+        cloudRepo.claimLocalOwnershipAndSyncSubjects(uid)
+    }
 
     private val docIntelligenceEngine: DocumentIntelligenceEngine? =
         docIntelligenceDao?.let { DocumentIntelligenceEngine(it, aiService) }
@@ -803,6 +808,7 @@ class StudyAppViewModel(
         viewModelScope.launch {
             val result = cloudRepo.createSubject(title, description, colorIndex, iconKey)
             result.onSuccess { newId ->
+                onLocalDataMutated()
                 onCreated(newId)
             }.onFailure { err ->
                 _workspace.update { it.copy(statusBannerMessage = err.localizedMessage) }
@@ -819,9 +825,10 @@ class StudyAppViewModel(
     ) {
         viewModelScope.launch {
             val res = cloudRepo.updateSubjectMetadata(subjectId, title, description, colorIndex, iconKey)
-            res.onFailure { err ->
-                _workspace.update { it.copy(statusBannerMessage = err.localizedMessage) }
-            }
+            res.onSuccess { onLocalDataMutated() }
+                .onFailure { err ->
+                    _workspace.update { it.copy(statusBannerMessage = err.localizedMessage) }
+                }
         }
     }
 
@@ -834,6 +841,7 @@ class StudyAppViewModel(
             }
             localDao.deletePdfFilesBySubject(subjectId)
             cloudRepo.deleteSubject(subjectId)
+            onLocalDataMutated()
             if (_workspace.value.activeSubjectId == subjectId) {
                 closeSubject()
             }
@@ -1141,6 +1149,9 @@ class StudyAppViewModel(
                         "Uploaded & indexed ${summary.succeededCount} study file(s) (${summary.totalPagesAdded} pages)"
                     }
                     cloudRepo.recordActivity(subjectId, currentSubject.title, "UPLOAD", detail)
+                }
+                if (summary.succeededCount > 0) {
+                    onLocalDataMutated()
                 }
 
                 var uploadedTargetId: String? = null
@@ -1557,6 +1568,7 @@ class StudyAppViewModel(
         val repo = annotationRepository ?: return
         viewModelScope.launch {
             repo.addAnnotation(annotation)
+            onLocalDataMutated()
         }
     }
 
@@ -1565,6 +1577,7 @@ class StudyAppViewModel(
         val fileId = _workspace.value.selectedPdfFileId ?: annotations.firstOrNull()?.pdfFileId ?: return
         viewModelScope.launch {
             repo.deleteAnnotations(fileId, annotations)
+            onLocalDataMutated()
         }
     }
 
@@ -1579,6 +1592,7 @@ class StudyAppViewModel(
             ?: return
         viewModelScope.launch {
             repo.replaceAnnotations(fileId, oldAnnotations, newAnnotations)
+            onLocalDataMutated()
         }
     }
 
@@ -1587,6 +1601,7 @@ class StudyAppViewModel(
         val fileId = _workspace.value.selectedPdfFileId ?: return
         viewModelScope.launch {
             repo.clearPageAnnotations(fileId, pageNumber)
+            onLocalDataMutated()
         }
     }
 
@@ -2791,6 +2806,7 @@ class StudyAppViewModel(
             cloudRepo.recordQuizResult(subjectId, quiz.quizTitle, correct, total, summary)
             cloudRepo.recordTopicMasteryBatch(subjectId, topicStats)
             recordStudyProgress(subject, "QUIZ", "${quiz.quizTitle} ($pct%)")
+            onLocalDataMutated()
         }
     }
 
@@ -2802,12 +2818,14 @@ class StudyAppViewModel(
     fun toggleFlashcardMastery(card: StudyFlashcard, mastered: Boolean) {
         viewModelScope.launch {
             cloudRepo.updateFlashcardMastery(card.id, mastered, card.reviewCount + 1)
+            onLocalDataMutated()
         }
     }
 
     fun rateFlashcardSm2(cardId: String, quality: RecallQuality) {
         viewModelScope.launch {
             cloudRepo.rateFlashcardSm2(cardId, quality)
+            onLocalDataMutated()
         }
     }
 
@@ -3373,6 +3391,7 @@ class StudyAppViewModel(
             _totalMessageCountByConversation.update { it + (created.id to 0) }
             _olderMessagesByConversation.update { it - created.id }
             _workspace.update { it.copy(streamingTutorReply = null, tutorError = null) }
+            onLocalDataMutated()
         }
     }
 
@@ -3381,6 +3400,7 @@ class StudyAppViewModel(
         if (conversationId.isBlank() || clean.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             cloudRepo.renameConversation(conversationId, clean)
+            onLocalDataMutated()
         }
     }
 
@@ -3388,6 +3408,7 @@ class StudyAppViewModel(
         if (conversationId.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
             cloudRepo.togglePinConversation(conversationId, isPinned)
+            onLocalDataMutated()
         }
     }
 
@@ -3404,6 +3425,7 @@ class StudyAppViewModel(
                 if (nextId != null) map + (subjectId to nextId) else map - subjectId
             }
             _workspace.update { it.copy(streamingTutorReply = null, tutorError = null) }
+            onLocalDataMutated()
         }
     }
 
@@ -3431,6 +3453,7 @@ class StudyAppViewModel(
     }
 
     fun sendTutorQuestion(questionText: String) {
+        onLocalDataMutated()
         sendTutorQuestionInternal(questionText = questionText)
     }
 

@@ -211,4 +211,65 @@ interface DocumentIntelligenceDao {
 
     @Query("DELETE FROM document_processing_jobs WHERE documentId = :documentId")
     suspend fun deleteProcessingJob(documentId: String)
+
+    // --- BACKUP & RESTORE QUERIES (EXCLUDES DISPOSABLE OCR CACHE) ---
+    @Query("SELECT * FROM document_blocks ORDER BY documentId ASC, pageNumber ASC, readingOrder ASC")
+    suspend fun getAllBlocksForBackup(): List<DocumentBlockEntity>
+
+    @Query("SELECT * FROM semantic_chunks ORDER BY documentId ASC, chunkOrder ASC")
+    suspend fun getAllSemanticChunksForBackup(): List<SemanticChunkEntity>
+
+    @Query("SELECT * FROM knowledge_maps ORDER BY updatedAtMillis ASC")
+    suspend fun getAllKnowledgeMapsForBackup(): List<KnowledgeMapEntity>
+
+    @Query("SELECT * FROM knowledge_topics ORDER BY mapId ASC, level ASC, orderIndex ASC")
+    suspend fun getAllKnowledgeTopicsForBackup(): List<KnowledgeTopicEntity>
+
+    @Query("SELECT * FROM document_coverage ORDER BY updatedAtMillis ASC")
+    suspend fun getAllDocumentCoveragesForBackup(): List<DocumentCoverageEntity>
+
+    @Query("SELECT * FROM topic_explanations ORDER BY updatedAtMillis ASC")
+    suspend fun getAllTopicExplanationsForBackup(): List<TopicExplanationEntity>
+
+    @Query("SELECT * FROM page_processing_checkpoints ORDER BY documentId ASC, pageNumber ASC")
+    suspend fun getAllPageCheckpointsForBackup(): List<PageProcessingCheckpointEntity>
+
+    @Query("SELECT * FROM document_processing_jobs ORDER BY updatedAtMillis ASC")
+    suspend fun getAllProcessingJobsForBackup(): List<DocumentProcessingJobEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertKnowledgeMapsForRestore(maps: List<KnowledgeMapEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDocumentCoveragesForRestore(items: List<DocumentCoverageEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTopicExplanationsForRestore(items: List<TopicExplanationEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProcessingJobsForRestore(items: List<DocumentProcessingJobEntity>)
+
+    @Query("DELETE FROM document_blocks")
+    suspend fun deleteAllBlocks()
+
+    @Query("DELETE FROM semantic_chunks")
+    suspend fun deleteAllSemanticChunks()
+
+    @Query("DELETE FROM knowledge_maps")
+    suspend fun deleteAllKnowledgeMaps()
+
+    @Query("DELETE FROM knowledge_topics")
+    suspend fun deleteAllKnowledgeTopics()
+
+    @Query("DELETE FROM document_coverage")
+    suspend fun deleteAllDocumentCoverages()
+
+    @Query("DELETE FROM topic_explanations")
+    suspend fun deleteAllTopicExplanations()
+
+    @Query("DELETE FROM page_processing_checkpoints")
+    suspend fun deleteAllPageCheckpoints()
+
+    @Query("DELETE FROM document_processing_jobs")
+    suspend fun deleteAllProcessingJobs()
 }

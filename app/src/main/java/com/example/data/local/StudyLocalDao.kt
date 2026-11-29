@@ -134,5 +134,33 @@ interface StudyLocalDao {
 
     @Query("DELETE FROM pdf_annotations WHERE pdfFileId = :pdfFileId AND pageNumber = :pageNumber")
     suspend fun deleteAnnotationsForPage(pdfFileId: String, pageNumber: Int)
+
+    // --- BACKUP & RESTORE QUERIES ---
+    @Query("SELECT * FROM pdf_files ORDER BY addedAtMillis ASC")
+    suspend fun getAllPdfFilesForBackup(): List<PdfFileEntity>
+
+    @Query("SELECT * FROM pdf_pages ORDER BY pdfFileId ASC, pageNumber ASC")
+    suspend fun getAllPdfPagesForBackup(): List<PdfPageEntity>
+
+    @Query("SELECT * FROM pdf_chunks ORDER BY pdfFileId ASC, pageNumber ASC, chunkIndex ASC")
+    suspend fun getAllPdfChunksForBackup(): List<PdfChunkEntity>
+
+    @Query("SELECT * FROM pdf_annotations ORDER BY pdfFileId ASC, pageNumber ASC, createdAtMillis ASC")
+    suspend fun getAllPdfAnnotationsForBackup(): List<PdfAnnotationEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPdfFilesForRestore(files: List<PdfFileEntity>)
+
+    @Query("DELETE FROM pdf_annotations")
+    suspend fun deleteAllPdfAnnotations()
+
+    @Query("DELETE FROM pdf_chunks")
+    suspend fun deleteAllPdfChunks()
+
+    @Query("DELETE FROM pdf_pages")
+    suspend fun deleteAllPdfPages()
+
+    @Query("DELETE FROM pdf_files")
+    suspend fun deleteAllPdfFiles()
 }
 

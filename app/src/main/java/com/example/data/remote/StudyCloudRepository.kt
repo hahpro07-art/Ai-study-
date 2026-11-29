@@ -101,6 +101,59 @@ class StudyCloudRepository(
         }
     }
 
+    /**
+     * Migrates a local subject to Firestore preserving its exact [subjectId] so all
+     * linked Room PDFs, annotations, conversations, and knowledge maps remain attached.
+     * Strictly matches `firestore.rules` subject create validation.
+     */
+    suspend fun ensureLocalSubjectInCloud(
+        subjectId: String,
+        title: String,
+        description: String,
+        colorIndex: Int,
+        iconKey: String,
+        fileCount: Int,
+        totalPages: Int,
+        progressPercent: Int,
+        lastFileName: String,
+        lastPageRead: Int,
+        knowledgeSummary: String
+    ): Result<Unit> {
+        val safeId = sanitizeFirestoreId(subjectId, "subj")
+        val trimmedTitle = title.trim().take(120).ifBlank { "Untitled Subject" }
+        var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/subjects/$safeId"
+        return try {
+            val uid = requireUserId()
+            val ref = userRoot(uid).collection("subjects").document(safeId)
+            docPath = ref.path
+            val existing = ref.get().await()
+            if (!existing.exists()) {
+                val payload = mapOf(
+                    "userId" to uid,
+                    "title" to trimmedTitle,
+                    "description" to description.trim().take(500),
+                    "colorIndex" to colorIndex.coerceIn(0, 7),
+                    "iconKey" to iconKey.take(40).ifBlank { "science" },
+                    "fileCount" to fileCount.coerceIn(0, 500),
+                    "totalPages" to totalPages.coerceIn(0, 100000),
+                    "progressPercent" to progressPercent.coerceIn(0, 100),
+                    "lastFileName" to lastFileName.take(240),
+                    "lastPageRead" to lastPageRead.coerceIn(0, 100000),
+                    "knowledgeSummary" to knowledgeSummary.take(8000),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                ref.set(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateSubjectMetadata(
         subjectId: String,
         title: String,

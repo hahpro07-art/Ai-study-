@@ -19,6 +19,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -60,6 +61,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +94,8 @@ import com.example.core.configureAppCheck
 import com.example.core.stringsFor
 import com.example.data.HybridStudyRepository
 import com.example.data.ai.StudyAiService
+import com.example.data.backup.DriveAuthOutcome
+import com.example.data.backup.ScholarAIBackupManager
 import com.example.data.local.AiUsageLogEntity
 import com.example.data.local.PdfAnnotationRepository
 import com.example.data.local.PdfFileEntity
@@ -100,6 +104,7 @@ import com.example.data.local.StudyLocalDatabase
 import com.example.data.remote.StudyCloudRepository
 import com.example.data.remote.StudyMode
 import com.example.data.remote.StudySubject
+import com.example.data.remote.attemptAutoSignIn
 import com.example.data.remote.signOutUser
 import com.example.domain.pdf.NativePdfTextExtractor
 import com.example.domain.pdf.PdfIngestionEngine
@@ -518,12 +523,41 @@ private fun StudyCompanionRoot() {
 
     val auth = remember { Firebase.auth }
     var currentUser by remember { mutableStateOf(auth.currentUser) }
+    val rootCredentialManager = remember { CredentialManager.create(context) }
+    val rootScope = rememberCoroutineScope()
+    var attemptedStartupSilentRestore by remember { mutableStateOf(false) }
+
     DisposableEffect(auth) {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
             currentUser = firebaseAuth.currentUser
         }
         auth.addAuthStateListener(listener)
         onDispose { auth.removeAuthStateListener(listener) }
+    }
+
+    // Persistent Google session restoration on cold startup ONLY if user was previously signed in
+    // and did not explicitly sign out. Never forces a login popup for local-only users.
+    LaunchedEffect(
+        currentUser,
+        prefs.accountIdentity.lastAuthenticatedUid,
+        prefs.accountIdentity.explicitlySignedOut
+    ) {
+        if (!attemptedStartupSilentRestore &&
+            currentUser == null &&
+            prefs.accountIdentity.lastAuthenticatedUid.isNotBlank() &&
+            !prefs.accountIdentity.explicitlySignedOut
+        ) {
+            attemptedStartupSilentRestore = true
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = rootCredentialManager,
+                onAuthSuccess = { restoredUser ->
+                    currentUser = restoredUser ?: auth.currentUser
+                },
+                onUnauthenticated = {},
+                scope = rootScope
+            )
+        }
     }
 
     CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
@@ -554,6 +588,13 @@ private fun StudyAppShell(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember { CredentialManager.create(context) }
+    val backupManager = remember(context) { ScholarAIBackupManager.getInstance(context) }
+    val backupUiState by backupManager.uiState.collectAsStateWithLifecycle()
+    val driveConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        backupManager.completeGoogleDriveConsent(context, result.data)
+    }
     val sessionKey = currentUser?.uid ?: "local_guest"
 
     val viewModel: StudyAppViewModel = viewModel(
@@ -663,11 +704,22 @@ private fun StudyAppShell(
                     networkMonitor = networkMonitor,
                     currentUserId = currentUser?.uid,
                     annotationRepository = annotationRepo,
-                    docIntelligenceDao = docIntelligenceDao
+                    docIntelligenceDao = docIntelligenceDao,
+                    onLocalDataMutated = { backupManager.notifyImportantDataChanged() }
                 )
             }
         }
     )
+
+    // Bind authenticated Google UID to local study ownership & enforce cross-account safety guard
+    LaunchedEffect(currentUser?.uid) {
+        backupManager.onAuthUserChanged(
+            user = currentUser,
+            claimLocalOwnershipAndSync = { uid ->
+                viewModel.claimLocalOwnershipAndSync(uid)
+            }
+        )
+    }
 
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val aiUsageStats by viewModel.aiUsageStats.collectAsStateWithLifecycle()
@@ -1330,7 +1382,37 @@ private fun StudyAppShell(
                                     onToggleTheme = { viewModel.toggleTheme(isDarkTheme) },
                                     onToggleLanguage = { viewModel.toggleLanguage() },
                                     onToggleKeepScreenOn = { viewModel.toggleKeepScreenOn() },
-                                    onUpdateHandwritingSettings = { viewModel.updateHandwritingSettings(it) }
+                                    onUpdateHandwritingSettings = { viewModel.updateHandwritingSettings(it) },
+                                    backupUiState = backupUiState,
+                                    onConnectGoogleDrive = {
+                                        scope.launch {
+                                            when (val outcome = backupManager.beginGoogleDriveConnect(context)) {
+                                                is DriveAuthOutcome.NeedsUserConsent -> {
+                                                    driveConsentLauncher.launch(
+                                                        IntentSenderRequest.Builder(outcome.intentSender).build()
+                                                    )
+                                                }
+                                                is DriveAuthOutcome.Authorized,
+                                                is DriveAuthOutcome.Failed -> Unit
+                                            }
+                                        }
+                                    },
+                                    onDisconnectGoogleDrive = { backupManager.disconnectGoogleDrive() },
+                                    onBackupNow = { backupManager.runManualBackupNow() },
+                                    onRefreshBackupHistory = { backupManager.refreshBackupHistory() },
+                                    onRestoreSnapshot = { snap, strategy ->
+                                        backupManager.restoreSnapshot(snap, strategy)
+                                    },
+                                    onSetAutoBackupEnabled = { backupManager.setAutoBackupEnabled(it) },
+                                    onSetWifiOnly = { backupManager.setWifiOnly(it) },
+                                    onSetBackupFrequency = { backupManager.setBackupFrequency(it) },
+                                    onClaimLocalForNewAccount = {
+                                        backupManager.acknowledgeAccountSwitchAndClaimLocal { uid ->
+                                            viewModel.claimLocalOwnershipAndSync(uid)
+                                        }
+                                    },
+                                    onDismissAccountSwitchNotice = { backupManager.dismissAccountSwitchNotice() },
+                                    onDisconnectOneDrive = { backupManager.disconnectOneDrive() }
                                 )
                             }
                         }
@@ -1350,6 +1432,7 @@ private fun StudyAppShell(
                 signOutUser(
                     credentialManager = credentialManager,
                     scope = scope,
+                    onBeforeFirebaseSignOut = { backupManager.onUserSignedOut() },
                     onSignOutComplete = onSignedOut
                 )
             },

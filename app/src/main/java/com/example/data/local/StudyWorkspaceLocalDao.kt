@@ -353,5 +353,133 @@ interface StudyWorkspaceLocalDao {
 
     @Query("DELETE FROM chunk_embeddings WHERE subjectId = :subjectId")
     suspend fun deleteChunkEmbeddingsForSubject(subjectId: String)
+
+    // --- PHASE 2: SAFE LOCAL DATA OWNERSHIP BINDING ---
+    @Query("UPDATE local_conversations SET userId = :uid WHERE userId = '' OR userId = 'local_guest'")
+    suspend fun claimUnassignedConversationsOwner(uid: String)
+
+    @Query("UPDATE local_chat_messages SET userId = :uid WHERE userId = '' OR userId = 'local_guest'")
+    suspend fun claimUnassignedMessagesOwner(uid: String)
+
+    // --- BACKUP & RESTORE QUERIES (ALL USER-OWNED TABLES; EXCLUDES DISPOSABLE CACHES) ---
+    @Query("SELECT * FROM local_subjects ORDER BY createdAtMillis ASC")
+    suspend fun getAllSubjectsForBackup(): List<LocalSubjectEntity>
+
+    @Query("SELECT * FROM local_artifacts ORDER BY createdAtMillis ASC")
+    suspend fun getAllArtifactsForBackup(): List<LocalArtifactEntity>
+
+    @Query("SELECT * FROM local_flashcards ORDER BY createdAtMillis ASC")
+    suspend fun getAllFlashcardsForBackup(): List<LocalFlashcardEntity>
+
+    @Query("SELECT * FROM local_quiz_results ORDER BY createdAtMillis ASC")
+    suspend fun getAllQuizResultsForBackup(): List<LocalQuizResultEntity>
+
+    @Query("SELECT * FROM local_conversations ORDER BY createdAtMillis ASC")
+    suspend fun getAllConversationsForBackup(): List<LocalConversationEntity>
+
+    @Query("SELECT * FROM local_chat_messages ORDER BY createdAtMillis ASC")
+    suspend fun getAllChatMessagesForBackup(): List<LocalChatMessageEntity>
+
+    @Query("SELECT * FROM local_activities ORDER BY createdAtMillis ASC")
+    suspend fun getAllActivitiesForBackup(): List<LocalActivityEntity>
+
+    @Query("SELECT * FROM homework_solutions ORDER BY createdAtMillis ASC")
+    suspend fun getAllHomeworkSolutionsForBackup(): List<HomeworkSolutionEntity>
+
+    @Query("SELECT * FROM topic_mastery ORDER BY lastTestedAtMillis ASC")
+    suspend fun getAllTopicMasteryForBackup(): List<TopicMasteryEntity>
+
+    @Query("SELECT * FROM course_topics ORDER BY subjectId ASC, orderIndex ASC")
+    suspend fun getAllCourseTopicsForBackup(): List<CourseTopicEntity>
+
+    @Query("SELECT * FROM material_extraction_reports")
+    suspend fun getAllExtractionReportsForBackup(): List<MaterialExtractionReportEntity>
+
+    @Query("SELECT * FROM autonomous_tutor_sessions")
+    suspend fun getAllAutonomousSessionsForBackup(): List<AutonomousTutorSessionEntity>
+
+    @Query("SELECT * FROM subject_memory")
+    suspend fun getAllSubjectMemoriesForBackup(): List<SubjectMemoryEntity>
+
+    @Query("SELECT * FROM document_ai_memory")
+    suspend fun getAllDocumentAiMemoriesForBackup(): List<DocumentAiMemoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSubjectsForRestore(items: List<LocalSubjectEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertArtifactsForRestore(items: List<LocalArtifactEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertQuizResultsForRestore(items: List<LocalQuizResultEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertConversationsForRestore(items: List<LocalConversationEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertChatMessagesForRestore(items: List<LocalChatMessageEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertActivitiesForRestore(items: List<LocalActivityEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertHomeworkSolutionsForRestore(items: List<HomeworkSolutionEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTopicMasteryForRestore(items: List<TopicMasteryEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertExtractionReportsForRestore(items: List<MaterialExtractionReportEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAutonomousSessionsForRestore(items: List<AutonomousTutorSessionEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSubjectMemoriesForRestore(items: List<SubjectMemoryEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDocumentAiMemoriesForRestore(items: List<DocumentAiMemoryEntity>)
+
+    @Query("DELETE FROM local_subjects")
+    suspend fun deleteAllSubjects()
+
+    @Query("DELETE FROM local_artifacts")
+    suspend fun deleteAllArtifacts()
+
+    @Query("DELETE FROM local_flashcards")
+    suspend fun deleteAllFlashcards()
+
+    @Query("DELETE FROM local_quiz_results")
+    suspend fun deleteAllQuizResults()
+
+    @Query("DELETE FROM local_conversations")
+    suspend fun deleteAllConversations()
+
+    @Query("DELETE FROM local_chat_messages")
+    suspend fun deleteAllChatMessages()
+
+    @Query("DELETE FROM local_activities")
+    suspend fun deleteAllActivities()
+
+    @Query("DELETE FROM homework_solutions")
+    suspend fun deleteAllHomeworkSolutions()
+
+    @Query("DELETE FROM topic_mastery")
+    suspend fun deleteAllTopicMastery()
+
+    @Query("DELETE FROM course_topics")
+    suspend fun deleteAllCourseTopics()
+
+    @Query("DELETE FROM material_extraction_reports")
+    suspend fun deleteAllExtractionReports()
+
+    @Query("DELETE FROM autonomous_tutor_sessions")
+    suspend fun deleteAllAutonomousSessions()
+
+    @Query("DELETE FROM subject_memory")
+    suspend fun deleteAllSubjectMemories()
+
+    @Query("DELETE FROM document_ai_memory")
+    suspend fun deleteAllDocumentAiMemories()
 }
 

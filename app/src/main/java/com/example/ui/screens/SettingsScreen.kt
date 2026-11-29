@@ -49,7 +49,12 @@ import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.ai.AiUsageStats
 import com.example.data.ai.GeminiModelOption
+import com.example.data.backup.BackupFrequency
+import com.example.data.backup.BackupSnapshotEntry
+import com.example.data.backup.CloudBackupUiState
+import com.example.data.backup.ConflictResolutionStrategy
 import com.example.domain.pdf.HandwritingToolSettings
+import com.example.ui.components.CloudBackupSection
 import com.example.ui.components.HandwritingToolSettingsDialog
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.PlusJakartaSansFontFamily
@@ -78,6 +83,21 @@ fun SettingsScreen(
     onToggleLanguage: () -> Unit,
     onToggleKeepScreenOn: () -> Unit = {},
     onUpdateHandwritingSettings: (HandwritingToolSettings) -> Unit = {},
+    backupUiState: CloudBackupUiState = CloudBackupUiState(
+        isSignedIn = isSignedIn,
+        userEmail = userEmail.orEmpty()
+    ),
+    onConnectGoogleDrive: () -> Unit = {},
+    onDisconnectGoogleDrive: () -> Unit = {},
+    onBackupNow: () -> Unit = {},
+    onRefreshBackupHistory: () -> Unit = {},
+    onRestoreSnapshot: (BackupSnapshotEntry, ConflictResolutionStrategy) -> Unit = { _, _ -> },
+    onSetAutoBackupEnabled: (Boolean) -> Unit = {},
+    onSetWifiOnly: (Boolean) -> Unit = {},
+    onSetBackupFrequency: (BackupFrequency) -> Unit = {},
+    onClaimLocalForNewAccount: () -> Unit = {},
+    onDismissAccountSwitchNotice: () -> Unit = {},
+    onDisconnectOneDrive: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -219,43 +239,25 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Optional Google Account & Cloud Sync
+            // 2. Google Account, Google Drive Personal Backup & Optional OneDrive
             item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    border = studioHairlineBorder(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Rounded.AccountCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text(strings.settingsAccountSection, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        }
-                        Text(
-                            text = if (isSignedIn) strings.settingsSignedInStatus(userEmail.orEmpty())
-                            else strings.settingsGuestStatus,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        FilledTonalButton(
-                            onClick = onOpenAccountClick,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("settings_manage_account_button")
-                        ) {
-                            Text(strings.settingsManageAccount)
-                        }
-                    }
-                }
+                CloudBackupSection(
+                    strings = strings,
+                    language = language,
+                    backupUiState = backupUiState,
+                    onOpenAccountClick = onOpenAccountClick,
+                    onConnectGoogleDrive = onConnectGoogleDrive,
+                    onDisconnectGoogleDrive = onDisconnectGoogleDrive,
+                    onBackupNow = onBackupNow,
+                    onRefreshBackupHistory = onRefreshBackupHistory,
+                    onRestoreSnapshot = onRestoreSnapshot,
+                    onSetAutoBackupEnabled = onSetAutoBackupEnabled,
+                    onSetWifiOnly = onSetWifiOnly,
+                    onSetBackupFrequency = onSetBackupFrequency,
+                    onClaimLocalForNewAccount = onClaimLocalForNewAccount,
+                    onDismissAccountSwitchNotice = onDismissAccountSwitchNotice,
+                    onDisconnectOneDrive = onDisconnectOneDrive
+                )
             }
 
             // 3. Gemini AI Engine & In-App Custom API Key
