@@ -594,6 +594,27 @@ object GeminiDirectRestClient {
         AiFallbackPolicy.buildCandidateModelIds(option)
 
     /**
+     * Prevents wasting an extra timeout retrying a compatibility-routed alias (e.g. `gemini-3.5-flash`)
+     * right after its actual backend target (`gemini-3.6-flash`) already failed in the same cascade,
+     * or vice versa.
+     */
+    internal fun shouldSkipRedundantRoutedAlias(
+        candidateModelId: String,
+        failedModelsLower: Set<String>
+    ): Boolean {
+        val lower = candidateModelId.removePrefix("models/").trim().lowercase()
+        val option = GeminiModelOption.findExactOrNull(lower)
+        val routedTarget = option?.compatibilityRoutedTo?.lowercase()
+        if (routedTarget != null && routedTarget in failedModelsLower) {
+            return true
+        }
+        return GeminiModelOption.entries.any { alias ->
+            alias.compatibilityRoutedTo?.equals(lower, ignoreCase = true) == true &&
+                alias.modelId.lowercase() in failedModelsLower
+        }
+    }
+
+    /**
      * Appends a compact, unambiguous JSON structure contract to the prompt when a `responseSchemaKey`
      * is specified. This allows us to use lightweight `responseMimeType = "application/json"` without
      * attaching a massive recursive `responseSchema` object that triggers constrained-decoding HTTP 503
@@ -714,8 +735,13 @@ object GeminiDirectRestClient {
             .take(maxOf(maxCascadeModels, 10))
         var lastError: Throwable? = null
         val boundedReadTimeout = readTimeoutMs.coerceIn(10_000, 60_000)
+        val failedInCascade = HashSet<String>()
 
         for ((index, modelId) in resolvedCandidates.withIndex()) {
+            if (shouldSkipRedundantRoutedAlias(modelId, failedInCascade)) {
+                Log.i(REST_TAG, "Skipping redundant compatibility-routed alias $modelId because its target backend already failed in this cascade")
+                continue
+            }
             val endpoints = buildModelEndpointUrls(cleanKey, modelId, "generateContent")
             var endpointIdx = 0
             var attempt = 0
@@ -789,8 +815,8 @@ object GeminiDirectRestClient {
                             break
                         }
                         if (isTransientOverloadStatus(code) && attempt == 0) {
-                            Log.w(REST_TAG, "Model $modelId returned transient HTTP $code (attempt 1); backing off 650ms and retrying...")
-                            kotlinx.coroutines.delay(650L)
+                            Log.w(REST_TAG, "Model $modelId returned transient HTTP $code (attempt 1); backing off 500ms and retrying...")
+                            kotlinx.coroutines.delay(500L)
                             attempt++
                             continue
                         }
@@ -798,6 +824,10 @@ object GeminiDirectRestClient {
                             throw httpEx
                         }
                         if (isFallbackableHttpStatus(code)) {
+                            failedInCascade.add(modelId.lowercase())
+                            if (isTransientOverloadStatus(code)) {
+                                AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
+                            }
                             Log.w(REST_TAG, "Model $modelId returned HTTP $code ($errMsg); cascading (${index + 1}/${resolvedCandidates.size})...")
                             break
                         }
@@ -852,6 +882,10 @@ object GeminiDirectRestClient {
                     break
                 } catch (e: Exception) {
                     lastError = e
+                    failedInCascade.add(modelId.lowercase())
+                    if (e is java.net.SocketTimeoutException) {
+                        AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
+                    }
                     onAttemptFailed?.invoke(modelId, null, e.localizedMessage ?: e.javaClass.simpleName)
                     val isOfflineOrDns = e is java.net.UnknownHostException || e is java.net.ConnectException
                     if (isOfflineOrDns) throw e
@@ -1157,8 +1191,13 @@ object GeminiDirectRestClient {
             .take(maxOf(maxCascadeModels, 10))
         var lastError: Throwable? = null
         var succeeded = false
+        val failedInCascade = HashSet<String>()
 
         for (modelId in resolvedCandidates) {
+            if (shouldSkipRedundantRoutedAlias(modelId, failedInCascade)) {
+                Log.i(REST_TAG, "Skipping redundant compatibility-routed streaming alias $modelId because its target backend already failed in this cascade")
+                continue
+            }
             val streamEndpoints = buildModelEndpointUrls(
                 cleanKey = cleanKey,
                 modelId = modelId,
@@ -1184,8 +1223,9 @@ object GeminiDirectRestClient {
                     conn = (url.openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         doOutput = true
-                        connectTimeout = 10_000
-                        readTimeout = 42_000
+                        connectTimeout = 9_000
+                        // Fail fast on overloaded/hung models (22s for initial response); once tokens start flowing, extend readTimeout
+                        readTimeout = 22_000
                         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                         setRequestProperty("Accept", "text/event-stream")
                         setRequestProperty("x-goog-api-key", cleanKey)
@@ -1217,6 +1257,7 @@ object GeminiDirectRestClient {
                             continue
                         }
                         if (code == 429 || code == 404) {
+                            failedInCascade.add(modelId.lowercase())
                             AiFallbackPolicy.markModelExhausted(
                                 modelId = modelId,
                                 errorMessage = errMsg,
@@ -1230,16 +1271,19 @@ object GeminiDirectRestClient {
                             throw httpEx
                         }
                         if (isFallbackableHttpStatus(code)) {
-                            Log.w(REST_TAG, "Streaming model $modelId returned HTTP $code ($errMsg); backing off and trying next candidate...")
+                            failedInCascade.add(modelId.lowercase())
                             if (isTransientOverloadStatus(code)) {
-                                kotlinx.coroutines.delay(700L)
+                                AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
+                                kotlinx.coroutines.delay(450L)
                             }
+                            Log.w(REST_TAG, "Streaming model $modelId returned HTTP $code ($errMsg); cascading to next candidate...")
                             break
                         }
                         throw httpEx
                     }
 
                     recordEndpointModeFromUrl(cleanKey, endpointUrl)
+                    var extendedReadTimeout = false
                     BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
                         var line: String?
                         while (reader.readLine().also { line = it } != null) {
@@ -1261,6 +1305,10 @@ object GeminiDirectRestClient {
                             }
                             val piece = extractTextFromResponse(chunkObj)
                             if (piece.isNotEmpty()) {
+                                if (!extendedReadTimeout) {
+                                    extendedReadTimeout = true
+                                    runCatching { conn?.readTimeout = 38_000 }
+                                }
                                 accumulated.append(piece)
                                 emit(accumulated.toString())
                             }
@@ -1308,6 +1356,10 @@ object GeminiDirectRestClient {
                     break
                 } catch (e: Exception) {
                     lastError = e
+                    failedInCascade.add(modelId.lowercase())
+                    if (accumulated.isBlank() && e is java.net.SocketTimeoutException) {
+                        AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
+                    }
                     onAttemptFailed?.invoke(modelId, null, e.localizedMessage ?: e.javaClass.simpleName)
                     val isOfflineOrDns = e is java.net.UnknownHostException || e is java.net.ConnectException
                     if (accumulated.isNotBlank() || isOfflineOrDns) throw e

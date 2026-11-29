@@ -57,7 +57,9 @@ object AiFallbackPolicy {
         GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
     )
 
+    private const val DEFAULT_OVERLOAD_COOLDOWN_MS = 45_000L
     private val exhaustedModels = ConcurrentHashMap<String, ExhaustedEntry>()
+    private val temporarilyOverloadedModels = ConcurrentHashMap<String, Long>()
     private val _quotaVersion = MutableStateFlow(0L)
     val quotaVersion: StateFlow<Long> = _quotaVersion.asStateFlow()
 
@@ -194,10 +196,34 @@ object AiFallbackPolicy {
         notifyPersistenceChanged(nowMs)
     }
 
+    /**
+     * Temporarily deprioritizes a model that just returned HTTP 503 / 502 / 504 or timed out
+     * before streaming, so subsequent sections/retries route directly to healthy models for 45s
+     * without falsely marking the model as quota-exhausted in UI.
+     */
+    fun markModelTemporarilyOverloaded(
+        modelId: String,
+        cooldownMs: Long = DEFAULT_OVERLOAD_COOLDOWN_MS,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val key = modelId.trim().lowercase()
+        if (key.isEmpty()) return
+        val until = nowMs + cooldownMs.coerceIn(15_000L, 120_000L)
+        temporarilyOverloadedModels[key] = until
+        // Also deprioritize compatibility-routed alias targeting the same overloaded backend (3.5 -> 3.6)
+        GeminiModelOption.findExactOrNull(key)?.compatibilityRoutedTo?.lowercase()?.let { target ->
+            temporarilyOverloadedModels[target] = until
+        }
+        GeminiModelOption.entries
+            .filter { it.compatibilityRoutedTo?.equals(key, ignoreCase = true) == true }
+            .forEach { alias -> temporarilyOverloadedModels[alias.modelId.lowercase()] = until }
+    }
+
     fun markModelHealthy(modelId: String) {
         val key = modelId.trim().lowercase()
         if (key.isEmpty()) return
         lastWorkingModelId = modelId.trim()
+        temporarilyOverloadedModels.remove(key)
         if (exhaustedModels.remove(key) != null) {
             _quotaVersion.value = _quotaVersion.value + 1L
             notifyPersistenceChanged()
@@ -205,6 +231,7 @@ object AiFallbackPolicy {
     }
 
     fun clearExhaustedModels() {
+        temporarilyOverloadedModels.clear()
         if (exhaustedModels.isNotEmpty()) {
             exhaustedModels.clear()
             _quotaVersion.value = _quotaVersion.value + 1L
@@ -327,6 +354,7 @@ object AiFallbackPolicy {
         if (distinct.isEmpty()) return FULL_CASCADE_ORDER
 
         val available = mutableListOf<String>()
+        val overloaded = mutableListOf<Pair<String, Long>>()
         val exhausted = mutableListOf<Pair<String, Long>>()
 
         for (id in distinct) {
@@ -334,16 +362,24 @@ object AiFallbackPolicy {
             val entry = exhaustedModels[key]
             if (entry != null && nowMs < entry.exhaustedUntilMs) {
                 exhausted.add(id to entry.exhaustedUntilMs)
+                continue
+            } else if (entry != null) {
+                exhaustedModels.remove(key, entry)
+            }
+
+            val overloadUntil = temporarilyOverloadedModels[key]
+            if (overloadUntil != null && nowMs < overloadUntil) {
+                overloaded.add(id to overloadUntil)
             } else {
-                if (entry != null) exhaustedModels.remove(key, entry)
+                if (overloadUntil != null) temporarilyOverloadedModels.remove(key, overloadUntil)
                 available.add(id)
             }
         }
 
-        // Always try all non-exhausted models first; append exhausted ones sorted by earliest reset
-        // only at the tail so we never dead-end if a quota window just refreshed early.
-        val tail = exhausted.sortedBy { it.second }.map { it.first }
-        return if (available.isNotEmpty()) available + tail else tail
+        // Always try healthy models first, then briefly-overloaded (503/timeout) models, then quota-exhausted models
+        val overloadedTail = overloaded.sortedBy { it.second }.map { it.first }
+        val exhaustedTail = exhausted.sortedBy { it.second }.map { it.first }
+        return available + overloadedTail + exhaustedTail
     }
 
     private fun buildFullStaticOrder(selectedModel: GeminiModelOption): List<String> {

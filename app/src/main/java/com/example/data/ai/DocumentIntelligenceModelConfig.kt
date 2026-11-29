@@ -45,25 +45,15 @@ object DocumentIntelligenceModelConfig {
     /**
      * Model used for cross-batch concept merging, duplicate resolution, and cross-chapter relationship
      * synthesis across the entire document Knowledge Map.
+     * Always honors the user's explicitly selected model (including Gemini 3.5 Flash-Lite when
+     * higher-tier models are overloaded).
      */
-    fun crossTopicSynthesisModel(userSelected: GeminiModelOption): GeminiModelOption {
-        return when (userSelected) {
-            GeminiModelOption.GEMINI_3_6_FLASH -> GeminiModelOption.GEMINI_3_6_FLASH
-            GeminiModelOption.GEMINI_3_5_FLASH -> GeminiModelOption.GEMINI_3_5_FLASH
-            GeminiModelOption.GEMINI_3_5_FLASH_LITE -> GeminiModelOption.GEMINI_3_8_FLASH
-            else -> GeminiModelOption.GEMINI_3_8_FLASH
-        }
-    }
+    fun crossTopicSynthesisModel(userSelected: GeminiModelOption): GeminiModelOption = userSelected
 
     /**
      * Model used for Deep Topic Teaching and complete page explanations.
-     * Respects the user's chosen flagship or Flash model (e.g., Gemini 4 Argon / Carbon / 3.8 / 3.6 / 3.5)
-     * for complex university-level STEM/medical reasoning, defaulting to Gemini 3.8 Flash.
+     * Always respects the user's explicitly selected model (e.g., Gemini 4 / 3.8 / 3.6 / 3.5 / 3.5 Flash-Lite)
+     * so switching to a fast, healthy model during upstream HTTP 503 spikes takes effect immediately.
      */
-    fun deepTeachingModel(userSelected: GeminiModelOption): GeminiModelOption {
-        return when (userSelected) {
-            GeminiModelOption.GEMINI_3_5_FLASH_LITE -> GeminiModelOption.GEMINI_3_8_FLASH
-            else -> userSelected
-        }
-    }
+    fun deepTeachingModel(userSelected: GeminiModelOption): GeminiModelOption = userSelected
 }

@@ -1425,7 +1425,7 @@ class StudyAiService(
         val customApiKey = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
         if (customApiKey.isNotEmpty()) {
             val primaryParts = buildPrimaryRestParts(pdfSources, pageSnapshots)
-            val candidates = GeminiDirectRestClient.candidateRestModels(selectedModel).take(6)
+            val candidates = GeminiDirectRestClient.candidateRestModels(selectedModel)
             val accumulatedRest = StringBuilder()
             var restFailed = false
             var restError: Throwable? = null
@@ -1442,7 +1442,7 @@ class StudyAiService(
                         textPrompt = textPrompt,
                         maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
                         thinkingBudget = primaryThinking.thinkingBudget,
-                        maxCascadeModels = 6,
+                        maxCascadeModels = 10,
                         onAttemptFailed = { failedModel, statusCode, errMsg ->
                             restRetryAttempt++
                             emitUsageValues(
@@ -1495,7 +1495,7 @@ class StudyAiService(
                             )
                         }
                     ),
-                    firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS,
+                    firstItemTimeoutMs = 95_000L,
                     idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
                     maxTotalDurationMs = STREAM_MAX_TOTAL_DURATION_MS
                 ) { partial ->
@@ -1543,7 +1543,7 @@ class StudyAiService(
                     throw restError ?: java.io.IOException("Device is offline.")
                 }
                 val compact = buildCompactRestParts(resolveCompactSnapshots())
-                val nextCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel).take(4)
+                val nextCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel)
                 accumulatedRest.clear()
                 restFailed = false
                 restError = null
@@ -1557,7 +1557,7 @@ class StudyAiService(
                             textPrompt = textPrompt,
                             maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
                             thinkingBudget = null,
-                            maxCascadeModels = 4,
+                            maxCascadeModels = 10,
                             onCompleted = { usedModel, usage ->
                                 restModelUsed = usedModel
                                 restFinishReason = usage.finishReason
@@ -1588,7 +1588,7 @@ class StudyAiService(
                                 )
                             }
                         ),
-                        firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS,
+                        firstItemTimeoutMs = 95_000L,
                         idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
                         maxTotalDurationMs = STREAM_MAX_TOTAL_DURATION_MS
                     ) { partial ->

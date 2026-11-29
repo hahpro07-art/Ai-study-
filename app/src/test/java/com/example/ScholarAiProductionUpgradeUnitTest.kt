@@ -223,6 +223,36 @@ class ScholarAiProductionUpgradeUnitTest {
         assertTrue(threwForEmptyInline)
     }
 
+    @Test
+    fun deepTeachingAndOverloadFailover_honorsUserModelSkipsDuplicateAliasAndDeprioritizes503() {
+        AiFallbackPolicy.clearExhaustedModels()
+        // Deep teaching & synthesis must strictly honor user's chosen model (including Flash-Lite)
+        assertEquals(
+            GeminiModelOption.GEMINI_3_5_FLASH_LITE,
+            com.example.data.ai.DocumentIntelligenceModelConfig.deepTeachingModel(GeminiModelOption.GEMINI_3_5_FLASH_LITE)
+        )
+        assertEquals(
+            GeminiModelOption.GEMINI_3_5_FLASH_LITE,
+            com.example.data.ai.DocumentIntelligenceModelConfig.crossTopicSynthesisModel(GeminiModelOption.GEMINI_3_5_FLASH_LITE)
+        )
+
+        // Redundant compatibility-routed 3.5 <-> 3.6 alias must be skipped once its backend failed in the same cascade
+        assertTrue(GeminiDirectRestClient.shouldSkipRedundantRoutedAlias("gemini-3.5-flash", setOf("gemini-3.6-flash")))
+        assertTrue(GeminiDirectRestClient.shouldSkipRedundantRoutedAlias("gemini-3.6-flash", setOf("gemini-3.5-flash")))
+        assertFalse(GeminiDirectRestClient.shouldSkipRedundantRoutedAlias("gemini-3.5-flash-lite", setOf("gemini-3.6-flash")))
+
+        // Transient HTTP 503 deprioritizes overloaded models behind healthy ones without marking them QUOTA_EXHAUSTED
+        val now = 1_700_000_000_000L
+        AiFallbackPolicy.markModelTemporarilyOverloaded("gemini-3.8-flash", cooldownMs = 45_000L, nowMs = now)
+        AiFallbackPolicy.markModelTemporarilyOverloaded("gemini-3.6-flash", cooldownMs = 45_000L, nowMs = now)
+        val ordered = AiFallbackPolicy.buildCandidateModelIds(GeminiModelOption.GEMINI_3_8_FLASH, nowMs = now + 5_000L)
+        assertTrue(ordered.indexOf("gemini-3.5-flash-lite") < ordered.indexOf("gemini-3.8-flash"))
+        assertTrue(ordered.indexOf("gemini-3.5-flash-lite") < ordered.indexOf("gemini-3.6-flash"))
+        assertTrue(ordered.indexOf("gemini-3.5-flash-lite") < ordered.indexOf("gemini-3.5-flash"))
+        val quotaMap = AiFallbackPolicy.getQuotaStatusMap(nowMs = now + 5_000L)
+        assertFalse(quotaMap["gemini-3.8-flash"]?.isExhausted == true)
+    }
+
     // -------------------------------------------------------------------------
     // 2. SECURE LOCAL KEY CIPHER
     // -------------------------------------------------------------------------
