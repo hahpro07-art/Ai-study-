@@ -1,3 +1,4 @@
+
 name: Build Android APK
 
 on:
@@ -33,7 +34,8 @@ jobs:
       BUILD_TYPE: ${{ inputs.build_type || 'debug' }}
 
     steps:
-      # 1. Download project
+
+      # 1. Checkout repository
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -48,11 +50,15 @@ jobs:
           fi
 
           mkdir -p app
-          printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
+
+          printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" \
+            | base64 --decode > app/google-services.json
+
           python3 -m json.tool app/google-services.json > /dev/null
+
           echo "Firebase configuration restored successfully."
 
-      # 3. Verify Gradle
+      # 3. Verify Gradle Wrapper
       - name: Verify Gradle Wrapper
         run: |
           if [ ! -f "./gradlew" ]; then
@@ -99,7 +105,7 @@ jobs:
         with:
           gradle-home-cache-cleanup: true
 
-      # 8. Gradle version
+      # 8. Check Gradle version
       - name: Check Gradle version
         run: ./gradlew --version
 
@@ -115,6 +121,8 @@ jobs:
       - name: Prepare Debug Keystore
         if: env.BUILD_TYPE == 'debug'
         run: |
+          set -e
+
           if [ ! -f "./debug.keystore" ]; then
             echo "Generating debug keystore..."
 
@@ -132,9 +140,10 @@ jobs:
           fi
 
           mkdir -p "$HOME/.android"
+
           cp ./debug.keystore "$HOME/.android/debug.keystore"
 
-          echo "=== Actual Debug Signing Certificate ==="
+          echo "=== Debug Keystore Certificate ==="
 
           keytool -list -v \
             -keystore "$HOME/.android/debug.keystore" \
@@ -142,7 +151,7 @@ jobs:
             -storepass android \
             | grep -E 'SHA1:|SHA256:'
 
-      # 11. Release Keystore
+      # 11. Prepare Release Keystore
       - name: Prepare Release Keystore
         if: env.BUILD_TYPE == 'release'
         env:
@@ -150,6 +159,8 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -e
+
           if [ -z "$RELEASE_KEYSTORE_BASE64" ] || \
              [ -z "$STORE_PASSWORD" ] || \
              [ -z "$KEY_PASSWORD" ]; then
@@ -183,19 +194,70 @@ jobs:
             --stacktrace \
             --no-daemon
 
-      # 14. Verify APK
-      - name: Verify APK
+      # 14. Verify actual Debug APK signing certificate
+      - name: Extract Actual APK SHA Fingerprints
+        if: env.BUILD_TYPE == 'debug'
+        shell: bash
         run: |
-          echo "=== APK Files ==="
-          find app/build/outputs/apk -name "*.apk" -type f
+          set -euo pipefail
 
-          if [ "$BUILD_TYPE" = "debug" ]; then
-            test -s app/build/outputs/apk/debug/*.apk
-          else
-            test -s app/build/outputs/apk/release/*.apk
+          APK=$(find app/build/outputs/apk/debug \
+            -type f -name "*.apk" | head -n 1)
+
+          if [ -z "$APK" ]; then
+            echo "::error::Debug APK not found."
+            exit 1
           fi
 
-      # 15. Diagnostics
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+
+          if [ ! -f "$APKSIGNER" ]; then
+            echo "::error::apksigner not found."
+            exit 1
+          fi
+
+          echo "=== Actual Debug APK ==="
+          echo "$APK"
+
+          echo "=== APK Signature Verification ==="
+
+          "$APKSIGNER" verify --verbose "$APK"
+
+          echo "=== ACTUAL APK CERTIFICATE SHA ==="
+
+          "$APKSIGNER" verify --print-certs "$APK" \
+            | grep -E \
+            'Signer #1 certificate SHA-1 digest|Signer #1 certificate SHA-256 digest'
+
+          echo "=== END CERTIFICATE REPORT ==="
+
+      # 15. Verify APK
+      - name: Verify APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "=== APK Files ==="
+
+          find app/build/outputs/apk \
+            -type f -name "*.apk"
+
+          if [ "$BUILD_TYPE" = "debug" ]; then
+            APK_DIR="app/build/outputs/apk/debug"
+          else
+            APK_DIR="app/build/outputs/apk/release"
+          fi
+
+          APK=$(find "$APK_DIR" -type f -name "*.apk" | head -n 1)
+
+          if [ -z "$APK" ] || [ ! -s "$APK" ]; then
+            echo "::error::APK missing or empty."
+            exit 1
+          fi
+
+          echo "APK verification passed: $APK"
+
+      # 16. Diagnostics
       - name: Print Build Diagnostics on Failure
         if: failure()
         run: |
@@ -216,7 +278,10 @@ jobs:
           ls -la
           ls -la app || true
 
-      # 16. Upload Debug APK
+          echo "=== APK Output ==="
+          find app/build/outputs/apk -type f || true
+
+      # 17. Upload Debug APK
       - name: Upload Debug APK Artifact
         if: success() && env.BUILD_TYPE == 'debug'
         uses: actions/upload-artifact@v4
@@ -226,7 +291,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # 17. Upload Release APK
+      # 18. Upload Release APK
       - name: Upload Release APK Artifact
         if: success() && env.BUILD_TYPE == 'release'
         uses: actions/upload-artifact@v4
