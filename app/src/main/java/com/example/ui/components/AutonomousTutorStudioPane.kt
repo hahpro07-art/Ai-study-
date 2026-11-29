@@ -226,8 +226,6 @@ fun AutonomousTutorStudioPane(
     val availableVoices by audioEngine.availableVoices.collectAsStateWithLifecycle()
     val installedEngines by audioEngine.installedEngines.collectAsStateWithLifecycle()
     val selectedVoiceId by audioEngine.selectedVoiceId.collectAsStateWithLifecycle()
-    val sherpaModelsState by audioEngine.sherpaModelsState.collectAsStateWithLifecycle()
-    val selectedSherpaModelId by audioEngine.selectedSherpaModelId.collectAsStateWithLifecycle()
     val activeSegmentIndex by audioEngine.activeSegmentIndex.collectAsStateWithLifecycle()
     val activeSegment by audioEngine.activeSegment.collectAsStateWithLifecycle()
     val segmentProgress by audioEngine.segmentProgress.collectAsStateWithLifecycle()
@@ -1364,7 +1362,7 @@ fun AutonomousTutorStudioPane(
         }
     }
 
-    // Real Offline Multi-Engine + Built-in Sherpa-ONNX Neural Voice Studio Sheet (zero cloud / Gemini TTS)
+    // Offline System TTS Voice Picker Sheet
     if (showVoicePicker) {
         VoicePickerSheet(
             diagnostics = diagnostics,
@@ -1374,13 +1372,6 @@ fun AutonomousTutorStudioPane(
             speechRate = speechRate,
             speechPitch = speechPitch,
             language = language,
-            sherpaModelsState = sherpaModelsState,
-            selectedSherpaModelId = selectedSherpaModelId,
-            onDownloadSherpaModel = { audioEngine.downloadSherpaModel(it) },
-            onCancelSherpaDownload = { audioEngine.cancelSherpaDownload(it) },
-            onSelectSherpaModel = { audioEngine.selectSherpaModel(it, resumeIfPlaying = true) },
-            onAuditionSherpaModel = { id, lang -> audioEngine.auditionSherpaModel(id, lang) },
-            onDeleteSherpaModel = { audioEngine.deleteSherpaModel(it) },
             onSelectVoice = { voice ->
                 audioEngine.selectLocalVoice(voice, resumeIfPlaying = true)
             },
@@ -1622,7 +1613,6 @@ private fun HybridAudioControlBar(
     onRefreshLocalTts: () -> Unit = {}
 ) {
     val backendBadgeText = when (diagnostics.activeBackend) {
-        AudioEngineBackend.SHERPA_ONNX_NEURAL_TTS -> if (isAr) "صوت Sherpa-ONNX العصبي (محلي 100%)" else "Sherpa-ONNX Neural TTS (Offline)"
         AudioEngineBackend.LOCAL_ANDROID_TTS -> if (isAr) "صوت محلي بدون إنترنت (Android TTS)" else "Offline Android TTS"
         AudioEngineBackend.CLOUD_GEMINI_TTS -> if (isAr) "صوت سحابي" else "Cloud TTS"
         AudioEngineBackend.INITIALIZING -> if (isAr) "جاري اكتشاف أصوات الجهاز..." else "Scanning Device Voices..."
@@ -1811,9 +1801,9 @@ private fun HybridAudioControlBar(
                     ) {
                         Text(
                             text = if (isAr)
-                                "المحرك النشط: $backendBadgeText • Sherpa-ONNX (عربي: ${if (diagnostics.sherpaArabicReady) "مثبت ✓" else "غير محمّل"} / إنجليزي: ${if (diagnostics.sherpaEnglishReady) "مثبت ✓" else "غير محمّل"}) • محرك الجهاز: ${diagnostics.localEnginePackage.ifBlank { "غير متاح" }}"
+                                "المحرك النشط: $backendBadgeText • محرك الجهاز: ${diagnostics.localEnginePackage.ifBlank { "غير متاح" }}"
                             else
-                                "Active Backend: $backendBadgeText • Sherpa-ONNX (AR: ${if (diagnostics.sherpaArabicReady) "Installed" else "Not Downloaded"} / EN: ${if (diagnostics.sherpaEnglishReady) "Installed" else "Not Downloaded"}) • Device Engine: ${diagnostics.localEnginePackage.ifBlank { "None" }}",
+                                "Active Backend: $backendBadgeText • Device Engine: ${diagnostics.localEnginePackage.ifBlank { "None" }}",
                             style = MaterialTheme.typography.labelSmall
                         )
                         if (diagnostics.lastCloudModelUsed.isNotBlank() || diagnostics.lastAudioMimeType.isNotBlank() || diagnostics.lastHttpStatusCode != null) {

@@ -248,7 +248,7 @@ object ScientificSpeechNormalizer {
      * Splits a mixed Arabic/English sentence into ordered language-tagged runs using
      * [com.example.domain.language.SpeechTextPreparationEngine], accurately isolating both
      * multi-word terms (e.g. "Central Nervous System", "Spinal Cord") and single scientific words
-     * (e.g. "Brain", "Mitochondria") for bilingual Sherpa-ONNX / local TTS switching.
+     * (e.g. "Brain", "Mitochondria") for bilingual local TTS switching.
      */
     fun splitBilingualSpeechRuns(
         text: String,

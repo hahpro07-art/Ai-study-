@@ -627,7 +627,7 @@ class AutonomousTutorAiClient(
 
     /**
      * Runs the independent Language Quality Control stage on generated board segments before they
-     * reach the Smartboard captions or Sherpa-ONNX TTS queue. Uses SHA-256 caching and keeps latency
+     * reach the Smartboard captions or TTS queue. Uses SHA-256 caching and keeps latency
      * bounded by running contextual AI QC on the primary explanation segment when enabled and fast
      * deterministic 4-stage LQC on all segments.
      */

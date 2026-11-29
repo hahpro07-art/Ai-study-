@@ -25,9 +25,6 @@
 -keep class android.speech.** { *; }
 -keep class com.example.domain.voice.** { *; }
 
-# Preserve Sherpa-ONNX native JNI classes and callbacks in Release APKs
--keep class com.k2fsa.sherpa.onnx.** { *; }
-
 # Preserve AI structured models and Room entities for serialization and Firebase AI Logic
 -keep class com.example.data.ai.** { *; }
 -keep class com.example.data.local.** { *; }

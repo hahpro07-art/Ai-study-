@@ -501,6 +501,8 @@ class StudyEngineUnitTest {
                 "gemini-4-neon",
                 "gemini-4-hydrogen",
                 "gemini-3.8-flash",
+                "gemini-3.6-flash",
+                "gemini-3.5-flash",
                 "gemini-3.5-flash-lite"
             ),
             carbonCascade
@@ -510,7 +512,7 @@ class StudyEngineUnitTest {
             selectedModel = com.example.data.ai.GeminiModelOption.GEMINI_3_8_FLASH,
             nowMs = now
         )
-        assertEquals(6, flashCascade.size)
+        assertEquals(8, flashCascade.size)
         assertEquals("gemini-3.8-flash", flashCascade.first())
         assertEquals("gemini-3.5-flash-lite", flashCascade.last())
 
@@ -532,7 +534,9 @@ class StudyEngineUnitTest {
         assertEquals("gemini-4-neon", afterQuotaFailover.first())
         assertEquals("gemini-4-hydrogen", afterQuotaFailover[1])
         assertEquals("gemini-3.8-flash", afterQuotaFailover[2])
-        assertEquals("gemini-3.5-flash-lite", afterQuotaFailover[3])
+        assertEquals("gemini-3.6-flash", afterQuotaFailover[3])
+        assertEquals("gemini-3.5-flash", afterQuotaFailover[4])
+        assertEquals("gemini-3.5-flash-lite", afterQuotaFailover[5])
 
         // After 50 seconds, Argon's 45s cooldown expires and it becomes available ahead of daily-exhausted Carbon
         val afterArgonReset = com.example.core.AiFallbackPolicy.buildCandidateModelIds(

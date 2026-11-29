@@ -900,14 +900,14 @@ class HybridAudioEngineUnitTest {
 
         val huaweiBasic = buildVoice("com.huawei.hiai", "Huawei HiAI TTS", "ar-xa-huawei-default", "ar-SA", 300)
         val googleNeuralHq = buildVoice("com.google.android.tts", "Google Speech Services", "ar-xa-x-arz-local", "ar-EG", 500)
-        val sherpaVits = buildVoice("com.k2fsa.sherpa.onnx.tts.engine", "Sherpa-ONNX Neural TTS", "ar_JO-kareem-medium-vits", "ar-JO", 500)
+        val piperVits = buildVoice("com.piper.tts.engine", "Piper Neural TTS", "ar_JO-kareem-medium-vits", "ar-JO", 500)
         val picoLegacy = buildVoice("com.svox.pico", "Pico TTS", "ar-basic", "ar", 200)
 
         val ranked = com.example.domain.voice.LocalVoiceQualityRanker.rankVoices(
-            voices = listOf(picoLegacy, huaweiBasic, googleNeuralHq, sherpaVits),
+            voices = listOf(picoLegacy, huaweiBasic, googleNeuralHq, piperVits),
             preferredLanguage = AppLanguage.AR
         )
-        assertEquals("Sherpa-ONNX Neural VITS must rank #1", sherpaVits.id, ranked[0].id)
+        assertEquals("Piper Neural VITS must rank #1", piperVits.id, ranked[0].id)
         assertTrue(ranked[0].isNeuralCandidate)
         assertTrue("Google HQ local must outrank basic Huawei HiAI", googleNeuralHq.qualityScore > huaweiBasic.qualityScore)
         assertTrue("Huawei HiAI must outrank legacy Pico", huaweiBasic.qualityScore > picoLegacy.qualityScore)
@@ -955,26 +955,22 @@ class HybridAudioEngineUnitTest {
     }
 
     @Test
-    fun audioBackendSelectorPrioritizesSherpaOnnxOverLocalAndNeverCallsCloudInOfflineMode() {
-        val diagBothReady = AudioDiagnostics(
-            sherpaArabicReady = true,
-            sherpaEnglishReady = false,
+    fun audioBackendSelectorUsesLocalAndNeverCallsCloudInOfflineMode() {
+        val diagLocalReady = AudioDiagnostics(
             localReady = true,
             localArabicSupported = true,
             localEnglishSupported = true
         )
         assertEquals(
-            AudioEngineBackend.SHERPA_ONNX_NEURAL_TTS,
-            AudioBackendSelector.choosePrimaryBackend(diagBothReady, AppLanguage.AR, isOnline = true, offlineOnlyMode = true)
+            AudioEngineBackend.LOCAL_ANDROID_TTS,
+            AudioBackendSelector.choosePrimaryBackend(diagLocalReady, AppLanguage.AR, isOnline = true, offlineOnlyMode = true)
         )
-        // English falls back smoothly to local Android TTS when only Sherpa Arabic is downloaded
         assertEquals(
             AudioEngineBackend.LOCAL_ANDROID_TTS,
-            AudioBackendSelector.choosePrimaryBackend(diagBothReady, AppLanguage.EN, isOnline = true, offlineOnlyMode = true)
+            AudioBackendSelector.choosePrimaryBackend(diagLocalReady, AppLanguage.EN, isOnline = true, offlineOnlyMode = true)
         )
 
         val diagNoneReady = AudioDiagnostics(
-            sherpaArabicReady = false,
             localReady = true,
             localArabicSupported = false
         )
@@ -982,41 +978,6 @@ class HybridAudioEngineUnitTest {
             AudioEngineBackend.UNAVAILABLE,
             AudioBackendSelector.choosePrimaryBackend(diagNoneReady, AppLanguage.AR, isOnline = true, offlineOnlyMode = true)
         )
-    }
-
-    @Test
-    fun sherpaVoiceCatalogSanitizesPathsConvertsPcmAndSelectsPreferredModel() {
-        // Zip-Slip path traversal protection
-        assertNull(com.example.domain.voice.SherpaVoiceCatalog.sanitizeTarEntryRelativePath("../evil.onnx"))
-        assertNull(com.example.domain.voice.SherpaVoiceCatalog.sanitizeTarEntryRelativePath("model/../../etc/passwd"))
-        assertEquals(
-            "vits-piper-ar_JO-kareem-medium/ar_JO-kareem-medium.onnx",
-            com.example.domain.voice.SherpaVoiceCatalog.sanitizeTarEntryRelativePath("./vits-piper-ar_JO-kareem-medium/ar_JO-kareem-medium.onnx")
-        )
-
-        // Float -> PCM16 LE conversion & real RMS amplitude extraction
-        val samples = floatArrayOf(0f, 0.5f, -0.5f, 1.0f, -1.0f)
-        val pcm16 = com.example.domain.voice.SherpaVoiceCatalog.floatSamplesToPcm16Le(samples)
-        assertEquals(samples.size * 2, pcm16.size)
-        val rms = com.example.domain.voice.SherpaVoiceCatalog.computeRmsAmplitude(samples)
-        assertTrue("Expected positive RMS amplitude, got $rms", rms > 0.5f && rms <= 1.0f)
-        assertEquals(0f, com.example.domain.voice.SherpaVoiceCatalog.computeRmsAmplitude(floatArrayOf(0f, 0f, 0f)), 0.001f)
-
-        // Model selection honors preference and falls back to highest quality installed for language
-        val installed = setOf("vits-piper-ar_JO-kareem-low", "vits-piper-ar_JO-kareem-medium")
-        val pickedDefault = com.example.domain.voice.SherpaVoiceCatalog.chooseInstalledModelForLanguage(
-            installedModelIds = installed,
-            preferredModelId = "",
-            language = AppLanguage.AR
-        )
-        assertEquals("vits-piper-ar_JO-kareem-medium", pickedDefault?.id)
-
-        val pickedPreferred = com.example.domain.voice.SherpaVoiceCatalog.chooseInstalledModelForLanguage(
-            installedModelIds = installed,
-            preferredModelId = "vits-piper-ar_JO-kareem-low",
-            language = AppLanguage.AR
-        )
-        assertEquals("vits-piper-ar_JO-kareem-low", pickedPreferred?.id)
     }
 }
 

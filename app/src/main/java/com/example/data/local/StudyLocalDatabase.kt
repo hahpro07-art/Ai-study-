@@ -16,7 +16,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LocalArtifactEntity::class,
         LocalFlashcardEntity::class,
         LocalQuizResultEntity::class,
+        LocalConversationEntity::class,
         LocalChatMessageEntity::class,
+        ChunkEmbeddingEntity::class,
         LocalActivityEntity::class,
         HomeworkSolutionEntity::class,
         TopicMasteryEntity::class,
@@ -38,7 +40,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         OcrResultCacheEntity::class,
         DocumentProcessingJobEntity::class
     ],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 abstract class StudyLocalDatabase : RoomDatabase() {
@@ -664,6 +666,114 @@ abstract class StudyLocalDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Non-destructive migration from v10 -> v11:
+         * 1. Creates `local_conversations` for separated, searchable, pinnable tutor threads.
+         * 2. Expands `local_chat_messages` with `conversationId`, `userId`, `attachmentsJson`,
+         *    `modelUsed`, and `requestedModelId` without deleting any existing rows.
+         * 3. Automatically migrates every existing subject's legacy `local_chat_messages` into a
+         *    preserved conversation (`conv_legacy_<subjectId>`) so zero prior messages are lost.
+         * 4. Creates `chunk_embeddings` for cached real Gemini semantic embeddings.
+         */
+        internal val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `local_conversations` (
+                        `id` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        `userId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `linkedDocumentId` TEXT NOT NULL,
+                        `linkedDocumentName` TEXT NOT NULL,
+                        `lastMessagePreview` TEXT NOT NULL,
+                        `messageCount` INTEGER NOT NULL,
+                        `isPinned` INTEGER NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_conversations_subjectId_isPinned_updatedAtMillis` ON `local_conversations` (`subjectId`, `isPinned`, `updatedAtMillis`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_conversations_updatedAtMillis` ON `local_conversations` (`updatedAtMillis`)")
+
+                db.execSQL("ALTER TABLE `local_chat_messages` ADD COLUMN `conversationId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `local_chat_messages` ADD COLUMN `userId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `local_chat_messages` ADD COLUMN `attachmentsJson` TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE `local_chat_messages` ADD COLUMN `modelUsed` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE `local_chat_messages` ADD COLUMN `requestedModelId` TEXT NOT NULL DEFAULT ''")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_local_chat_messages_conversationId_createdAtMillis` ON `local_chat_messages` (`conversationId`, `createdAtMillis`)")
+
+                // Preserve ALL pre-existing flat subject chat messages by synthesizing one legacy conversation per subjectId
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `local_conversations` (
+                        `id`, `subjectId`, `userId`, `title`, `linkedDocumentId`, `linkedDocumentName`,
+                        `lastMessagePreview`, `messageCount`, `isPinned`, `createdAtMillis`, `updatedAtMillis`
+                    )
+                    SELECT
+                        'conv_legacy_' || m.`subjectId`,
+                        m.`subjectId`,
+                        '',
+                        COALESCE(
+                            (SELECT substr(trim(m2.`content`), 1, 64)
+                             FROM `local_chat_messages` m2
+                             WHERE m2.`subjectId` = m.`subjectId` AND m2.`senderRole` = 'USER' AND length(trim(m2.`content`)) > 0
+                             ORDER BY m2.`createdAtMillis` ASC LIMIT 1),
+                            'Previous Conversation'
+                        ),
+                        '',
+                        COALESCE(
+                            (SELECT m4.`scopeFileName`
+                             FROM `local_chat_messages` m4
+                             WHERE m4.`subjectId` = m.`subjectId` AND length(trim(m4.`scopeFileName`)) > 0
+                             ORDER BY m4.`createdAtMillis` DESC LIMIT 1),
+                            ''
+                        ),
+                        COALESCE(
+                            (SELECT substr(trim(m3.`content`), 1, 140)
+                             FROM `local_chat_messages` m3
+                             WHERE m3.`subjectId` = m.`subjectId`
+                             ORDER BY m3.`createdAtMillis` DESC LIMIT 1),
+                            ''
+                        ),
+                        COUNT(*),
+                        0,
+                        MIN(m.`createdAtMillis`),
+                        MAX(m.`createdAtMillis`)
+                    FROM `local_chat_messages` m
+                    WHERE length(trim(m.`subjectId`)) > 0
+                    GROUP BY m.`subjectId`
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "UPDATE `local_chat_messages` SET `conversationId` = 'conv_legacy_' || `subjectId` " +
+                        "WHERE (`conversationId` IS NULL OR `conversationId` = '') AND length(trim(`subjectId`)) > 0"
+                )
+
+                // Persistent semantic chunk embedding cache for hybrid RAG
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `chunk_embeddings` (
+                        `chunkKey` TEXT NOT NULL,
+                        `chunkId` TEXT NOT NULL,
+                        `documentId` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        `contentHash` TEXT NOT NULL,
+                        `embeddingModel` TEXT NOT NULL,
+                        `dimensions` INTEGER NOT NULL,
+                        `vectorJson` TEXT NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`chunkKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_chunk_embeddings_documentId_embeddingModel` ON `chunk_embeddings` (`documentId`, `embeddingModel`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_chunk_embeddings_subjectId_embeddingModel` ON `chunk_embeddings` (`subjectId`, `embeddingModel`)")
+            }
+        }
+
         fun getInstance(context: Context): StudyLocalDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -679,9 +789,9 @@ abstract class StudyLocalDatabase : RoomDatabase() {
                     MIGRATION_6_7,
                     MIGRATION_7_8,
                     MIGRATION_8_9,
-                    MIGRATION_9_10
+                    MIGRATION_9_10,
+                    MIGRATION_10_11
                 )
-                    .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }
             }

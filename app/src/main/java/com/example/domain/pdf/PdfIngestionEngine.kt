@@ -415,7 +415,8 @@ class PdfIngestionEngine(
                                 val bitmap = pageRenderer.renderPageBitmap(
                                     copied.localFile,
                                     draft.pageNumber - 1,
-                                    targetWidthPx = recommendedWidth
+                                    targetWidthPx = recommendedWidth,
+                                    useCache = false
                                 )
                                 if (bitmap != null) {
                                     try {
@@ -683,7 +684,7 @@ class PdfIngestionEngine(
         val bitmap = if (pdfFile.docFormat.equals("IMAGE", ignoreCase = true)) {
             MultiFormatDocumentExtractor.decodeSampledImageBitmap(file, adaptiveWidth)
         } else {
-            pageRenderer.renderPageBitmap(file, pageNumber - 1, targetWidthPx = adaptiveWidth)
+            pageRenderer.renderPageBitmap(file, pageNumber - 1, targetWidthPx = adaptiveWidth, useCache = false)
         } ?: throw IllegalStateException("Could not render page or image for Vision OCR.")
 
         val docFingerprint = pdfFile.contentHash.ifBlank { pdfFile.id }
@@ -744,7 +745,7 @@ class PdfIngestionEngine(
                 if (verification.shouldEscalateToStrongerModel) {
                     Log.i(INGEST_TAG, "Escalating OCR for ${pdfFile.displayName} p.$pageNumber (score=${verification.confidenceScore}): ${verification.warnings.joinToString("; ")}")
                     val highResBitmap = if (!pdfFile.docFormat.equals("IMAGE", ignoreCase = true) && adaptiveWidth < 1440) {
-                        pageRenderer.renderPageBitmap(file, pageNumber - 1, targetWidthPx = 1440)
+                        pageRenderer.renderPageBitmap(file, pageNumber - 1, targetWidthPx = 1440, useCache = false)
                     } else null
                     try {
                         val escalationResult = aiService.ocrAndAnalyzePage(
@@ -1024,10 +1025,14 @@ class PdfIngestionEngine(
     ): Int {
         val files = localDao.getPdfFiles(subjectId)
         val filesById = files.associateBy { it.id }
+        files.forEach { file ->
+            if (file.docFormat.equals("PDF", ignoreCase = true) && file.pageCount > 0) {
+                runCatching { ensureAllPdfPageRowsExist(file) }
+            }
+        }
         val pages = localDao.getPagesForSubject(subjectId)
         val pendingPages = pages.filter { p ->
-            !p.ocrProcessed &&
-                NativePdfTextExtractor.isLowQualityOrGarbledText(p.extractedText) &&
+            DocumentStructureExtractor.pageNeedsVisionOcr(p) &&
                 filesById.containsKey(p.pdfFileId)
         }.take(maxPagesPerPass)
 

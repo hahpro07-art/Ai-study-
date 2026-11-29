@@ -112,7 +112,9 @@ data class PdfSourceAnchor(
     val normalizedBoundingBox: NormalizedPdfRect? = null,
     val boundingBoxes: List<NormalizedPdfRect> = emptyList(),
     val anchorType: SourceAnchorType = SourceAnchorType.PAGE_APPROXIMATE,
-    val sourceConfidence: Float = 0.85f
+    val sourceConfidence: Float = 0.85f,
+    val documentFingerprint: String = "",
+    val chunkId: String = ""
 ) {
     val effectiveBoundingBoxes: List<NormalizedPdfRect>
         get() = when {
@@ -143,6 +145,8 @@ data class PdfSourceAnchor(
         put("page", pageNumber.coerceAtLeast(1))
         if (extractedText.isNotBlank()) put("text", extractedText.take(320))
         if (exactQuote.isNotBlank()) put("quote", exactQuote.take(280))
+        if (documentFingerprint.isNotBlank()) put("docFp", documentFingerprint.take(64))
+        if (chunkId.isNotBlank()) put("chunkId", chunkId.take(96))
         primaryBoundingBox?.let { put("bbox", it.toJsonObject()) }
         if (boundingBoxes.isNotEmpty()) {
             put("bboxes", JSONArray().apply {
@@ -158,7 +162,7 @@ data class PdfSourceAnchor(
      * while remaining 100% compatible with legacy `fileName|pageNumber` readers.
      */
     fun toStorageString(): String {
-        if (documentId.isBlank() && exactQuote.isBlank() && primaryBoundingBox == null) {
+        if (documentId.isBlank() && exactQuote.isBlank() && primaryBoundingBox == null && documentFingerprint.isBlank() && chunkId.isBlank()) {
             return "${documentName}|${pageNumber.coerceAtLeast(1)}"
         }
         return runCatching { toJsonObject().toString() }.getOrElse {
@@ -166,7 +170,9 @@ data class PdfSourceAnchor(
             val bboxPart = primaryBoundingBox?.let {
                 ",\"bbox\":{\"x\":${it.x},\"y\":${it.y},\"w\":${it.width},\"h\":${it.height}}"
             }.orEmpty()
-            "{\"id\":\"${esc(anchorId)}\",\"docId\":\"${esc(documentId)}\",\"file\":\"${esc(documentName)}\",\"page\":${pageNumber.coerceAtLeast(1)},\"text\":\"${esc(extractedText.take(320))}\",\"quote\":\"${esc(exactQuote.take(280))}\",\"type\":\"${anchorType.name}\",\"conf\":$sourceConfidence$bboxPart}"
+            val fpPart = if (documentFingerprint.isNotBlank()) ",\"docFp\":\"${esc(documentFingerprint.take(64))}\"" else ""
+            val chunkPart = if (chunkId.isNotBlank()) ",\"chunkId\":\"${esc(chunkId.take(96))}\"" else ""
+            "{\"id\":\"${esc(anchorId)}\",\"docId\":\"${esc(documentId)}\",\"file\":\"${esc(documentName)}\",\"page\":${pageNumber.coerceAtLeast(1)},\"text\":\"${esc(extractedText.take(320))}\",\"quote\":\"${esc(exactQuote.take(280))}\",\"type\":\"${anchorType.name}\",\"conf\":$sourceConfidence$fpPart$chunkPart$bboxPart}"
         }
     }
 
@@ -227,7 +233,9 @@ data class PdfSourceAnchor(
                     resolvedType
                 },
                 sourceConfidence = obj.optDouble("conf", obj.optDouble("sourceConfidence", 0.85))
-                    .toFloat().coerceIn(0.1f, 1.0f)
+                    .toFloat().coerceIn(0.1f, 1.0f),
+                documentFingerprint = obj.optString("docFp", obj.optString("documentFingerprint")).trim(),
+                chunkId = obj.optString("chunkId").trim()
             )
         }
 
@@ -262,6 +270,8 @@ data class PdfSourceAnchor(
             val quote = strField("quote").ifBlank { strField("exactQuote") }
             val text = strField("text").ifBlank { strField("extractedText") }
             val rawType = strField("type").ifBlank { strField("anchorType") }
+            val docFp = strField("docFp").ifBlank { strField("documentFingerprint") }
+            val chunkId = strField("chunkId")
             val conf = Regex("\"(?:conf|sourceConfidence)\"\\s*:\\s*([0-9.]+)").find(json)
                 ?.groupValues?.getOrNull(1)?.toFloatOrNull()?.coerceIn(0.1f, 1f) ?: 0.85f
 
@@ -288,7 +298,9 @@ data class PdfSourceAnchor(
                 normalizedBoundingBox = bbox,
                 boundingBoxes = listOfNotNull(bbox),
                 anchorType = resolvedType,
-                sourceConfidence = conf
+                sourceConfidence = conf,
+                documentFingerprint = docFp,
+                chunkId = chunkId
             )
         }.getOrNull()
     }

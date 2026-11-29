@@ -11,7 +11,7 @@ import java.security.MessageDigest
 /**
  * Independent 4-Stage `Language Quality Control` Engine for ScholarAI.
  *
- * Runs AFTER content generation and BEFORE display or Sherpa-ONNX speech synthesis:
+ * Runs AFTER content generation and BEFORE display or TTS speech synthesis:
  *  - Stage A (`Grammar Check`): spelling, punctuation, spacing, duplicate words, structural cleanliness.
  *  - Stage B (`Academic Review`): scientific accuracy priority #1, terminology fidelity via [ScientificGlossary],
  *    meaning preservation, and detection of source ambiguity/contradiction notes.
@@ -84,7 +84,7 @@ object LanguageQualityControlEngine {
      *  1. Deterministic local rules (always runs, fast, zero network required).
      *  2. Optional AI-assisted contextual review via [aiJsonExecutor] (checks Arabic grammar/morphology,
      *     gender/number agreement, verb-subject agreement, academic terminology, and meaning fidelity).
-     *  3. Structured Speech Text Preparation for Sherpa-ONNX.
+     *  3. Structured Speech Text Preparation for TTS playback.
      *
      * Results are cached by content hash; repeated calls return immediately with `fromCache = true`
      * and 0 AI invocations.
@@ -294,7 +294,7 @@ object LanguageQualityControlEngine {
 
         // STAGE D: Final Review & Speech Text Preparation (strict separation display vs speech)
         // Strip fenced code blocks from the original input BEFORE EducationalTextFormatter removes
-        // fence markers so source code lines never leak into spoken Sherpa-ONNX narration.
+        // fence markers so source code lines never leak into spoken TTS narration.
         val codeFreeForSpeech = normalizeDisplayPunctuation(
             EducationalTextFormatter.sanitizeStudentText(fencedCodeBlockRegex.replace(rawText, " ")),
             detected

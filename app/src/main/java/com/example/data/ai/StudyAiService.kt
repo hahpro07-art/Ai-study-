@@ -281,7 +281,11 @@ class StudyAiService(
         transport: String = "FIREBASE_SDK",
         retryAttempt: Int = 0,
         payloadHash: String = "",
-        auditContext: AiCallAuditContext = AiCallAuditContext()
+        auditContext: AiCallAuditContext = AiCallAuditContext(),
+        requestedModelId: String = modelId,
+        wasFallback: Boolean = false,
+        wasRouted: Boolean = false,
+        routingNote: String = ""
     ) {
         val safeTotal = if (usageMetadataAvailable) {
             if (total > 0) total else (prompt + output + thoughtsTokens)
@@ -318,7 +322,11 @@ class StudyAiService(
                     cachedContentTokens = if (usageMetadataAvailable) cachedContentTokens else 0,
                     finishReason = finishReason,
                     payloadHash = payloadHash,
-                    errorMessage = errorMessage.take(240)
+                    errorMessage = errorMessage.take(240),
+                    requestedModelId = requestedModelId.ifBlank { modelId },
+                    wasFallback = wasFallback,
+                    wasRouted = wasRouted,
+                    routingNote = routingNote
                 )
             )
         }
@@ -387,7 +395,11 @@ class StudyAiService(
         transport: String = "FIREBASE_SDK",
         retryAttempt: Int = 0,
         payloadHash: String = "",
-        auditContext: AiCallAuditContext = AiCallAuditContext()
+        auditContext: AiCallAuditContext = AiCallAuditContext(),
+        requestedModelId: String = modelId,
+        wasFallback: Boolean = false,
+        wasRouted: Boolean = false,
+        routingNote: String = ""
     ) {
         val available = meta != null
         val prompt = meta?.promptTokenCount ?: 0
@@ -418,7 +430,11 @@ class StudyAiService(
             transport = transport,
             retryAttempt = retryAttempt,
             payloadHash = payloadHash,
-            auditContext = auditContext
+            auditContext = auditContext,
+            requestedModelId = requestedModelId,
+            wasFallback = wasFallback,
+            wasRouted = wasRouted,
+            routingNote = routingNote
         )
     }
 
@@ -1022,7 +1038,11 @@ class StudyAiService(
                     transport = "DIRECT_REST",
                     retryAttempt = restAttemptCount,
                     payloadHash = payloadHash,
-                    auditContext = auditContext
+                    auditContext = auditContext,
+                    requestedModelId = res.requestedModelId,
+                    wasFallback = res.wasFallback,
+                    wasRouted = res.wasRouted,
+                    routingNote = res.routingNote
                 )
                 if (isTruncated && propagateMaxTokens) {
                     throw MaxTokensTruncatedException(res.modelUsed, res.text.trim())
@@ -1091,7 +1111,11 @@ class StudyAiService(
                             transport = "DIRECT_REST",
                             retryAttempt = restAttemptCount + 1,
                             payloadHash = payloadHash,
-                            auditContext = auditContext
+                            auditContext = auditContext,
+                            requestedModelId = compactRes.requestedModelId,
+                            wasFallback = compactRes.wasFallback,
+                            wasRouted = compactRes.wasRouted,
+                            routingNote = compactRes.routingNote
                         )
                         return@withContext extractJsonObject(compactRes.text.trim())
                     }
@@ -1145,6 +1169,11 @@ class StudyAiService(
                 val isTruncated = isTokenLimitFinishReason(finishReason)
                 if (!text.isNullOrBlank()) {
                     AiFallbackPolicy.markModelHealthy(modelId)
+                    val sdkExec = AiFallbackPolicy.resolveExecutionMetadata(
+                        requestedModelId = selectedModel.modelId,
+                        attemptedModelId = modelId,
+                        reportedModelVersion = ""
+                    )
                     emitUsage(
                         modelId = modelId,
                         taskLabel = taskLabel,
@@ -1159,7 +1188,11 @@ class StudyAiService(
                         transport = "FIREBASE_SDK",
                         retryAttempt = idx,
                         payloadHash = payloadHash,
-                        auditContext = auditContext
+                        auditContext = auditContext,
+                        requestedModelId = sdkExec.requestedModelId,
+                        wasFallback = sdkExec.wasFallback,
+                        wasRouted = sdkExec.wasRouted,
+                        routingNote = sdkExec.routingNote
                     )
                     if (isTruncated && propagateMaxTokens) {
                         throw MaxTokensTruncatedException(modelId, text)
@@ -1454,7 +1487,11 @@ class StudyAiService(
                                 transport = "DIRECT_REST",
                                 retryAttempt = restRetryAttempt,
                                 payloadHash = payloadHash,
-                                auditContext = auditContext
+                                auditContext = auditContext,
+                                requestedModelId = usage.requestedModelId.ifBlank { selectedModel.modelId },
+                                wasFallback = usage.wasFallback,
+                                wasRouted = usage.wasRouted,
+                                routingNote = usage.routingNote
                             )
                         }
                     ),
@@ -1543,7 +1580,11 @@ class StudyAiService(
                                     transport = "DIRECT_REST",
                                     retryAttempt = restRetryAttempt + 1,
                                     payloadHash = payloadHash,
-                                    auditContext = auditContext
+                                    auditContext = auditContext,
+                                    requestedModelId = usage.requestedModelId.ifBlank { selectedModel.modelId },
+                                    wasFallback = usage.wasFallback,
+                                    wasRouted = usage.wasRouted,
+                                    routingNote = usage.routingNote
                                 )
                             }
                         ),
@@ -2105,11 +2146,30 @@ class StudyAiService(
 
         val effectiveTimeoutMs = timeoutMs.coerceAtLeast(22_000L)
         val boundedWidth = adaptiveWidthPx.coerceIn(960, 1440)
-        val primaryJpegBytes = encodeBitmapForVisionJpeg(bitmap, maxWidthPx = boundedWidth, quality = 78)
-        val compactJpegBytes by lazy { encodeBitmapForVisionJpeg(bitmap, maxWidthPx = 920, quality = 64) }
+        val rawPrimaryJpeg = encodeBitmapForVisionJpeg(bitmap, maxWidthPx = boundedWidth, quality = 78)
+        val primaryInlinePart = if (isValidJpegBytes(rawPrimaryJpeg)) {
+            RestInlinePart(mimeType = "image/jpeg", bytes = rawPrimaryJpeg)
+        } else {
+            val pngBytes = encodeBitmapForVisionPng(bitmap, maxWidthPx = boundedWidth.coerceAtMost(1024))
+            if (pngBytes.isEmpty()) {
+                throw IllegalStateException("Failed to encode page bitmap for Vision OCR ($fileName p.$pageNumber).")
+            }
+            RestInlinePart(mimeType = "image/png", bytes = pngBytes)
+        }
+        val compactInlinePart by lazy {
+            val jpeg = encodeBitmapForVisionJpeg(bitmap, maxWidthPx = 920, quality = 64)
+            if (isValidJpegBytes(jpeg)) {
+                RestInlinePart(mimeType = "image/jpeg", bytes = jpeg)
+            } else {
+                RestInlinePart(mimeType = "image/png", bytes = encodeBitmapForVisionPng(bitmap, maxWidthPx = 800))
+            }
+        }
+        val pngFallbackPart by lazy {
+            RestInlinePart(mimeType = "image/png", bytes = encodeBitmapForVisionPng(bitmap, maxWidthPx = 800))
+        }
         val estInputTokens = TokenEstimator.estimateTextTokens(prompt) +
             TokenEstimator.estimateImageTokens(boundedWidth, ((bitmap.height.toFloat() / bitmap.width.coerceAtLeast(1)) * boundedWidth).toInt())
-        val payloadHash = TokenEstimator.shortSha256("$fileName|p$pageNumber|${primaryJpegBytes.size}|$isEscalationPass")
+        val payloadHash = TokenEstimator.shortSha256("$fileName|p$pageNumber|${primaryInlinePart.bytes.size}|$isEscalationPass")
 
         fun parseOcrOutcome(raw: String, modelLabel: String): Pair<String, Boolean> {
             val cleaned = raw
@@ -2128,6 +2188,7 @@ class StudyAiService(
 
         val customApiKey = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
         val ocrCandidates = GeminiThinkingConfigResolver.buildOcrCandidateModelIds(effectiveOcrModel, selectedModel)
+        var customKeyPrimaryError: Throwable? = null
         if (customApiKey.isNotEmpty()) {
             val perRequestReadTimeout = (effectiveTimeoutMs * 0.72).toInt().coerceIn(12_000, 26_000)
             var firstError: Throwable? = null
@@ -2136,13 +2197,13 @@ class StudyAiService(
                     GeminiDirectRestClient.generateContent(
                         apiKey = customApiKey,
                         modelCandidates = ocrCandidates,
-                        inlineParts = listOf(RestInlinePart(mimeType = "image/jpeg", bytes = primaryJpegBytes)),
+                        inlineParts = listOf(primaryInlinePart),
                         textPrompt = prompt,
                         responseSchemaKey = null,
                         readTimeoutMs = perRequestReadTimeout,
                         maxOutputTokens = 4096,
                         thinkingBudget = resolvedThinking.thinkingBudget,
-                        maxCascadeModels = 6,
+                        maxCascadeModels = 10,
                         onAttemptFailed = { failedModel, statusCode, errMsg ->
                             emitUsageValues(
                                 modelId = failedModel,
@@ -2182,7 +2243,11 @@ class StudyAiService(
                     thinkingConfigLabel = GeminiThinkingConfigResolver.resolve(res.modelUsed, ocrTaskProfile).label,
                     transport = "DIRECT_REST",
                     payloadHash = payloadHash,
-                    auditContext = auditContext
+                    auditContext = auditContext,
+                    requestedModelId = res.requestedModelId,
+                    wasFallback = res.wasFallback,
+                    wasRouted = res.wasRouted,
+                    routingNote = res.routingNote
                 )
                 return@withContext parsed
             } catch (e: CancellationException) {
@@ -2206,161 +2271,203 @@ class StudyAiService(
                 firstError = e
                 Log.w(AI_TAG, "Custom API Vision OCR failed for $fileName p.$pageNumber; retrying compact image", e)
             }
+            customKeyPrimaryError = firstError
 
             if (!isOnlineProvider()) throw firstError ?: java.io.IOException("Device is offline.")
-            val compactParsed = try {
-                val compactRes = withTimeout(FALLBACK_TIMEOUT_MS.coerceAtLeast(22_000L)) {
-                    GeminiDirectRestClient.generateContent(
-                        apiKey = customApiKey,
-                        modelCandidates = ocrCandidates,
-                        inlineParts = listOf(RestInlinePart(mimeType = "image/jpeg", bytes = compactJpegBytes)),
-                        textPrompt = prompt,
-                        responseSchemaKey = null,
-                        readTimeoutMs = 18_000,
-                        maxOutputTokens = 4096,
-                        thinkingBudget = null,
-                        maxCascadeModels = 6
-                    )
-                }
-                val parsed = parseOcrOutcome(compactRes.text, compactRes.modelUsed)
-                emitUsageValues(
-                    modelId = compactRes.modelUsed,
-                    taskLabel = ocrTaskLabel,
-                    prompt = compactRes.usage.promptTokens,
-                    output = compactRes.usage.outputTokens,
-                    total = compactRes.usage.totalTokens,
-                    usageMetadataAvailable = compactRes.usage.usageMetadataAvailable,
-                    durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
-                    retried = true,
-                    retryReason = "CompactJpegRetry",
-                    thoughtsTokens = compactRes.usage.thoughtsTokens,
-                    cachedContentTokens = compactRes.usage.cachedContentTokens,
-                    estimatedInputTokens = estInputTokens,
-                    finishReason = compactRes.usage.finishReason,
-                    status = "SUCCESS",
-                    thinkingConfigLabel = GeminiThinkingConfigResolver.resolve(compactRes.modelUsed, ocrTaskProfile).label,
-                    transport = "DIRECT_REST",
-                    retryAttempt = 1,
-                    payloadHash = payloadHash,
-                    auditContext = auditContext
-                )
-                parsed
-            } catch (e: CancellationException) {
-                if (e !is TimeoutCancellationException) throw e
-                null
-            } catch (e: Exception) {
-                Log.w(AI_TAG, "Custom API Vision OCR compact retry failed for $fileName p.$pageNumber; falling back to Firebase AI Logic", e)
-                null
+            val retryPart = if ((firstError as? GeminiApiHttpException)?.statusCode == 400 && primaryInlinePart.mimeType == "image/jpeg") {
+                if (pngFallbackPart.bytes.isNotEmpty()) pngFallbackPart else compactInlinePart
+            } else {
+                compactInlinePart
             }
+            val compactParsed = if (retryPart.bytes.isNotEmpty()) {
+                try {
+                    val compactRes = withTimeout(FALLBACK_TIMEOUT_MS.coerceAtLeast(22_000L)) {
+                        GeminiDirectRestClient.generateContent(
+                            apiKey = customApiKey,
+                            modelCandidates = ocrCandidates,
+                            inlineParts = listOf(retryPart),
+                            textPrompt = prompt,
+                            responseSchemaKey = null,
+                            readTimeoutMs = 20_000,
+                            maxOutputTokens = 4096,
+                            thinkingBudget = null,
+                            maxCascadeModels = 10
+                        )
+                    }
+                    val parsed = parseOcrOutcome(compactRes.text, compactRes.modelUsed)
+                    emitUsageValues(
+                        modelId = compactRes.modelUsed,
+                        taskLabel = ocrTaskLabel,
+                        prompt = compactRes.usage.promptTokens,
+                        output = compactRes.usage.outputTokens,
+                        total = compactRes.usage.totalTokens,
+                        usageMetadataAvailable = compactRes.usage.usageMetadataAvailable,
+                        durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                        retried = true,
+                        retryReason = if (retryPart.mimeType == "image/png") "PngRescueRetry" else "CompactJpegRetry",
+                        thoughtsTokens = compactRes.usage.thoughtsTokens,
+                        cachedContentTokens = compactRes.usage.cachedContentTokens,
+                        estimatedInputTokens = estInputTokens,
+                        finishReason = compactRes.usage.finishReason,
+                        status = "SUCCESS",
+                        thinkingConfigLabel = GeminiThinkingConfigResolver.resolve(compactRes.modelUsed, ocrTaskProfile).label,
+                        transport = "DIRECT_REST",
+                        retryAttempt = 1,
+                        payloadHash = payloadHash,
+                        auditContext = auditContext,
+                        requestedModelId = compactRes.requestedModelId,
+                        wasFallback = compactRes.wasFallback,
+                        wasRouted = compactRes.wasRouted,
+                        routingNote = compactRes.routingNote
+                    )
+                    parsed
+                } catch (e: CancellationException) {
+                    if (e !is TimeoutCancellationException) throw e
+                    null
+                } catch (e: Exception) {
+                    customKeyPrimaryError = e
+                    Log.w(AI_TAG, "Custom API Vision OCR compact/PNG retry failed for $fileName p.$pageNumber; falling back to Firebase AI Logic", e)
+                    null
+                }
+            } else null
             if (compactParsed != null) {
                 return@withContext compactParsed
             }
         }
 
-        // Firebase AI Logic SDK OCR cascade (prioritizing cost-efficient Flash-Lite -> 3.8-Flash -> Hydrogen -> selectedModel)
-        var lastError: Throwable? = null
-        for ((idx, ocrModelId) in ocrCandidates.take(3).withIndex()) {
+        // Firebase AI Logic SDK OCR cascade (prioritizing cost-efficient Flash-Lite -> 3.8-Flash -> 3.6-Flash -> Hydrogen -> selectedModel)
+        var lastError: Throwable? = customKeyPrimaryError
+        for ((idx, ocrModelId) in ocrCandidates.take(6).withIndex()) {
             if (!isOnlineProvider()) {
                 lastError = java.io.IOException("Connection lost during Vision OCR.")
                 break
             }
-            val attemptStart = System.currentTimeMillis()
-            val candidateThinking = GeminiThinkingConfigResolver.resolve(ocrModelId, ocrTaskProfile)
-            val ocrModel = getGeneralModel(ocrModelId, ocrTaskProfile, maxOutputTokensLimit = 4096)
-            val payloadBytes = if (idx == 0) primaryJpegBytes else compactJpegBytes
+            val payloadPart = if (idx == 0) primaryInlinePart else compactInlinePart
+            if (payloadPart.bytes.isEmpty()) continue
             val attemptTimeout = if (idx == 0) effectiveTimeoutMs else FALLBACK_TIMEOUT_MS
-            try {
-                val response = withTimeout(attemptTimeout) {
-                    ocrModel.generateContent(
-                        content {
-                            inlineData(payloadBytes, "image/jpeg")
-                            text(prompt)
-                        }
-                    )
-                }
-                val parsed = parseOcrOutcome(response.text.orEmpty(), ocrModelId)
-                AiFallbackPolicy.markModelHealthy(ocrModelId)
-                emitUsage(
-                    modelId = ocrModelId,
-                    taskLabel = ocrTaskLabel,
-                    meta = response.usageMetadata,
-                    durationMs = (System.currentTimeMillis() - attemptStart).coerceAtLeast(1L),
-                    retried = idx > 0,
-                    retryReason = if (idx > 0) "ModelFallback" else "",
-                    estimatedInputTokens = estInputTokens,
-                    finishReason = response.candidates.firstOrNull()?.finishReason?.name.orEmpty(),
-                    status = "SUCCESS",
-                    thinkingConfigLabel = candidateThinking.label,
-                    transport = "FIREBASE_SDK",
-                    retryAttempt = idx,
-                    payloadHash = payloadHash,
-                    auditContext = auditContext
-                )
-                return@withContext parsed
-            } catch (e: CancellationException) {
-                if (e !is TimeoutCancellationException) throw e
-                lastError = e
-                emitUsage(
-                    modelId = ocrModelId,
-                    taskLabel = ocrTaskLabel,
-                    meta = null,
-                    durationMs = (System.currentTimeMillis() - attemptStart).coerceAtLeast(1L),
-                    retried = idx > 0,
-                    retryReason = "Timeout",
-                    estimatedInputTokens = estInputTokens,
-                    status = "FAILED",
-                    errorMessage = "OCR timeout",
-                    thinkingConfigLabel = candidateThinking.label,
-                    transport = "FIREBASE_SDK",
-                    retryAttempt = idx,
-                    payloadHash = payloadHash,
-                    auditContext = auditContext
-                )
-            } catch (e: Exception) {
-                lastError = e
-                Log.w(AI_TAG, "Vision OCR failed on $ocrModelId for $fileName p.$pageNumber: ${e.message}")
-                emitUsage(
-                    modelId = ocrModelId,
-                    taskLabel = ocrTaskLabel,
-                    meta = null,
-                    durationMs = (System.currentTimeMillis() - attemptStart).coerceAtLeast(1L),
-                    retried = idx > 0,
-                    retryReason = e.javaClass.simpleName,
-                    estimatedInputTokens = estInputTokens,
-                    status = "FAILED",
-                    errorMessage = e.message.orEmpty(),
-                    thinkingConfigLabel = candidateThinking.label,
-                    transport = "FIREBASE_SDK",
-                    retryAttempt = idx,
-                    payloadHash = payloadHash,
-                    auditContext = auditContext
-                )
-                val errCat = AiRequestRetryPolicy.classifyError(e)
-                if (candidateThinking.thinkingBudget != null && errCat == AiErrorCategory.INVALID_REQUEST) {
-                    GeminiThinkingConfigResolver.markModelRejectedThinkingBudget(ocrModelId)
-                }
-                if (StudyErrorFormatter.isAuthOrAppCheckError(e) ||
-                    errCat == AiErrorCategory.NETWORK_ERROR
-                ) break
-                val isQuota = StudyErrorFormatter.isQuotaExhaustedError(e)
-                val isUnavailable = StudyErrorFormatter.isModelUnavailableOrNotFoundError(e)
-                if (isQuota || isUnavailable) {
-                    AiFallbackPolicy.markModelExhausted(
+            var retriedWithoutThinking = false
+            while (true) {
+                val attemptStart = System.currentTimeMillis()
+                val candidateThinking = GeminiThinkingConfigResolver.resolve(ocrModelId, ocrTaskProfile)
+                val ocrModel = getGeneralModel(ocrModelId, ocrTaskProfile, maxOutputTokensLimit = 4096)
+                try {
+                    val response = withTimeout(attemptTimeout) {
+                        ocrModel.generateContent(
+                            content {
+                                inlineData(payloadPart.bytes, payloadPart.mimeType)
+                                text(prompt)
+                            }
+                        )
+                    }
+                    val parsed = parseOcrOutcome(response.text.orEmpty(), ocrModelId)
+                    AiFallbackPolicy.markModelHealthy(ocrModelId)
+                    emitUsage(
                         modelId = ocrModelId,
-                        errorMessage = e.message.orEmpty(),
-                        isDailyOrUnavailable = isUnavailable
+                        taskLabel = ocrTaskLabel,
+                        meta = response.usageMetadata,
+                        durationMs = (System.currentTimeMillis() - attemptStart).coerceAtLeast(1L),
+                        retried = idx > 0 || retriedWithoutThinking,
+                        retryReason = when {
+                            retriedWithoutThinking -> "ThinkingOmittedRetry"
+                            idx > 0 -> "ModelFallback"
+                            else -> ""
+                        },
+                        estimatedInputTokens = estInputTokens,
+                        finishReason = response.candidates.firstOrNull()?.finishReason?.name.orEmpty(),
+                        status = "SUCCESS",
+                        thinkingConfigLabel = candidateThinking.label,
+                        transport = "FIREBASE_SDK",
+                        retryAttempt = idx + if (retriedWithoutThinking) 1 else 0,
+                        payloadHash = payloadHash,
+                        auditContext = auditContext
                     )
+                    return@withContext parsed
+                } catch (e: CancellationException) {
+                    if (e !is TimeoutCancellationException) throw e
+                    lastError = e
+                    emitUsage(
+                        modelId = ocrModelId,
+                        taskLabel = ocrTaskLabel,
+                        meta = null,
+                        durationMs = (System.currentTimeMillis() - attemptStart).coerceAtLeast(1L),
+                        retried = idx > 0,
+                        retryReason = "Timeout",
+                        estimatedInputTokens = estInputTokens,
+                        status = "FAILED",
+                        errorMessage = "OCR timeout",
+                        thinkingConfigLabel = candidateThinking.label,
+                        transport = "FIREBASE_SDK",
+                        retryAttempt = idx,
+                        payloadHash = payloadHash,
+                        auditContext = auditContext
+                    )
+                    break
+                } catch (e: Exception) {
+                    val errCat = AiRequestRetryPolicy.classifyError(e)
+                    if (!retriedWithoutThinking &&
+                        candidateThinking.thinkingBudget != null &&
+                        errCat == AiErrorCategory.INVALID_REQUEST
+                    ) {
+                        GeminiThinkingConfigResolver.markModelRejectedThinkingBudget(ocrModelId)
+                        retriedWithoutThinking = true
+                        Log.w(AI_TAG, "Firebase SDK Vision OCR HTTP 400 with thinkingBudget on $ocrModelId; retrying immediately without thinkingConfig")
+                        continue
+                    }
+                    // When the user configured a custom API key, keep the real custom-API error instead of
+                    // overwriting it with a Firebase App Check failure on direct-APK / Huawei devices.
+                    lastError = if (customKeyPrimaryError != null && StudyErrorFormatter.isAuthOrAppCheckError(e)) {
+                        customKeyPrimaryError
+                    } else {
+                        e
+                    }
+                    Log.w(AI_TAG, "Vision OCR failed on $ocrModelId for $fileName p.$pageNumber: ${e.message}")
+                    emitUsage(
+                        modelId = ocrModelId,
+                        taskLabel = ocrTaskLabel,
+                        meta = null,
+                        durationMs = (System.currentTimeMillis() - attemptStart).coerceAtLeast(1L),
+                        retried = idx > 0,
+                        retryReason = e.javaClass.simpleName,
+                        estimatedInputTokens = estInputTokens,
+                        status = "FAILED",
+                        errorMessage = e.message.orEmpty(),
+                        thinkingConfigLabel = candidateThinking.label,
+                        transport = "FIREBASE_SDK",
+                        retryAttempt = idx,
+                        payloadHash = payloadHash,
+                        auditContext = auditContext
+                    )
+                    if (StudyErrorFormatter.isAuthOrAppCheckError(e) ||
+                        errCat == AiErrorCategory.NETWORK_ERROR
+                    ) {
+                        throw lastError ?: e
+                    }
+                    val isQuota = StudyErrorFormatter.isQuotaExhaustedError(e)
+                    val isUnavailable = StudyErrorFormatter.isModelUnavailableOrNotFoundError(e)
+                    if (isQuota || isUnavailable) {
+                        AiFallbackPolicy.markModelExhausted(
+                            modelId = ocrModelId,
+                            errorMessage = e.message.orEmpty(),
+                            isDailyOrUnavailable = isUnavailable,
+                            isUnavailable404 = isUnavailable
+                        )
+                    }
+                    break
                 }
             }
         }
         throw lastError ?: IllegalStateException("Vision OCR failed for $fileName p.$pageNumber")
     }
 
+    private fun isValidJpegBytes(bytes: ByteArray): Boolean =
+        bytes.size >= 100 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()
+
     private fun encodeBitmapForVisionJpeg(
         bitmap: Bitmap,
         maxWidthPx: Int,
         quality: Int
     ): ByteArray {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return ByteArray(0)
         val maxHeightPx = (maxWidthPx * 1.75f).toInt().coerceAtLeast(maxWidthPx)
         var working = bitmap
         var scaledTemp: Bitmap? = null
@@ -2375,8 +2482,10 @@ class StudyAiService(
             if (scaledTemp != null) working = scaledTemp
         }
 
+        // Normalize to opaque white-backed ARGB_8888 so RGB_565 / HARDWARE / alpha bitmaps always
+        // produce standards-compliant JPEG streams across all Android & Huawei/EMUI encoders.
         var flattenedTemp: Bitmap? = null
-        if (working.hasAlpha()) {
+        if (working.hasAlpha() || working.config != Bitmap.Config.ARGB_8888) {
             flattenedTemp = runCatching {
                 val outBmp = Bitmap.createBitmap(working.width, working.height, Bitmap.Config.ARGB_8888)
                 val canvas = android.graphics.Canvas(outBmp)
@@ -2389,9 +2498,55 @@ class StudyAiService(
 
         return try {
             ByteArrayOutputStream().use { out ->
-                working.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(40, 95), out)
-                out.toByteArray()
+                val ok = working.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(40, 95), out)
+                if (ok) out.toByteArray() else ByteArray(0)
             }
+        } catch (_: Exception) {
+            ByteArray(0)
+        } finally {
+            if (flattenedTemp != null && !flattenedTemp.isRecycled) flattenedTemp.recycle()
+            if (scaledTemp != null && scaledTemp !== bitmap && !scaledTemp.isRecycled) {
+                scaledTemp.recycle()
+            }
+        }
+    }
+
+    private fun encodeBitmapForVisionPng(
+        bitmap: Bitmap,
+        maxWidthPx: Int
+    ): ByteArray {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return ByteArray(0)
+        val maxHeightPx = (maxWidthPx * 1.75f).toInt().coerceAtLeast(maxWidthPx)
+        var working = bitmap
+        var scaledTemp: Bitmap? = null
+        if (bitmap.width > maxWidthPx || bitmap.height > maxHeightPx) {
+            val scale = minOf(
+                maxWidthPx.toFloat() / bitmap.width.coerceAtLeast(1).toFloat(),
+                maxHeightPx.toFloat() / bitmap.height.coerceAtLeast(1).toFloat()
+            )
+            val targetW = (bitmap.width * scale).toInt().coerceAtLeast(1)
+            val targetH = (bitmap.height * scale).toInt().coerceAtLeast(1)
+            scaledTemp = runCatching { Bitmap.createScaledBitmap(bitmap, targetW, targetH, true) }.getOrNull()
+            if (scaledTemp != null) working = scaledTemp
+        }
+        var flattenedTemp: Bitmap? = null
+        if (working.hasAlpha() || working.config != Bitmap.Config.ARGB_8888) {
+            flattenedTemp = runCatching {
+                val outBmp = Bitmap.createBitmap(working.width, working.height, Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(outBmp)
+                canvas.drawColor(android.graphics.Color.WHITE)
+                canvas.drawBitmap(working, 0f, 0f, null)
+                outBmp
+            }.getOrNull()
+            if (flattenedTemp != null) working = flattenedTemp
+        }
+        return try {
+            ByteArrayOutputStream().use { out ->
+                val ok = working.compress(Bitmap.CompressFormat.PNG, 100, out)
+                if (ok) out.toByteArray() else ByteArray(0)
+            }
+        } catch (_: Exception) {
+            ByteArray(0)
         } finally {
             if (flattenedTemp != null && !flattenedTemp.isRecycled) flattenedTemp.recycle()
             if (scaledTemp != null && scaledTemp !== bitmap && !scaledTemp.isRecycled) {

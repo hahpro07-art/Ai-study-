@@ -19,6 +19,7 @@ object DocumentBlockType {
     const val TABLE = "TABLE"
     const val FIGURE = "FIGURE"
     const val CAPTION = "CAPTION"
+    const val FOOTNOTE = "FOOTNOTE"
     const val LIST = "LIST"
     const val OCR_PENDING = "OCR_PENDING"
     const val EXTRACTION_FAILED = "EXTRACTION_FAILED"
@@ -65,7 +66,11 @@ object DocumentStructureExtractor {
         RegexOption.IGNORE_CASE
     )
     private val equationSignalRegex = Regex(
-        """(?:\$\$|\\frac|\\sum|\\int|[A-Za-z0-9\)\]]\s*(?:=|⇌|⇄|→|->|<=|>=|≈|∝|Δ)\s*[A-Za-z0-9\(\[]|(?:ΔG|ΔH|ΔS|Km|Vmax|pH|pKa|ATP|NADH)\s*[=+\-→])"""
+        """(?:\$\$|\\frac|\\sum|\\int|[A-Za-z0-9\)\]α-ωΑ-Ω]\s*(?:=|⇌|⇄|→|->|<=|>=|≤|≥|≠|≈|∝|Δ|±)\s*[A-Za-z0-9\(\[α-ωΑ-Ω]|(?:ΔG|ΔH|ΔS|Km|Vmax|pH|pKa|ATP|NADH|E°|λ|μ)\s*[=+\-→])"""
+    )
+    private val footnoteRegex = Regex(
+        """^(?:[*†‡§]\s+\S|\[\d{1,2}\]\s+\S|(?:Note|Footnote|Source|ملاحظة|المصدر|هامش)\s*:\s*\S)""",
+        RegexOption.IGNORE_CASE
     )
     private val listLineRegex = Regex("""^(?:[-•*▪◦‣]|\d+[.)]|[a-zA-Z][.)]|[أ-ي][.)])\s+""")
     private val multiColumnGapRegex = Regex("""\S {4,}\S""")
@@ -88,6 +93,7 @@ object DocumentStructureExtractor {
         DocumentBlockType.TABLE -> "TBL"
         DocumentBlockType.FIGURE -> "FIG"
         DocumentBlockType.CAPTION -> "CAP"
+        DocumentBlockType.FOOTNOTE -> "FN"
         DocumentBlockType.LIST -> "LST"
         DocumentBlockType.OCR_PENDING -> "OCR"
         DocumentBlockType.EXTRACTION_FAILED -> "ERR"
@@ -386,11 +392,13 @@ object DocumentStructureExtractor {
 
         return when {
             lines.size == 1 && isHeadingLine(firstLine) -> DocumentBlockType.HEADING
-            tableHeaderRegex.containsMatchIn(firstLine) ||
+            firstLine == "[table-structure-uncertain]" ||
+                tableHeaderRegex.containsMatchIn(firstLine) ||
                 lines.count { isTableRow(it) } >= 2 -> DocumentBlockType.TABLE
             figureCaptionRegex.containsMatchIn(firstLine) -> DocumentBlockType.CAPTION
+            footnoteRegex.containsMatchIn(firstLine) && lines.size <= 3 -> DocumentBlockType.FOOTNOTE
             equationSignalRegex.containsMatchIn(trimmed) &&
-                (lines.size <= 4 || trimmed.contains("$$") || trimmed.contains("->") || trimmed.count { it == '=' || it == '→' || it == '⇌' } >= 1) ->
+                (lines.size <= 4 || trimmed.contains("$$") || trimmed.contains("->") || trimmed.count { it == '=' || it == '→' || it == '⇌' || it == '≈' || it == '≤' || it == '≥' } >= 1) ->
                 DocumentBlockType.EQUATION
             definitionRegex.containsMatchIn(trimmed) -> DocumentBlockType.DEFINITION
             lines.count { listLineRegex.containsMatchIn(it) } >= 2 -> DocumentBlockType.LIST
@@ -399,6 +407,7 @@ object DocumentStructureExtractor {
     }
 
     private fun isTableRow(line: String): Boolean {
+        if (line.trim() == "[table-structure-uncertain]") return true
         val pipes = line.count { it == '|' }
         val tabs = line.count { it == '\t' }
         val multiSpaces = Regex(""" {3,}""").findAll(line).count()

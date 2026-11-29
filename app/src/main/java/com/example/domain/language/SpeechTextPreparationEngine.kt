@@ -5,7 +5,7 @@ import java.security.MessageDigest
 import java.util.Locale
 
 /**
- * Dedicated Speech Text Preparation Engine for Sherpa-ONNX & Offline Neural TTS.
+ * Dedicated Speech Text Preparation Engine for Local & Cloud TTS.
  *
  * Responsibilities:
  *  1. Strict separation between Displayed Academic Text and Spoken Audio Text.
@@ -14,17 +14,17 @@ import java.util.Locale
  *  4. Expansion of numbers, dates, fractions, percentages, temperatures, scientific units, and abbreviations.
  *  5. Controlled, selective MSA Arabic diacritization (التشكيل الانتقائي المنضبط) for Arabic TTS
  *     without corrupting already-diacritized words or injecting unsafe case endings.
- *  6. True bilingual ordered segmentation: routes Arabic spans to the Arabic Sherpa-ONNX model
- *     (`sherpa_ar_msa`) and English spans to the English Sherpa-ONNX model (`sherpa_en_academic`)
- *     — NEVER passing raw English sentences to an Arabic-only Sherpa-ONNX model!
+ *  6. True bilingual ordered segmentation: routes Arabic spans to the Arabic TTS voice
+ *     (`tts_ar_msa`) and English spans to the English TTS voice (`tts_en_academic`)
+ *     — NEVER passing raw English sentences to an Arabic-only TTS voice!
  *     When English TTS is unavailable, gracefully renders recognized English terms using
- *     [ScientificGlossary] so Arabic-only neural TTS reads smoothly.
+ *     [ScientificGlossary] so Arabic-only TTS reads smoothly.
  *  7. LRU caching keyed by SHA-256 so replaying audio never re-prepares text.
  */
 object SpeechTextPreparationEngine {
 
-    const val MODEL_TARGET_AR_SHERPA = "sherpa_ar_msa"
-    const val MODEL_TARGET_EN_SHERPA = "sherpa_en_academic"
+    const val MODEL_TARGET_AR_TTS = "tts_ar_msa"
+    const val MODEL_TARGET_EN_TTS = "tts_en_academic"
 
     private const val MAX_CACHE_ENTRIES = 128
 
@@ -176,8 +176,8 @@ object SpeechTextPreparationEngine {
      *
      * @param displayText The clean academic text shown to the student (never mutated).
      * @param preferredLanguage Fallback language when text contains only numbers/symbols.
-     * @param hasEnglishTtsAvailable True when Sherpa-ONNX English model or English TTS is available
-     *   so mixed English spans are routed natively to the English model instead of Arabic-only TTS.
+     * @param hasEnglishTtsAvailable True when an English TTS voice is available
+     *   so mixed English spans are routed natively to the English voice instead of Arabic-only TTS.
      * @param maxChunkChars Maximum chunk length for natural neural TTS synthesis.
      */
     fun prepareForSpeech(
@@ -215,7 +215,7 @@ object SpeechTextPreparationEngine {
                         index = idx,
                         text = chunk,
                         language = AppLanguage.EN,
-                        modelTarget = MODEL_TARGET_EN_SHERPA,
+                        modelTarget = MODEL_TARGET_EN_TTS,
                         containsSpecialTerm = specialTerms.any {
                             chunk.contains(it.originalTerm, ignoreCase = true)
                         },
@@ -231,7 +231,7 @@ object SpeechTextPreparationEngine {
                         index = idx,
                         text = chunk,
                         language = AppLanguage.AR,
-                        modelTarget = MODEL_TARGET_AR_SHERPA,
+                        modelTarget = MODEL_TARGET_AR_TTS,
                         containsSpecialTerm = specialTerms.any {
                             chunk.contains(it.approvedArabicTranslation, ignoreCase = true)
                         },
@@ -289,7 +289,7 @@ object SpeechTextPreparationEngine {
      *   -> [AR: "وَ"] -> [EN: "Spinal Cord"] -> [AR: "وَيَعْمَلُ عَلَى تَنْظِيمِ وَتَنْسِيقِ وَظَائِفِ الجِسْمِ."]
      * When [hasEnglishTtsAvailable] is false:
      *   Resolves English spans through [ScientificGlossary] into natural Arabic so an Arabic-only
-     *   Sherpa-ONNX model never receives raw English Latin strings!
+     *   TTS voice never receives raw English Latin strings!
      */
     private fun buildMixedOrderedSegments(
         cleanedText: String,
@@ -311,7 +311,7 @@ object SpeechTextPreparationEngine {
                     index = idx,
                     text = chunk,
                     language = AppLanguage.AR,
-                    modelTarget = MODEL_TARGET_AR_SHERPA,
+                    modelTarget = MODEL_TARGET_AR_TTS,
                     containsSpecialTerm = true,
                     originalSpan = chunk
                 )
@@ -320,7 +320,7 @@ object SpeechTextPreparationEngine {
 
         // English TTS IS available -> produce ordered AR / EN segments preserving exact sequence!
         // First expand scientific units/abbreviations attached to numbers before splitting runs
-        // (keep standalone English scientific phrases intact for the English Sherpa-ONNX model).
+        // (keep standalone English scientific phrases intact for the English TTS voice).
         val result = mutableListOf<PreparedSpeechSegment>()
         var cursor = 0
 
@@ -345,7 +345,7 @@ object SpeechTextPreparationEngine {
                                 index = result.size,
                                 text = chunk,
                                 language = AppLanguage.AR,
-                                modelTarget = MODEL_TARGET_AR_SHERPA,
+                                modelTarget = MODEL_TARGET_AR_TTS,
                                 containsSpecialTerm = false,
                                 originalSpan = beforeSlice.trim()
                             )
@@ -363,7 +363,7 @@ object SpeechTextPreparationEngine {
                             index = result.size,
                             text = chunk,
                             language = AppLanguage.EN,
-                            modelTarget = MODEL_TARGET_EN_SHERPA,
+                            modelTarget = MODEL_TARGET_EN_TTS,
                             containsSpecialTerm = glossaryHit != null || enToken.any { it.isUpperCase() },
                             originalSpan = enToken
                         )
@@ -383,7 +383,7 @@ object SpeechTextPreparationEngine {
                             index = result.size,
                             text = chunk,
                             language = AppLanguage.AR,
-                            modelTarget = MODEL_TARGET_AR_SHERPA,
+                            modelTarget = MODEL_TARGET_AR_TTS,
                             containsSpecialTerm = false,
                             originalSpan = tail.trim()
                         )
@@ -406,7 +406,7 @@ object SpeechTextPreparationEngine {
                         index = 0,
                         text = fallbackText,
                         language = fallbackLang,
-                        modelTarget = if (fallbackLang == AppLanguage.AR) MODEL_TARGET_AR_SHERPA else MODEL_TARGET_EN_SHERPA,
+                        modelTarget = if (fallbackLang == AppLanguage.AR) MODEL_TARGET_AR_TTS else MODEL_TARGET_EN_TTS,
                         containsSpecialTerm = false,
                         originalSpan = boundarySeparated
                     )
@@ -459,7 +459,7 @@ object SpeechTextPreparationEngine {
     }
 
     /**
-     * Normalizes an Arabic span for Sherpa-ONNX Arabic MSA playback:
+     * Normalizes an Arabic span for Arabic MSA TTS playback:
      * - Expands math operators, numbers, dates, fractions, units, and scientific abbreviations.
      * - Normalizes punctuation to clean Arabic punctuation (`،`, `؛`, `؟`).
      * - Applies selective, safe MSA diacritization ONLY to unvocalized Arabic words
@@ -480,7 +480,7 @@ object SpeechTextPreparationEngine {
     }
 
     /**
-     * Normalizes an English span for Sherpa-ONNX English academic playback.
+     * Normalizes an English span for English academic TTS playback.
      */
     fun normalizeEnglishSpokenSpan(raw: String): String {
         if (raw.isBlank()) return ""

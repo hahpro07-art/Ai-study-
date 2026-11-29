@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,24 +20,18 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -50,30 +42,22 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.AppLanguage
 import com.example.domain.voice.AudioDiagnostics
-import com.example.domain.voice.AudioEngineBackend
 import com.example.domain.voice.LocalTtsEngineSummary
 import com.example.domain.voice.LocalTtsVoiceInfo
-import com.example.domain.voice.SherpaModelDownloadState
-import com.example.domain.voice.SherpaModelStatus
-import com.example.domain.voice.SherpaVoiceCatalog
-import com.example.domain.voice.SherpaVoiceModelSpec
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.studioHairlineBorder
 import kotlin.math.roundToInt
 
 /**
- * Real Offline Voice & Neural Engine Picker Sheet:
- * 1. Built-in Sherpa-ONNX Neural TTS Studio (k2-fsa/sherpa-onnx VITS Piper models) — download once,
- *    speak 100% offline with natural Arabic & English neural voices and zero cloud calls.
- * 2. Real discovered Android/Huawei system TTS engines & offline voices with live audition,
- *    speed (0.7x..1.5x) & pitch (0.8x..1.2x) sliders.
+ * Offline System TTS Voice Picker Sheet:
+ * Displays real discovered Android system TTS engines & offline voices with live audition,
+ * speed (0.7x..1.5x) & pitch (0.8x..1.2x) sliders.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -85,13 +69,6 @@ fun VoicePickerSheet(
     speechRate: Float,
     speechPitch: Float,
     language: AppLanguage,
-    sherpaModelsState: Map<String, SherpaModelDownloadState> = emptyMap(),
-    selectedSherpaModelId: String = "",
-    onDownloadSherpaModel: (String) -> Unit = {},
-    onCancelSherpaDownload: (String) -> Unit = {},
-    onSelectSherpaModel: (String) -> Unit = {},
-    onAuditionSherpaModel: (String, AppLanguage) -> Unit = { _, _ -> },
-    onDeleteSherpaModel: (String) -> Unit = {},
     onSelectVoice: (LocalTtsVoiceInfo) -> Unit,
     onAuditionVoice: (LocalTtsVoiceInfo) -> Unit,
     onSpeechRateChange: (Float) -> Unit,
@@ -106,16 +83,10 @@ fun VoicePickerSheet(
     val englishVoices = availableVoices.filter { it.language == AppLanguage.EN }
     val orderedSystemVoices = arabicVoices + englishVoices
 
-    val activeEngineText = when (diagnostics.activeBackend) {
-        AudioEngineBackend.SHERPA_ONNX_NEURAL_TTS ->
-            if (isAr) "Sherpa-ONNX العصبي المدمج • 100% بدون إنترنت"
-            else "Built-in Sherpa-ONNX Neural TTS • 100% Offline"
-        else ->
-            if (isAr) {
-                "محرك الجهاز: ${diagnostics.localEngineLabel.ifBlank { diagnostics.localEnginePackage.ifBlank { "Android TTS" } }} • بدون Gemini"
-            } else {
-                "Device Engine: ${diagnostics.localEngineLabel.ifBlank { diagnostics.localEnginePackage }} • 100% Offline"
-            }
+    val activeEngineText = if (isAr) {
+        "محرك الجهاز: ${diagnostics.localEngineLabel.ifBlank { diagnostics.localEnginePackage.ifBlank { "Android TTS" } }}"
+    } else {
+        "Device Engine: ${diagnostics.localEngineLabel.ifBlank { diagnostics.localEnginePackage.ifBlank { "Android TTS" } }}"
     }
 
     ModalBottomSheet(
@@ -156,23 +127,14 @@ fun VoicePickerSheet(
                         }
                         Column {
                             Text(
-                                text = if (isAr) "أصوات الأستاذ (Sherpa-ONNX + محلي)" else "Professor Offline Voice Studio",
+                                text = if (isAr) "أصوات الأستاذ (محرك الجهاز)" else "Professor Voice Studio",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = activeEngineText,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = if (diagnostics.activeBackend == AudioEngineBackend.SHERPA_ONNX_NEURAL_TTS) {
-                                    SuccessGreen
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                fontWeight = if (diagnostics.activeBackend == AudioEngineBackend.SHERPA_ONNX_NEURAL_TTS) {
-                                    FontWeight.SemiBold
-                                } else {
-                                    FontWeight.Normal
-                                },
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -185,66 +147,6 @@ fun VoicePickerSheet(
                         Icon(Icons.Rounded.Close, contentDescription = if (isAr) "إغلاق" else "Close")
                     }
                 }
-            }
-
-            // Built-in Sherpa-ONNX Neural TTS Section Header
-            item(key = "sherpa_header") {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f),
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Icon(
-                            Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(
-                                text = if (isAr) {
-                                    "محرك Sherpa-ONNX العصبي المدمج (k2-fsa/sherpa-onnx)"
-                                } else {
-                                    "Built-in Sherpa-ONNX Neural TTS (k2-fsa/sherpa-onnx)"
-                                },
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = if (isAr) {
-                                    "حمّل حزمة الصوت العصبي مرة واحدة داخل التطبيق ليتحدث الأستاذ بصوت بشري طبيعي جداً بدون إنترنت وبدون استهلاك Gemini أو حزم Huawei."
-                                } else {
-                                    "Download a neural voice model once inside the app for natural, ultra-clear offline professor speech with zero cloud calls."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Built-in Sherpa-ONNX Model Cards
-            items(SherpaVoiceCatalog.MODELS, key = { "sherpa_${it.id}" }) { spec ->
-                val modelState = sherpaModelsState[spec.id] ?: SherpaModelDownloadState(spec.id)
-                SherpaModelCard(
-                    spec = spec,
-                    state = modelState,
-                    isSelected = selectedSherpaModelId == spec.id && modelState.status == SherpaModelStatus.INSTALLED,
-                    isAr = isAr,
-                    onDownload = { onDownloadSherpaModel(spec.id) },
-                    onCancelDownload = { onCancelSherpaDownload(spec.id) },
-                    onSelect = { onSelectSherpaModel(spec.id) },
-                    onAudition = { onAuditionSherpaModel(spec.id, spec.language) },
-                    onDelete = { onDeleteSherpaModel(spec.id) }
-                )
             }
 
             // Speed & Pitch Controls
@@ -317,7 +219,7 @@ fun VoicePickerSheet(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     HorizontalDivider()
                     Text(
-                        text = if (isAr) "أصوات النظام الاحتياطية المثبتة على الجهاز" else "Fallback System Android TTS Voices",
+                        text = if (isAr) "أصوات النظام المثبتة على الجهاز" else "Installed System Android TTS Voices",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold
                     )
@@ -394,9 +296,9 @@ fun VoicePickerSheet(
                     ) {
                         Text(
                             text = if (isAr) {
-                                "لا توجد حزم أصوات نظام إضافية حالياً — يمكنك تحميل صوت Sherpa-ONNX العصبي أعلاه مباشرة."
+                                "لا توجد حزم أصوات مثبتة حالياً — يمكنك تثبيت حزمة الصوت من إعدادات الصوت بالجهاز."
                             } else {
-                                "No extra system voices detected — download a Sherpa-ONNX neural voice above."
+                                "No system voices detected — install a voice pack from Device TTS Settings."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -405,8 +307,7 @@ fun VoicePickerSheet(
                 }
             } else {
                 items(orderedSystemVoices, key = { it.id }) { voice ->
-                    val isSelected = voice.id == selectedVoiceId &&
-                        diagnostics.activeBackend != AudioEngineBackend.SHERPA_ONNX_NEURAL_TTS
+                    val isSelected = voice.id == selectedVoiceId
                     Card(
                         colors = CardDefaults.cardColors(
                             containerColor = if (isSelected) {
@@ -463,229 +364,6 @@ fun VoicePickerSheet(
                                 Spacer(Modifier.width(3.dp))
                                 Text(if (isAr) "جرّب" else "Test", style = MaterialTheme.typography.labelSmall)
                             }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SherpaModelCard(
-    spec: SherpaVoiceModelSpec,
-    state: SherpaModelDownloadState,
-    isSelected: Boolean,
-    isAr: Boolean,
-    onDownload: () -> Unit,
-    onCancelDownload: () -> Unit,
-    onSelect: () -> Unit,
-    onAudition: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val isInstalled = state.status == SherpaModelStatus.INSTALLED
-    val isBusy = state.status == SherpaModelStatus.DOWNLOADING || state.status == SherpaModelStatus.EXTRACTING
-
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = when {
-                isSelected -> SuccessGreen.copy(alpha = 0.14f)
-                isInstalled -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
-                else -> MaterialTheme.colorScheme.surfaceContainerLowest
-            }
-        ),
-        border = BorderStroke(
-            width = if (isSelected) 1.6.dp else 1.dp,
-            color = when {
-                isSelected -> SuccessGreen
-                isInstalled -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                else -> MaterialTheme.colorScheme.outlineVariant
-            }
-        ),
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(if (isInstalled) Modifier.clickable { onSelect() } else Modifier)
-            .testTag("sherpa_model_card_${spec.id}")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = when {
-                        isSelected -> Icons.Rounded.CheckCircle
-                        isInstalled -> Icons.Rounded.AutoAwesome
-                        else -> Icons.Rounded.Download
-                    },
-                    contentDescription = null,
-                    tint = when {
-                        isSelected -> SuccessGreen
-                        isInstalled -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.secondary
-                    },
-                    modifier = Modifier.size(22.dp)
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = if (isAr) spec.displayNameAr else spec.displayNameEn,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "${if (isAr) spec.subtitleAr else spec.subtitleEn} • ~${spec.approxSizeMb} MB",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            if (isBusy) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val statusLine = when (state.status) {
-                        SherpaModelStatus.EXTRACTING ->
-                            if (isAr) "جاري فك ضغط وتجهيز النموذج العصبي..." else "Extracting & verifying neural model..."
-                        else -> {
-                            val pct = (state.progress * 100f).roundToInt().coerceIn(0, 100)
-                            val dlMb = (state.bytesDownloaded / (1024f * 1024f))
-                            val totMb = (state.totalBytes.coerceAtLeast(1L) / (1024f * 1024f))
-                            if (state.totalBytes > 0L) {
-                                if (isAr) "جاري التحميل... $pct% (${"%.1f".format(dlMb)} / ${"%.1f".format(totMb)} MB)"
-                                else "Downloading... $pct% (${"%.1f".format(dlMb)} / ${"%.1f".format(totMb)} MB)"
-                            } else {
-                                if (isAr) "جاري الاتصال بـ GitHub Releases..." else "Connecting to GitHub Releases..."
-                            }
-                        }
-                    }
-                    Text(
-                        text = statusLine,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (state.status == SherpaModelStatus.EXTRACTING) {
-                        LinearProgressIndicator(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(5.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                        )
-                    } else {
-                        LinearProgressIndicator(
-                            progress = { state.progress.coerceIn(0.02f, 1f) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(5.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                        )
-                    }
-                }
-            }
-
-            if (state.status == SherpaModelStatus.ERROR && !state.errorMessage.isNullOrBlank()) {
-                Text(
-                    text = if (isAr) "تعذّر التحميل: ${state.errorMessage}" else "Download error: ${state.errorMessage}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                when {
-                    isInstalled -> {
-                        if (isSelected) {
-                            Surface(
-                                color = SuccessGreen.copy(alpha = 0.18f),
-                                shape = RoundedCornerShape(999.dp)
-                            ) {
-                                Text(
-                                    text = if (isAr) "مفعّل كصوت أساسي ✓" else "Active Primary ✓",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = SuccessGreen,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-                        } else {
-                            Button(
-                                onClick = onSelect,
-                                modifier = Modifier
-                                    .heightIn(min = 40.dp)
-                                    .testTag("select_sherpa_${spec.id}")
-                            ) {
-                                Text(if (isAr) "تفعيل هذا الصوت" else "Activate", style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                        FilledTonalButton(
-                            onClick = onAudition,
-                            modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .testTag("audition_sherpa_${spec.id}")
-                        ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (isAr) "جرّب النطق" else "Audition", style = MaterialTheme.typography.labelSmall)
-                        }
-                        Spacer(Modifier.weight(1f))
-                        IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier.testTag("delete_sherpa_${spec.id}")
-                        ) {
-                            Icon(
-                                Icons.Rounded.DeleteOutline,
-                                contentDescription = if (isAr) "حذف النموذج" else "Delete Model",
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
-
-                    isBusy -> {
-                        OutlinedButton(
-                            onClick = onCancelDownload,
-                            modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .testTag("cancel_sherpa_${spec.id}")
-                        ) {
-                            Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (isAr) "إلغاء التحميل" else "Cancel", style = MaterialTheme.typography.labelSmall)
-                        }
-                        Spacer(Modifier.weight(1f))
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                    }
-
-                    else -> {
-                        Button(
-                            onClick = onDownload,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 44.dp)
-                                .testTag("download_sherpa_${spec.id}")
-                        ) {
-                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (isAr) "تحميل وتفعيل صوت Sherpa-ONNX (~${spec.approxSizeMb} MB)"
-                                else "Download & Enable Sherpa-ONNX (~${spec.approxSizeMb} MB)",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold
-                            )
                         }
                     }
                 }

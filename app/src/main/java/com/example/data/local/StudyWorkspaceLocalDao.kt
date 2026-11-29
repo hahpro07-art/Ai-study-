@@ -104,12 +104,94 @@ interface StudyWorkspaceLocalDao {
     @Query("DELETE FROM local_quiz_results WHERE subjectId = :subjectId")
     suspend fun deleteQuizResultsBySubject(subjectId: String)
 
-    // --- CHAT MESSAGES ---
+    // --- CONVERSATION MANAGEMENT ---
+    @Query(
+        "SELECT * FROM local_conversations WHERE subjectId = :subjectId " +
+            "ORDER BY isPinned DESC, updatedAtMillis DESC, createdAtMillis DESC"
+    )
+    fun observeConversations(subjectId: String): Flow<List<LocalConversationEntity>>
+
+    @Query(
+        "SELECT * FROM local_conversations WHERE subjectId = :subjectId " +
+            "ORDER BY isPinned DESC, updatedAtMillis DESC, createdAtMillis DESC"
+    )
+    suspend fun getConversations(subjectId: String): List<LocalConversationEntity>
+
+    @Query("SELECT * FROM local_conversations WHERE id = :conversationId LIMIT 1")
+    suspend fun getConversationById(conversationId: String): LocalConversationEntity?
+
+    @Query(
+        "SELECT * FROM local_conversations WHERE subjectId = :subjectId " +
+            "AND (title LIKE '%' || :query || '%' OR lastMessagePreview LIKE '%' || :query || '%' " +
+            "OR linkedDocumentName LIKE '%' || :query || '%') " +
+            "ORDER BY isPinned DESC, updatedAtMillis DESC"
+    )
+    suspend fun searchConversations(subjectId: String, query: String): List<LocalConversationEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertConversation(conversation: LocalConversationEntity)
+
+    @Query("UPDATE local_conversations SET title = :title, updatedAtMillis = :updatedAtMillis WHERE id = :conversationId")
+    suspend fun renameConversation(conversationId: String, title: String, updatedAtMillis: Long)
+
+    @Query("UPDATE local_conversations SET isPinned = :isPinned WHERE id = :conversationId")
+    suspend fun setConversationPinned(conversationId: String, isPinned: Boolean)
+
+    @Query(
+        "UPDATE local_conversations SET lastMessagePreview = :preview, messageCount = :messageCount, " +
+            "updatedAtMillis = :updatedAtMillis WHERE id = :conversationId"
+    )
+    suspend fun updateConversationPreview(
+        conversationId: String,
+        preview: String,
+        messageCount: Int,
+        updatedAtMillis: Long
+    )
+
+    @Query("DELETE FROM local_conversations WHERE id = :conversationId")
+    suspend fun deleteConversation(conversationId: String)
+
+    @Query("DELETE FROM local_conversations WHERE subjectId = :subjectId")
+    suspend fun deleteConversationsBySubject(subjectId: String)
+
+    // --- CHAT MESSAGES (PER-CONVERSATION ISOLATED + PAGINATED) ---
     @Query("SELECT * FROM local_chat_messages WHERE subjectId = :subjectId ORDER BY createdAtMillis ASC")
     fun observeChatMessages(subjectId: String): Flow<List<LocalChatMessageEntity>>
 
+    @Query(
+        "SELECT * FROM (SELECT * FROM local_chat_messages WHERE conversationId = :conversationId " +
+            "ORDER BY createdAtMillis DESC LIMIT :limit) ORDER BY createdAtMillis ASC"
+    )
+    fun observeRecentMessagesForConversation(
+        conversationId: String,
+        limit: Int = 50
+    ): Flow<List<LocalChatMessageEntity>>
+
+    @Query(
+        "SELECT * FROM (SELECT * FROM local_chat_messages WHERE conversationId = :conversationId " +
+            "AND createdAtMillis < :beforeMillis ORDER BY createdAtMillis DESC LIMIT :limit) " +
+            "ORDER BY createdAtMillis ASC"
+    )
+    suspend fun getOlderMessagesForConversation(
+        conversationId: String,
+        beforeMillis: Long,
+        limit: Int = 40
+    ): List<LocalChatMessageEntity>
+
+    @Query("SELECT COUNT(*) FROM local_chat_messages WHERE conversationId = :conversationId")
+    suspend fun countMessagesInConversation(conversationId: String): Int
+
+    @Query("SELECT COUNT(*) FROM local_chat_messages WHERE subjectId = :subjectId AND conversationId = ''")
+    suspend fun countUnassignedMessagesForSubject(subjectId: String): Int
+
+    @Query("UPDATE local_chat_messages SET conversationId = :conversationId WHERE subjectId = :subjectId AND conversationId = ''")
+    suspend fun assignUnassignedMessagesToConversation(subjectId: String, conversationId: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertChatMessage(message: LocalChatMessageEntity)
+
+    @Query("DELETE FROM local_chat_messages WHERE conversationId = :conversationId")
+    suspend fun deleteChatMessagesByConversation(conversationId: String)
 
     @Query("DELETE FROM local_chat_messages WHERE subjectId = :subjectId")
     suspend fun deleteChatMessagesBySubject(subjectId: String)
@@ -192,12 +274,18 @@ interface StudyWorkspaceLocalDao {
     @Query("DELETE FROM autonomous_tutor_sessions WHERE subjectId = :subjectId")
     suspend fun deleteAutonomousSession(subjectId: String)
 
-    // --- CONTENT-HASH ANALYSIS CACHE ---
+    // --- CONTENT-HASH ANALYSIS CACHE (WITH BOUNDED LRU EVICTION) ---
     @Query("SELECT * FROM ai_analysis_cache WHERE cacheKey = :cacheKey AND isComplete = 1 LIMIT 1")
     suspend fun getCompleteAnalysisCache(cacheKey: String): AiAnalysisCacheEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAnalysisCache(entry: AiAnalysisCacheEntity)
+
+    @Query(
+        "DELETE FROM ai_analysis_cache WHERE cacheKey NOT IN " +
+            "(SELECT cacheKey FROM ai_analysis_cache ORDER BY updatedAtMillis DESC LIMIT :maxEntries)"
+    )
+    suspend fun pruneOldAnalysisCache(maxEntries: Int = 80)
 
     @Query("DELETE FROM ai_analysis_cache WHERE subjectId = :subjectId")
     suspend fun invalidateSubjectAnalysisCache(subjectId: String)
@@ -243,5 +331,27 @@ interface StudyWorkspaceLocalDao {
 
     @Query("DELETE FROM document_ai_memory WHERE subjectId = :subjectId")
     suspend fun deleteDocumentAiMemoryBySubject(subjectId: String)
+
+    // --- SEMANTIC CHUNK EMBEDDINGS (OPTIONAL REAL GEMINI EMBEDDINGS CACHE) ---
+    @Query("SELECT * FROM chunk_embeddings WHERE subjectId = :subjectId AND embeddingModel = :embeddingModel")
+    suspend fun getChunkEmbeddingsForSubject(
+        subjectId: String,
+        embeddingModel: String
+    ): List<ChunkEmbeddingEntity>
+
+    @Query("SELECT * FROM chunk_embeddings WHERE documentId = :documentId AND embeddingModel = :embeddingModel")
+    suspend fun getChunkEmbeddingsForDocument(
+        documentId: String,
+        embeddingModel: String
+    ): List<ChunkEmbeddingEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertChunkEmbeddings(embeddings: List<ChunkEmbeddingEntity>)
+
+    @Query("DELETE FROM chunk_embeddings WHERE documentId = :documentId")
+    suspend fun deleteChunkEmbeddingsForDocument(documentId: String)
+
+    @Query("DELETE FROM chunk_embeddings WHERE subjectId = :subjectId")
+    suspend fun deleteChunkEmbeddingsForSubject(subjectId: String)
 }
 

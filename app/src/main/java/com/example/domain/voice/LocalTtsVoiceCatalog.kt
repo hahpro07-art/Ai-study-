@@ -51,7 +51,7 @@ data class LocalTtsEngineSummary(
 /**
  * Pure, deterministic, unit-testable ranker that scores and sorts ALL real offline voices
  * discovered across every installed Android TTS engine on the device, automatically favoring
- * Neural / High-Quality offline engines (e.g., Sherpa-ONNX / Piper, Google Speech Services
+ * High-Quality offline engines (e.g., Google Speech Services
  * high-quality offline voices, Acapela, Samsung SMT, RHVoice) over basic robotic engines
  * like legacy Huawei HiAI / Pico / eSpeak.
  */
@@ -76,7 +76,7 @@ object LocalVoiceQualityRanker {
         var isNeural = false
 
         when {
-            pkg.contains("sherpa") || pkg.contains("piper") || pkg.contains("vits") || pkg.contains("kokoro") -> {
+            pkg.contains("piper") || pkg.contains("vits") || pkg.contains("kokoro") -> {
                 score += 46
                 isNeural = true
             }
@@ -158,7 +158,6 @@ object LocalVoiceQualityRanker {
     fun buildHumanEngineLabel(enginePackage: String, rawLabel: String = ""): String {
         val pkg = enginePackage.lowercase()
         return when {
-            pkg.contains("sherpa") -> "Sherpa-ONNX Neural TTS"
             pkg.contains("piper") -> "Piper Neural TTS"
             pkg.contains("com.google.android.tts") -> "Google Speech Services"
             pkg.contains("com.huawei.hiai") || pkg.contains("huawei") -> "Huawei HiAI TTS"

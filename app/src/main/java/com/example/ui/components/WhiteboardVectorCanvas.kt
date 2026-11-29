@@ -52,6 +52,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.ai.ChalkColorRole
 import com.example.data.ai.DrawingPrimitiveType
 import com.example.data.ai.WhiteboardDrawingPrimitive
 import kotlin.math.atan2
@@ -61,6 +62,20 @@ import kotlin.math.sin
 private val StageBg = Color(0xFF0A1D19)
 private val StageGrid = Color(0xFFFFFFFF).copy(alpha = 0.045f)
 private val StylusGlow = Color(0xFFFFEE58)
+
+private val ChalkWhite = Color(0xFFF4F7F4)
+private val ChalkYellow = Color(0xFFFFE082)
+private val ChalkCyan = Color(0xFF80DEEA)
+private val ChalkGreen = Color(0xFFA5D6A7)
+private val ChalkCoral = Color(0xFFFFAB91)
+
+fun chalkColorFor(role: ChalkColorRole): Color = when (role) {
+    ChalkColorRole.CHALK_WHITE -> ChalkWhite
+    ChalkColorRole.CHALK_YELLOW -> ChalkYellow
+    ChalkColorRole.CHALK_CYAN -> ChalkCyan
+    ChalkColorRole.CHALK_GREEN -> ChalkGreen
+    ChalkColorRole.CHALK_CORAL -> ChalkCoral
+}
 
 /**
  * Real-time animated vector drawing canvas for the Professor Smartboard and AI Homework Solver.

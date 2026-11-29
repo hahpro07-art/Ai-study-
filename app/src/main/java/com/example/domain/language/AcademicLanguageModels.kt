@@ -131,8 +131,8 @@ data class SpecialTermTreatment(
 }
 
 /**
- * Language-tagged spoken chunk ready for sequential playback on Sherpa-ONNX
- * (routing Arabic segments to the Arabic model and English segments to the English model).
+ * Language-tagged spoken chunk ready for sequential TTS playback
+ * (routing Arabic segments to the Arabic voice and English segments to the English voice).
  */
 data class PreparedSpeechSegment(
     val index: Int,
@@ -166,7 +166,7 @@ data class PreparedSpeechSegment(
 /**
  * Structured output of the Language Quality Control & Speech Text Preparation pipeline.
  * Strictly separates [displayedText] (clean academic reading text) from [preparedSpeechText]
- * and ordered bilingual [speechSegments] sent to Sherpa-ONNX TTS.
+ * and ordered bilingual [speechSegments] sent to TTS.
  */
 data class AcademicQualityResult(
     val displayedText: String,

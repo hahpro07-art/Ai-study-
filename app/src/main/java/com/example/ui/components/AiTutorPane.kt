@@ -63,16 +63,29 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.TextButton
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
+import com.example.data.ai.GeminiModelOption
 import com.example.data.ai.TutorTeachingStyle
 import com.example.data.local.PdfChunkEntity
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
+import com.example.data.local.TutorConversation
 import com.example.data.remote.TutorChatMessage
 import com.example.domain.pdf.PdfSourceNavigator
 import com.example.domain.rag.PdfSourceAnchor
 import com.example.ui.theme.studioHairlineBorder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Reading-first AI Study Tutor Pane.
@@ -113,6 +126,15 @@ fun AiTutorPane(
     onClearChat: (() -> Unit)? = null,
     hasActiveAiMemory: Boolean = false,
     onOpenAiMemoryClick: (() -> Unit)? = null,
+    conversations: List<TutorConversation> = emptyList(),
+    activeConversationId: String? = null,
+    hasOlderMessages: Boolean = false,
+    onSelectConversation: (String) -> Unit = {},
+    onNewConversation: () -> Unit = {},
+    onRenameConversation: (String, String) -> Unit = { _, _ -> },
+    onTogglePinConversation: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteConversation: (String) -> Unit = {},
+    onLoadOlderMessages: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf("") }
@@ -120,9 +142,13 @@ fun AiTutorPane(
     var showStyleMenu by remember { mutableStateOf(false) }
     var showQuickPrompts by remember { mutableStateOf(false) }
     var showClearChatDialog by remember { mutableStateOf(false) }
+    var showConversationsDialog by remember { mutableStateOf(false) }
     // Keep long page-by-page study sessions silky smooth by rendering the latest window first
-    var visibleMessageWindow by remember { mutableIntStateOf(DEFAULT_VISIBLE_CHAT_WINDOW) }
+    var visibleMessageWindow by remember(activeConversationId) { mutableIntStateOf(DEFAULT_VISIBLE_CHAT_WINDOW) }
     val listState = rememberLazyListState()
+    val activeConversation = remember(conversations, activeConversationId) {
+        conversations.firstOrNull { it.id == activeConversationId } ?: conversations.firstOrNull()
+    }
 
     val isAr = language == AppLanguage.AR
     val selectedScopeName = remember(scopeFileId, pdfFiles, strings.allFilesUnified) {
@@ -157,14 +183,74 @@ fun AiTutorPane(
     var showAiOptionsMenu by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxSize()) {
-        // ULTRA-SLIM AI CONTEXT BAR (ONE grouped Options button + 1-tap Explain Page pill!)
+        // ULTRA-SLIM AI CONTEXT BAR (Conversations switcher + Options + 1-tap Explain Page pill)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // Conversation History Switcher + New Chat Quick Action
+            Surface(
+                shape = RoundedCornerShape(9.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = studioHairlineBorder(0.6f),
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .clip(RoundedCornerShape(9.dp))
+                    .clickable { showConversationsDialog = true }
+                    .testTag("tutor_conversations_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Forum,
+                        contentDescription = if (isAr) "سجل المحادثات" else "Conversations",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = activeConversation?.title?.takeIf { it.isNotBlank() }
+                            ?: if (isAr) "محادثة جديدة" else "New Chat",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (conversations.size > 1) {
+                        Text(
+                            text = "(${conversations.size})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(9.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(9.dp))
+                    .clickable(enabled = !isResponding) { onNewConversation() }
+                    .testTag("tutor_new_conversation_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = if (isAr) "محادثة جديدة" else "New Conversation",
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(5.dp).size(15.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+
             // Grouped AI Options Button (Scope + Teaching Style + AI Memory + Clear Chat)
             Box {
                 Surface(
@@ -450,7 +536,7 @@ fun AiTutorPane(
                 }
             }
 
-            if (hiddenEarlierCount > 0) {
+            if (hiddenEarlierCount > 0 || hasOlderMessages) {
                 item(key = "load_earlier_messages_pill") {
                     Box(
                         modifier = Modifier.fillMaxWidth(),
@@ -462,7 +548,14 @@ fun AiTutorPane(
                             border = studioHairlineBorder(0.6f),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .clickable { visibleMessageWindow += DEFAULT_VISIBLE_CHAT_WINDOW }
+                                .clickable {
+                                    if (hiddenEarlierCount > 0) {
+                                        visibleMessageWindow += DEFAULT_VISIBLE_CHAT_WINDOW
+                                    } else {
+                                        visibleMessageWindow += DEFAULT_VISIBLE_CHAT_WINDOW
+                                        onLoadOlderMessages()
+                                    }
+                                }
                                 .testTag("tutor_show_earlier_messages_button")
                         ) {
                             Row(
@@ -477,10 +570,12 @@ fun AiTutorPane(
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
-                                    text = if (isAr) {
-                                        "عرض الرسائل الأقدم (+$hiddenEarlierCount)"
+                                    text = if (hiddenEarlierCount > 0) {
+                                        if (isAr) "عرض الرسائل الأقدم (+$hiddenEarlierCount)"
+                                        else "Show earlier messages (+$hiddenEarlierCount)"
                                     } else {
-                                        "Show earlier messages (+$hiddenEarlierCount)"
+                                        if (isAr) "تحميل رسائل أقدم من السجل"
+                                        else "Load earlier history"
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
@@ -715,14 +810,14 @@ fun AiTutorPane(
         AlertDialog(
             onDismissRequest = { showClearChatDialog = false },
             title = {
-                Text(if (isAr) "مسح محادثة المدرّس الذكي؟" else "Clear AI Tutor Chat?")
+                Text(if (isAr) "مسح رسائل المحادثة الحالية؟" else "Clear Current Conversation?")
             },
             text = {
                 Text(
                     if (isAr) {
-                        "سيتم حذف رسائل هذه المادة لتخفيف الذاكرة وتسريع التطبيق، دون المساس بملفات الـ PDF أو شروحك المكتوبة."
+                        "سيتم حذف رسائل هذه المحادثة فقط دون المساس بالمحادثات الأخرى أو ملفات الـ PDF."
                     } else {
-                        "This clears chat messages for this subject to keep memory light without touching your PDFs or annotations."
+                        "This clears messages in the active conversation only without touching other conversations or your PDFs."
                     }
                 )
             },
@@ -745,9 +840,298 @@ fun AiTutorPane(
             }
         )
     }
+
+    if (showConversationsDialog) {
+        ConversationHistoryDialog(
+            conversations = conversations,
+            activeConversationId = activeConversationId,
+            isAr = isAr,
+            onDismiss = { showConversationsDialog = false },
+            onSelect = { convId ->
+                showConversationsDialog = false
+                onSelectConversation(convId)
+            },
+            onCreateNew = {
+                showConversationsDialog = false
+                onNewConversation()
+            },
+            onRename = onRenameConversation,
+            onTogglePin = onTogglePinConversation,
+            onDelete = onDeleteConversation
+        )
+    }
 }
 
 private const val DEFAULT_VISIBLE_CHAT_WINDOW = 14
+
+@Composable
+private fun ConversationHistoryDialog(
+    conversations: List<TutorConversation>,
+    activeConversationId: String?,
+    isAr: Boolean,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit,
+    onCreateNew: () -> Unit,
+    onRename: (String, String) -> Unit,
+    onTogglePin: (String, Boolean) -> Unit,
+    onDelete: (String) -> Unit
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    var renameTarget by remember { mutableStateOf<TutorConversation?>(null) }
+    var renameInput by remember { mutableStateOf("") }
+    var deleteTarget by remember { mutableStateOf<TutorConversation?>(null) }
+
+    val filtered = remember(conversations, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) conversations
+        else conversations.filter { c ->
+            c.title.lowercase().contains(q) ||
+                c.lastMessagePreview.lowercase().contains(q) ||
+                c.linkedDocumentName.lowercase().contains(q)
+        }
+    }
+
+    val dateFormatter = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isAr) "سجل المحادثات" else "Conversations",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Button(
+                    onClick = onCreateNew,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("dialog_new_conversation_button")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (isAr) "محادثة جديدة" else "New Chat", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text(if (isAr) "ابحث في المحادثات..." else "Search conversations...") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("conversation_search_input")
+                )
+
+                if (filtered.isEmpty()) {
+                    Text(
+                        text = if (isAr) "لا توجد محادثات مطابقة بعد." else "No matching conversations yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(filtered, key = { it.id }) { conv ->
+                            val isActive = conv.id == activeConversationId
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                else MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = if (isActive) BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary)
+                                else studioHairlineBorder(0.6f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onSelect(conv.id) }
+                                    .testTag("conversation_item_${conv.id}")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (conv.isPinned) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PushPin,
+                                                contentDescription = if (isAr) "مثبّتة" else "Pinned",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = conv.title.ifBlank { if (isAr) "محادثة بدون عنوان" else "Untitled Conversation" },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = dateFormatter.format(Date(conv.updatedAtMillis)),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (conv.lastMessagePreview.isNotBlank()) {
+                                        Text(
+                                            text = conv.lastMessagePreview,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = buildString {
+                                                append(if (isAr) "${conv.messageCount} رسالة" else "${conv.messageCount} msgs")
+                                                if (conv.linkedDocumentName.isNotBlank()) {
+                                                    append(" • ")
+                                                    append(conv.linkedDocumentName.take(24))
+                                                }
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            IconButton(
+                                                onClick = { onTogglePin(conv.id, !conv.isPinned) },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PushPin,
+                                                    contentDescription = if (isAr) "تثبيت" else "Pin",
+                                                    tint = if (conv.isPinned) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    renameTarget = conv
+                                                    renameInput = conv.title
+                                                },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Edit,
+                                                    contentDescription = if (isAr) "إعادة تسمية" else "Rename",
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { deleteTarget = conv },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Delete,
+                                                    contentDescription = if (isAr) "حذف" else "Delete",
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(if (isAr) "إغلاق" else "Close")
+            }
+        }
+    )
+
+    renameTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text(if (isAr) "إعادة تسمية المحادثة" else "Rename Conversation") },
+            text = {
+                OutlinedTextField(
+                    value = renameInput,
+                    onValueChange = { renameInput = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val updated = renameInput.trim()
+                        if (updated.isNotEmpty()) onRename(target.id, updated)
+                        renameTarget = null
+                    }
+                ) {
+                    Text(if (isAr) "حفظ" else "Save")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { renameTarget = null }) {
+                    Text(if (isAr) "إلغاء" else "Cancel")
+                }
+            }
+        )
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text(if (isAr) "حذف المحادثة؟" else "Delete Conversation?") },
+            text = {
+                Text(
+                    if (isAr) "سيتم حذف «${target.title}» وجميع رسائلها نهائياً."
+                    else "This permanently deletes \"${target.title}\" and all its messages."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDelete(target.id)
+                        deleteTarget = null
+                    }
+                ) {
+                    Text(if (isAr) "حذف" else "Delete")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { deleteTarget = null }) {
+                    Text(if (isAr) "إلغاء" else "Cancel")
+                }
+            }
+        )
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -813,16 +1197,34 @@ private fun TutorMessageBubble(
                     )
                 }
 
-                // Compact source dots footer if message has saved anchors not already inline
-                if (!isUser && parsedAnchors.isNotEmpty()) {
+                // Compact source dots + transparent model provenance footer
+                if (!isUser && (parsedAnchors.isNotEmpty() || message.modelUsed.isNotBlank())) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        AiSourceDotsRow(
-                            anchors = parsedAnchors,
-                            onNavigateToSource = onNavigateToSourceAnchor
-                        )
+                        if (parsedAnchors.isNotEmpty()) {
+                            AiSourceDotsRow(
+                                anchors = parsedAnchors,
+                                onNavigateToSource = onNavigateToSourceAnchor
+                            )
+                        } else {
+                            Spacer(Modifier.width(1.dp))
+                        }
+                        if (message.modelUsed.isNotBlank()) {
+                            val actualShort = GeminiModelOption.findExactOrNull(message.modelUsed)?.displayName
+                                ?: message.modelUsed
+                            val reqShort = message.requestedModelId.takeIf { it.isNotBlank() && it != message.modelUsed }
+                                ?.let { GeminiModelOption.findExactOrNull(it)?.displayName ?: it }
+                            Text(
+                                text = if (reqShort != null) "$reqShort → $actualShort" else actualShort,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

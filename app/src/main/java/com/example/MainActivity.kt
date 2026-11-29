@@ -689,6 +689,9 @@ private fun StudyAppShell(
     val subjectFlashcards by viewModel.subjectFlashcards.collectAsStateWithLifecycle()
     val subjectQuizResults by viewModel.subjectQuizResults.collectAsStateWithLifecycle()
     val subjectChatMessages by viewModel.subjectChatMessages.collectAsStateWithLifecycle()
+    val subjectConversations by viewModel.subjectConversations.collectAsStateWithLifecycle()
+    val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
+    val hasOlderConversationMessages by viewModel.hasOlderMessagesForActiveConversation.collectAsStateWithLifecycle()
 
     // Solvely Global Platform States
     val allLocalFlashcards by viewModel.allLocalFlashcards.collectAsStateWithLifecycle()
@@ -800,6 +803,9 @@ private fun StudyAppShell(
             flashcards = subjectFlashcards,
             quizResults = subjectQuizResults,
             chatMessages = subjectChatMessages,
+            conversations = subjectConversations,
+            activeConversationId = activeConversationId,
+            hasOlderConversationMessages = hasOlderConversationMessages,
             isOnline = isOnline,
             selectedModel = prefs.selectedModel,
             aiUsageStats = aiUsageStats,
@@ -948,6 +954,12 @@ private fun StudyAppShell(
             onSendTutorQuestion = { viewModel.sendTutorQuestion(it) },
             onRetryTutorQuestion = { viewModel.retryLastTutorQuestion() },
             onClearTutorChat = { viewModel.clearSubjectChat() },
+            onSelectConversation = { viewModel.selectConversation(it) },
+            onNewConversation = { viewModel.startNewConversation() },
+            onRenameConversation = { id, title -> viewModel.renameConversation(id, title) },
+            onTogglePinConversation = { id, pinned -> viewModel.togglePinConversation(id, pinned) },
+            onDeleteConversation = { viewModel.deleteConversation(it) },
+            onLoadOlderMessages = { viewModel.loadOlderMessagesForActiveConversation() },
             onSelectTutorStyle = { viewModel.setTutorTeachingStyle(it) },
             onSetSelectedSnippet = { viewModel.setSelectedSnippet(it) },
             onDismissBanner = { viewModel.dismissBanner() },

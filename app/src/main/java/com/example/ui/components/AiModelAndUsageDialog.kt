@@ -87,7 +87,9 @@ import com.example.core.checkLiveAppCheckToken
 import com.example.core.inspectAppCheckState
 import com.example.data.ai.AiUsageStats
 import com.example.data.ai.GeminiBillingTier
+import com.example.data.ai.GeminiDirectRestClient
 import com.example.data.ai.GeminiModelOption
+import com.example.data.ai.ModelAvailabilityState
 import com.example.data.ai.ModelQuotaStatus
 import com.example.data.local.AiUsageLogEntity
 import com.example.domain.ai.TokenDiagnosticsAggregator
@@ -276,7 +278,12 @@ fun AiModelAndUsageDialog(
 
                     // Section 3: Gemini Model Switcher & Full Quota Auto-Cascade
                     val quotaVersion by AiFallbackPolicy.quotaVersion.collectAsState()
-                    val quotaStatusMap = remember(quotaVersion) { AiFallbackPolicy.getQuotaStatusMap() }
+                    val liveDiscoveredModels = remember(customApiKey, quotaVersion) {
+                        if (customApiKey.isNotBlank()) GeminiDirectRestClient.getCachedLiveModels(customApiKey) else emptyList()
+                    }
+                    val quotaStatusMap = remember(quotaVersion, liveDiscoveredModels) {
+                        AiFallbackPolicy.getQuotaStatusMap(liveDiscoveredModels = liveDiscoveredModels)
+                    }
                     val activeCascadeOrder = remember(selectedModel, quotaVersion) {
                         AiFallbackPolicy.buildCandidateModelIds(selectedModel)
                     }
@@ -399,110 +406,6 @@ fun AiModelAndUsageDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(12.dp)
                         )
-                    }
-
-                    // Section 4: Isolated Experimental AI Lab Launcher (Opt-In Developer Sandbox)
-                    var showExperimentalLabDialog by remember { mutableStateOf(false) }
-                    Surface(
-                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
-                        shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.tertiary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = if (isAr) "مختبر الذكاء الاصطناعي التجريبي (Experimental AI Lab)" else "Experimental AI Lab (Isolated Sandbox)",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Text(
-                                text = if (isAr) {
-                                    "بيئة تجريبية معزولة ومجانية 100% لاختبار النماذج المفتوحة (Qwen 2.5 • Gemma 2 • Phi-3.5 • Ollama) والاسترجاع الهجين بدون استهلاك أي Tokens من Gemini."
-                                } else {
-                                    "100% isolated zero-cost sandbox to test open-weight models (Qwen 2.5 • Gemma 2 • Phi-3.5 • Ollama) and hybrid RAG without consuming Gemini tokens."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Button(
-                                onClick = { showExperimentalLabDialog = true },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("open_experimental_ai_lab_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = if (isAr) "فتح مختبر الذكاء الاصطناعي التجريبي" else "Open Experimental AI Lab",
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-                    }
-
-                    if (showExperimentalLabDialog) {
-                        Dialog(
-                            onDismissRequest = { showExperimentalLabDialog = false },
-                            properties = DialogProperties(usePlatformDefaultWidth = false)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(24.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                tonalElevation = 8.dp,
-                                modifier = Modifier
-                                    .fillMaxWidth(0.96f)
-                                    .widthIn(max = 720.dp)
-                                    .heightIn(max = 820.dp)
-                            ) {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = if (isAr) "مختبر الذكاء الاصطناعي التجريبي" else "Experimental AI Lab",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        IconButton(
-                                            onClick = { showExperimentalLabDialog = false },
-                                            modifier = Modifier.testTag("close_experimental_ai_lab_dialog")
-                                        ) {
-                                            Icon(Icons.Rounded.Close, contentDescription = strings.done)
-                                        }
-                                    }
-                                    HorizontalDivider()
-                                    com.example.experimental.ui.ExperimentalAiLabScreen(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .weight(1f, fill = false)
-                                    )
-                                }
-                            }
-                        }
                     }
                 }
 
@@ -1027,6 +930,21 @@ private fun UsageSummaryHeroCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (usageStats.lastWasRouted || usageStats.lastWasFallback ||
+                            (usageStats.lastRequestedModelId.isNotBlank() &&
+                                !usageStats.lastRequestedModelId.equals(usageStats.lastModelId, ignoreCase = true))
+                        ) {
+                            val routeLabel = usageStats.lastRoutingNote.ifBlank {
+                                "${usageStats.lastRequestedModelId} → ${usageStats.lastModelId}"
+                            }
+                            Text(
+                                text = if (isArabic) "التوجيه الفعلي: $routeLabel" else "Executed route: $routeLabel",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                color = ScholarAmberLight,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         val breakdownText = when {
                             usageStats.lastUsedCache -> "${strings.aiCachedBadge} • 0 API req • 0 tokens"
                             !usageStats.lastHasActualUsageMetadata -> strings.aiMetadataUnavailable
@@ -1446,6 +1364,8 @@ private fun GeminiModelOptionCard(
         GeminiModelOption.GEMINI_4_NEON -> Icons.Rounded.FlashOn
         GeminiModelOption.GEMINI_4_HYDROGEN -> Icons.Rounded.Hub
         GeminiModelOption.GEMINI_3_8_FLASH -> Icons.Rounded.AutoAwesome
+        GeminiModelOption.GEMINI_3_6_FLASH -> Icons.Rounded.FlashOn
+        GeminiModelOption.GEMINI_3_5_FLASH -> Icons.Rounded.SwapHoriz
         GeminiModelOption.GEMINI_3_5_FLASH_LITE -> Icons.Rounded.Bolt
     }
     val tierColor = if (option.billingTier == GeminiBillingTier.FREE_TIER) {
@@ -1539,17 +1459,52 @@ private fun GeminiModelOptionCard(
                     val mins = ((quotaStatus?.cooldownRemainingSeconds ?: 60L) / 60L)
                     val secs = ((quotaStatus?.cooldownRemainingSeconds ?: 60L) % 60L)
                     val timeStr = if (mins > 0L) "${mins}m ${secs}s" else "${secs}s"
+                    val is404 = quotaStatus?.availabilityState == ModelAvailabilityState.UNAVAILABLE_404
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(
-                            text = if (isArabic) "انتهت الحصة مؤقتاً — تم التحويل للنسخة التالية ($timeStr)"
-                            else "Quota exhausted — auto-switched to next version ($timeStr)",
+                            text = when {
+                                is404 && isArabic -> "غير متاح على هذا المفتاح (HTTP 404) — تم التحويل تلقائياً"
+                                is404 -> "Unavailable on this key (HTTP 404) — auto-fallback active"
+                                isArabic -> "انتهت الحصة مؤقتاً (HTTP 429) — تم التحويل للنسخة التالية ($timeStr)"
+                                else -> "Quota exhausted (HTTP 429) — auto-switched to next version ($timeStr)"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                } else if (option.compatibilityRoutedTo != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = if (isArabic) {
+                                "توافق API: يُوجَّه تلقائياً إلى ${option.compatibilityRoutedTo}"
+                            } else {
+                                "API compatibility: auto-routed to ${option.compatibilityRoutedTo}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                } else if (quotaStatus?.availabilityState == ModelAvailabilityState.LIVE_VERIFIED) {
+                    Surface(
+                        color = SuccessGreen.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = if (isArabic) "مُتحقَّق منه مباشرة على مفتاح API" else "Verified live on your API key",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SuccessGreen,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                 }

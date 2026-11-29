@@ -10,9 +10,11 @@ import com.example.data.local.HomeworkSolutionEntity
 import com.example.data.local.KnowledgeMapEntity
 import com.example.data.local.KnowledgeTopicEntity
 import com.example.data.local.TopicExplanationEntity
+import com.example.data.local.ChunkEmbeddingEntity
 import com.example.data.local.LocalActivityEntity
 import com.example.data.local.LocalArtifactEntity
 import com.example.data.local.LocalChatMessageEntity
+import com.example.data.local.LocalConversationEntity
 import com.example.data.local.LocalFlashcardEntity
 import com.example.data.local.LocalQuizResultEntity
 import com.example.data.local.LocalSubjectEntity
@@ -20,6 +22,7 @@ import com.example.data.local.MaterialExtractionReportEntity
 import com.example.data.local.StudyWorkspaceLocalDao
 import com.example.data.local.SubjectMemoryEntity
 import com.example.data.local.TopicMasteryEntity
+import com.example.data.local.TutorConversation
 import com.example.data.local.encodeCitationsToJson
 import com.example.data.local.toDomain
 import com.example.data.remote.QuizResult
@@ -185,6 +188,8 @@ class HybridStudyRepository(
             localWorkspaceDao.deleteFlashcardsBySubject(subjectId)
             localWorkspaceDao.deleteQuizResultsBySubject(subjectId)
             localWorkspaceDao.deleteChatMessagesBySubject(subjectId)
+            localWorkspaceDao.deleteConversationsBySubject(subjectId)
+            localWorkspaceDao.deleteChunkEmbeddingsForSubject(subjectId)
             localWorkspaceDao.deleteActivitiesBySubject(subjectId)
             localWorkspaceDao.deleteTopicMasteryBySubject(subjectId)
             localWorkspaceDao.invalidateSubjectAnalysisCache(subjectId)
@@ -374,7 +379,159 @@ class HybridStudyRepository(
         }
     }
 
-    // --- AI TUTOR CHAT MESSAGES ---
+    // --- CONVERSATIONS & AI TUTOR CHAT MESSAGES (ISOLATED PER CONVERSATION) ---
+    fun observeConversations(subjectId: String): Flow<List<TutorConversation>> =
+        localWorkspaceDao.observeConversations(subjectId).map { list -> list.map { it.toDomain() } }
+
+    suspend fun getConversations(subjectId: String): List<TutorConversation> =
+        localWorkspaceDao.getConversations(subjectId).map { it.toDomain() }
+
+    suspend fun searchConversations(subjectId: String, query: String): List<TutorConversation> {
+        val clean = query.trim()
+        return if (clean.isEmpty()) {
+            getConversations(subjectId)
+        } else {
+            localWorkspaceDao.searchConversations(subjectId, clean).map { it.toDomain() }
+        }
+    }
+
+    suspend fun createConversation(
+        subjectId: String,
+        title: String,
+        linkedDocumentId: String = "",
+        linkedDocumentName: String = ""
+    ): Result<TutorConversation> {
+        if (subjectId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Subject ID cannot be blank."))
+        }
+        return try {
+            val now = System.currentTimeMillis()
+            val entity = LocalConversationEntity(
+                id = "conv_${UUID.randomUUID().toString().replace("-", "").take(16)}",
+                subjectId = subjectId,
+                userId = activeCloudUid().orEmpty(),
+                title = title.trim().take(120).ifBlank { "New Conversation" },
+                linkedDocumentId = linkedDocumentId.trim().take(120),
+                linkedDocumentName = linkedDocumentName.trim().take(240),
+                lastMessagePreview = "",
+                messageCount = 0,
+                isPinned = false,
+                createdAtMillis = now,
+                updatedAtMillis = now
+            )
+            localWorkspaceDao.upsertConversation(entity)
+            Result.success(entity.toDomain())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Ensures at least one valid conversation exists for [subjectId], seamlessly attaching any
+     * legacy unassigned messages so prior history is never lost or mixed across new threads.
+     */
+    suspend fun ensureActiveConversation(
+        subjectId: String,
+        defaultTitle: String,
+        linkedDocumentId: String = "",
+        linkedDocumentName: String = ""
+    ): TutorConversation {
+        val existing = localWorkspaceDao.getConversations(subjectId)
+        val unassignedCount = localWorkspaceDao.countUnassignedMessagesForSubject(subjectId)
+        if (existing.isNotEmpty()) {
+            val primary = existing.first()
+            if (unassignedCount > 0) {
+                localWorkspaceDao.assignUnassignedMessagesToConversation(subjectId, primary.id)
+                val updatedCount = localWorkspaceDao.countMessagesInConversation(primary.id)
+                localWorkspaceDao.updateConversationPreview(
+                    conversationId = primary.id,
+                    preview = primary.lastMessagePreview,
+                    messageCount = updatedCount,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            }
+            return primary.toDomain()
+        }
+        val created = createConversation(
+            subjectId = subjectId,
+            title = defaultTitle,
+            linkedDocumentId = linkedDocumentId,
+            linkedDocumentName = linkedDocumentName
+        ).getOrThrow()
+        if (unassignedCount > 0) {
+            localWorkspaceDao.assignUnassignedMessagesToConversation(subjectId, created.id)
+            val updatedCount = localWorkspaceDao.countMessagesInConversation(created.id)
+            localWorkspaceDao.updateConversationPreview(
+                conversationId = created.id,
+                preview = created.lastMessagePreview,
+                messageCount = updatedCount,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+            return created.copy(messageCount = updatedCount)
+        }
+        return created
+    }
+
+    suspend fun renameConversation(conversationId: String, newTitle: String): Result<Unit> {
+        val clean = newTitle.trim().take(120)
+        if (conversationId.isBlank() || clean.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Conversation title cannot be empty."))
+        }
+        return try {
+            localWorkspaceDao.renameConversation(conversationId, clean, System.currentTimeMillis())
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun togglePinConversation(conversationId: String, isPinned: Boolean): Result<Unit> {
+        if (conversationId.isBlank()) return Result.success(Unit)
+        return try {
+            localWorkspaceDao.setConversationPinned(conversationId, isPinned)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteConversation(conversationId: String): Result<Unit> {
+        if (conversationId.isBlank()) return Result.success(Unit)
+        return try {
+            localWorkspaceDao.deleteChatMessagesByConversation(conversationId)
+            localWorkspaceDao.deleteConversation(conversationId)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun observeConversationMessages(
+        conversationId: String,
+        limit: Int = 50
+    ): Flow<List<TutorChatMessage>> =
+        localWorkspaceDao.observeRecentMessagesForConversation(conversationId, limit)
+            .map { list -> list.map { it.toDomain() } }
+
+    suspend fun loadOlderConversationMessages(
+        conversationId: String,
+        beforeMillis: Long,
+        limit: Int = 40
+    ): List<TutorChatMessage> =
+        localWorkspaceDao.getOlderMessagesForConversation(conversationId, beforeMillis, limit)
+            .map { it.toDomain() }
+
+    suspend fun countConversationMessages(conversationId: String): Int =
+        localWorkspaceDao.countMessagesInConversation(conversationId)
+
     fun observeChatMessages(signedInUserId: String?, subjectId: String): Flow<List<TutorChatMessage>> {
         val uid = activeCloudUid(signedInUserId)
         return if (uid != null) {
@@ -384,31 +541,99 @@ class HybridStudyRepository(
         }
     }
 
+    /**
+     * Persists a message inside its isolated [conversationId] in Room (for both guest and
+     * signed-in users so multi-conversation history always works offline & deterministically),
+     * updates the conversation preview/title/timestamp, and mirrors to Firestore when signed in
+     * using the backward-compatible `chatMessages` schema.
+     */
     suspend fun addChatMessage(
         subjectId: String,
         senderRole: String,
         content: String,
         citations: List<String>,
-        scopeFileName: String
+        scopeFileName: String,
+        conversationId: String = "",
+        modelUsed: String = "",
+        requestedModelId: String = "",
+        attachments: List<String> = emptyList()
     ): Result<Unit> {
-        if (activeCloudUid() != null) {
-            return cloudRepo.addChatMessage(subjectId, senderRole, content, citations, scopeFileName)
-        }
         val cleanContent = content.trim().take(39_000)
         if (cleanContent.isEmpty() || subjectId.isBlank()) {
             return Result.failure(IllegalArgumentException("Message content cannot be empty."))
         }
         return try {
+            val now = System.currentTimeMillis()
+            val role = if (senderRole == "TUTOR") "TUTOR" else "USER"
+            val effectiveConvId = conversationId.trim().ifBlank {
+                ensureActiveConversation(
+                    subjectId = subjectId,
+                    defaultTitle = if (role == "USER") cleanContent.take(64) else "Study Chat",
+                    linkedDocumentName = scopeFileName
+                ).id
+            }
+            val uid = activeCloudUid().orEmpty()
             localWorkspaceDao.insertChatMessage(
                 LocalChatMessageEntity(
                     id = "msg_${UUID.randomUUID().toString().replace("-", "").take(16)}",
                     subjectId = subjectId,
-                    senderRole = if (senderRole == "TUTOR") "TUTOR" else "USER",
+                    senderRole = role,
                     content = cleanContent,
                     citationsJson = encodeCitationsToJson(citations),
                     scopeFileName = scopeFileName.trim().take(240),
-                    createdAtMillis = System.currentTimeMillis()
+                    createdAtMillis = now,
+                    conversationId = effectiveConvId,
+                    userId = uid,
+                    attachmentsJson = encodeCitationsToJson(attachments),
+                    modelUsed = modelUsed.trim().take(80),
+                    requestedModelId = requestedModelId.trim().take(80)
                 )
+            )
+            // Update conversation metadata (preview, auto-title from first user message if generic, count, timestamp)
+            val conv = localWorkspaceDao.getConversationById(effectiveConvId)
+            val newCount = localWorkspaceDao.countMessagesInConversation(effectiveConvId)
+            val preview = cleanContent.replace(Regex("\\s+"), " ").take(140)
+            if (conv != null) {
+                val isDefaultTitle = conv.messageCount == 0 && role == "USER" &&
+                    (conv.title == "New Conversation" || conv.title == "محادثة جديدة" || conv.title == "Study Chat")
+                val nextTitle = if (isDefaultTitle) {
+                    cleanContent.replace(Regex("\\s+"), " ").take(60)
+                } else {
+                    conv.title
+                }
+                localWorkspaceDao.upsertConversation(
+                    conv.copy(
+                        title = nextTitle,
+                        linkedDocumentName = conv.linkedDocumentName.ifBlank { scopeFileName.trim().take(240) },
+                        lastMessagePreview = preview,
+                        messageCount = newCount,
+                        updatedAtMillis = now
+                    )
+                )
+            }
+            // Backward-compatible Firestore mirror for signed-in users (strictly matches existing firestore.rules)
+            if (uid.isNotBlank()) {
+                runCatching {
+                    cloudRepo.addChatMessage(subjectId, role, cleanContent, citations, scopeFileName)
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearConversationMessages(conversationId: String): Result<Unit> {
+        if (conversationId.isBlank()) return Result.success(Unit)
+        return try {
+            localWorkspaceDao.deleteChatMessagesByConversation(conversationId)
+            localWorkspaceDao.updateConversationPreview(
+                conversationId = conversationId,
+                preview = "",
+                messageCount = 0,
+                updatedAtMillis = System.currentTimeMillis()
             )
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -422,6 +647,7 @@ class HybridStudyRepository(
         if (subjectId.isBlank()) return Result.success(Unit)
         return try {
             localWorkspaceDao.deleteChatMessagesBySubject(subjectId)
+            localWorkspaceDao.deleteConversationsBySubject(subjectId)
             if (activeCloudUid() != null) {
                 cloudRepo.clearChatMessages(subjectId)
             } else {
@@ -627,6 +853,26 @@ class HybridStudyRepository(
     suspend fun saveAnalysisCache(entry: AiAnalysisCacheEntity) {
         if (!entry.isComplete || entry.resultJson.isBlank()) return
         localWorkspaceDao.upsertAnalysisCache(entry)
+        runCatching { localWorkspaceDao.pruneOldAnalysisCache(maxEntries = 80) }
+    }
+
+    // --- SEMANTIC CHUNK EMBEDDINGS ---
+    suspend fun getChunkEmbeddingsForSubject(
+        subjectId: String,
+        embeddingModel: String
+    ): List<ChunkEmbeddingEntity> =
+        localWorkspaceDao.getChunkEmbeddingsForSubject(subjectId, embeddingModel)
+
+    suspend fun saveChunkEmbeddings(embeddings: List<ChunkEmbeddingEntity>) {
+        if (embeddings.isNotEmpty()) {
+            localWorkspaceDao.upsertChunkEmbeddings(embeddings)
+        }
+    }
+
+    suspend fun deleteChunkEmbeddingsForDocument(documentId: String) {
+        if (documentId.isNotBlank()) {
+            localWorkspaceDao.deleteChunkEmbeddingsForDocument(documentId)
+        }
     }
 
     suspend fun invalidateSubjectAnalysisCache(subjectId: String) {

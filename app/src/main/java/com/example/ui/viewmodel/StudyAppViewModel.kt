@@ -69,6 +69,7 @@ import com.example.data.local.DocumentIntelligenceDao
 import com.example.data.local.PdfStorageManager
 import com.example.data.local.StudyLocalDao
 import com.example.data.local.TopicMasteryEntity
+import com.example.data.local.TutorConversation
 import com.example.domain.intelligence.DeepTeachingProgress
 import com.example.domain.intelligence.DeepTopicTeachingEngine
 import com.example.domain.intelligence.DocumentIntelligenceEngine
@@ -110,9 +111,12 @@ import com.example.domain.pdf.PdfPageAnnotation
 import com.example.domain.pdf.PdfPageRenderer
 import com.example.domain.pdf.PdfSourceNavigator
 import com.example.domain.pdf.PenToolSettings
+import com.example.domain.rag.EvidenceSufficiency
 import com.example.domain.rag.PdfCitation
 import com.example.domain.rag.PdfSourceAnchor
+import com.example.domain.rag.QueryUnderstandingEngine
 import com.example.domain.rag.RagRetriever
+import com.example.domain.rag.SemanticEmbeddingEngine
 import com.example.domain.study.RecallQuality
 import com.example.data.ai.BusyActivityItem
 import com.example.data.ai.ClassroomBoard
@@ -162,6 +166,7 @@ import java.io.File
 import java.util.UUID
 
 private const val VM_TAG = "StudyAppVM"
+private const val CONVERSATION_PAGE_SIZE = 50
 
 sealed interface DataUiState<out T> {
     data object Loading : DataUiState<Nothing>
@@ -541,16 +546,78 @@ class StudyAppViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val subjectChatMessages: StateFlow<List<TutorChatMessage>> = activeSubjectIdFlow
+    private val _activeConversationIdBySubject = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val _olderMessagesByConversation = MutableStateFlow<Map<String, List<TutorChatMessage>>>(emptyMap())
+    private val _totalMessageCountByConversation = MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    val subjectConversations: StateFlow<List<TutorConversation>> = activeSubjectIdFlow
         .flatMapLatest { sid ->
             if (sid.isNullOrBlank()) flowOf(emptyList())
-            else cloudRepo.observeChatMessages(currentUserId, sid)
+            else cloudRepo.observeConversations(sid)
                 .catch { error ->
                     unwrapOrRethrow(error)
                     emit(emptyList())
                 }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val activeConversationId: StateFlow<String?> = combine(
+        activeSubjectIdFlow,
+        _activeConversationIdBySubject,
+        subjectConversations
+    ) { sid, selectedMap, conversations ->
+        if (sid.isNullOrBlank()) {
+            null
+        } else {
+            val explicit = selectedMap[sid]
+            if (explicit != null && conversations.any { it.id == explicit }) {
+                explicit
+            } else {
+                conversations.firstOrNull()?.id
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val subjectChatMessages: StateFlow<List<TutorChatMessage>> = combine(
+        activeSubjectIdFlow,
+        activeConversationId,
+        _olderMessagesByConversation
+    ) { sid, convId, olderMap -> Triple(sid, convId, olderMap) }
+        .flatMapLatest { (sid, convId, olderMap) ->
+            when {
+                sid.isNullOrBlank() -> flowOf(emptyList())
+                !convId.isNullOrBlank() -> cloudRepo.observeConversationMessages(convId, limit = CONVERSATION_PAGE_SIZE)
+                    .map { recent ->
+                        val older = olderMap[convId].orEmpty()
+                        if (older.isEmpty()) recent
+                        else (older + recent)
+                            .distinctBy { it.id }
+                            .sortedBy { it.createdAt }
+                    }
+                    .catch { error ->
+                        unwrapOrRethrow(error)
+                        emit(emptyList())
+                    }
+                else -> cloudRepo.observeChatMessages(currentUserId, sid)
+                    .catch { error ->
+                        unwrapOrRethrow(error)
+                        emit(emptyList())
+                    }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val hasOlderMessagesForActiveConversation: StateFlow<Boolean> = combine(
+        activeConversationId,
+        subjectChatMessages,
+        _totalMessageCountByConversation
+    ) { convId, loaded, counts ->
+        if (convId.isNullOrBlank()) false
+        else {
+            val total = counts[convId] ?: 0
+            total > loaded.size || (total == 0 && loaded.size >= CONVERSATION_PAGE_SIZE)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
 
     // --- SOLVELY PLATFORM GLOBAL STATE FLOWS ---
     val allLocalFlashcards: StateFlow<List<LocalFlashcardEntity>> = cloudRepo.observeAllLocalFlashcards()
@@ -691,6 +758,14 @@ class StudyAppViewModel(
             }
             // Hydrate synced Knowledge Maps / Topics / Explanations from Firestore if signed in
             launch(Dispatchers.IO) {
+                runCatching {
+                    val convs = cloudRepo.getConversations(subjectId)
+                    val firstConvId = convs.firstOrNull()?.id
+                    if (firstConvId != null) {
+                        val totalCount = cloudRepo.countConversationMessages(firstConvId)
+                        _totalMessageCountByConversation.update { it + (firstConvId to totalCount) }
+                    }
+                }
                 runCatching { cloudRepo.hydrateDocumentIntelligenceFromCloud(subjectId) }
                 refreshDocumentIntelligenceStructure(subjectId, forceRebuild = false)
             }
@@ -3267,7 +3342,94 @@ class StudyAppViewModel(
         return correct to topicStats
     }
 
-    // --- AI TUTOR ---
+    // --- AI TUTOR & CONVERSATION HISTORY ---
+    fun selectConversation(conversationId: String) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        if (conversationId.isBlank()) return
+        _activeConversationIdBySubject.update { it + (subjectId to conversationId) }
+        _workspace.update { it.copy(streamingTutorReply = null, tutorError = null) }
+        viewModelScope.launch(Dispatchers.IO) {
+            val total = runCatching { cloudRepo.countConversationMessages(conversationId) }.getOrDefault(0)
+            _totalMessageCountByConversation.update { it + (conversationId to total) }
+        }
+    }
+
+    fun startNewConversation(title: String = "") {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        if (_workspace.value.isTutorResponding) return
+        val scopeId = _workspace.value.scopeFileId
+        val scopeName = subjectPdfFiles.value.firstOrNull { it.id == scopeId }?.displayName.orEmpty()
+        viewModelScope.launch(Dispatchers.IO) {
+            val defaultTitle = title.ifBlank {
+                if (preferences.value.language == AppLanguage.AR) "محادثة جديدة" else "New Conversation"
+            }
+            val created = cloudRepo.createConversation(
+                subjectId = subjectId,
+                title = defaultTitle,
+                linkedDocumentId = scopeId.orEmpty(),
+                linkedDocumentName = scopeName
+            ).getOrNull() ?: return@launch
+            _activeConversationIdBySubject.update { it + (subjectId to created.id) }
+            _totalMessageCountByConversation.update { it + (created.id to 0) }
+            _olderMessagesByConversation.update { it - created.id }
+            _workspace.update { it.copy(streamingTutorReply = null, tutorError = null) }
+        }
+    }
+
+    fun renameConversation(conversationId: String, newTitle: String) {
+        val clean = newTitle.trim()
+        if (conversationId.isBlank() || clean.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            cloudRepo.renameConversation(conversationId, clean)
+        }
+    }
+
+    fun togglePinConversation(conversationId: String, isPinned: Boolean) {
+        if (conversationId.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            cloudRepo.togglePinConversation(conversationId, isPinned)
+        }
+    }
+
+    fun deleteConversation(conversationId: String) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        if (conversationId.isBlank() || _workspace.value.isTutorResponding) return
+        viewModelScope.launch(Dispatchers.IO) {
+            cloudRepo.deleteConversation(conversationId)
+            _olderMessagesByConversation.update { it - conversationId }
+            _totalMessageCountByConversation.update { it - conversationId }
+            val remaining = cloudRepo.getConversations(subjectId)
+            val nextId = remaining.firstOrNull()?.id
+            _activeConversationIdBySubject.update { map ->
+                if (nextId != null) map + (subjectId to nextId) else map - subjectId
+            }
+            _workspace.update { it.copy(streamingTutorReply = null, tutorError = null) }
+        }
+    }
+
+    fun loadOlderMessagesForActiveConversation() {
+        val convId = activeConversationId.value ?: return
+        val currentLoaded = subjectChatMessages.value
+        val oldestTs = currentLoaded.firstOrNull()?.createdAt?.toDate()?.time ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val olderBatch = cloudRepo.loadOlderConversationMessages(
+                conversationId = convId,
+                beforeMillis = oldestTs,
+                limit = CONVERSATION_PAGE_SIZE
+            )
+            val total = runCatching { cloudRepo.countConversationMessages(convId) }.getOrDefault(currentLoaded.size)
+            _totalMessageCountByConversation.update { it + (convId to total) }
+            if (olderBatch.isNotEmpty()) {
+                _olderMessagesByConversation.update { map ->
+                    val merged = (olderBatch + map[convId].orEmpty())
+                        .distinctBy { it.id }
+                        .sortedBy { it.createdAt }
+                    map + (convId to merged)
+                }
+            }
+        }
+    }
+
     fun sendTutorQuestion(questionText: String) {
         sendTutorQuestionInternal(questionText = questionText)
     }
@@ -3330,6 +3492,19 @@ class StudyAppViewModel(
                 )
             }
 
+            val resolvedConversationId = activeConversationId.value ?: run {
+                val conv = cloudRepo.ensureActiveConversation(
+                    subjectId = subjectId,
+                    defaultTitle = cleanQuestion.take(60),
+                    linkedDocumentId = scopeId.orEmpty(),
+                    linkedDocumentName = scopeName
+                )
+                _activeConversationIdBySubject.update { it + (subjectId to conv.id) }
+                conv.id
+            }
+
+            val priorMessagesSnapshot = subjectChatMessages.value
+
             if (!skipPersistingUserMessage) {
                 val userMsgBody = if (snippet != null) {
                     "$cleanQuestion\n\n> \"${snippet.take(400)}\""
@@ -3340,7 +3515,8 @@ class StudyAppViewModel(
                     senderRole = "USER",
                     content = userMsgBody,
                     citations = emptyList(),
-                    scopeFileName = scopeName
+                    scopeFileName = scopeName,
+                    conversationId = resolvedConversationId
                 )
             }
 
@@ -3357,11 +3533,56 @@ class StudyAppViewModel(
                     maxSnapshots = 2
                 )
                 val queryForRag = if (snippet != null) "$cleanQuestion $snippet" else cleanQuestion
+                val analyzedQuery = QueryUnderstandingEngine.analyze(
+                    rawQuery = queryForRag,
+                    recentHistory = priorMessagesSnapshot
+                )
                 val workflowIntent = WorkflowIntentClassifier.classify(cleanQuestion)
                 val activeFileIdForDoc = scopeId ?: _workspace.value.selectedPdfFileId
 
-                // WORKFLOW A (Page-based) vs WORKFLOW B (Full-Document Topic Knowledge Assembly)
+                // WORKFLOW A (Page-based) vs WORKFLOW B (Full-Document Topic Knowledge Assembly) + Hybrid RAG
                 var intelligenceContextBonus = ""
+
+                suspend fun runHybridRag(): List<PdfChunkEntity> {
+                    val scopedPool = allChunks.filter { scopeId.isNullOrBlank() || it.pdfFileId == scopeId }
+                    val lexicalPreCandidates = RagRetriever.retrieveRankedChunks(
+                        allChunks = scopedPool,
+                        query = analyzedQuery.effectiveSearchQuery,
+                        scopeFileId = scopeId,
+                        topK = 18,
+                        expandedTerms = analyzedQuery.expandedTerms
+                    ).map { it.chunk }
+                    val candidatePool = if (lexicalPreCandidates.isNotEmpty()) lexicalPreCandidates else scopedPool.take(16)
+                    val customKey = prefsRepo.getCustomGeminiApiKeyNow()
+                    val semanticOutcome = if (customKey.isNotBlank() && candidatePool.isNotEmpty()) {
+                        SemanticEmbeddingEngine.scoreCandidatesSemantically(
+                            apiKey = customKey,
+                            subjectId = subjectId,
+                            query = analyzedQuery.effectiveSearchQuery,
+                            candidateChunks = candidatePool,
+                            repository = cloudRepo
+                        )
+                    } else {
+                        null
+                    }
+                    val hybrid = RagRetriever.retrieveHybrid(
+                        allChunks = scopedPool,
+                        analyzedQuery = analyzedQuery,
+                        scopeFileId = scopeId,
+                        semanticScoresByChunkKey = semanticOutcome?.scoresByChunkKey.orEmpty(),
+                        embeddingModelUsed = semanticOutcome?.modelUsed.orEmpty(),
+                        topK = analyzedQuery.recommendedTopK.coerceAtMost(TaskBudgetProfile.CHAT_QA.topKChunks + 4)
+                    )
+                    if (hybrid.sufficiency != EvidenceSufficiency.STRONG && !hybrid.insufficientReason.isNullOrBlank()) {
+                        intelligenceContextBonus += buildString {
+                            appendLine("\n[RAG EVIDENCE SUFFICIENCY: ${hybrid.sufficiency.name}]")
+                            appendLine(hybrid.insufficientReason)
+                            appendLine("If the imported material does not contain complete evidence for part of the question, state that honestly and do NOT fabricate page numbers or document quotes.")
+                        }
+                    }
+                    return hybrid.chunks
+                }
+
                 val relevantChunks: List<PdfChunkEntity> = when (workflowIntent) {
                     is QueryWorkflowIntent.PageRequest -> {
                         val targetFile = allFiles.firstOrNull { it.id == activeFileIdForDoc } ?: allFiles.firstOrNull()
@@ -3395,19 +3616,11 @@ class StudyAppViewModel(
                                 )
                             }
                         } else {
-                            // Fallback to exact page chunks from legacy table
                             val exactPageChunks = allChunks.filter { c ->
                                 c.pageNumber == workflowIntent.pageNumber &&
                                     (activeFileIdForDoc == null || c.pdfFileId == activeFileIdForDoc)
                             }
-                            exactPageChunks.ifEmpty {
-                                RagRetriever.retrieveRelevantChunks(
-                                    allChunks = allChunks,
-                                    query = queryForRag,
-                                    scopeFileId = scopeId,
-                                    topK = TaskBudgetProfile.CHAT_QA.topKChunks
-                                )
-                            }
+                            exactPageChunks.ifEmpty { runHybridRag() }
                         }
                     }
 
@@ -3447,12 +3660,7 @@ class StudyAppViewModel(
                                 )
                             }
                         } else {
-                            RagRetriever.retrieveRelevantChunks(
-                                allChunks = allChunks,
-                                query = queryForRag,
-                                scopeFileId = scopeId,
-                                topK = TaskBudgetProfile.CHAT_QA.topKChunks
-                            )
+                            runHybridRag()
                         }
                     }
                 }
@@ -3460,7 +3668,7 @@ class StudyAppViewModel(
                 val contextBundle = SubjectMemoryEngine.selectContextForQuestion(
                     memory = memoryData,
                     question = cleanQuestion,
-                    recentMessages = subjectChatMessages.value
+                    recentMessages = priorMessagesSnapshot
                 )
                 val globalAiMem = preferences.value.globalAiMemory
                 val activeFileIdForMemory = scopeId ?: _workspace.value.selectedPdfFileId
@@ -3479,6 +3687,7 @@ class StudyAppViewModel(
                     if (intelligenceContextBonus.isNotBlank()) appendLine(intelligenceContextBonus)
                 }.trim()
 
+                val requestedModelId = preferences.value.selectedModel.modelId
                 // Accumulate full Gemini reply silently in background so UI displays the formatted answer ONCE!
                 var fullReply = ""
                 aiService.streamTutorReply(
@@ -3520,20 +3729,27 @@ class StudyAppViewModel(
                     pages = allPages,
                     chunks = relevantChunks
                 )
-                val allowedFilePagePairs = relevantChunks.map { it.fileName.lowercase() to it.pageNumber }.toSet() +
-                    allFilesForAnchors.flatMap { f -> (1..f.pageCount.coerceAtLeast(1)).map { p -> f.displayName.lowercase() to p } }.toSet()
-
-                val verifiedAnchors = parsedTextWithAnchors.anchors.filter { anchor ->
-                    (anchor.documentName.lowercase() to anchor.pageNumber) in allowedFilePagePairs
-                }
+                val verifiedAnchors = RagRetriever.validateSourceAnchors(
+                    anchors = parsedTextWithAnchors.anchors,
+                    files = allFilesForAnchors,
+                    pages = allPages,
+                    evidenceChunks = relevantChunks,
+                    scopeFileId = scopeId
+                )
+                val executedModelId = aiUsageStats.value.lastModelId.ifBlank { requestedModelId }
 
                 cloudRepo.addChatMessage(
                     subjectId = subjectId,
                     senderRole = "TUTOR",
                     content = fullReply,
                     citations = verifiedAnchors.map { it.toStorageString() },
-                    scopeFileName = scopeName
+                    scopeFileName = scopeName,
+                    conversationId = resolvedConversationId,
+                    modelUsed = executedModelId,
+                    requestedModelId = requestedModelId
                 )
+                val updatedCount = runCatching { cloudRepo.countConversationMessages(resolvedConversationId) }.getOrDefault(0)
+                _totalMessageCountByConversation.update { it + (resolvedConversationId to updatedCount) }
                 recordStudyProgress(subject, "TUTOR", cleanQuestion.take(80))
 
                 _workspace.update {
@@ -3586,8 +3802,15 @@ class StudyAppViewModel(
     fun clearSubjectChat() {
         val subjectId = _workspace.value.activeSubjectId ?: return
         if (_workspace.value.isTutorResponding) return
+        val activeConvId = activeConversationId.value
         viewModelScope.launch(Dispatchers.IO) {
-            cloudRepo.clearChatMessages(subjectId)
+            if (!activeConvId.isNullOrBlank()) {
+                cloudRepo.clearConversationMessages(activeConvId)
+                _olderMessagesByConversation.update { it - activeConvId }
+                _totalMessageCountByConversation.update { it + (activeConvId to 0) }
+            } else {
+                cloudRepo.clearChatMessages(subjectId)
+            }
             _workspace.update {
                 it.copy(
                     streamingTutorReply = null,
@@ -3799,7 +4022,7 @@ class StudyAppViewModel(
             }
 
             for (pageNum in candidatePages.take(remaining)) {
-                val bmp = pageRenderer.renderPageBitmap(file, pageNum - 1, targetWidthPx = 768) ?: continue
+                val bmp = pageRenderer.renderPageBitmap(file, pageNum - 1, targetWidthPx = 768, useCache = false) ?: continue
                 try {
                     val bytes = ByteArrayOutputStream().use { out ->
                         bmp.compress(Bitmap.CompressFormat.JPEG, 70, out)
@@ -6668,7 +6891,8 @@ class StudyAppViewModel(
             DocumentFormat.PDF -> pageRenderer.renderPageBitmap(
                 file = file,
                 pageIndexZeroBased = (pageNumber - 1).coerceIn(0, (doc.pageCount - 1).coerceAtLeast(0)),
-                targetWidthPx = 1152
+                targetWidthPx = 1152,
+                useCache = false
             )
             else -> null
         }

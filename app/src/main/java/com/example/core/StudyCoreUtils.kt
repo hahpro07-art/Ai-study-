@@ -6,26 +6,36 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 
+import com.example.data.ai.ModelAvailabilityState
 import com.example.data.ai.ModelQuotaStatus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.ConcurrentHashMap
 
+data class ModelExecutionResolution(
+    val requestedModelId: String,
+    val attemptedModelId: String,
+    val actualModelId: String,
+    val wasFallback: Boolean,
+    val wasRouted: Boolean,
+    val routingNote: String
+)
+
 /**
  * Full-Catalog, Quota-Aware Gemini Model Cascade Manager.
  *
- * Includes ALL currently active supported Gemini 4 & Gemini 3 models (plus any extra live
- * models discovered from the user's API key), never includes retired 1.x/2.x/3.1 models,
- * and automatically advances to the next available model whenever a model's tokens/quota
- * are exhausted (HTTP 429 / RESOURCE_EXHAUSTED / limit: 0 / unavailable) all the way down
- * to the final supported Gemini version.
+ * Includes ALL currently active supported Gemini 4 & Gemini 3 models (3.8 Flash, 3.6 Flash,
+ * 3.5 Flash compatibility, 3.5 Flash-Lite, plus live models discovered from the user's API key),
+ * never includes retired 1.x/2.x/3.1 models, and automatically advances to the next available
+ * model whenever a model's tokens/quota are exhausted (HTTP 429) or unavailable (HTTP 404).
  */
 object AiFallbackPolicy {
 
     private data class ExhaustedEntry(
         val exhaustedUntilMs: Long,
-        val reason: String
+        val reason: String,
+        val isUnavailable404: Boolean = false
     )
 
     private const val DEFAULT_RPM_COOLDOWN_MS = 65_000L
@@ -42,6 +52,8 @@ object AiFallbackPolicy {
         GeminiModelOption.GEMINI_4_NEON.modelId,
         GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
         GeminiModelOption.GEMINI_3_8_FLASH.modelId,
+        GeminiModelOption.GEMINI_3_6_FLASH.modelId,
+        GeminiModelOption.GEMINI_3_5_FLASH.modelId,
         GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
     )
 
@@ -150,19 +162,23 @@ object AiFallbackPolicy {
         modelId: String,
         errorMessage: String = "",
         isDailyOrUnavailable: Boolean = false,
+        isUnavailable404: Boolean = false,
         nowMs: Long = System.currentTimeMillis()
     ) {
         val key = modelId.trim().lowercase()
         if (key.isEmpty()) return
         val lowerMsg = errorMessage.lowercase()
         val parsedRetryMs = parseRetryDelayMs(errorMessage)
-        val isHardQuotaOrMissing = isDailyOrUnavailable ||
-            lowerMsg.contains("limit: 0") ||
-            lowerMsg.contains("per_day") ||
-            lowerMsg.contains("per day") ||
+        val detected404 = isUnavailable404 ||
             lowerMsg.contains("http 404") ||
             lowerMsg.contains("not found") ||
-            lowerMsg.contains("no longer available")
+            lowerMsg.contains("no longer available") ||
+            lowerMsg.contains("not supported for generatecontent")
+        val isHardQuotaOrMissing = isDailyOrUnavailable ||
+            detected404 ||
+            lowerMsg.contains("limit: 0") ||
+            lowerMsg.contains("per_day") ||
+            lowerMsg.contains("per day")
 
         val cooldownMs = when {
             isHardQuotaOrMissing -> DAILY_OR_UNAVAILABLE_COOLDOWN_MS
@@ -171,7 +187,8 @@ object AiFallbackPolicy {
         }
         exhaustedModels[key] = ExhaustedEntry(
             exhaustedUntilMs = nowMs + cooldownMs,
-            reason = errorMessage.take(140)
+            reason = errorMessage.take(140),
+            isUnavailable404 = detected404
         )
         _quotaVersion.value = _quotaVersion.value + 1L
         notifyPersistenceChanged(nowMs)
@@ -195,20 +212,83 @@ object AiFallbackPolicy {
         }
     }
 
-    fun getQuotaStatusMap(nowMs: Long = System.currentTimeMillis()): Map<String, ModelQuotaStatus> {
+    /**
+     * Resolves transparent model execution telemetry separating:
+     * - [requestedModelId]: what the user or caller originally asked for (e.g., `gemini-3.5-flash`)
+     * - [attemptedModelId]: which cascade candidate was actually invoked over HTTP
+     * - [actualModelId]: the `modelVersion` reported back by Gemini API (e.g., `gemini-3.6-flash`)
+     */
+    fun resolveExecutionMetadata(
+        requestedModelId: String,
+        attemptedModelId: String,
+        reportedModelVersion: String
+    ): ModelExecutionResolution {
+        val cleanRequested = requestedModelId.removePrefix("models/").trim().ifBlank { attemptedModelId.trim() }
+        val cleanAttempted = attemptedModelId.removePrefix("models/").trim().ifBlank { cleanRequested }
+        val cleanReported = reportedModelVersion.removePrefix("models/").trim()
+        val actual = cleanReported.ifBlank { cleanAttempted }
+        val wasFallback = !cleanAttempted.equals(cleanRequested, ignoreCase = true)
+        val wasServerRouted = cleanReported.isNotBlank() && !cleanReported.equals(cleanAttempted, ignoreCase = true)
+        val isKnown35To36Route = cleanAttempted.equals(GeminiModelOption.GEMINI_3_5_FLASH.modelId, ignoreCase = true) &&
+            actual.startsWith("gemini-3.6-flash", ignoreCase = true)
+        val note = when {
+            wasServerRouted && isKnown35To36Route ->
+                "$cleanRequested → $actual (API auto-routed 3.5 → 3.6)"
+            wasServerRouted && wasFallback ->
+                "$cleanRequested → fallback $cleanAttempted → $actual"
+            wasServerRouted ->
+                "$cleanAttempted → $actual (API routed)"
+            wasFallback ->
+                "$cleanRequested → $actual (fallback)"
+            else -> ""
+        }
+        return ModelExecutionResolution(
+            requestedModelId = cleanRequested,
+            attemptedModelId = cleanAttempted,
+            actualModelId = actual,
+            wasFallback = wasFallback,
+            wasRouted = wasServerRouted,
+            routingNote = note
+        )
+    }
+
+    fun getQuotaStatusMap(
+        nowMs: Long = System.currentTimeMillis(),
+        liveDiscoveredModels: Collection<String> = emptyList()
+    ): Map<String, ModelQuotaStatus> {
+        val liveLowerSet = liveDiscoveredModels.map { it.removePrefix("models/").trim().lowercase() }.toSet()
         return FULL_CASCADE_ORDER.associateWith { id ->
             val key = id.lowercase()
+            val option = GeminiModelOption.findExactOrNull(id)
             val entry = exhaustedModels[key]
             if (entry != null && nowMs < entry.exhaustedUntilMs) {
+                val state = if (entry.isUnavailable404) {
+                    ModelAvailabilityState.UNAVAILABLE_404
+                } else {
+                    ModelAvailabilityState.QUOTA_EXHAUSTED
+                }
                 ModelQuotaStatus(
                     modelId = id,
                     isExhausted = true,
                     cooldownRemainingSeconds = ((entry.exhaustedUntilMs - nowMs) / 1000L).coerceAtLeast(1L),
-                    reason = entry.reason
+                    reason = entry.reason,
+                    availabilityState = state,
+                    isUnavailable404 = entry.isUnavailable404,
+                    routedTargetModelId = option?.compatibilityRoutedTo
                 )
             } else {
                 if (entry != null) exhaustedModels.remove(key, entry)
-                ModelQuotaStatus(modelId = id, isExhausted = false)
+                val state = when {
+                    option?.compatibilityRoutedTo != null -> ModelAvailabilityState.COMPATIBILITY_ROUTED
+                    liveLowerSet.isNotEmpty() && key in liveLowerSet -> ModelAvailabilityState.LIVE_VERIFIED
+                    else -> ModelAvailabilityState.AVAILABLE
+                }
+                ModelQuotaStatus(
+                    modelId = id,
+                    isExhausted = false,
+                    availabilityState = state,
+                    routedTargetModelId = option?.compatibilityRoutedTo
+                )
             }
         }
     }
@@ -272,11 +352,32 @@ object AiFallbackPolicy {
         if (startIndex < 0) {
             return (listOf(startId) + FULL_CASCADE_ORDER).distinct()
         }
-        // Start with the user's chosen version, cascade through every remaining model down to the
-        // final supported version, and also wrap higher versions before falling back to 3.5-flash-lite
-        // when the user started on 3.8-flash so ALL tokens across every version are utilized!
+        // Start with the user's chosen version, cascade through every remaining supported version
+        // (preserving 3.8 -> 3.6 -> 3.5 compatibility -> Gen 4 -> 3.5-flash-lite as final fallback).
         return when (selectedModel) {
             GeminiModelOption.GEMINI_3_8_FLASH -> listOf(
+                GeminiModelOption.GEMINI_3_8_FLASH.modelId,
+                GeminiModelOption.GEMINI_3_6_FLASH.modelId,
+                GeminiModelOption.GEMINI_3_5_FLASH.modelId,
+                GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
+                GeminiModelOption.GEMINI_4_NEON.modelId,
+                GeminiModelOption.GEMINI_4_ARGON.modelId,
+                GeminiModelOption.GEMINI_4_CARBON.modelId,
+                GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
+            )
+            GeminiModelOption.GEMINI_3_6_FLASH -> listOf(
+                GeminiModelOption.GEMINI_3_6_FLASH.modelId,
+                GeminiModelOption.GEMINI_3_8_FLASH.modelId,
+                GeminiModelOption.GEMINI_3_5_FLASH.modelId,
+                GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
+                GeminiModelOption.GEMINI_4_NEON.modelId,
+                GeminiModelOption.GEMINI_4_ARGON.modelId,
+                GeminiModelOption.GEMINI_4_CARBON.modelId,
+                GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
+            )
+            GeminiModelOption.GEMINI_3_5_FLASH -> listOf(
+                GeminiModelOption.GEMINI_3_5_FLASH.modelId,
+                GeminiModelOption.GEMINI_3_6_FLASH.modelId,
                 GeminiModelOption.GEMINI_3_8_FLASH.modelId,
                 GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
                 GeminiModelOption.GEMINI_4_NEON.modelId,
@@ -286,14 +387,16 @@ object AiFallbackPolicy {
             )
             GeminiModelOption.GEMINI_3_5_FLASH_LITE -> listOf(
                 GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId,
+                GeminiModelOption.GEMINI_3_6_FLASH.modelId,
                 GeminiModelOption.GEMINI_3_8_FLASH.modelId,
+                GeminiModelOption.GEMINI_3_5_FLASH.modelId,
                 GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
                 GeminiModelOption.GEMINI_4_NEON.modelId,
                 GeminiModelOption.GEMINI_4_ARGON.modelId,
                 GeminiModelOption.GEMINI_4_CARBON.modelId
             )
             else -> {
-                // For any Gemini 4 starting model: selected -> remaining downward through all Gemini 4 & 3.8 -> any earlier Gemini 4 -> 3.5-flash-lite last
+                // For any Gemini 4 starting model: selected -> remaining downward through Gen 4, 3.8, 3.6, 3.5 -> earlier Gen 4 -> 3.5-flash-lite last
                 val afterSelectedNonLite = FULL_CASCADE_ORDER
                     .drop(startIndex + 1)
                     .filterNot { it == GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId }
@@ -378,6 +481,8 @@ enum class StudyErrorCategory {
     APP_CHECK_OR_FIREBASE_TOKEN,
     INVALID_CUSTOM_API_KEY,
     QUOTA_LIMIT,
+    MODEL_UNAVAILABLE,
+    INVALID_REQUEST,
     SERVER_OVERLOAD,
     TIMEOUT,
     NETWORK,
@@ -497,6 +602,23 @@ object StudyErrorFormatter {
             return StudyErrorCategory.INVALID_CUSTOM_API_KEY
         }
 
+        if (combined.contains("http 404") ||
+            combined.contains("status 404") ||
+            combined.contains("not supported for generatecontent") ||
+            combined.contains("no longer available") ||
+            (combined.contains("models/") && combined.contains("not found"))
+        ) {
+            return StudyErrorCategory.MODEL_UNAVAILABLE
+        }
+
+        if (combined.contains("http 400") ||
+            combined.contains("status 400") ||
+            combined.contains("invalid_argument") ||
+            combined.contains("invalid argument")
+        ) {
+            return StudyErrorCategory.INVALID_REQUEST
+        }
+
         // 401 / 403 without a custom key indicates Firebase App Check attestation is blocked/unregistered on device
         if (!hasCustomApiKey && (
                 combined.contains("http 401") ||
@@ -571,18 +693,37 @@ object StudyErrorFormatter {
 
             StudyErrorCategory.QUOTA_LIMIT -> {
                 val hint = if (isArabic) {
-                    "تم تجاوز الحصة المجانية المؤقتة لهذا النموذج. بدّل النموذج إلى «Gemini 3.8 Flash» أو «3.5 Flash-Lite» أو أدخل مفتاح AI Studio من «محرك Gemini»."
+                    "تم تجاوز الحصة المجانية المؤقتة لهذا النموذج. بدّل النموذج إلى «Gemini 3.8 Flash» أو «3.6 Flash» أو «3.5 Flash-Lite» أو أدخل مفتاح AI Studio من «محرك Gemini»."
                 } else {
-                    "Temporary Gemini quota limit reached on this model. Switch to Gemini 3.8 Flash / 3.5 Flash-Lite or add an AI Studio key via AI Engine settings."
+                    "Temporary Gemini quota limit reached on this model. Switch to Gemini 3.8 Flash / 3.6 Flash / 3.5 Flash-Lite or add an AI Studio key via AI Engine settings."
+                }
+                "$base\n$hint"
+            }
+
+            StudyErrorCategory.MODEL_UNAVAILABLE -> {
+                val hint = if (isArabic) {
+                    "النموذج المطلوب غير متاح حالياً على هذا المفتاح (HTTP 404). سيحوّل التطبيق تلقائياً أو يمكنك اختيار «Gemini 3.8 Flash» أو «Gemini 3.6 Flash»."
+                } else {
+                    "The requested model is currently unavailable on this API key (HTTP 404). The app will cascade automatically, or select Gemini 3.8 Flash / Gemini 3.6 Flash."
+                }
+                "$base\n$hint"
+            }
+
+            StudyErrorCategory.INVALID_REQUEST -> {
+                val detail = sanitizeRawMessage(error)
+                val hint = if (isArabic) {
+                    "رفض الخادم صيغة الطلب (HTTP 400). قد يكون حجم المرفق كبيراً جداً أو أحد المعاملات غير مدعوم على هذا النموذج.${if (detail.isNotBlank()) " ($detail)" else ""}"
+                } else {
+                    "The request payload was rejected by Gemini (HTTP 400). The attachment may be too large or a parameter is unsupported on this model.${if (detail.isNotBlank()) " ($detail)" else ""}"
                 }
                 "$base\n$hint"
             }
 
             StudyErrorCategory.SERVER_OVERLOAD -> {
                 val hint = if (isArabic) {
-                    "خوادم Gemini تشهد ضغطاً مؤقتاً عالياً (HTTP 503). اضغط «إعادة المحاولة» الآن أو بدّل النموذج إلى «Gemini 3.5 Flash-Lite» للاستجابة السريعة."
+                    "خوادم Gemini تشهد ضغطاً مؤقتاً عالياً (HTTP 503). اضغط «إعادة المحاولة» الآن أو بدّل النموذج إلى «Gemini 3.6 Flash» أو «Gemini 3.5 Flash-Lite»."
                 } else {
-                    "Gemini servers are experiencing temporary high demand (HTTP 503). Tap \"Retry\" now or switch to Gemini 3.5 Flash-Lite for immediate response."
+                    "Gemini servers are experiencing temporary high demand (HTTP 503). Tap \"Retry\" now or switch to Gemini 3.6 Flash or Gemini 3.5 Flash-Lite."
                 }
                 "$base\n$hint"
             }

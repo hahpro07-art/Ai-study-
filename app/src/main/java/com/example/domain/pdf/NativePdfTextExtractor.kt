@@ -518,20 +518,7 @@ class NativePdfTextExtractor {
         return hasNonAsciiPrintable
     }
 
-    private fun cleanExtractedText(raw: String): String {
-        val filtered = raw.filter { ch ->
-            ch == '\n' || ch == '\t' || ch == ' ' ||
-                ch.code in 0x20..0x7E ||
-                ch.code in 0x0600..0x06FF || // Arabic
-                ch.code in 0x0750..0x077F ||
-                ch.code in 0xFB50..0xFDFF ||
-                ch.code in 0xFE70..0xFEFF
-        }
-        return filtered
-            .replace(Regex("[ \\t]{2,}"), " ")
-            .replace(Regex("\\n{3,}"), "\n\n")
-            .trim()
-    }
+    private fun cleanExtractedText(raw: String): String = cleanScientificPdfText(raw)
 
     private fun extractHeadings(text: String): String {
         return text.lines()
@@ -543,6 +530,112 @@ class NativePdfTextExtractor {
 
     companion object {
         internal const val MAX_IN_MEMORY_PDF_BYTES: Long = 28L * 1024L * 1024L
+
+        private val tableColSplitRegex = Regex("""(?:\t+| {3,})""")
+
+        /**
+         * Cleans extracted PDF text while strictly preserving scientific notation:
+         * - ASCII printable, Latin-1/Extended (±, ×, ÷, µ, °, ², ³, ¹, fractions, diacritics)
+         * - Greek & Coptic (α, β, γ, Δ, θ, λ, μ, π, σ, Σ, Ω)
+         * - Arabic & Arabic Presentation Forms
+         * - Superscripts/Subscripts (₀–₉, ⁰–⁹, ⁺, ⁻), Arrows (→, ←, ↔, ⇌, ⇄), Math Operators (≤, ≥, ≠, ≈, √, ∑, ∫, ∂, ∞, ∝)
+         * Also reconstructs conservative multi-column tables before collapsing prose whitespace.
+         */
+        fun cleanScientificPdfText(raw: String): String {
+            val filtered = raw.replace('\r', '\n').filter { ch ->
+                ch == '\n' || ch == '\t' || ch == ' ' ||
+                    ch.code in 0x0020..0x007E || // Basic Latin
+                    ch.code in 0x00A0..0x024F || // Latin-1 Supplement & Extended (±, ×, ÷, µ, °, ², ³)
+                    ch.code in 0x0370..0x03FF || // Greek & Coptic (α, β, γ, Δ, μ, Ω)
+                    ch.code in 0x0600..0x06FF || // Arabic
+                    ch.code in 0x0750..0x077F || // Arabic Supplement
+                    ch.code in 0x08A0..0x08FF || // Arabic Extended-A
+                    ch.code in 0x2000..0x23FF || // Punctuation, Superscripts/Subscripts, Arrows, Math & Technical Symbols
+                    ch.code in 0xFB50..0xFDFF || // Arabic Presentation Forms-A
+                    ch.code in 0xFE70..0xFEFF    // Arabic Presentation Forms-B
+            }
+            val tableReconstructed = reconstructConservativeTables(filtered)
+            return tableReconstructed
+                .lines()
+                .joinToString("\n") { line ->
+                    if (line.startsWith("|")) line.trim()
+                    else line.replace(Regex("[ \\t]{2,}"), " ").trimEnd()
+                }
+                .replace(Regex("\\n{3,}"), "\n\n")
+                .trim()
+        }
+
+        /**
+         * Detects contiguous tabular runs (3+ lines with tab or >=3-space column gaps) and
+         * converts them into structured Markdown tables while preserving headers, units, and
+         * empty cells. If row widths are inconsistent/ragged, flags the block transparently
+         * with `[table-structure-uncertain]` without inventing missing cell values.
+         */
+        fun reconstructConservativeTables(text: String): String {
+            val lines = text.lines()
+            if (lines.size < 3) return text
+
+            val out = mutableListOf<String>()
+            var i = 0
+            while (i < lines.size) {
+                val trimmed = lines[i].trim()
+                if (!trimmed.startsWith("|") && isMultiColumnCandidate(lines[i])) {
+                    val run = mutableListOf<String>()
+                    var j = i
+                    while (j < lines.size && isMultiColumnCandidate(lines[j])) {
+                        run += lines[j]
+                        j++
+                    }
+                    if (run.size >= 3) {
+                        out.addAll(formatTableRun(run))
+                        i = j
+                        continue
+                    }
+                }
+                out += lines[i]
+                i++
+            }
+            return out.joinToString("\n")
+        }
+
+        private fun isMultiColumnCandidate(rawLine: String): Boolean {
+            val trimmed = rawLine.trim()
+            if (trimmed.length < 6 || trimmed.startsWith("|")) return false
+            val tabCount = trimmed.count { it == '\t' }
+            val gapCount = Regex(""" {3,}""").findAll(trimmed).count()
+            return tabCount >= 1 || gapCount >= 2 || (gapCount == 1 && trimmed.length <= 90)
+        }
+
+        private fun formatTableRun(run: List<String>): List<String> {
+            val splitRows = run.map { line ->
+                val rawCells = if (line.contains('\t')) {
+                    line.trimEnd().split('\t')
+                } else {
+                    tableColSplitRegex.split(line.trim())
+                }
+                rawCells.map { cell -> cell.replace(Regex("\\s+"), " ").trim() }
+            }
+            val maxCols = splitRows.maxOfOrNull { it.size } ?: 0
+            if (maxCols < 2) return run
+
+            val expectedCols = splitRows.groupingBy { it.size }.eachCount()
+                .maxByOrNull { it.value }?.key ?: maxCols
+            val raggedRows = splitRows.count { it.size != expectedCols }
+            val isUncertain = raggedRows > 0
+
+            val formatted = mutableListOf<String>()
+            if (isUncertain) {
+                formatted += "[table-structure-uncertain]"
+            }
+            splitRows.forEachIndexed { idx, row ->
+                val padded = List(maxCols) { col -> row.getOrElse(col) { "" } }
+                formatted += "| " + padded.joinToString(" | ") + " |"
+                if (idx == 0) {
+                    formatted += "| " + List(maxCols) { "---" }.joinToString(" | ") + " |"
+                }
+            }
+            return formatted
+        }
 
         /**
          * Returns true when text is empty, placeholder-only, too sparse, or looks like garbled

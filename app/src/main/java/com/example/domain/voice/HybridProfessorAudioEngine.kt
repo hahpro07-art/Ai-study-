@@ -62,7 +62,6 @@ private fun safeLogE(msg: String, tr: Throwable? = null) {
 
 enum class AudioEngineBackend {
     INITIALIZING,
-    SHERPA_ONNX_NEURAL_TTS,
     LOCAL_ANDROID_TTS,
     CLOUD_GEMINI_TTS,
     UNAVAILABLE
@@ -82,9 +81,6 @@ data class AudioDiagnostics(
     val localEngineLabel: String = "",
     val activeVoiceName: String = "",
     val activeVoiceIsNeural: Boolean = false,
-    val sherpaArabicReady: Boolean = false,
-    val sherpaEnglishReady: Boolean = false,
-    val activeSherpaModelName: String = "",
     val localReady: Boolean = false,
     val localArabicSupported: Boolean = false,
     val localEnglishSupported: Boolean = false,
@@ -318,13 +314,6 @@ object AudioPayloadClassifier {
  */
 object AudioBackendSelector {
 
-    fun isSherpaLanguageSupported(diagnostics: AudioDiagnostics, language: AppLanguage): Boolean {
-        return when (language) {
-            AppLanguage.AR -> diagnostics.sherpaArabicReady
-            AppLanguage.EN -> diagnostics.sherpaEnglishReady
-        }
-    }
-
     fun isLocalLanguageSupported(diagnostics: AudioDiagnostics, language: AppLanguage): Boolean {
         if (!diagnostics.localReady) return false
         return when (language) {
@@ -339,9 +328,6 @@ object AudioBackendSelector {
         isOnline: Boolean,
         offlineOnlyMode: Boolean = false
     ): AudioEngineBackend {
-        if (isSherpaLanguageSupported(diagnostics, language)) {
-            return AudioEngineBackend.SHERPA_ONNX_NEURAL_TTS
-        }
         if (isLocalLanguageSupported(diagnostics, language)) {
             return AudioEngineBackend.LOCAL_ANDROID_TTS
         }
@@ -425,33 +411,7 @@ internal interface ProfessorAudioHardwareDriver {
     fun setLocalSpeechRate(rate: Float)
     fun setLocalSpeechPitch(pitch: Float) {}
 
-    val sherpaModelsState: StateFlow<Map<String, SherpaModelDownloadState>>
-        get() = EMPTY_SHERPA_MODELS_STATE
-    val selectedSherpaModelId: StateFlow<String>
-        get() = EMPTY_SHERPA_SELECTED_ID
-    fun setOnSherpaModelsChanged(callback: (arReady: Boolean, enReady: Boolean, activeModelName: String) -> Unit) {}
-    fun downloadSherpaModel(modelId: String) {}
-    fun cancelSherpaDownload(modelId: String) {}
-    fun selectSherpaModel(modelId: String) {}
-    fun deleteSherpaModel(modelId: String) {}
-    suspend fun playSherpaNeuralAudio(
-        text: String,
-        language: AppLanguage,
-        speechRate: Float,
-        onPlaybackStarted: (initStatus: String) -> Unit,
-        onPlaybackProgress: (progress: Float, amplitude: Float) -> Unit = { _, _ -> }
-    ): AudioPlaybackOutcome = AudioPlaybackOutcome(
-        succeeded = false,
-        initStatus = "Sherpa-ONNX unavailable",
-        errorMessage = "Sherpa-ONNX unavailable"
-    )
-
     fun release()
-
-    companion object {
-        private val EMPTY_SHERPA_MODELS_STATE = MutableStateFlow<Map<String, SherpaModelDownloadState>>(emptyMap())
-        private val EMPTY_SHERPA_SELECTED_ID = MutableStateFlow("")
-    }
 }
 
 private class AndroidProfessorAudioDriver(
@@ -482,7 +442,6 @@ private class AndroidProfessorAudioDriver(
     @Volatile private var activeEnginePackage: String = ""
     @Volatile private var selectedVoiceInfo: LocalTtsVoiceInfo? = null
     @Volatile private var onCatalogUpdated: ((List<LocalTtsVoiceInfo>, List<LocalTtsEngineSummary>, String) -> Unit)? = null
-    @Volatile private var onSherpaChanged: ((Boolean, Boolean, String) -> Unit)? = null
     @Volatile private var onUtteranceStarted: (() -> Unit)? = null
     @Volatile private var onUtteranceProgress: ((Float) -> Unit)? = null
     @Volatile private var onUtteranceDone: (() -> Unit)? = null
@@ -490,60 +449,6 @@ private class AndroidProfessorAudioDriver(
 
     private val discoveredVoices = mutableListOf<LocalTtsVoiceInfo>()
     private val discoveredEngines = mutableListOf<LocalTtsEngineSummary>()
-
-    @Volatile private var sherpaManagerRef: SherpaOnnxTtsManager? = null
-    private val sherpaManagerLock = Any()
-
-    private val sherpaManager: SherpaOnnxTtsManager
-        get() = sherpaManagerRef ?: synchronized(sherpaManagerLock) {
-            sherpaManagerRef ?: SherpaOnnxTtsManager(appContext) {
-                sherpaManagerRef?.let { notifySherpaState(it) }
-            }.also { created ->
-                sherpaManagerRef = created
-            }
-        }
-
-    override val sherpaModelsState: StateFlow<Map<String, SherpaModelDownloadState>>
-        get() = sherpaManager.modelsState
-
-    override val selectedSherpaModelId: StateFlow<String>
-        get() = sherpaManager.selectedModelId
-
-    override fun setOnSherpaModelsChanged(callback: (arReady: Boolean, enReady: Boolean, activeModelName: String) -> Unit) {
-        onSherpaChanged = callback
-        // Trigger initial disk check & emit current Sherpa-ONNX installed status
-        sherpaManager.refreshInstalledModelsOnDisk(notifyCallback = true)
-    }
-
-    private fun notifySherpaState(manager: SherpaOnnxTtsManager) {
-        val arReady = manager.isLanguageInstalled(AppLanguage.AR)
-        val enReady = manager.isLanguageInstalled(AppLanguage.EN)
-        val activeSpec = manager.activeSpecForLanguage(AppLanguage.AR)
-            ?: manager.activeSpecForLanguage(AppLanguage.EN)
-        val label = activeSpec?.displayNameAr.orEmpty()
-        mainHandler.post {
-            onSherpaChanged?.invoke(arReady, enReady, label)
-        }
-    }
-
-    override fun downloadSherpaModel(modelId: String) = sherpaManager.downloadModel(modelId)
-    override fun cancelSherpaDownload(modelId: String) = sherpaManager.cancelDownload(modelId)
-    override fun selectSherpaModel(modelId: String) = sherpaManager.selectModel(modelId)
-    override fun deleteSherpaModel(modelId: String) = sherpaManager.deleteModel(modelId)
-
-    override suspend fun playSherpaNeuralAudio(
-        text: String,
-        language: AppLanguage,
-        speechRate: Float,
-        onPlaybackStarted: (initStatus: String) -> Unit,
-        onPlaybackProgress: (progress: Float, amplitude: Float) -> Unit
-    ): AudioPlaybackOutcome = sherpaManager.synthesizeAndPlay(
-        text = text,
-        language = language,
-        speechRate = speechRate,
-        onPlaybackStarted = onPlaybackStarted,
-        onPlaybackProgress = onPlaybackProgress
-    )
 
     override fun setOnCatalogUpdated(callback: (List<LocalTtsVoiceInfo>, List<LocalTtsEngineSummary>, String) -> Unit) {
         onCatalogUpdated = callback
@@ -601,9 +506,9 @@ private class AndroidProfessorAudioDriver(
                         )
                     }
 
-                    // Probe ALL other installed Android TTS engines (e.g., Sherpa-ONNX, Piper, Google Speech Services,
+                    // Probe ALL other installed Android TTS engines (e.g., Google Speech Services,
                     // Acapela, Samsung SMT, RHVoice) even when Huawei HiAI has basic Arabic, so we discover ALL
-                    // real offline voices and auto-select the highest-quality Neural Arabic engine available!
+                    // real offline voices and auto-select the highest-quality Arabic engine available!
                     val otherPkgs = allInstalledEngines
                         .mapNotNull { it.name?.takeIf { n -> n.isNotBlank() && n != defaultPkg && !n.contains("pico", ignoreCase = true) } }
                         .distinct()
@@ -1326,7 +1231,6 @@ private class AndroidProfessorAudioDriver(
     override fun pauseActivePlayback() {
         activeUtteranceId = null
         runCatching { tts?.stop() }
-        runCatching { sherpaManager.stopPlayback() }
         runCatching {
             mediaPlayer?.let { if (it.isPlaying) it.pause() }
         }
@@ -1338,7 +1242,6 @@ private class AndroidProfessorAudioDriver(
     override fun stopActivePlayback() {
         activeUtteranceId = null
         runCatching { tts?.stop() }
-        runCatching { sherpaManager.stopPlayback() }
         runCatching {
             mediaPlayer?.let { mp ->
                 if (mp.isPlaying) mp.stop()
@@ -1365,7 +1268,6 @@ private class AndroidProfessorAudioDriver(
     override fun release() {
         stopActivePlayback()
         abandonAudioFocus()
-        runCatching { sherpaManager.release() }
         runCatching { tts?.shutdown() }
         tts = null
     }
@@ -1542,16 +1444,12 @@ class HybridProfessorAudioEngine internal constructor(
 
     private val engineScope = CoroutineScope(SupervisorJob() + dispatcher)
     private var cloudPlaybackJob: Job? = null
-    private var sherpaPlaybackJob: Job? = null
     private var localSpeechMotionJob: Job? = null
     private var localStartWatchdogJob: Job? = null
     private var naturalPauseJob: Job? = null
 
     private val _diagnostics = MutableStateFlow(AudioDiagnostics())
     val diagnostics: StateFlow<AudioDiagnostics> = _diagnostics.asStateFlow()
-
-    val sherpaModelsState: StateFlow<Map<String, SherpaModelDownloadState>> = driver.sherpaModelsState
-    val selectedSherpaModelId: StateFlow<String> = driver.selectedSherpaModelId
 
     private val _playbackState = MutableStateFlow(AudioPlaybackState.IDLE)
     val playbackState: StateFlow<AudioPlaybackState> = _playbackState.asStateFlow()
@@ -1632,84 +1530,21 @@ class HybridProfessorAudioEngine internal constructor(
             _selectedVoiceId.value = activeId
             val activeVoice = voices.firstOrNull { it.id == activeId }
             val currentDiag = _diagnostics.value
-            val sherpaActive = currentDiag.sherpaArabicReady || currentDiag.sherpaEnglishReady
             _diagnostics.value = currentDiag.copy(
                 localEngineLabel = activeVoice?.engineLabel ?: LocalVoiceQualityRanker.buildHumanEngineLabel(currentDiag.localEnginePackage),
-                activeVoiceName = if (sherpaActive && currentDiag.activeSherpaModelName.isNotBlank()) {
-                    currentDiag.activeSherpaModelName
-                } else {
-                    activeVoice?.displayName.orEmpty()
-                },
-                activeVoiceIsNeural = sherpaActive || activeVoice?.isNeuralCandidate == true,
+                activeVoiceName = activeVoice?.displayName.orEmpty(),
+                activeVoiceIsNeural = activeVoice?.isNeuralCandidate == true,
                 discoveredArabicVoiceCount = voices.count { it.language == AppLanguage.AR },
                 discoveredEngineCount = engines.size
-            )
-        }
-        driver.setOnSherpaModelsChanged { arReady, enReady, activeModelName ->
-            val current = _diagnostics.value
-            val nextBackend = when {
-                arReady || enReady -> AudioEngineBackend.SHERPA_ONNX_NEURAL_TTS
-                current.localReady && (current.localArabicSupported || current.localEnglishSupported) ->
-                    AudioEngineBackend.LOCAL_ANDROID_TTS
-                !offlineOnlyMode && isOnlineProvider() -> AudioEngineBackend.CLOUD_GEMINI_TTS
-                current.activeBackend == AudioEngineBackend.INITIALIZING -> AudioEngineBackend.INITIALIZING
-                else -> AudioEngineBackend.UNAVAILABLE
-            }
-            _diagnostics.value = current.copy(
-                activeBackend = nextBackend,
-                sherpaArabicReady = arReady,
-                sherpaEnglishReady = enReady,
-                activeSherpaModelName = activeModelName,
-                activeVoiceName = if ((arReady || enReady) && activeModelName.isNotBlank()) activeModelName else current.activeVoiceName,
-                activeVoiceIsNeural = (arReady || enReady) || current.activeVoiceIsNeural,
-                lastError = if (arReady || enReady) null else current.lastError
             )
         }
         initializeLocalTtsDriver()
     }
 
-    fun downloadSherpaModel(modelId: String) = driver.downloadSherpaModel(modelId)
-
-    fun cancelSherpaDownload(modelId: String) = driver.cancelSherpaDownload(modelId)
-
-    fun selectSherpaModel(modelId: String, resumeIfPlaying: Boolean = false) {
-        val wasPlaying = _playbackState.value == AudioPlaybackState.PLAYING
-        if (wasPlaying) pause()
-        driver.selectSherpaModel(modelId)
-        if (resumeIfPlaying || wasPlaying) {
-            resume()
-        }
-    }
-
-    fun deleteSherpaModel(modelId: String) = driver.deleteSherpaModel(modelId)
-
-    fun auditionSherpaModel(modelId: String, language: AppLanguage) {
-        if (_isMuted.value) _isMuted.value = false
-        driver.selectSherpaModel(modelId)
-        val auditionText = if (language == AppLanguage.AR) {
-            "أهلاً بكم في الفصل الافتراضي. هذا صوت شيربا أونكس العصبي الطبيعي يعمل بالكامل على جهازك بدون إنترنت. لنحل معاً المعادلة اثنين سين زائد واحد يساوي خمسة."
-        } else {
-            "Welcome to your virtual classroom. This is the offline Sherpa-ONNX neural professor voice running completely on your device."
-        }
-        speakSegments(
-            segments = listOf(
-                SpokenBoardSegment(
-                    segmentId = "audition_sherpa_$modelId",
-                    spokenText = auditionText,
-                    displayCaption = auditionText
-                )
-            ),
-            language = language,
-            startIndex = 0
-        )
-    }
-
     private fun initializeLocalTtsDriver() {
         driver.initialize { localReady, pkg, arAvail, enAvail, initErr ->
             val prev = _diagnostics.value
-            val sherpaReady = prev.sherpaArabicReady || prev.sherpaEnglishReady
             val initialBackend = when {
-                sherpaReady -> AudioEngineBackend.SHERPA_ONNX_NEURAL_TTS
                 localReady && (arAvail || enAvail) -> AudioEngineBackend.LOCAL_ANDROID_TTS
                 !offlineOnlyMode && isOnlineProvider() -> AudioEngineBackend.CLOUD_GEMINI_TTS
                 else -> AudioEngineBackend.UNAVAILABLE
@@ -1721,7 +1556,7 @@ class HybridProfessorAudioEngine internal constructor(
                 localReady = localReady,
                 localArabicSupported = arAvail,
                 localEnglishSupported = enAvail,
-                lastError = if (!sherpaReady && !localReady && (offlineOnlyMode || !isOnlineProvider())) initErr else null
+                lastError = if (!localReady && (offlineOnlyMode || !isOnlineProvider())) initErr else null
             )
             pendingStartRequest?.let { req ->
                 pendingStartRequest = null
@@ -1739,7 +1574,7 @@ class HybridProfessorAudioEngine internal constructor(
 
     /**
      * Re-scans ALL installed Android/Huawei Native TextToSpeech engines & offline voices
-     * (e.g. after installing Sherpa-ONNX / Piper or Google Speech Services Arabic voice packs).
+     * (e.g. after installing Google Speech Services or Samsung Arabic voice packs).
      */
     fun refreshLocalTtsEngines() {
         stopInternal(resetQueue = false)
@@ -1866,8 +1701,7 @@ class HybridProfessorAudioEngine internal constructor(
 
         val diag = _diagnostics.value
         val online = isOnlineProvider()
-        val hasEnglishTtsAvailable = diag.sherpaEnglishReady ||
-            (diag.localReady && diag.localEnglishSupported) ||
+        val hasEnglishTtsAvailable = (diag.localReady && diag.localEnglishSupported) ||
             (!offlineOnlyMode && online)
 
         val qcSourceText = seg.spokenText
@@ -1979,9 +1813,9 @@ class HybridProfessorAudioEngine internal constructor(
                         text = txt,
                         language = firstSegLang,
                         modelTarget = if (firstSegLang == AppLanguage.EN) {
-                            SpeechTextPreparationEngine.MODEL_TARGET_EN_SHERPA
+                            SpeechTextPreparationEngine.MODEL_TARGET_EN_TTS
                         } else {
-                            SpeechTextPreparationEngine.MODEL_TARGET_AR_SHERPA
+                            SpeechTextPreparationEngine.MODEL_TARGET_AR_TTS
                         }
                     )
                 }
@@ -1997,16 +1831,16 @@ class HybridProfessorAudioEngine internal constructor(
                         text = txt,
                         language = firstSegLang,
                         modelTarget = if (firstSegLang == AppLanguage.EN) {
-                            SpeechTextPreparationEngine.MODEL_TARGET_EN_SHERPA
+                            SpeechTextPreparationEngine.MODEL_TARGET_EN_TTS
                         } else {
-                            SpeechTextPreparationEngine.MODEL_TARGET_AR_SHERPA
+                            SpeechTextPreparationEngine.MODEL_TARGET_AR_TTS
                         }
                     )
                 }
             }
         } else {
-            // Ordered language-tagged segments: Arabic chunks route to Arabic Sherpa-ONNX/TTS
-            // and English chunks route to English Sherpa-ONNX/TTS in exact sequential order!
+            // Ordered language-tagged segments: Arabic chunks route to Arabic TTS
+            // and English chunks route to English TTS in exact sequential order!
             activeChunks = qcResult.speechSegments
         }
 
@@ -2046,7 +1880,6 @@ class HybridProfessorAudioEngine internal constructor(
 
         driver.requestAudioFocus { pause() }
         when (chosen) {
-            AudioEngineBackend.SHERPA_ONNX_NEURAL_TTS -> speakWithSherpaNeuralTts(chunkText, segLang)
             AudioEngineBackend.LOCAL_ANDROID_TTS -> speakWithLocalTts(chunkText, segLang)
             AudioEngineBackend.CLOUD_GEMINI_TTS -> if (!offlineOnlyMode) {
                 speakWithCloudFallback(chunkText, segLang)
@@ -2060,76 +1893,6 @@ class HybridProfessorAudioEngine internal constructor(
                 language = segLang,
                 detail = buildNoCompatibleEngineMessage(segLang, online = online, cloudReason = null)
             )
-        }
-    }
-
-    private fun speakWithSherpaNeuralTts(text: String, language: AppLanguage) {
-        sherpaPlaybackJob?.cancel()
-        _playbackState.value = AudioPlaybackState.LOADING
-        _diagnostics.value = _diagnostics.value.copy(
-            activeBackend = AudioEngineBackend.SHERPA_ONNX_NEURAL_TTS,
-            activeVoiceIsNeural = true,
-            lastError = null
-        )
-
-        sherpaPlaybackJob = engineScope.launch {
-            try {
-                val outcome = driver.playSherpaNeuralAudio(
-                    text = text,
-                    language = language,
-                    speechRate = _speechRate.value,
-                    onPlaybackStarted = { initStatus ->
-                        if (isSelfTestActive) selfTestPlaybackConfirmedStarted = true
-                        _diagnostics.value = _diagnostics.value.copy(
-                            activeBackend = AudioEngineBackend.SHERPA_ONNX_NEURAL_TTS,
-                            lastPlayerInitStatus = initStatus,
-                            lastError = null
-                        )
-                        _playbackState.value = AudioPlaybackState.PLAYING
-                    },
-                    onPlaybackProgress = { chunkProg, amp ->
-                        if (_playbackState.value == AudioPlaybackState.PLAYING) {
-                            val totalChunks = activeChunks.size.coerceAtLeast(1)
-                            val combinedProg = ((activeChunkIndex + chunkProg) / totalChunks).coerceIn(0.02f, 0.99f)
-                            _segmentProgress.value = combinedProg
-                            _audioAmplitude.value = amp
-                            _activeViseme.value = AudioSpeechEnvelope.estimateVisemeForTextPosition(text, chunkProg, amp)
-                        }
-                    }
-                )
-                stopSpeechTelemetry()
-                _diagnostics.value = _diagnostics.value.copy(lastPlayerInitStatus = outcome.initStatus)
-                if (outcome.succeeded) {
-                    if (_playbackState.value != AudioPlaybackState.PAUSED &&
-                        _playbackState.value != AudioPlaybackState.IDLE
-                    ) {
-                        _segmentProgress.value =
-                            ((activeChunkIndex + 1).toFloat() / activeChunks.size.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        advanceChunkOrSegment()
-                    }
-                } else {
-                    safeLogW("Sherpa-ONNX TTS failed (${outcome.errorMessage}); falling back to Local Android TTS if available")
-                    if (AudioBackendSelector.isLocalLanguageSupported(_diagnostics.value, language)) {
-                        speakWithLocalTts(text, language)
-                    } else {
-                        reportUnavailableError(
-                            language = language,
-                            detail = outcome.errorMessage ?: outcome.initStatus
-                        )
-                    }
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: Exception) {
-                stopSpeechTelemetry()
-                val err = "Sherpa-ONNX error: ${e.localizedMessage ?: e.javaClass.simpleName}"
-                safeLogE(err, e)
-                if (AudioBackendSelector.isLocalLanguageSupported(_diagnostics.value, language)) {
-                    speakWithLocalTts(text, language)
-                } else {
-                    reportUnavailableError(language = language, detail = err)
-                }
-            }
         }
     }
 
@@ -2557,9 +2320,6 @@ class HybridProfessorAudioEngine internal constructor(
                 if (selfTestPlaybackConfirmedStarted) {
                     val diag = _diagnostics.value
                     val successText = when (diag.activeBackend) {
-                        AudioEngineBackend.SHERPA_ONNX_NEURAL_TTS ->
-                            if (selfTestLanguage == AppLanguage.AR) "نجح اختبار الصوت (Sherpa-ONNX العصبي المحلي 100%)"
-                            else "Audio test passed (Sherpa-ONNX Offline Neural TTS)"
                         AudioEngineBackend.LOCAL_ANDROID_TTS ->
                             if (selfTestLanguage == AppLanguage.AR) "نجح اختبار الصوت (محرك Android المحلي)"
                             else "Audio test passed (Local Android TTS)"
@@ -2598,8 +2358,6 @@ class HybridProfessorAudioEngine internal constructor(
     fun pause() {
         if (_playbackState.value == AudioPlaybackState.PLAYING || _playbackState.value == AudioPlaybackState.LOADING) {
             stopSpeechTelemetry()
-            sherpaPlaybackJob?.cancel()
-            sherpaPlaybackJob = null
             cloudPlaybackJob?.cancel()
             cloudPlaybackJob = null
             driver.pauseActivePlayback()
@@ -2641,8 +2399,6 @@ class HybridProfessorAudioEngine internal constructor(
         naturalPauseJob?.cancel()
         naturalPauseJob = null
         stopSpeechTelemetry()
-        sherpaPlaybackJob?.cancel()
-        sherpaPlaybackJob = null
         cloudPlaybackJob?.cancel()
         cloudPlaybackJob = null
         driver.stopActivePlayback()

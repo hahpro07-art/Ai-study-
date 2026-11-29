@@ -193,6 +193,7 @@ object GeminiThinkingConfigResolver {
         val preferred = listOf(
             effectiveOcrModel.modelId,
             GeminiModelOption.GEMINI_3_8_FLASH.modelId,
+            GeminiModelOption.GEMINI_3_6_FLASH.modelId,
             GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
             userSelected.modelId
         )

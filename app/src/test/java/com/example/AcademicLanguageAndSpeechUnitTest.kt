@@ -62,9 +62,9 @@ class AcademicLanguageAndSpeechUnitTest {
             qc.preparedSpeechText.any { it in '\u064B'..'\u065F' }
         )
         assertTrue(
-            "Pure Arabic sentence must route all segments exclusively to Arabic Sherpa target",
+            "Pure Arabic sentence must route all segments exclusively to Arabic TTS target",
             qc.speechSegments.isNotEmpty() && qc.speechSegments.all {
-                it.language == AppLanguage.AR && it.modelTarget == SpeechTextPreparationEngine.MODEL_TARGET_AR_SHERPA
+                it.language == AppLanguage.AR && it.modelTarget == SpeechTextPreparationEngine.MODEL_TARGET_AR_TTS
             }
         )
         assertTrue(
@@ -78,7 +78,7 @@ class AcademicLanguageAndSpeechUnitTest {
     // 2. Mandatory English Test Sentence
     // -------------------------------------------------------------------------
     @Test
-    fun mandatoryEnglishSentenceDetectsEnglishAndRoutesToEnglishSherpaTarget() {
+    fun mandatoryEnglishSentenceDetectsEnglishAndRoutesToEnglishTtsTarget() {
         val englishSentence =
             "The central nervous system consists of the brain and spinal cord. It receives, processes, and integrates information to coordinate the body's responses."
 
@@ -92,9 +92,9 @@ class AcademicLanguageAndSpeechUnitTest {
         assertEquals(LanguageQualityStatus.PASSED_LOCAL_RULES_ONLY, qc.qualityStatus)
         assertTrue(qc.displayedText.contains("central nervous system"))
         assertTrue(
-            "English sentence must route all segments exclusively to English Sherpa target",
+            "English sentence must route all segments exclusively to English TTS target",
             qc.speechSegments.isNotEmpty() && qc.speechSegments.all {
-                it.language == AppLanguage.EN && it.modelTarget == SpeechTextPreparationEngine.MODEL_TARGET_EN_SHERPA
+                it.language == AppLanguage.EN && it.modelTarget == SpeechTextPreparationEngine.MODEL_TARGET_EN_TTS
             }
         )
         assertTrue(qc.specialTerms.any { it.originalTerm == "Central Nervous System" })
@@ -133,8 +133,8 @@ class AcademicLanguageAndSpeechUnitTest {
             enSegments.map { it.text }
         )
         assertTrue(
-            "All English segments must target English Sherpa model",
-            enSegments.all { it.modelTarget == SpeechTextPreparationEngine.MODEL_TARGET_EN_SHERPA }
+            "All English segments must target English TTS voice",
+            enSegments.all { it.modelTarget == SpeechTextPreparationEngine.MODEL_TARGET_EN_TTS }
         )
         assertTrue(
             "No Arabic segment may contain raw Latin English letters",
@@ -148,14 +148,14 @@ class AcademicLanguageAndSpeechUnitTest {
         val spinalIdx = qcBilingual.speechSegments.indexOfFirst { it.text == "Spinal Cord" }
         assertTrue("English segments must appear in original order", cnsIdx in 1 until brainIdx && brainIdx < spinalIdx)
 
-        // Case B: Arabic-only Sherpa model (English TTS unavailable) -> NO raw English sent to Arabic model!
+        // Case B: Arabic-only TTS (English TTS unavailable) -> NO raw English sent to Arabic voice!
         val qcArabicOnly = LanguageQualityControlEngine.reviewLocally(
             rawText = mixedSentence,
             preferredLanguage = AppLanguage.AR,
             hasEnglishTtsAvailable = false
         )
         assertTrue(
-            "Arabic-only fallback must resolve English terms via glossary so zero Latin text hits Arabic Sherpa model: ${qcArabicOnly.preparedSpeechText}",
+            "Arabic-only fallback must resolve English terms via glossary so zero Latin text hits Arabic TTS voice: ${qcArabicOnly.preparedSpeechText}",
             qcArabicOnly.speechSegments.all { seg ->
                 seg.language == AppLanguage.AR && seg.text.none { it in 'A'..'Z' || it in 'a'..'z' }
             }
@@ -367,20 +367,20 @@ class AcademicLanguageAndSpeechUnitTest {
     }
 
     // -------------------------------------------------------------------------
-    // 10. End-to-End HybridProfessorAudioEngine Bilingual Sherpa-ONNX Routing
+    // 10. End-to-End HybridProfessorAudioEngine Bilingual Local TTS Routing
     // -------------------------------------------------------------------------
     @Test
-    fun hybridAudioEngineRoutesMixedSentenceSeparatelyToArabicAndEnglishSherpaModels() = runTest {
+    fun hybridAudioEngineRoutesMixedSentenceSeparatelyToArabicAndEnglishLocalTts() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val mixedSentence =
             "يتكون Central Nervous System من Brain وSpinal Cord، ويعمل على تنظيم وتنسيق وظائف الجسم."
 
-        // Case A: Both Arabic & English Sherpa-ONNX models installed
+        // Case A: Both Arabic & English local voices installed
         val recordedCallsBoth = mutableListOf<Pair<AppLanguage, String>>()
-        val bilingualDriver = RecordingSherpaDriver(
-            arSherpaReady = true,
-            enSherpaReady = true,
-            onSherpaPlay = { lang, txt -> recordedCallsBoth.add(lang to txt) }
+        val bilingualDriver = RecordingLocalTtsDriver(
+            arReady = true,
+            enReady = true,
+            onLocalPlay = { lang, txt -> recordedCallsBoth.add(lang to txt) }
         )
         val engineBoth = HybridProfessorAudioEngine(
             driver = bilingualDriver,
@@ -401,24 +401,24 @@ class AcademicLanguageAndSpeechUnitTest {
         val arCalls = recordedCallsBoth.filter { it.first == AppLanguage.AR }.map { it.second }
 
         assertEquals(
-            "English Sherpa-ONNX model must receive the 3 English terms in exact order",
+            "English local TTS must receive the 3 English terms in exact order",
             listOf("Central Nervous System", "Brain", "Spinal Cord"),
             enCalls
         )
-        assertTrue("Arabic Sherpa-ONNX model must receive the Arabic chunks", arCalls.isNotEmpty())
+        assertTrue("Arabic local TTS must receive the Arabic chunks", arCalls.isNotEmpty())
         assertTrue(
-            "Arabic Sherpa-ONNX model must NEVER receive raw English Latin words",
+            "Arabic local TTS must NEVER receive raw English Latin words",
             arCalls.none { txt -> txt.any { it in 'A'..'Z' || it in 'a'..'z' } }
         )
         assertEquals(AudioPlaybackState.IDLE, engineBoth.playbackState.value)
         engineBoth.release()
 
-        // Case B: ONLY Arabic Sherpa-ONNX installed (no English model, offline)
+        // Case B: ONLY Arabic local TTS installed (no English voice, offline)
         val recordedCallsArOnly = mutableListOf<Pair<AppLanguage, String>>()
-        val arOnlyDriver = RecordingSherpaDriver(
-            arSherpaReady = true,
-            enSherpaReady = false,
-            onSherpaPlay = { lang, txt -> recordedCallsArOnly.add(lang to txt) }
+        val arOnlyDriver = RecordingLocalTtsDriver(
+            arReady = true,
+            enReady = false,
+            onLocalPlay = { lang, txt -> recordedCallsArOnly.add(lang to txt) }
         )
         val engineArOnly = HybridProfessorAudioEngine(
             driver = arOnlyDriver,
@@ -437,7 +437,7 @@ class AcademicLanguageAndSpeechUnitTest {
 
         assertTrue("Arabic-only playback must succeed via glossary adaptation", recordedCallsArOnly.isNotEmpty())
         assertTrue(
-            "Arabic-only Sherpa model must NEVER receive raw English Latin strings: $recordedCallsArOnly",
+            "Arabic-only TTS must NEVER receive raw English Latin strings: $recordedCallsArOnly",
             recordedCallsArOnly.all { (lang, txt) ->
                 lang == AppLanguage.AR && txt.none { it in 'A'..'Z' || it in 'a'..'z' }
             }
@@ -445,19 +445,15 @@ class AcademicLanguageAndSpeechUnitTest {
         engineArOnly.release()
     }
 
-    private class RecordingSherpaDriver(
-        private val arSherpaReady: Boolean,
-        private val enSherpaReady: Boolean,
-        private val onSherpaPlay: (AppLanguage, String) -> Unit
+    private class RecordingLocalTtsDriver(
+        private val arReady: Boolean,
+        private val enReady: Boolean,
+        private val onLocalPlay: (AppLanguage, String) -> Unit
     ) : ProfessorAudioHardwareDriver {
         override fun initialize(
             onInitialized: (Boolean, String, Boolean, Boolean, String?) -> Unit
         ) {
-            onInitialized(false, "", false, false, null)
-        }
-
-        override fun setOnSherpaModelsChanged(callback: (Boolean, Boolean, String) -> Unit) {
-            callback(arSherpaReady, enSherpaReady, "Sherpa-ONNX Kareem")
+            onInitialized(true, "com.google.android.tts", arReady, enReady, null)
         }
 
         override fun requestAudioFocus(onFocusLost: () -> Unit) = Unit
@@ -471,7 +467,13 @@ class AcademicLanguageAndSpeechUnitTest {
             onRangeProgress: (Float) -> Unit,
             onDone: () -> Unit,
             onError: (String) -> Unit
-        ): AudioPlaybackOutcome = AudioPlaybackOutcome(false, "Local disabled", "Local disabled")
+        ): AudioPlaybackOutcome {
+            onLocalPlay(language, text)
+            onStarted()
+            onRangeProgress(1f)
+            onDone()
+            return AudioPlaybackOutcome(true, "Local TTS (${language.name}) completed")
+        }
 
         override suspend fun playCloudAudio(
             payload: CloudAudioPayload,
@@ -480,19 +482,6 @@ class AcademicLanguageAndSpeechUnitTest {
             onPlaybackStarted: (String) -> Unit,
             onPlaybackProgress: (Float, Float) -> Unit
         ): AudioPlaybackOutcome = AudioPlaybackOutcome(false, "Cloud disabled", "Cloud disabled")
-
-        override suspend fun playSherpaNeuralAudio(
-            text: String,
-            language: AppLanguage,
-            speechRate: Float,
-            onPlaybackStarted: (String) -> Unit,
-            onPlaybackProgress: (Float, Float) -> Unit
-        ): AudioPlaybackOutcome {
-            onSherpaPlay(language, text)
-            onPlaybackStarted("Sherpa-ONNX (${language.name})")
-            onPlaybackProgress(1f, 0.5f)
-            return AudioPlaybackOutcome(true, "Sherpa-ONNX (${language.name}) completed")
-        }
 
         override fun pauseActivePlayback() = Unit
         override fun stopActivePlayback() = Unit

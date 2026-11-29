@@ -97,7 +97,11 @@ data class TutorChatMessage(
     val content: String = "",
     val citations: List<String> = emptyList(),
     val scopeFileName: String = "",
-    @ServerTimestamp val createdAt: Timestamp? = null
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    val conversationId: String = "",
+    val modelUsed: String = "",
+    val requestedModelId: String = "",
+    val attachments: List<String> = emptyList()
 )
 
 @Keep

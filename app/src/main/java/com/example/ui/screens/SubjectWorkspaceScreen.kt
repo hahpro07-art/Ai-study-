@@ -89,6 +89,7 @@ import com.example.data.ai.WhiteboardSlide
 import com.example.data.local.PdfChunkEntity
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
+import com.example.data.local.TutorConversation
 import com.example.data.remote.QuizResult
 import com.example.data.remote.StudyArtifact
 import com.example.data.remote.StudyFlashcard
@@ -153,6 +154,9 @@ fun SubjectWorkspaceScreen(
     flashcards: List<StudyFlashcard>,
     quizResults: List<QuizResult>,
     chatMessages: List<TutorChatMessage>,
+    conversations: List<TutorConversation> = emptyList(),
+    activeConversationId: String? = null,
+    hasOlderConversationMessages: Boolean = false,
     isOnline: Boolean,
     selectedModel: GeminiModelOption,
     aiUsageStats: AiUsageStats,
@@ -223,6 +227,12 @@ fun SubjectWorkspaceScreen(
     onSendTutorQuestion: (String) -> Unit,
     onRetryTutorQuestion: (() -> Unit)? = null,
     onClearTutorChat: (() -> Unit)? = null,
+    onSelectConversation: (String) -> Unit = {},
+    onNewConversation: () -> Unit = {},
+    onRenameConversation: (String, String) -> Unit = { _, _ -> },
+    onTogglePinConversation: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteConversation: (String) -> Unit = {},
+    onLoadOlderMessages: () -> Unit = {},
     onSetSelectedSnippet: (String) -> Unit,
     onDismissBanner: () -> Unit,
     globalAiMemory: GlobalAiMemoryConfig = GlobalAiMemoryConfig(),
@@ -547,7 +557,16 @@ fun SubjectWorkspaceScreen(
                             onRetryLastQuestion = onRetryTutorQuestion,
                             onClearChat = onClearTutorChat,
                             hasActiveAiMemory = hasActiveAiMemory,
-                            onOpenAiMemoryClick = { showAiMemoryDialog = true }
+                            onOpenAiMemoryClick = { showAiMemoryDialog = true },
+                            conversations = conversations,
+                            activeConversationId = activeConversationId,
+                            hasOlderMessages = hasOlderConversationMessages,
+                            onSelectConversation = onSelectConversation,
+                            onNewConversation = onNewConversation,
+                            onRenameConversation = onRenameConversation,
+                            onTogglePinConversation = onTogglePinConversation,
+                            onDeleteConversation = onDeleteConversation,
+                            onLoadOlderMessages = onLoadOlderMessages
                         )
                         WorkspaceRightTab.KNOWLEDGE -> KnowledgeBasePane(
                             strings = strings,

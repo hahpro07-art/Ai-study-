@@ -32,6 +32,8 @@ object DocumentIntelligenceModelConfig {
      */
     fun batchIndexingModel(userSelected: GeminiModelOption, denseBatch: Boolean = false): GeminiModelOption {
         return when {
+            denseBatch && userSelected == GeminiModelOption.GEMINI_3_6_FLASH ->
+                GeminiModelOption.GEMINI_3_6_FLASH
             denseBatch && userSelected != GeminiModelOption.GEMINI_3_5_FLASH_LITE ->
                 GeminiModelOption.GEMINI_3_8_FLASH
             userSelected == GeminiModelOption.GEMINI_3_5_FLASH_LITE ->
@@ -46,6 +48,8 @@ object DocumentIntelligenceModelConfig {
      */
     fun crossTopicSynthesisModel(userSelected: GeminiModelOption): GeminiModelOption {
         return when (userSelected) {
+            GeminiModelOption.GEMINI_3_6_FLASH -> GeminiModelOption.GEMINI_3_6_FLASH
+            GeminiModelOption.GEMINI_3_5_FLASH -> GeminiModelOption.GEMINI_3_5_FLASH
             GeminiModelOption.GEMINI_3_5_FLASH_LITE -> GeminiModelOption.GEMINI_3_8_FLASH
             else -> GeminiModelOption.GEMINI_3_8_FLASH
         }
@@ -53,8 +57,8 @@ object DocumentIntelligenceModelConfig {
 
     /**
      * Model used for Deep Topic Teaching and complete page explanations.
-     * Respects the user's chosen flagship model (e.g., Gemini 4 Argon / Carbon) for complex
-     * university-level STEM/medical reasoning, defaulting to Gemini 3.8 Flash.
+     * Respects the user's chosen flagship or Flash model (e.g., Gemini 4 Argon / Carbon / 3.8 / 3.6 / 3.5)
+     * for complex university-level STEM/medical reasoning, defaulting to Gemini 3.8 Flash.
      */
     fun deepTeachingModel(userSelected: GeminiModelOption): GeminiModelOption {
         return when (userSelected) {

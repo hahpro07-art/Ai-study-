@@ -35,13 +35,27 @@ data class RestUsage(
     val usageMetadataAvailable: Boolean = false,
     val finishReason: String = "",
     val thoughtsTokens: Int = 0,
-    val cachedContentTokens: Int = 0
+    val cachedContentTokens: Int = 0,
+    val requestedModelId: String = "",
+    val actualModelVersion: String = "",
+    val wasFallback: Boolean = false,
+    val wasRouted: Boolean = false,
+    val routingNote: String = ""
 )
 
 data class RestGenerateResult(
     val text: String,
     val modelUsed: String,
-    val usage: RestUsage
+    val usage: RestUsage,
+    val requestedModelId: String = modelUsed,
+    val wasFallback: Boolean = false,
+    val wasRouted: Boolean = false,
+    val routingNote: String = ""
+)
+
+data class RestEmbeddingResult(
+    val values: FloatArray,
+    val modelUsed: String
 )
 
 class GeminiApiHttpException(
@@ -61,7 +75,11 @@ object GeminiDirectRestClient {
     }
 
     private val cachedLiveModelsByKeyHash = java.util.concurrent.ConcurrentHashMap<Int, List<String>>()
+    private val cachedEmbeddingModelsByKeyHash = java.util.concurrent.ConcurrentHashMap<Int, List<String>>()
     private val cachedEndpointModeByKeyHash = java.util.concurrent.ConcurrentHashMap<Int, ApiEndpointMode>()
+
+    fun getCachedLiveModels(apiKey: String): List<String> =
+        cachedLiveModelsByKeyHash[apiKey.trim().hashCode()].orEmpty()
 
     /**
      * Checks whether a key uses the newer `AQ.` prefix (which Google uses for BOTH Google AI Studio
@@ -253,6 +271,179 @@ object GeminiDirectRestClient {
         return models.distinct()
     }
 
+    internal fun parseEmbeddingModelList(body: String): List<String> {
+        val parsedViaOrgJson = runCatching {
+            val root = JSONObject(body)
+            val arr = root.optJSONArray("models") ?: JSONArray()
+            val models = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val name = obj.optString("name").removePrefix("models/").trim()
+                val methods = obj.optJSONArray("supportedGenerationMethods") ?: continue
+                for (m in 0 until methods.length()) {
+                    if (methods.optString(m) == "embedContent") {
+                        if (name.isNotBlank()) models.add(name)
+                        break
+                    }
+                }
+            }
+            models.distinct()
+        }.getOrNull()
+        if (parsedViaOrgJson != null) return parsedViaOrgJson
+
+        // Pure-Kotlin fallback parser (used in pure JVM unit tests where Android org.json is stubbed)
+        val objRegex = Regex("\\{[^{}]*\"name\"\\s*:\\s*\"([^\"]+)\"[^{}]*\"supportedGenerationMethods\"\\s*:\\s*\\[([^\\]]*)\\][^{}]*\\}")
+        return objRegex.findAll(body)
+            .filter { m -> m.groupValues[2].contains("\"embedContent\"") }
+            .map { m -> m.groupValues[1].removePrefix("models/").trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .toList()
+    }
+
+    internal fun extractModelVersionFromRawJson(rawJson: String): String {
+        val viaOrgJson = runCatching {
+            extractModelVersion(JSONObject(rawJson))
+        }.getOrNull()
+        if (!viaOrgJson.isNullOrBlank()) return viaOrgJson
+        return Regex("\"modelVersion\"\\s*:\\s*\"([^\"]+)\"")
+            .find(rawJson)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.removePrefix("models/")
+            ?.trim()
+            .orEmpty()
+    }
+
+    /**
+     * Discovers live embedding-capable models (`supportedGenerationMethods` contains `embedContent`)
+     * directly from the user's Gemini API key without inventing or hardcoding retired model IDs.
+     */
+    fun discoverLiveEmbeddingModelsSync(cleanKey: String): List<String> {
+        if (cleanKey.isEmpty() || getResolvedEndpointMode(cleanKey) == ApiEndpointMode.VERTEX_EXPRESS) {
+            return emptyList()
+        }
+        cachedEmbeddingModelsByKeyHash[cleanKey.hashCode()]?.let { return it }
+        var conn: HttpURLConnection? = null
+        return try {
+            val url = URL("$GEMINI_BASE_URL/models?pageSize=100")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 7_500
+                readTimeout = 8_500
+                setRequestProperty("x-goog-api-key", cleanKey)
+                setRequestProperty("Accept", "application/json")
+            }
+            val code = conn.responseCode
+            if (code in 200..299) {
+                val body = readStreamText(conn.inputStream)
+                val genModels = parseGenerateContentModelList(body)
+                if (genModels.isNotEmpty()) {
+                    cachedLiveModelsByKeyHash[cleanKey.hashCode()] = genModels
+                }
+                val embModels = parseEmbeddingModelList(body)
+                cachedEmbeddingModelsByKeyHash[cleanKey.hashCode()] = embModels
+                embModels
+            } else {
+                emptyList()
+            }
+        } catch (_: Exception) {
+            emptyList()
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    /**
+     * Requests a real semantic embedding vector from Gemini's `embedContent` REST endpoint using
+     * only a live-discovered embedding model enabled on the active API key. Returns `null` cleanly
+     * when no key or live embedding model is available (callers then fall back to lexical retrieval).
+     */
+    suspend fun embedText(
+        apiKey: String,
+        text: String,
+        taskType: String = "RETRIEVAL_DOCUMENT",
+        readTimeoutMs: Int = 12_000
+    ): RestEmbeddingResult? = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        val cleanText = text.trim()
+        if (cleanKey.isEmpty() || cleanText.isEmpty()) return@withContext null
+        val embeddingModels = discoverLiveEmbeddingModelsSync(cleanKey)
+        if (embeddingModels.isEmpty()) return@withContext null
+
+        val preferred = embeddingModels.sortedWith(
+            compareBy<String>(
+                { id ->
+                    val lower = id.lowercase()
+                    when {
+                        lower.contains("gemini-embedding") -> 0
+                        lower.contains("text-embedding") -> 1
+                        else -> 2
+                    }
+                },
+                { it }
+            )
+        )
+
+        val requestPayload = JSONObject()
+            .put(
+                "content",
+                JSONObject().put(
+                    "parts",
+                    JSONArray().put(JSONObject().put("text", cleanText.take(6_000)))
+                )
+            )
+            .put("taskType", taskType)
+            .toString()
+
+        for (modelId in preferred.take(2)) {
+            var conn: HttpURLConnection? = null
+            try {
+                val url = URL("$GEMINI_BASE_URL/models/$modelId:embedContent")
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    connectTimeout = 8_000
+                    readTimeout = readTimeoutMs
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    setRequestProperty("x-goog-api-key", cleanKey)
+                }
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                    writer.write(requestPayload)
+                    writer.flush()
+                }
+                val code = conn.responseCode
+                if (code !in 200..299) {
+                    if (code == 401 || code == 403 || code == 429) return@withContext null
+                    continue
+                }
+                val body = readStreamText(conn.inputStream)
+                val vector = parseEmbeddingValues(body)
+                if (vector != null && vector.isNotEmpty()) {
+                    return@withContext RestEmbeddingResult(values = vector, modelUsed = modelId)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Gracefully try next discovered embedding model or fall back to lexical retrieval
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        null
+    }
+
+    internal fun parseEmbeddingValues(body: String): FloatArray? {
+        val root = runCatching { JSONObject(body) }.getOrNull() ?: return null
+        val valuesArr = root.optJSONObject("embedding")?.optJSONArray("values") ?: return null
+        if (valuesArr.length() == 0) return null
+        val result = FloatArray(valuesArr.length())
+        for (i in 0 until valuesArr.length()) {
+            result[i] = valuesArr.optDouble(i, 0.0).toFloat()
+        }
+        return result
+    }
+
     /**
      * Lazily discovers and caches the live `generateContent` models enabled on the user's API key.
      * Works for both `AIza...` and Google AI Studio `AQ....` keys; skips only keys confirmed as Vertex Express.
@@ -315,10 +506,33 @@ object GeminiDirectRestClient {
                     { it }
                 )
             )
-        val merged = (primaryCandidates + eligibleDiscovered)
+        val discoveredLowerSet = discovered
+            .map { it.removePrefix("models/").trim().lowercase() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
+        val cleanedPrimary = primaryCandidates
             .map { it.trim() }
             .filter { it.isNotEmpty() }
-            .distinctBy { it.lowercase() }
+
+        val merged = if (discoveredLowerSet.isNotEmpty()) {
+            val verifiedPrimary = mutableListOf<String>()
+            val unverifiedPrimary = mutableListOf<String>()
+            for (candidate in cleanedPrimary) {
+                val lower = candidate.lowercase()
+                val routedTarget = GeminiModelOption.findExactOrNull(candidate)
+                    ?.compatibilityRoutedTo
+                    ?.lowercase()
+                val isConfirmedLive = lower in discoveredLowerSet ||
+                    (routedTarget != null && routedTarget in discoveredLowerSet)
+                if (isConfirmedLive) verifiedPrimary.add(candidate) else unverifiedPrimary.add(candidate)
+            }
+            (verifiedPrimary + eligibleDiscovered + unverifiedPrimary)
+                .distinctBy { it.lowercase() }
+        } else {
+            (cleanedPrimary + eligibleDiscovered)
+                .distinctBy { it.lowercase() }
+        }
         return AiFallbackPolicy.orderByQuotaAvailability(merged)
     }
 
@@ -495,8 +709,9 @@ object GeminiDirectRestClient {
             thinkingBudget = budget
         ).toString()
 
+        val primaryRequestedModel = modelCandidates.firstOrNull()?.trim().orEmpty()
         val resolvedCandidates = resolveTextModelCandidatesFast(cleanKey, modelCandidates)
-            .take(maxOf(maxCascadeModels, 6))
+            .take(maxOf(maxCascadeModels, 10))
         var lastError: Throwable? = null
         val boundedReadTimeout = readTimeoutMs.coerceIn(10_000, 60_000)
 
@@ -537,7 +752,7 @@ object GeminiDirectRestClient {
                         val currentUrl = endpoints[endpointIdx]
                         val nextUrl = endpoints.getOrNull(endpointIdx + 1)
                         val shouldTryNextEndpoint = nextUrl != null && (
-                            (code == 404 && isVertexUrl(currentUrl) && isVertexUrl(nextUrl)) ||
+                            ((code == 404 || (code == 400 && activeThinkingBudget == null)) && isVertexUrl(currentUrl) && isVertexUrl(nextUrl)) ||
                                 ((code == 400 || code == 401 || code == 403) && !isVertexUrl(currentUrl) && isVertexUrl(nextUrl))
                             )
                         if (shouldTryNextEndpoint) {
@@ -561,12 +776,14 @@ object GeminiDirectRestClient {
                             attempt++
                             continue
                         }
-                        // Quota/tokens exhausted (429) or model unavailable (404): mark exhausted and cascade immediately!
+                        // Quota/tokens exhausted (429) or model unavailable (404): mark distinctly and cascade immediately!
+                        // Never mark quota-exhausted on HTTP 400, network, or timeout errors.
                         if (code == 429 || code == 404) {
                             AiFallbackPolicy.markModelExhausted(
                                 modelId = modelId,
                                 errorMessage = errMsg,
-                                isDailyOrUnavailable = code == 404 || isHardDailyQuotaZero(errMsg)
+                                isDailyOrUnavailable = code == 404 || isHardDailyQuotaZero(errMsg),
+                                isUnavailable404 = code == 404
                             )
                             Log.w(REST_TAG, "Model $modelId exhausted/unavailable (HTTP $code); cascading (${index + 1}/${resolvedCandidates.size})...")
                             break
@@ -603,9 +820,30 @@ object GeminiDirectRestClient {
                     }
                     AiFallbackPolicy.markModelHealthy(modelId)
                     val finishReason = extractFinishReason(root)
+                    val reportedModelVersion = extractModelVersion(root)
+                    val execResolution = AiFallbackPolicy.resolveExecutionMetadata(
+                        requestedModelId = primaryRequestedModel.ifBlank { modelId },
+                        attemptedModelId = modelId,
+                        reportedModelVersion = reportedModelVersion
+                    )
                     val usage = parseUsageMetadata(root.optJSONObject("usageMetadata"))
-                        .copy(finishReason = finishReason)
-                    return@withContext RestGenerateResult(text = text, modelUsed = modelId, usage = usage)
+                        .copy(
+                            finishReason = finishReason,
+                            requestedModelId = execResolution.requestedModelId,
+                            actualModelVersion = execResolution.actualModelId,
+                            wasFallback = execResolution.wasFallback,
+                            wasRouted = execResolution.wasRouted,
+                            routingNote = execResolution.routingNote
+                        )
+                    return@withContext RestGenerateResult(
+                        text = text,
+                        modelUsed = execResolution.actualModelId,
+                        usage = usage,
+                        requestedModelId = execResolution.requestedModelId,
+                        wasFallback = execResolution.wasFallback,
+                        wasRouted = execResolution.wasRouted,
+                        routingNote = execResolution.routingNote
+                    )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: GeminiApiHttpException) {
@@ -914,8 +1152,9 @@ object GeminiDirectRestClient {
             thinkingBudget = budget
         ).toString()
 
+        val primaryRequestedModel = modelCandidates.firstOrNull()?.trim().orEmpty()
         val resolvedCandidates = resolveTextModelCandidatesFast(cleanKey, modelCandidates)
-            .take(maxOf(maxCascadeModels, 6))
+            .take(maxOf(maxCascadeModels, 10))
         var lastError: Throwable? = null
         var succeeded = false
 
@@ -930,6 +1169,7 @@ object GeminiDirectRestClient {
             val accumulated = StringBuilder()
             var latestUsage = RestUsage()
             var latestFinishReason = ""
+            var latestModelVersion = ""
             var activeBudget = if (com.example.domain.ai.GeminiThinkingConfigResolver.supportsThinkingBudget(modelId)) {
                 thinkingBudget
             } else {
@@ -969,7 +1209,7 @@ object GeminiDirectRestClient {
                         }
                         val nextUrl = streamEndpoints.getOrNull(epIdx + 1)
                         val shouldTryNextEndpoint = nextUrl != null && (
-                            (code == 404 && isVertexUrl(endpointUrl) && isVertexUrl(nextUrl)) ||
+                            ((code == 404 || (code == 400 && activeBudget == null)) && isVertexUrl(endpointUrl) && isVertexUrl(nextUrl)) ||
                                 ((code == 400 || code == 401 || code == 403) && !isVertexUrl(endpointUrl) && isVertexUrl(nextUrl))
                             )
                         if (shouldTryNextEndpoint) {
@@ -980,7 +1220,8 @@ object GeminiDirectRestClient {
                             AiFallbackPolicy.markModelExhausted(
                                 modelId = modelId,
                                 errorMessage = errMsg,
-                                isDailyOrUnavailable = code == 404 || isHardDailyQuotaZero(errMsg)
+                                isDailyOrUnavailable = code == 404 || isHardDailyQuotaZero(errMsg),
+                                isUnavailable404 = code == 404
                             )
                             Log.w(REST_TAG, "Streaming model $modelId exhausted/unavailable (HTTP $code); cascading...")
                             break
@@ -1010,6 +1251,10 @@ object GeminiDirectRestClient {
                             chunkObj.optJSONObject("usageMetadata")?.let {
                                 latestUsage = parseUsageMetadata(it)
                             }
+                            val chunkVersion = extractModelVersion(chunkObj)
+                            if (chunkVersion.isNotEmpty()) {
+                                latestModelVersion = chunkVersion
+                            }
                             val chunkFinish = extractFinishReason(chunkObj)
                             if (chunkFinish.isNotEmpty()) {
                                 latestFinishReason = chunkFinish
@@ -1031,7 +1276,22 @@ object GeminiDirectRestClient {
                         if (!isBlocked && !AiCompletenessValidator.isStreamOutputIncomplete(accumulated.toString(), latestFinishReason)) {
                             AiFallbackPolicy.markModelHealthy(modelId)
                         }
-                        onCompleted(modelId, latestUsage.copy(finishReason = latestFinishReason))
+                        val execResolution = AiFallbackPolicy.resolveExecutionMetadata(
+                            requestedModelId = primaryRequestedModel.ifBlank { modelId },
+                            attemptedModelId = modelId,
+                            reportedModelVersion = latestModelVersion
+                        )
+                        onCompleted(
+                            execResolution.actualModelId,
+                            latestUsage.copy(
+                                finishReason = latestFinishReason,
+                                requestedModelId = execResolution.requestedModelId,
+                                actualModelVersion = execResolution.actualModelId,
+                                wasFallback = execResolution.wasFallback,
+                                wasRouted = execResolution.wasRouted,
+                                routingNote = execResolution.routingNote
+                            )
+                        )
                         succeeded = true
                         break
                     } else {
@@ -1096,7 +1356,11 @@ object GeminiDirectRestClient {
         thinkingBudget: Int? = null
     ): JSONObject {
         val parts = JSONArray()
-        inlineParts.forEach { part ->
+        val validInlineParts = inlineParts.filter { it.bytes.isNotEmpty() && it.mimeType.isNotBlank() }
+        if (inlineParts.isNotEmpty() && validInlineParts.isEmpty()) {
+            throw IllegalArgumentException("Inline media payload is empty and cannot be sent to Gemini.")
+        }
+        validInlineParts.forEach { part ->
             if (!part.label.isNullOrBlank()) {
                 parts.put(JSONObject().put("text", part.label))
             }
@@ -1110,7 +1374,9 @@ object GeminiDirectRestClient {
                 )
             )
         }
-        parts.put(JSONObject().put("text", textPrompt))
+        if (textPrompt.isNotBlank() || validInlineParts.isEmpty()) {
+            parts.put(JSONObject().put("text", textPrompt.ifBlank { " " }))
+        }
 
         val contentObj = JSONObject()
             .put("role", "user")
@@ -1150,6 +1416,9 @@ object GeminiDirectRestClient {
         val first = candidates.optJSONObject(0) ?: return ""
         return first.optString("finishReason", "").trim()
     }
+
+    internal fun extractModelVersion(root: JSONObject): String =
+        root.optString("modelVersion", "").removePrefix("models/").trim()
 
     internal fun parseUsageMetadata(meta: JSONObject?): RestUsage {
         if (meta == null) return RestUsage(usageMetadataAvailable = false)

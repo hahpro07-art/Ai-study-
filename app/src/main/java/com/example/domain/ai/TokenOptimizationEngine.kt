@@ -102,11 +102,24 @@ object ContentHashUtil {
         scopeFileId: String?,
         materialHash: String,
         focusKey: String = "",
-        languageCode: String
+        languageCode: String,
+        userId: String = "local",
+        modelId: String = "",
+        promptVersion: String = "v1",
+        contextHash: String = ""
     ): String {
         val cleanScope = scopeFileId?.takeIf { it.isNotBlank() } ?: "ALL"
         val cleanFocus = focusKey.trim().lowercase().replace(Regex("\\s+"), "_")
-        return sha256Hex("$subjectId|$operationType|$cleanScope|$materialHash|$cleanFocus|$languageCode")
+        val cleanUser = userId.ifBlank { "local" }
+        val cleanModel = modelId.trim().lowercase()
+        val cleanVersion = promptVersion.ifBlank { "v1" }
+        val cleanContext = contextHash.trim()
+        val extraSuffix = if (cleanUser == "local" && cleanModel.isEmpty() && cleanVersion == "v1" && cleanContext.isEmpty()) {
+            ""
+        } else {
+            "|$cleanUser|$cleanModel|$cleanVersion|$cleanContext"
+        }
+        return sha256Hex("$subjectId|$operationType|$cleanScope|$materialHash|$cleanFocus|$languageCode$extraSuffix")
     }
 }
 

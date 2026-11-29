@@ -80,8 +80,32 @@ data class LocalQuizResultEntity(
 )
 
 @Entity(
+    tableName = "local_conversations",
+    indices = [
+        Index(value = ["subjectId", "isPinned", "updatedAtMillis"]),
+        Index(value = ["updatedAtMillis"])
+    ]
+)
+data class LocalConversationEntity(
+    @PrimaryKey val id: String,
+    val subjectId: String,
+    val userId: String = "",
+    val title: String,
+    val linkedDocumentId: String = "",
+    val linkedDocumentName: String = "",
+    val lastMessagePreview: String = "",
+    val messageCount: Int = 0,
+    val isPinned: Boolean = false,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(
     tableName = "local_chat_messages",
-    indices = [Index(value = ["subjectId", "createdAtMillis"])]
+    indices = [
+        Index(value = ["subjectId", "createdAtMillis"]),
+        Index(value = ["conversationId", "createdAtMillis"])
+    ]
 )
 data class LocalChatMessageEntity(
     @PrimaryKey val id: String,
@@ -90,7 +114,31 @@ data class LocalChatMessageEntity(
     val content: String,
     val citationsJson: String = "[]",
     val scopeFileName: String = "",
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val conversationId: String = "",
+    val userId: String = "",
+    val attachmentsJson: String = "[]",
+    val modelUsed: String = "",
+    val requestedModelId: String = ""
+)
+
+@Entity(
+    tableName = "chunk_embeddings",
+    indices = [
+        Index(value = ["documentId", "embeddingModel"]),
+        Index(value = ["subjectId", "embeddingModel"])
+    ]
+)
+data class ChunkEmbeddingEntity(
+    @PrimaryKey val chunkKey: String,
+    val chunkId: String,
+    val documentId: String,
+    val subjectId: String,
+    val contentHash: String,
+    val embeddingModel: String,
+    val dimensions: Int,
+    val vectorJson: String,
+    val updatedAtMillis: Long = System.currentTimeMillis()
 )
 
 @Entity(
@@ -358,24 +406,50 @@ fun LocalQuizResultEntity.toDomain(): QuizResult = QuizResult(
     createdAt = createdAtMillis.toFirebaseTimestamp()
 )
 
+data class TutorConversation(
+    val id: String,
+    val subjectId: String,
+    val userId: String = LOCAL_GUEST_UID,
+    val title: String,
+    val linkedDocumentId: String = "",
+    val linkedDocumentName: String = "",
+    val lastMessagePreview: String = "",
+    val messageCount: Int = 0,
+    val isPinned: Boolean = false,
+    val createdAtMillis: Long = 0L,
+    val updatedAtMillis: Long = 0L
+)
+
+fun LocalConversationEntity.toDomain(): TutorConversation = TutorConversation(
+    id = id,
+    subjectId = subjectId,
+    userId = userId.ifBlank { LOCAL_GUEST_UID },
+    title = title,
+    linkedDocumentId = linkedDocumentId,
+    linkedDocumentName = linkedDocumentName,
+    lastMessagePreview = lastMessagePreview,
+    messageCount = messageCount,
+    isPinned = isPinned,
+    createdAtMillis = createdAtMillis,
+    updatedAtMillis = updatedAtMillis
+)
+
 fun LocalChatMessageEntity.toDomain(): TutorChatMessage {
-    val list = mutableListOf<String>()
-    runCatching {
-        val arr = JSONArray(citationsJson)
-        for (i in 0 until arr.length()) {
-            val item = arr.optString(i).trim()
-            if (item.isNotEmpty()) list.add(item)
-        }
-    }
+    val citationsList = decodeStringListJson(citationsJson)
+    val attachmentsList = decodeStringListJson(attachmentsJson)
     return TutorChatMessage(
         id = id,
-        userId = LOCAL_GUEST_UID,
+        userId = userId.ifBlank { LOCAL_GUEST_UID },
         subjectId = subjectId,
         senderRole = senderRole,
         content = content,
-        citations = list,
+        citations = citationsList,
         scopeFileName = scopeFileName,
-        createdAt = createdAtMillis.toFirebaseTimestamp()
+        createdAt = createdAtMillis.toFirebaseTimestamp(),
+        conversationId = conversationId,
+        modelUsed = modelUsed,
+        requestedModelId = requestedModelId,
+        attachments = attachmentsList
     )
 }
 
@@ -393,4 +467,26 @@ fun encodeCitationsToJson(citations: List<String>): String {
     val arr = JSONArray()
     citations.take(25).forEach { arr.put(it.take(1200)) }
     return arr.toString()
+}
+
+fun decodeStringListJson(rawJson: String): List<String> {
+    if (rawJson.isBlank() || rawJson == "[]") return emptyList()
+    val parsedViaOrgJson = runCatching {
+        val arr = JSONArray(rawJson)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i).trim()
+                if (item.isNotEmpty()) add(item)
+            }
+        }
+    }.getOrNull()
+    if (parsedViaOrgJson != null) return parsedViaOrgJson
+
+    val trimmed = rawJson.trim()
+    if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) return emptyList()
+    return Regex("\"((?:\\\\.|[^\"\\\\])*)\"")
+        .findAll(trimmed)
+        .map { m -> m.groupValues[1].replace("\\\"", "\"").replace("\\\\", "\\").trim() }
+        .filter { it.isNotEmpty() }
+        .toList()
 }

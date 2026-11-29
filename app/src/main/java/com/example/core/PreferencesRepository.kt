@@ -108,6 +108,10 @@ class PreferencesRepository(private val context: Context) {
         val RETRY_COUNT = longPreferencesKey("ai_retry_count")
         val TRUNCATED_COUNT = longPreferencesKey("ai_truncated_count")
         val LAST_MODEL_ID = stringPreferencesKey("ai_last_model_id")
+        val LAST_REQUESTED_MODEL_ID = stringPreferencesKey("ai_last_requested_model_id")
+        val LAST_WAS_FALLBACK = booleanPreferencesKey("ai_last_was_fallback")
+        val LAST_WAS_ROUTED = booleanPreferencesKey("ai_last_was_routed")
+        val LAST_ROUTING_NOTE = stringPreferencesKey("ai_last_routing_note")
         val LAST_TASK_LABEL = stringPreferencesKey("ai_last_task_label")
         val LAST_PROMPT_TOKENS = intPreferencesKey("ai_last_prompt_tokens")
         val LAST_THOUGHTS_TOKENS = intPreferencesKey("ai_last_thoughts_tokens")
@@ -130,7 +134,7 @@ class PreferencesRepository(private val context: Context) {
         val theme = ThemePreference.entries.firstOrNull { it.key == prefs[Keys.THEME] }
             ?: ThemePreference.SYSTEM
         val model = GeminiModelOption.fromModelId(prefs[Keys.SELECTED_MODEL])
-        val customKey = prefs[Keys.CUSTOM_GEMINI_API_KEY].orEmpty().trim()
+        val customKey = SecureLocalKeyCipher.decryptOrPlaintext(prefs[Keys.CUSTOM_GEMINI_API_KEY].orEmpty())
         val keepOn = prefs[Keys.KEEP_SCREEN_ON] ?: false
         val hwSettings = com.example.domain.pdf.HandwritingToolSettings(
             penSensitivity = (prefs[Keys.PEN_SENSITIVITY] ?: 1.0f).coerceIn(
@@ -238,6 +242,10 @@ class PreferencesRepository(private val context: Context) {
             lastHasActualUsageMetadata = prefs[Keys.LAST_HAS_ACTUAL_METADATA] ?: true,
             lastUsedCache = prefs[Keys.LAST_USED_CACHE] ?: false,
             lastModelId = prefs[Keys.LAST_MODEL_ID].orEmpty(),
+            lastRequestedModelId = prefs[Keys.LAST_REQUESTED_MODEL_ID].orEmpty(),
+            lastWasFallback = prefs[Keys.LAST_WAS_FALLBACK] ?: false,
+            lastWasRouted = prefs[Keys.LAST_WAS_ROUTED] ?: false,
+            lastRoutingNote = prefs[Keys.LAST_ROUTING_NOTE].orEmpty(),
             lastTaskLabel = prefs[Keys.LAST_TASK_LABEL].orEmpty(),
             lastPromptTokens = prefs[Keys.LAST_PROMPT_TOKENS] ?: 0,
             lastOutputTokens = prefs[Keys.LAST_OUTPUT_TOKENS] ?: 0,
@@ -330,13 +338,20 @@ class PreferencesRepository(private val context: Context) {
             if (trimmed.isEmpty()) {
                 prefs.remove(Keys.CUSTOM_GEMINI_API_KEY)
             } else {
-                prefs[Keys.CUSTOM_GEMINI_API_KEY] = trimmed
+                prefs[Keys.CUSTOM_GEMINI_API_KEY] = SecureLocalKeyCipher.encrypt(trimmed)
             }
         }
     }
 
     suspend fun getCustomGeminiApiKeyNow(): String {
-        return context.studyPrefsDataStore.data.first()[Keys.CUSTOM_GEMINI_API_KEY].orEmpty().trim()
+        val raw = context.studyPrefsDataStore.data.first()[Keys.CUSTOM_GEMINI_API_KEY].orEmpty().trim()
+        if (raw.isEmpty()) return ""
+        val decrypted = SecureLocalKeyCipher.decryptOrPlaintext(raw)
+        if (decrypted.isNotEmpty() && !SecureLocalKeyCipher.isEncrypted(raw)) {
+            // Seamlessly migrate legacy plaintext key to Android Keystore AES-256-GCM encryption
+            runCatching { setCustomGeminiApiKey(decrypted) }
+        }
+        return decrypted
     }
 
     suspend fun getExhaustedModelsNow(nowMs: Long = System.currentTimeMillis()): Map<String, Pair<Long, String>> {
@@ -424,6 +439,10 @@ class PreferencesRepository(private val context: Context) {
                 prefs[Keys.TOTAL_TOKENS] = (prefs[Keys.TOTAL_TOKENS] ?: 0L) + safeTotal.toLong()
             }
             prefs[Keys.LAST_MODEL_ID] = event.modelId
+            prefs[Keys.LAST_REQUESTED_MODEL_ID] = event.requestedModelId.ifBlank { event.modelId }
+            prefs[Keys.LAST_WAS_FALLBACK] = event.wasFallback
+            prefs[Keys.LAST_WAS_ROUTED] = event.wasRouted
+            prefs[Keys.LAST_ROUTING_NOTE] = event.routingNote.take(180)
             prefs[Keys.LAST_TASK_LABEL] = event.taskLabel
             prefs[Keys.LAST_PROMPT_TOKENS] = safePrompt
             prefs[Keys.LAST_OUTPUT_TOKENS] = safeOutput
@@ -462,6 +481,10 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.LAST_HAS_ACTUAL_METADATA] = true
             prefs[Keys.LAST_USED_CACHE] = false
             prefs[Keys.LAST_MODEL_ID] = ""
+            prefs[Keys.LAST_REQUESTED_MODEL_ID] = ""
+            prefs[Keys.LAST_WAS_FALLBACK] = false
+            prefs[Keys.LAST_WAS_ROUTED] = false
+            prefs[Keys.LAST_ROUTING_NOTE] = ""
             prefs[Keys.LAST_TASK_LABEL] = ""
             prefs[Keys.LAST_PROMPT_TOKENS] = 0
             prefs[Keys.LAST_OUTPUT_TOKENS] = 0
