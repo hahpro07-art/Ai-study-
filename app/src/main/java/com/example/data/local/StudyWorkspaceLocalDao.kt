@@ -278,6 +278,9 @@ interface StudyWorkspaceLocalDao {
     @Query("SELECT * FROM ai_analysis_cache WHERE cacheKey = :cacheKey AND isComplete = 1 LIMIT 1")
     suspend fun getCompleteAnalysisCache(cacheKey: String): AiAnalysisCacheEntity?
 
+    @Query("SELECT * FROM ai_analysis_cache WHERE cacheKey = :cacheKey LIMIT 1")
+    suspend fun getAnyAnalysisCache(cacheKey: String): AiAnalysisCacheEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAnalysisCache(entry: AiAnalysisCacheEntity)
 

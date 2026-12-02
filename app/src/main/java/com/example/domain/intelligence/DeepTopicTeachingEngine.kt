@@ -23,8 +23,33 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Complete Topic Knowledge Package assembled from across the ENTIRE document
- * (spanning non-consecutive pages, nested subtopics, related chapters, tables, equations, and figures).
+ * Explicit structured scope enforced during Deep Topic Teaching so main explanation
+ * evidence is strictly confined to the selected topic and never leaks sibling/unrelated topics.
+ */
+data class TopicTeachingScope(
+    val documentId: String,
+    val selectedTopicId: String,
+    val topicTitle: String,
+    val allowedPageNumbers: Set<Int>,
+    val allowedChunkIds: Set<String>,
+    val allowedBlockIds: Set<String>
+)
+
+/**
+ * Isolated optional reference to a genuinely related topic in the same PDF,
+ * displayed ONLY in the optional closing section ("Related Topics — مواضيع مرتبطة").
+ */
+data class RelatedTopicSuggestion(
+    val topicId: String,
+    val topicTitle: String,
+    val knownPageNumbers: List<Int>,
+    val relationshipSummary: String,
+    val whyItHelps: String
+)
+
+/**
+ * Complete Topic Knowledge Package assembled strictly for the selected topic
+ * (including its direct nested subtopics/concepts), with related topics isolated separately.
  */
 data class TopicKnowledgePackage(
     val topicQuery: String,
@@ -35,7 +60,9 @@ data class TopicKnowledgePackage(
     val sourcePages: List<Int>,
     val missingOrOcrPendingPages: List<Int>,
     val relatedCrossReferences: List<String>,
-    val totalChars: Int
+    val totalChars: Int,
+    val scope: TopicTeachingScope? = null,
+    val relatedTopicSuggestions: List<RelatedTopicSuggestion> = emptyList()
 )
 
 data class DeepTeachingSection(
@@ -254,27 +281,26 @@ class DeepTopicTeachingEngine(
         )
         val totalSections = evidencePartitions.size
 
-        val relatedContext = buildString {
+        // Strictly scoped topic metadata ONLY from the selected primary topic (and its own direct subtopics).
+        // NEVER inject other topics or cross-chapter related topics into the main explanation body!
+        val scopedTopicContext = buildString {
             pkg.primaryTopic?.let { primary ->
                 val defs = DocumentStructureExtractor.parseJsonStringList(primary.definitionsJson)
                 val eqs = DocumentStructureExtractor.parseJsonStringList(primary.equationsJson)
                 val mechs = DocumentStructureExtractor.parseJsonStringList(primary.mechanismsJson)
                 val clin = DocumentStructureExtractor.parseJsonStringList(primary.clinicalAppsJson)
-                if (defs.isNotEmpty()) appendLine("Known Definitions: ${defs.take(8).joinToString(" | ")}")
-                if (mechs.isNotEmpty()) appendLine("Known Mechanisms/Pathways: ${mechs.take(8).joinToString(" | ")}")
-                if (eqs.isNotEmpty()) appendLine("Known Equations: ${eqs.take(8).joinToString(" | ")}")
-                if (clin.isNotEmpty()) appendLine("Known Clinical Connections: ${clin.take(6).joinToString(" | ")}")
+                if (defs.isNotEmpty()) appendLine("Scoped Topic Definitions: ${defs.take(8).joinToString(" | ")}")
+                if (mechs.isNotEmpty()) appendLine("Scoped Topic Mechanisms/Pathways: ${mechs.take(8).joinToString(" | ")}")
+                if (eqs.isNotEmpty()) appendLine("Scoped Topic Equations: ${eqs.take(8).joinToString(" | ")}")
+                if (clin.isNotEmpty()) appendLine("Scoped Topic Clinical Connections: ${clin.take(6).joinToString(" | ")}")
             }
-            if (pkg.matchedTopics.size > 1) {
-                appendLine("Nested / Connected Topics across document:")
-                pkg.matchedTopics.take(20).forEach { t ->
+            val directSubtopics = pkg.matchedTopics.filter { it.topicId != pkg.primaryTopic?.topicId }
+            if (directSubtopics.isNotEmpty()) {
+                appendLine("Direct Subtopics Within This Topic Only:")
+                directSubtopics.take(15).forEach { t ->
                     val pagesStr = DocumentStructureExtractor.parseJsonIntList(t.pageNumbersJson).joinToString(",")
                     appendLine("- ${t.title} [${t.nodeType}] (pages: $pagesStr)")
                 }
-            }
-            if (pkg.relatedCrossReferences.isNotEmpty()) {
-                appendLine("Cross-Chapter Relationships:")
-                pkg.relatedCrossReferences.take(10).forEach { appendLine("- $it") }
             }
         }.trim()
 
@@ -315,7 +341,7 @@ class DeepTopicTeachingEngine(
                 sectionIndex = idx,
                 totalSections = totalSections,
                 assembledEvidence = formattedEvidence,
-                relatedTopicsContext = relatedContext,
+                relatedTopicsContext = scopedTopicContext,
                 language = language,
                 userSelectedModel = userSelectedModel,
                 includeExternalKnowledge = includeExternalKnowledge,
@@ -394,6 +420,29 @@ class DeepTopicTeachingEngine(
                     }
                 }
             }
+        }
+
+        // Strictly isolated optional closing section: "Related Topics — مواضيع مرتبطة".
+        // NEVER mixed into the main explanation; completely omitted if no genuinely related topics exist.
+        val relatedClosingSection = formatOptionalRelatedTopicsSection(
+            suggestions = pkg.relatedTopicSuggestions,
+            language = language
+        )
+        if (relatedClosingSection.isNotBlank()) {
+            unifiedMarkdown = "$unifiedMarkdown\n\n---\n\n$relatedClosingSection"
+            generatedSections += DeepTeachingSection(
+                sectionIndex = generatedSections.size,
+                title = RELATED_TOPICS_SECTION_TITLE,
+                pageRangeLabel = pkg.relatedTopicSuggestions
+                    .flatMap { it.knownPageNumbers }
+                    .distinct()
+                    .sorted()
+                    .takeIf { it.isNotEmpty() }
+                    ?.joinToString(",") { "p.$it" }
+                    .orEmpty(),
+                contentMarkdown = relatedClosingSection,
+                coveredBlockIds = emptyList()
+            )
         }
 
         val retrievedIds = pkg.orderedBlocks.map { it.blockId }.distinct()
@@ -571,15 +620,59 @@ class DeepTopicTeachingEngine(
     }
 
     companion object {
+        const val RELATED_TOPICS_SECTION_TITLE = "Related Topics — مواضيع مرتبطة"
+
         /**
-         * Pure deterministic Topic Knowledge Assembly over in-memory topics, blocks, and chunks.
-         * Collects:
-         *  1. Exact & fuzzy matched topic nodes + ALL descendant subtopics/concepts
-         *  2. Linked cross-chapter related topics
-         *  3. ALL referenced blockIds & chunk blockIds
-         *  4. Full-document lexical sweep across ALL blocks (capturing mentions on distant pages
-         *     even outside the first chapter, e.g., pages 12, 18, 24, 35, and 67!)
-         *  5. Pedagogical ordering: Foundations/Definitions -> Headings/Prose -> Equations/Mechanisms -> Tables/Figures -> Clinical/Examples.
+         * Formats the strictly isolated optional closing section for genuinely related topics.
+         * Returns empty string (omitted cleanly) when no related topics exist.
+         */
+        fun formatOptionalRelatedTopicsSection(
+            suggestions: List<RelatedTopicSuggestion>,
+            language: AppLanguage
+        ): String {
+            if (suggestions.isEmpty()) return ""
+            return buildString {
+                appendLine("## $RELATED_TOPICS_SECTION_TITLE")
+                appendLine()
+                val intro = if (language == AppLanguage.AR) {
+                    "المواضيع التالية تقع خارج نطاق الشرح الأساسي لهذا الموضوع، لكنها مرتبطة به في نفس المستند ويمكن مراجعتها بشكل مستقل لتعميق الفهم:"
+                } else {
+                    "The following topics are outside the main scope of this explanation, but connect directly to it in this document if you wish to review them separately:"
+                }
+                appendLine(intro)
+                appendLine()
+                suggestions.take(6).forEach { rel ->
+                    val pageLabel = if (rel.knownPageNumbers.isNotEmpty()) {
+                        val range = WholeDocumentStudyEngine.formatPageRange(rel.knownPageNumbers)
+                        if (language == AppLanguage.AR) " (صفحات: $range)" else " (Pages: $range)"
+                    } else {
+                        ""
+                    }
+                    appendLine("- **${rel.topicTitle}**$pageLabel")
+                    if (rel.relationshipSummary.isNotBlank()) {
+                        val relPrefix = if (language == AppLanguage.AR) "العلاقة:" else "Relationship:"
+                        appendLine("  - $relPrefix ${rel.relationshipSummary}")
+                    }
+                    if (rel.whyItHelps.isNotBlank()) {
+                        val helpPrefix = if (language == AppLanguage.AR) "لماذا يفيد:" else "Why it helps:"
+                        appendLine("  - $helpPrefix ${rel.whyItHelps}")
+                    }
+                }
+            }.trim()
+        }
+
+        /**
+         * Strict deterministic Topic Knowledge Assembly over in-memory topics, blocks, and chunks.
+         *
+         * SCOPE ENFORCEMENT RULES:
+         * 1. When a structured [primaryTopic] is resolved (by explicit [topicId] or exact/high-confidence match),
+         *    ONLY [primaryTopic] and its direct descendant subtopics (`parentTopicId` subtree) are included in
+         *    the main explanation evidence (`orderedBlocks`).
+         * 2. `relatedTopicIdsJson` and sibling/other topics are NEVER merged into `matchedTopics` or `orderedBlocks`.
+         *    Instead, they are isolated into [TopicKnowledgePackage.relatedTopicSuggestions] for the optional
+         *    closing section ("Related Topics — مواضيع مرتبطة").
+         * 3. Unrestricted full-document lexical sweeps are NEVER executed across other topics when a structured
+         *    topic is selected; shared-page fallback stops cleanly at sibling topic boundaries.
          */
         fun assembleFromMemory(
             topicQuery: String,
@@ -593,93 +686,142 @@ class DeepTopicTeachingEngine(
             val topicsById = allTopics.associateBy { it.topicId }
             val blocksById = allBlocks.associateBy { it.blockId }
 
-            // Step 1 & 2: Match primary topic + ALL nested descendants + related cross-chapter topics
+            // Step 1: Resolve primary topic strictly (explicit topicId ALWAYS wins)
             val primaryTopic = topicId?.takeIf { it.isNotBlank() }?.let { topicsById[it] }
                 ?: allTopics.firstOrNull { it.normalizedTitle == normQuery }
                 ?: allTopics.maxByOrNull { scoreTopicMatch(it, normQuery, queryTokens) }
                     ?.takeIf { scoreTopicMatch(it, normQuery, queryTokens) >= 1.5 }
 
             val matchedTopicMap = linkedMapOf<String, KnowledgeTopicEntity>()
-            fun collectSubtree(rootId: String) {
+            fun collectDirectSubtree(rootId: String) {
                 val node = topicsById[rootId] ?: return
                 if (matchedTopicMap.putIfAbsent(node.topicId, node) != null) return
                 allTopics.filter { it.parentTopicId == node.topicId }.forEach { child ->
-                    collectSubtree(child.topicId)
+                    collectDirectSubtree(child.topicId)
                 }
             }
 
             if (primaryTopic != null) {
-                collectSubtree(primaryTopic.topicId)
-                // Also pull strongly related cross-chapter topics
-                DocumentStructureExtractor.parseJsonStringList(primaryTopic.relatedTopicIdsJson).forEach { relId ->
-                    topicsById[relId]?.let { matchedTopicMap.putIfAbsent(it.topicId, it) }
-                }
-            }
-
-            // Also include any other topics across distant chapters whose title/terminology/summary matches the query
-            for (topic in allTopics) {
-                if (scoreTopicMatch(topic, normQuery, queryTokens) >= 2.0) {
-                    collectSubtree(topic.topicId)
-                }
+                // STRICT: Collect ONLY the selected topic and its direct descendant subtopics/concepts!
+                // NEVER pull relatedTopicIdsJson or sibling topics into matchedTopicMap!
+                collectDirectSubtree(primaryTopic.topicId)
             }
 
             val matchedTopics = matchedTopicMap.values.toList()
-            val candidateBlockIds = linkedSetOf<String>()
+            val matchedTopicIds = matchedTopics.map { it.topicId }.toSet()
 
-            // Step 3: Collect all blockIds referenced directly by matched topics and their semantic chunks
-            for (topic in matchedTopics) {
-                candidateBlockIds.addAll(DocumentStructureExtractor.parseJsonStringList(topic.blockIdsJson))
-                val topicChunkIds = DocumentStructureExtractor.parseJsonStringList(topic.chunkIdsJson).toSet()
-                allChunks.filter { it.chunkId in topicChunkIds }.forEach { ch ->
-                    candidateBlockIds.addAll(DocumentStructureExtractor.parseJsonStringList(ch.blockIdsJson))
+            // Collect blocks belonging to OTHER (non-selected) topics so we never leak them into this topic's body
+            val otherTopics = allTopics.filter { it.topicId !in matchedTopicIds }
+            val otherTopicExplicitBlockIds = hashSetOf<String>()
+            val otherTopicNormalizedTitles = hashSetOf<String>()
+            for (other in otherTopics) {
+                otherTopicExplicitBlockIds.addAll(DocumentStructureExtractor.parseJsonStringList(other.blockIdsJson))
+                val otherChunkIds = DocumentStructureExtractor.parseJsonStringList(other.chunkIdsJson).toSet()
+                if (otherChunkIds.isNotEmpty()) {
+                    allChunks.filter { it.chunkId in otherChunkIds }.forEach { ch ->
+                        otherTopicExplicitBlockIds.addAll(DocumentStructureExtractor.parseJsonStringList(ch.blockIdsJson))
+                    }
                 }
-                // Also gather blocks on pages explicitly tied to this topic when blockIds list is sparse
-                if (candidateBlockIds.size < 4) {
-                    val topicPages = DocumentStructureExtractor.parseJsonIntList(topic.pageNumbersJson).toSet()
-                    allBlocks.filter { it.pageNumber in topicPages }.forEach { b ->
-                        val bNorm = RagRetriever.normalizeForSearch(b.content)
-                        if (queryTokens.any { bNorm.contains(it) } || bNorm.contains(topic.normalizedTitle)) {
-                            candidateBlockIds += b.blockId
+                if (other.normalizedTitle.length >= 4) {
+                    otherTopicNormalizedTitles.add(other.normalizedTitle)
+                }
+            }
+
+            val candidateBlockIds = linkedSetOf<String>()
+            val allowedChunkIds = linkedSetOf<String>()
+            val allowedPageNumbers = linkedSetOf<Int>()
+
+            if (primaryTopic != null) {
+                // Step 2: Gather ONLY explicit blockIds & chunk blockIds owned by the selected topic subtree
+                val targetDocId = primaryTopic.documentId
+                val scopedDocBlocks = allBlocks.filter { targetDocId.isBlank() || it.documentId == targetDocId }
+
+                for (topic in matchedTopics) {
+                    allowedPageNumbers.addAll(DocumentStructureExtractor.parseJsonIntList(topic.pageNumbersJson))
+                    candidateBlockIds.addAll(DocumentStructureExtractor.parseJsonStringList(topic.blockIdsJson))
+                    val topicChunkIds = DocumentStructureExtractor.parseJsonStringList(topic.chunkIdsJson)
+                    allowedChunkIds.addAll(topicChunkIds)
+                    val topicChunkSet = topicChunkIds.toSet()
+                    if (topicChunkSet.isNotEmpty()) {
+                        allChunks.filter { it.chunkId in topicChunkSet }.forEach { ch ->
+                            candidateBlockIds.addAll(DocumentStructureExtractor.parseJsonStringList(ch.blockIdsJson))
                         }
                     }
                 }
-            }
 
-            // Step 4 & 5: Full-document lexical sweep across ALL blocks & chunks to catch every
-            // distributed mention, table, equation, figure, and clinical note across the entire PDF!
-            val expandedSearchTerms = buildSet {
-                if (normQuery.length >= 3) add(normQuery)
-                addAll(queryTokens.filter { it.length >= 3 })
-                primaryTopic?.let { pt ->
-                    if (pt.normalizedTitle.length >= 3) add(pt.normalizedTitle)
-                    DocumentStructureExtractor.parseJsonStringList(pt.terminologyJson)
-                        .map { RagRetriever.normalizeForSearch(it) }
-                        .filter { it.length >= 4 }
-                        .take(12)
-                        .forEach { add(it) }
+                // Step 3: If explicit blockIds are absent/sparse, collect blocks STRICTLY from this topic's
+                // declared pageNumbersJson, excluding blocks owned by other topics and respecting sibling headings on shared pages.
+                if (candidateBlockIds.isEmpty() && allowedPageNumbers.isNotEmpty()) {
+                    val blocksOnTopicPages = scopedDocBlocks
+                        .filter { it.pageNumber in allowedPageNumbers }
+                        .sortedWith(compareBy({ it.pageNumber }, { it.readingOrder }))
+
+                    val primaryNormTitle = primaryTopic.normalizedTitle
+                    val matchedTitlesNorm = matchedTopics.map { it.normalizedTitle }.filter { it.length >= 3 }.toSet()
+
+                    for (pageNum in allowedPageNumbers.sorted()) {
+                        val pageBlocks = blocksOnTopicPages.filter { it.pageNumber == pageNum }
+                        val hasSiblingHeadingOnPage = pageBlocks.any { b ->
+                            b.blockType == DocumentBlockType.HEADING &&
+                                otherTopicNormalizedTitles.any { ot ->
+                                    val bNorm = RagRetriever.normalizeForSearch(b.content)
+                                    bNorm.isNotBlank() && (bNorm == ot || bNorm.contains(ot) || ot.contains(bNorm))
+                                }
+                        }
+                        if (!hasSiblingHeadingOnPage) {
+                            pageBlocks.filter { it.blockId !in otherTopicExplicitBlockIds }
+                                .forEach { candidateBlockIds += it.blockId }
+                        } else {
+                            // Shared page with another topic: capture ONLY the slice belonging to the selected topic!
+                            var insideSelectedSlice = pageBlocks.none { b ->
+                                b.blockType == DocumentBlockType.HEADING &&
+                                    matchedTitlesNorm.any { mt ->
+                                        RagRetriever.normalizeForSearch(b.content).contains(mt)
+                                    }
+                            }
+                            for (b in pageBlocks) {
+                                if (b.blockId in otherTopicExplicitBlockIds) {
+                                    insideSelectedSlice = false
+                                    continue
+                                }
+                                if (b.blockType == DocumentBlockType.HEADING) {
+                                    val bNorm = RagRetriever.normalizeForSearch(b.content)
+                                    val isOurs = bNorm.isNotBlank() && (
+                                        (primaryNormTitle.length >= 3 && (bNorm.contains(primaryNormTitle) || primaryNormTitle.contains(bNorm))) ||
+                                            matchedTitlesNorm.any { mt -> bNorm.contains(mt) || mt.contains(bNorm) }
+                                        )
+                                    val isOther = !isOurs && otherTopicNormalizedTitles.any { ot ->
+                                        bNorm.isNotBlank() && (bNorm == ot || bNorm.contains(ot) || ot.contains(bNorm))
+                                    }
+                                    if (isOurs) {
+                                        insideSelectedSlice = true
+                                    } else if (isOther) {
+                                        insideSelectedSlice = false
+                                        continue
+                                    }
+                                }
+                                if (insideSelectedSlice) {
+                                    candidateBlockIds += b.blockId
+                                }
+                            }
+                        }
+                    }
                 }
-            }
-
-            if (expandedSearchTerms.isNotEmpty()) {
+            } else {
+                // Free-text query with NO Knowledge Map topic present: narrow high-precision lexical search
                 val minTokenHits = when {
                     queryTokens.size <= 1 -> 1
-                    queryTokens.size <= 3 -> 1
-                    else -> 2
+                    queryTokens.size <= 2 -> 2
+                    else -> ((queryTokens.size + 1) / 2).coerceAtLeast(2)
                 }
                 for (block in allBlocks) {
-                    if (block.blockId in candidateBlockIds) continue
                     val normContent = RagRetriever.normalizeForSearch(block.content)
                     val exactPhrase = normQuery.length >= 4 && normContent.contains(normQuery)
-                    val primaryTitleHit = primaryTopic != null &&
-                        primaryTopic.normalizedTitle.length >= 4 &&
-                        normContent.contains(primaryTopic.normalizedTitle)
                     val tokenHits = queryTokens.count { tok ->
                         normContent.contains(tok) || normContent.contains(RagRetriever.stemArabicToken(tok))
                     }
-                    if (exactPhrase || primaryTitleHit || tokenHits >= minTokenHits) {
+                    if (exactPhrase || tokenHits >= minTokenHits) {
                         candidateBlockIds += block.blockId
-                        // Also include immediately adjacent table/equation/caption blocks on the same page
-                        // so a table or equation is never separated from its surrounding explanation!
                         allBlocks.filter {
                             it.documentId == block.documentId &&
                                 it.pageNumber == block.pageNumber &&
@@ -696,10 +838,15 @@ class DeepTopicTeachingEngine(
                 }
             }
 
-            // Step 6 & 7: Materialize blocks & sort into a coherent educational + chronological sequence
+            // Step 4: Materialize ONLY strictly in-scope blocks & sort pedagogically
             val assembledBlocks = candidateBlockIds
                 .mapNotNull { blocksById[it] }
                 .distinctBy { it.blockId }
+                .filter { b ->
+                    primaryTopic == null ||
+                        primaryTopic.documentId.isBlank() ||
+                        b.documentId == primaryTopic.documentId
+                }
                 .sortedWith(
                     compareBy<DocumentBlockEntity> { blockPedagogicalPhase(it) }
                         .thenBy { it.pageNumber }
@@ -712,22 +859,40 @@ class DeepTopicTeachingEngine(
                 .distinct()
                 .sorted()
 
-            val relevantPageSet = (sourcePages + matchedTopics.flatMap {
-                DocumentStructureExtractor.parseJsonIntList(it.pageNumbersJson)
-            }).toSet()
+            val relevantPageSet = (sourcePages + allowedPageNumbers).toSet()
 
             val missingOrOcrPendingPages = allBlocks
                 .filter {
-                    it.pageNumber in relevantPageSet &&
+                    (primaryTopic == null || primaryTopic.documentId.isBlank() || it.documentId == primaryTopic.documentId) &&
+                        it.pageNumber in relevantPageSet &&
                         it.extractionStatus != BlockExtractionStatus.COMPLETED
                 }
                 .map { it.pageNumber }
                 .distinct()
                 .sorted()
 
+            // Step 5: Build strictly ISOLATED relatedTopicSuggestions (NEVER injected into orderedBlocks!)
+            val relatedSuggestions = buildIsolatedRelatedTopicSuggestions(
+                primaryTopic = primaryTopic,
+                matchedTopics = matchedTopics,
+                matchedTopicIds = matchedTopicIds,
+                topicsById = topicsById
+            )
+
             val crossRefs = matchedTopics
                 .flatMap { DocumentStructureExtractor.parseJsonStringList(it.crossReferencesJson) }
                 .distinct()
+
+            val scope = primaryTopic?.let { pt ->
+                TopicTeachingScope(
+                    documentId = pt.documentId,
+                    selectedTopicId = pt.topicId,
+                    topicTitle = pt.title,
+                    allowedPageNumbers = relevantPageSet,
+                    allowedChunkIds = allowedChunkIds.toSet(),
+                    allowedBlockIds = assembledBlocks.map { it.blockId }.toSet()
+                )
+            }
 
             return TopicKnowledgePackage(
                 topicQuery = topicQuery,
@@ -738,8 +903,70 @@ class DeepTopicTeachingEngine(
                 sourcePages = sourcePages,
                 missingOrOcrPendingPages = missingOrOcrPendingPages,
                 relatedCrossReferences = crossRefs,
-                totalChars = assembledBlocks.sumOf { it.content.length }
+                totalChars = assembledBlocks.sumOf { it.content.length },
+                scope = scope,
+                relatedTopicSuggestions = relatedSuggestions
             )
+        }
+
+        private fun buildIsolatedRelatedTopicSuggestions(
+            primaryTopic: KnowledgeTopicEntity?,
+            matchedTopics: List<KnowledgeTopicEntity>,
+            matchedTopicIds: Set<String>,
+            topicsById: Map<String, KnowledgeTopicEntity>
+        ): List<RelatedTopicSuggestion> {
+            if (primaryTopic == null) return emptyList()
+            val suggestions = linkedMapOf<String, RelatedTopicSuggestion>()
+
+            // 1. Explicit relatedTopicIdsJson linked in Knowledge Map (same document, outside selected subtree)
+            val explicitRelatedIds = matchedTopics
+                .flatMap { DocumentStructureExtractor.parseJsonStringList(it.relatedTopicIdsJson) }
+                .distinct()
+
+            for (relId in explicitRelatedIds) {
+                if (relId in matchedTopicIds) continue
+                val relTopic = topicsById[relId] ?: continue
+                if (primaryTopic.documentId.isNotBlank() && relTopic.documentId != primaryTopic.documentId) continue
+                val knownPages = DocumentStructureExtractor.parseJsonIntList(relTopic.pageNumbersJson)
+                suggestions.putIfAbsent(
+                    relTopic.topicId,
+                    RelatedTopicSuggestion(
+                        topicId = relTopic.topicId,
+                        topicTitle = relTopic.title,
+                        knownPageNumbers = knownPages,
+                        relationshipSummary = relTopic.summary.take(180).ifBlank {
+                            "Linked topic in the same document."
+                        },
+                        whyItHelps = "Provides useful background or downstream context connected to ${primaryTopic.title}."
+                    )
+                )
+            }
+
+            // 2. Explicit crossReferencesJson mentioning another verified Knowledge Map topic
+            val crossRefs = matchedTopics
+                .flatMap { DocumentStructureExtractor.parseJsonStringList(it.crossReferencesJson) }
+                .distinct()
+            val candidateOtherTopics = topicsById.values.filter {
+                it.topicId !in matchedTopicIds &&
+                    (primaryTopic.documentId.isBlank() || it.documentId == primaryTopic.documentId)
+            }
+            for (refText in crossRefs) {
+                val normRef = RagRetriever.normalizeForSearch(refText)
+                val matchedOther = candidateOtherTopics.firstOrNull { other ->
+                    other.normalizedTitle.length >= 4 && normRef.contains(other.normalizedTitle)
+                }
+                if (matchedOther != null && matchedOther.topicId !in suggestions) {
+                    suggestions[matchedOther.topicId] = RelatedTopicSuggestion(
+                        topicId = matchedOther.topicId,
+                        topicTitle = matchedOther.title,
+                        knownPageNumbers = DocumentStructureExtractor.parseJsonIntList(matchedOther.pageNumbersJson),
+                        relationshipSummary = refText.take(200),
+                        whyItHelps = "Clarifies how ${primaryTopic.title} connects to ${matchedOther.title}."
+                    )
+                }
+            }
+
+            return suggestions.values.toList()
         }
 
         private fun scoreTopicMatch(

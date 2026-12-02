@@ -73,6 +73,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -91,11 +92,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -113,6 +117,7 @@ import com.example.domain.pdf.CustomPenPreset
 import com.example.domain.pdf.EraserBehaviorMode
 import com.example.domain.pdf.HandwritingToolSettings
 import com.example.domain.pdf.LassoSelectionState
+import com.example.domain.pdf.PageViewportRect
 import com.example.domain.pdf.MarkupSubTool
 import com.example.domain.pdf.NormalizedStrokePoint
 import com.example.domain.pdf.PdfAnnotationGeometry
@@ -263,6 +268,10 @@ fun PdfViewerPane(
 
     // Track real rendered aspect ratio per page so precision source scrolling hits the exact pixel Y
     val pageAspectRatios = remember(selectedFile?.id) { mutableMapOf<Int, Float>() }
+
+    // Live visible page bounds in document-viewport local coordinates for seamless cross-page stylus strokes
+    val visiblePageRectsMap = remember(selectedFile?.id) { java.util.concurrent.ConcurrentHashMap<Int, PageViewportRect>() }
+    val documentSurfaceOriginInRoot = remember { mutableStateOf(Offset.Zero) }
 
     // Continuous multi-page list state
     val safeTotalPages = totalPages.coerceAtLeast(1)
@@ -974,20 +983,15 @@ fun PdfViewerPane(
                 Spacer(modifier = Modifier.height(6.dp))
             }
 
-            // 4. Main PDF Viewport (Non-Clipping Zoom Architecture + Exact Multi-Page Focal Anchoring)
+            // 4. Main PDF Viewport (Continuous Seamless Document + Document-Level Cross-Page Stylus Input)
             val density = LocalDensity.current
-            val pageSpacingPx = with(density) { 2.dp.toPx() }
+            val pageSpacingPx = with(density) { 1.dp.toPx() }
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                    .border(
-                        width = 0.5.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-                        shape = RoundedCornerShape(10.dp)
-                    )
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
                     .clipToBounds()
                     .pdfViewportZoomPanRouter(
                         gestureState = gestureState,
@@ -1014,7 +1018,7 @@ fun PdfViewerPane(
             ) {
                 val viewportWidthDp = maxWidth
                 val viewportHeightDp = maxHeight
-                val basePageWidthDp = (viewportWidthDp - 4.dp).coerceAtLeast(180.dp)
+                val basePageWidthDp = viewportWidthDp.coerceAtLeast(180.dp)
                 val viewportWidthPx = with(density) { viewportWidthDp.toPx().coerceAtLeast(1f) }
                 val viewportHeightPx = with(density) { viewportHeightDp.toPx().coerceAtLeast(1f) }
                 val basePageWidthPx = with(density) { basePageWidthDp.toPx().coerceAtLeast(1f) }
@@ -1120,53 +1124,35 @@ fun PdfViewerPane(
                         val annotationsByPage = remember(fileAnnotations) {
                             fileAnnotations.groupBy { it.pageNumber }
                         }
+                        val latestAnnotationsByPage by rememberUpdatedState(annotationsByPage)
+                        val latestSelectedFile by rememberUpdatedState(selectedFile)
+                        val latestEffectiveTool by rememberUpdatedState(effectiveTool)
+                        val latestActiveToolSettings by rememberUpdatedState(activeToolSettings)
+                        val latestEraserBehavior by rememberUpdatedState(eraserBehaviorMode)
+                        val latestMarkupSubTool by rememberUpdatedState(markupSubTool)
+                        val latestToolSettingsMap by rememberUpdatedState(toolSettingsMap)
+                        val latestHandwritingSettings by rememberUpdatedState(handwritingSettings)
+                        val allowCrossPageForTool = effectiveTool.isDrawingTool ||
+                            effectiveTool == PdfAnnotationTool.ERASER ||
+                            effectiveTool == PdfAnnotationTool.LASER_POINTER
 
-                        // Seamless Continuous Document Flow (Goodnotes / Samsung Notes / Xodo style — no boxed page frames!)
-                        LazyColumn(
-                            state = listState,
-                            userScrollEnabled = allowListSingleFingerScroll,
-                            contentPadding = PaddingValues(vertical = 2.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        // Document-level continuous stylus surface wrapping LazyColumn ONLY
+                        // (underneath the floating writing toolbar so toolbar taps are never intercepted!)
+                        Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .testTag("pdf_continuous_pages_list")
-                        ) {
-                            items(
-                                count = safeTotalPages,
-                                key = { idx -> "${selectedFile.id}_page_${idx + 1}" }
-                            ) { pageIdx ->
-                                val pageNum = pageIdx + 1
-                                val pageAnnotations = annotationsByPage[pageNum].orEmpty()
-                                val pageLasers = if (laserStrokes.isEmpty()) {
-                                    emptyList()
-                                } else {
-                                    laserStrokes.filter { it.pageNumber == pageNum }
+                                .onGloballyPositioned { coords ->
+                                    documentSurfaceOriginInRoot.value = coords.positionInRoot()
                                 }
-
-                                PdfContinuousPageSurface(
-                                    pdfFileId = selectedFile.id,
-                                    pageNumber = pageNum,
-                                    totalPages = safeTotalPages,
-                                    basePageWidthDp = basePageWidthDp,
-                                    isListScrolling = isListScrolling,
-                                    pdfLocalFile = pdfLocalFile,
-                                    pdfPageRenderer = pdfPageRenderer,
-                                    fallbackCurrentPageBitmap = if (pageNum == currentPageNumber) renderedBitmap else null,
-                                    isFallbackRendering = if (pageNum == currentPageNumber) isRendering else false,
+                                .pdfDocumentStylusDispatcher(
                                     gestureState = gestureState,
-                                    liveDrawingState = liveDrawingState,
-                                    bakedInkCachePool = bakedInkCachePool,
                                     handwritingSettings = handwritingSettings,
-                                    pageAnnotations = pageAnnotations,
-                                    lassoSelection = lassoSelection?.takeIf { it.pageNumber == pageNum },
-                                    eraserRadiusNorm = handwritingSettings.effectiveEraserRadiusNorm,
-                                    laserStrokes = pageLasers,
-                                    activeSourceHighlight = activeSourceHighlight?.takeIf { it.anchor.pageNumber == pageNum },
-                                    onAspectRatioMeasured = { ratio ->
-                                        pageAspectRatios[pageNum] = ratio
+                                    allowCrossPageContinuation = allowCrossPageForTool,
+                                    getVisiblePageRects = {
+                                        visiblePageRectsMap.values.toList()
                                     },
-                                    onExpireLaserStrokes = { nowMillis ->
-                                        laserStrokes.removeAll { it.isExpired(nowMillis) }
+                                    onAutoEdgeScroll = { deltaPx ->
+                                        listState.dispatchRawDelta(deltaPx)
                                     },
                                     onPageActivated = { activatedPage ->
                                         liveDrawingState.activePageNumber = activatedPage
@@ -1178,26 +1164,27 @@ fun PdfViewerPane(
                                     onHardwareEraserActive = { isHwEraser ->
                                         hardwareEraserOverride = isHwEraser
                                     },
-                                    onStylusHover = { hoverPt ->
+                                    onStylusHover = { pageNum, hoverPt ->
                                         liveDrawingState.updateStylusHover(pageNum, hoverPt)
                                     },
-                                    onSingleTapDot = { exactPt ->
+                                    onSingleTapDot = { _, exactPt ->
                                         liveDrawingState.collapseActiveStrokeToDot(exactPt)
                                     },
-                                    onStrokeStart = { pt ->
-                                        // Auto-close pen settings & beautification popovers the instant the user starts writing!
+                                    onStrokeStart = { pageNum, pt ->
                                         if (showToolSettingsPopover) showToolSettingsPopover = false
                                         if (showBeautifyPopover) showBeautifyPopover = false
+                                        val file = latestSelectedFile ?: return@pdfDocumentStylusDispatcher
+                                        val pageAnns = latestAnnotationsByPage[pageNum].orEmpty()
                                         handlePenStrokeStart(
                                             pageNumber = pageNum,
-                                            subjectId = selectedFile.subjectId,
-                                            pdfFileId = selectedFile.id,
+                                            subjectId = file.subjectId,
+                                            pdfFileId = file.id,
                                             point = pt,
-                                            activeTool = effectiveTool,
-                                            toolSettings = activeToolSettings,
-                                            eraserRadiusNorm = handwritingSettings.effectiveEraserRadiusNorm,
-                                            eraserMode = eraserBehaviorMode,
-                                            pageAnnotations = pageAnnotations,
+                                            activeTool = latestEffectiveTool,
+                                            toolSettings = latestActiveToolSettings,
+                                            eraserRadiusNorm = latestHandwritingSettings.effectiveEraserRadiusNorm,
+                                            eraserMode = latestEraserBehavior,
+                                            pageAnnotations = pageAnns,
                                             currentLasso = lassoSelection,
                                             liveDrawingState = liveDrawingState,
                                             onSetLassoDragState = { move, resize, lastPt ->
@@ -1208,19 +1195,20 @@ fun PdfViewerPane(
                                             onClearLasso = { lassoSelection = null }
                                         )
                                     },
-                                    onStrokeMove = { pt ->
-                                        val effectiveLiveStab = (activeToolSettings.stabilization +
-                                            handwritingSettings.beautification.effectiveLiveSmoothingBoost)
+                                    onStrokeMove = { pageNum, pt ->
+                                        val pageAnns = latestAnnotationsByPage[pageNum].orEmpty()
+                                        val effectiveLiveStab = (latestActiveToolSettings.stabilization +
+                                            latestHandwritingSettings.beautification.effectiveLiveSmoothingBoost)
                                             .coerceIn(0f, 0.92f)
                                         handlePenStrokeMove(
                                             pageNumber = pageNum,
                                             point = pt,
-                                            activeTool = effectiveTool,
+                                            activeTool = latestEffectiveTool,
                                             stabilization = effectiveLiveStab,
-                                            strokeMinDistanceNorm = handwritingSettings.effectiveStrokeMinDistanceNorm,
-                                            eraserRadiusNorm = handwritingSettings.effectiveEraserRadiusNorm,
-                                            eraserMode = eraserBehaviorMode,
-                                            pageAnnotations = pageAnnotations,
+                                            strokeMinDistanceNorm = latestHandwritingSettings.effectiveStrokeMinDistanceNorm,
+                                            eraserRadiusNorm = latestHandwritingSettings.effectiveEraserRadiusNorm,
+                                            eraserMode = latestEraserBehavior,
+                                            pageAnnotations = pageAnns,
                                             currentLasso = lassoSelection,
                                             isDraggingLassoMove = isDraggingLassoMove,
                                             isDraggingLassoResize = isDraggingLassoResize,
@@ -1231,14 +1219,15 @@ fun PdfViewerPane(
                                             onReplaceAnnotations = onReplaceAnnotations
                                         )
                                     },
-                                    onStrokeEnd = {
+                                    onStrokeEnd = { pageNum ->
+                                        val pageAnns = latestAnnotationsByPage[pageNum].orEmpty()
                                         handlePenStrokeEnd(
                                             pageNumber = pageNum,
-                                            activeTool = effectiveTool,
-                                            stabilization = activeToolSettings.stabilization,
-                                            autoShapeEnabled = activeToolSettings.autoShapeEnabled,
-                                            beautificationSettings = handwritingSettings.beautification,
-                                            pageAnnotations = pageAnnotations,
+                                            activeTool = latestEffectiveTool,
+                                            stabilization = latestActiveToolSettings.stabilization,
+                                            autoShapeEnabled = latestActiveToolSettings.autoShapeEnabled,
+                                            beautificationSettings = latestHandwritingSettings.beautification,
+                                            pageAnnotations = pageAnns,
                                             liveDrawingState = liveDrawingState,
                                             laserStrokes = laserStrokes,
                                             onSetLassoSelection = { lassoSelection = it },
@@ -1259,7 +1248,6 @@ fun PdfViewerPane(
                                             onDeleteAnnotations = onDeleteAnnotations,
                                             onReplaceAnnotations = onReplaceAnnotations
                                         )
-                                        hardwareEraserOverride = false
                                     },
                                     onStrokeCancel = {
                                         liveDrawingState.cancelAllActive()
@@ -1268,7 +1256,7 @@ fun PdfViewerPane(
                                         isDraggingLassoResize = false
                                         lassoDragLastPoint = null
                                     },
-                                    onMarkupStart = { startPt ->
+                                    onMarkupStart = { pageNum, startPt ->
                                         if (showToolSettingsPopover) showToolSettingsPopover = false
                                         liveDrawingState.activePageNumber = pageNum
                                         liveDrawingState.inProgressMarkupRect = NormalizedPdfRect(
@@ -1279,9 +1267,9 @@ fun PdfViewerPane(
                                         )
                                         liveDrawingState.invalidateDraw()
                                     },
-                                    onMarkupMove = { currPt ->
+                                    onMarkupMove = { _, currPt ->
                                         val existing = liveDrawingState.inProgressMarkupRect
-                                            ?: return@PdfContinuousPageSurface
+                                            ?: return@pdfDocumentStylusDispatcher
                                         val minX = min(existing.x, currPt.x)
                                         val maxX = max(existing.right, currPt.x)
                                         val minY = min(existing.y, currPt.y - 0.01f)
@@ -1294,19 +1282,20 @@ fun PdfViewerPane(
                                         ).clamped()
                                         liveDrawingState.invalidateDraw()
                                     },
-                                    onMarkupEnd = { startPt, endPt ->
+                                    onMarkupEnd = { pageNum, startPt, endPt ->
                                         liveDrawingState.inProgressMarkupRect = null
                                         liveDrawingState.invalidateDraw()
+                                        val file = latestSelectedFile ?: return@pdfDocumentStylusDispatcher
                                         val dist = hypot(endPt.x - startPt.x, endPt.y - startPt.y)
                                         if (dist >= 0.015f) {
-                                            when (markupSubTool) {
+                                            when (latestMarkupSubTool) {
                                                 MarkupSubTool.TEXT_HIGHLIGHT -> {
                                                     val midY = (startPt.y + endPt.y) * 0.5f
-                                                    val hlSettings = toolSettingsMap[PdfAnnotationTool.HIGHLIGHTER]
+                                                    val hlSettings = latestToolSettingsMap[PdfAnnotationTool.HIGHLIGHTER]
                                                         ?: PenToolSettings.defaultFor(PdfAnnotationTool.HIGHLIGHTER)
                                                     val ann = PdfPageAnnotation(
-                                                        subjectId = selectedFile.subjectId,
-                                                        pdfFileId = selectedFile.id,
+                                                        subjectId = file.subjectId,
+                                                        pdfFileId = file.id,
                                                         pageNumber = pageNum,
                                                         tool = PdfAnnotationTool.HIGHLIGHTER,
                                                         colorArgb = hlSettings.colorArgb,
@@ -1324,8 +1313,8 @@ fun PdfViewerPane(
                                                 MarkupSubTool.TEXT_UNDERLINE -> {
                                                     val midY = (startPt.y + endPt.y) * 0.5f
                                                     val ann = PdfPageAnnotation(
-                                                        subjectId = selectedFile.subjectId,
-                                                        pdfFileId = selectedFile.id,
+                                                        subjectId = file.subjectId,
+                                                        pdfFileId = file.id,
                                                         pageNumber = pageNum,
                                                         tool = PdfAnnotationTool.STANDARD_PEN,
                                                         colorArgb = 0xFFD81B60L,
@@ -1345,6 +1334,64 @@ fun PdfViewerPane(
                                         }
                                     }
                                 )
+                        ) {
+                            // Seamless Continuous Document Flow (1dp subtle hairline page seam — no boxed page cards!)
+                            LazyColumn(
+                                state = listState,
+                                userScrollEnabled = allowListSingleFingerScroll,
+                                contentPadding = PaddingValues(vertical = 0.dp),
+                                verticalArrangement = Arrangement.spacedBy(1.dp),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("pdf_continuous_pages_list")
+                            ) {
+                                items(
+                                    count = safeTotalPages,
+                                    key = { idx -> "${selectedFile.id}_page_${idx + 1}" }
+                                ) { pageIdx ->
+                                    val pageNum = pageIdx + 1
+                                    val pageAnnotations = annotationsByPage[pageNum].orEmpty()
+                                    val pageLasers = if (laserStrokes.isEmpty()) {
+                                        emptyList()
+                                    } else {
+                                        laserStrokes.filter { it.pageNumber == pageNum }
+                                    }
+
+                                    PdfContinuousPageSurface(
+                                        pdfFileId = selectedFile.id,
+                                        pageNumber = pageNum,
+                                        totalPages = safeTotalPages,
+                                        basePageWidthDp = basePageWidthDp,
+                                        isListScrolling = isListScrolling,
+                                        pdfLocalFile = pdfLocalFile,
+                                        pdfPageRenderer = pdfPageRenderer,
+                                        fallbackCurrentPageBitmap = if (pageNum == currentPageNumber) renderedBitmap else null,
+                                        isFallbackRendering = if (pageNum == currentPageNumber) isRendering else false,
+                                        gestureState = gestureState,
+                                        liveDrawingState = liveDrawingState,
+                                        bakedInkCachePool = bakedInkCachePool,
+                                        handwritingSettings = handwritingSettings,
+                                        pageAnnotations = pageAnnotations,
+                                        lassoSelection = lassoSelection?.takeIf { it.pageNumber == pageNum },
+                                        eraserRadiusNorm = handwritingSettings.effectiveEraserRadiusNorm,
+                                        laserStrokes = pageLasers,
+                                        activeSourceHighlight = activeSourceHighlight?.takeIf { it.anchor.pageNumber == pageNum },
+                                        getDocumentSurfaceOriginInRoot = { documentSurfaceOriginInRoot.value },
+                                        onPageViewportRectChanged = { rect ->
+                                            if (rect != null) {
+                                                visiblePageRectsMap[pageNum] = rect
+                                            } else {
+                                                visiblePageRectsMap.remove(pageNum)
+                                            }
+                                        },
+                                        onAspectRatioMeasured = { ratio ->
+                                            pageAspectRatios[pageNum] = ratio
+                                        },
+                                        onExpireLaserStrokes = { nowMillis ->
+                                            laserStrokes.removeAll { it.isExpired(nowMillis) }
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -1719,21 +1766,17 @@ private fun PdfContinuousPageSurface(
     eraserRadiusNorm: Float,
     laserStrokes: List<TemporaryLaserStroke>,
     activeSourceHighlight: ActiveSourceHighlight?,
+    getDocumentSurfaceOriginInRoot: () -> Offset,
+    onPageViewportRectChanged: (PageViewportRect?) -> Unit,
     onAspectRatioMeasured: (Float) -> Unit,
-    onExpireLaserStrokes: (Long) -> Unit,
-    onPageActivated: (Int) -> Unit,
-    onStylusTrigger: (StylusHardwareTrigger) -> Unit,
-    onHardwareEraserActive: (Boolean) -> Unit,
-    onStylusHover: (NormalizedStrokePoint?) -> Unit,
-    onSingleTapDot: (NormalizedStrokePoint) -> Unit,
-    onStrokeStart: (NormalizedStrokePoint) -> Unit,
-    onStrokeMove: (NormalizedStrokePoint) -> Unit,
-    onStrokeEnd: () -> Unit,
-    onStrokeCancel: () -> Unit,
-    onMarkupStart: (NormalizedStrokePoint) -> Unit,
-    onMarkupMove: (NormalizedStrokePoint) -> Unit,
-    onMarkupEnd: (NormalizedStrokePoint, NormalizedStrokePoint) -> Unit
+    onExpireLaserStrokes: (Long) -> Unit
 ) {
+    DisposableEffect(pdfFileId, pageNumber) {
+        onDispose {
+            onPageViewportRectChanged(null)
+        }
+    }
+
     // Quantize zoom scale into discrete resolution buckets so pinch changes reuse cached bitmaps smoothly.
     // While actively flinging, stay on fast 1.0f bucket so page transitions NEVER stutter!
     val zoomBucket by remember(isListScrolling) {
@@ -1821,7 +1864,7 @@ private fun PdfContinuousPageSurface(
             .height(zoomedPageHeightDp),
         contentAlignment = Alignment.TopCenter
     ) {
-        // Seamless continuous paper surface (no heavy card border or shadow offsets -> 0px nib-to-ink alignment!)
+        // Seamless continuous document paper surface (no heavy card border or shadow offsets -> 0px nib-to-ink alignment!)
         Box(
             modifier = Modifier
                 .requiredWidth(zoomedPageWidthDp)
@@ -1829,30 +1872,24 @@ private fun PdfContinuousPageSurface(
                 .graphicsLayer {
                     translationX = gestureState.panOffsetX
                 }
-                .clip(RoundedCornerShape(2.dp))
+                .onGloballyPositioned { coords ->
+                    val origin = getDocumentSurfaceOriginInRoot()
+                    val pos = coords.positionInRoot()
+                    val w = coords.size.width.toFloat()
+                    val h = coords.size.height.toFloat()
+                    if (w > 1f && h > 1f) {
+                        onPageViewportRectChanged(
+                            PageViewportRect(
+                                pageNumber = pageNumber,
+                                leftPx = pos.x - origin.x,
+                                topPx = pos.y - origin.y,
+                                widthPx = w,
+                                heightPx = h
+                            )
+                        )
+                    }
+                }
                 .background(Color.White)
-                .border(
-                    width = 0.5.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                    shape = RoundedCornerShape(2.dp)
-                )
-                .pdfPageGestureRouter(
-                    gestureState = gestureState,
-                    pageNumber = pageNumber,
-                    handwritingSettings = handwritingSettings,
-                    onPageActivated = onPageActivated,
-                    onStylusTrigger = onStylusTrigger,
-                    onHardwareEraserActive = onHardwareEraserActive,
-                    onSingleTapDot = onSingleTapDot,
-                    onStylusHover = onStylusHover,
-                    onStrokeStart = onStrokeStart,
-                    onStrokeMove = onStrokeMove,
-                    onStrokeEnd = onStrokeEnd,
-                    onStrokeCancel = onStrokeCancel,
-                    onMarkupStart = onMarkupStart,
-                    onMarkupMove = onMarkupMove,
-                    onMarkupEnd = onMarkupEnd
-                )
                 .testTag("pdf_page_surface_$pageNumber")
         ) {
             val directInkModifier = Modifier

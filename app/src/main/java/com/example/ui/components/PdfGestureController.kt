@@ -18,15 +18,21 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import com.example.core.PerformanceMonitor
+import com.example.domain.pdf.ContinuousPdfStylusMapper
 import com.example.domain.pdf.HandwritingToolSettings
 import com.example.domain.pdf.NormalizedStrokePoint
+import com.example.domain.pdf.PageViewportRect
 import com.example.domain.pdf.PdfInteractionMode
 import com.example.domain.pdf.PdfZoomAnchorMath
 import com.example.domain.pdf.PdfZoomPinchAnchor
 import com.example.domain.pdf.StylusHardwareEventBus
 import com.example.domain.pdf.StylusHardwareTrigger
+import com.example.domain.pdf.StylusShortcutAction
 import com.example.domain.pdf.VisiblePageSnapshot
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -794,6 +800,426 @@ fun Modifier.pdfPageGestureRouter(
                 }
             }
         }
+}
+
+/**
+ * Document/viewport-level Continuous Cross-Page Stylus & Markup Dispatcher.
+ *
+ * Mounted ONCE on the outer container wrapping the continuous PDF `LazyColumn` (underneath
+ * the floating toolbar overlay so toolbar taps remain untouched).
+ *
+ * Solves per-page pointer capture isolation completely:
+ * - Tracks an active stylus/pen gesture continuously from DOWN -> MOVE -> UP across ALL visible pages.
+ * - Maps every pointer sample (including 120Hz `primary.historical` samples) via [ContinuousPdfStylusMapper]
+ *   using live viewport page bounds that already incorporate zoomScale, panOffsetX, and LazyColumn scroll.
+ * - When a stroke crosses from page N into page N+1 (or N-1) without lifting the pen:
+ *   1. Interpolates the exact boundary exit point on page N (`y = 1.0f` or `0.0f`), appends it, and commits
+ *      page N's stroke segment to page N (`onStrokeEnd(pageN)`).
+ *   2. Immediately opens a seamless continuation segment on page N+1 at the exact boundary entry point
+ *      (`y = 0.0f` or `1.0f`) with identical pressure/tilt/tool state (`onStrokeStart(pageN+1, entry)`).
+ *   3. Zero pen lift required, zero duplicate ink across pages, zero stroke pinning to page N's bottom edge!
+ * - Also supports continuous cross-page erasing, subtle auto-edge-scroll near viewport top/bottom edges,
+ *   hardware palm rejection (letting fingers scroll LazyColumn freely), 2-finger pinch protection,
+ *   stylus hover across all pages, and M-Pencil barrel/double-tap triggers.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+fun Modifier.pdfDocumentStylusDispatcher(
+    gestureState: PdfGestureState,
+    handwritingSettings: HandwritingToolSettings,
+    allowCrossPageContinuation: Boolean,
+    getVisiblePageRects: () -> List<PageViewportRect>,
+    onAutoEdgeScroll: (deltaPx: Float) -> Unit,
+    onPageActivated: (pageNumber: Int) -> Unit,
+    onStylusTrigger: (StylusHardwareTrigger) -> Unit,
+    onHardwareEraserActive: (Boolean) -> Unit,
+    onSingleTapDot: (pageNumber: Int, point: NormalizedStrokePoint) -> Unit,
+    onStylusHover: (pageNumber: Int, point: NormalizedStrokePoint?) -> Unit,
+    onStrokeStart: (pageNumber: Int, point: NormalizedStrokePoint) -> Unit,
+    onStrokeMove: (pageNumber: Int, point: NormalizedStrokePoint) -> Unit,
+    onStrokeEnd: (pageNumber: Int) -> Unit,
+    onStrokeCancel: () -> Unit,
+    onMarkupStart: (pageNumber: Int, point: NormalizedStrokePoint) -> Unit,
+    onMarkupMove: (pageNumber: Int, point: NormalizedStrokePoint) -> Unit,
+    onMarkupEnd: (pageNumber: Int, startPoint: NormalizedStrokePoint, endPoint: NormalizedStrokePoint) -> Unit
+): Modifier = composed {
+    val latestSettings by rememberUpdatedState(handwritingSettings)
+    val latestAllowCrossPage by rememberUpdatedState(allowCrossPageContinuation)
+    val latestGetRects by rememberUpdatedState(getVisiblePageRects)
+    val latestOnAutoEdgeScroll by rememberUpdatedState(onAutoEdgeScroll)
+    val latestOnPageActivated by rememberUpdatedState(onPageActivated)
+    val latestOnStylusTrigger by rememberUpdatedState(onStylusTrigger)
+    val latestOnHardwareEraser by rememberUpdatedState(onHardwareEraserActive)
+    val latestOnSingleTapDot by rememberUpdatedState(onSingleTapDot)
+    val latestOnStylusHover by rememberUpdatedState(onStylusHover)
+    val latestOnStrokeStart by rememberUpdatedState(onStrokeStart)
+    val latestOnStrokeMove by rememberUpdatedState(onStrokeMove)
+    val latestOnStrokeEnd by rememberUpdatedState(onStrokeEnd)
+    val latestOnStrokeCancel by rememberUpdatedState(onStrokeCancel)
+    val latestOnMarkupStart by rememberUpdatedState(onMarkupStart)
+    val latestOnMarkupMove by rememberUpdatedState(onMarkupMove)
+    val latestOnMarkupEnd by rememberUpdatedState(onMarkupEnd)
+
+    var lastStylusTapUpTimeMs by remember { mutableStateOf(0L) }
+    var lastStylusTapUpPos by remember { mutableStateOf(Offset.Zero) }
+    var lastStylusTapDownTimeMs by remember { mutableStateOf(0L) }
+    var lastHoveredPage by remember { mutableStateOf<Int?>(null) }
+
+    this.pointerInput(gestureState) {
+        awaitEachGesture {
+            var activeStrokeStarted = false
+            var activeMarkupStarted = false
+            var strokeCancelledByMultiTouch = false
+            var currentPageNumber: Int? = null
+            var activePointerId: PointerId? = null
+            var activePointerWasStylus = false
+            var startViewportPos = Offset.Zero
+            var lastViewportPos = Offset.Zero
+            var startNormalizedPt: NormalizedStrokePoint? = null
+            var lastNormalizedPt: NormalizedStrokePoint? = null
+            var strokeStartTimeMs = 0L
+            var maxTravelPx = 0f
+            var barrelButtonWasDown = false
+            var barrelTriggeredThisGesture = false
+            var longPressTriggeredThisGesture = false
+
+            while (true) {
+                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                val changes = event.changes
+                val pressedChanges = changes.filter { it.pressed }
+
+                // Stylus hover across ALL visible pages
+                if (event.type == PointerEventType.Move ||
+                    event.type == PointerEventType.Enter ||
+                    event.type == PointerEventType.Exit
+                ) {
+                    val hoverStylus = changes.firstOrNull {
+                        !it.pressed && (it.type == PointerType.Stylus || it.type == PointerType.Eraser)
+                    }
+                    if (hoverStylus != null) {
+                        if (event.type == PointerEventType.Exit) {
+                            lastHoveredPage?.let { p -> latestOnStylusHover(p, null) }
+                            lastHoveredPage = null
+                        } else {
+                            val rects = latestGetRects()
+                            val mapped = ContinuousPdfStylusMapper.mapViewportToPage(
+                                vx = hoverStylus.position.x,
+                                vy = hoverStylus.position.y,
+                                visiblePages = rects,
+                                activePageHint = lastHoveredPage,
+                                pressure = 0.5f,
+                                tilt = StylusHardwareEventBus.latestHardwareTilt
+                            )
+                            if (mapped != null) {
+                                if (lastHoveredPage != null && lastHoveredPage != mapped.pageNumber) {
+                                    latestOnStylusHover(lastHoveredPage!!, null)
+                                }
+                                lastHoveredPage = mapped.pageNumber
+                                latestOnStylusHover(mapped.pageNumber, mapped.point)
+                            } else {
+                                lastHoveredPage?.let { p -> latestOnStylusHover(p, null) }
+                                lastHoveredPage = null
+                            }
+                        }
+                        if (pressedChanges.isEmpty() && !activeStrokeStarted && !activeMarkupStarted) {
+                            continue
+                        }
+                    }
+                }
+
+                // Multi-touch pinch/pan protection: cancel accidental touch-down stroke cleanly
+                if (pressedChanges.size >= 2 || gestureState.isMultiTouchActive) {
+                    if (activeStrokeStarted || activeMarkupStarted) {
+                        if (maxTravelPx < MULTI_TOUCH_CANCEL_THRESHOLD_PX) {
+                            latestOnStrokeCancel()
+                            strokeCancelledByMultiTouch = true
+                        } else {
+                            val activePage = currentPageNumber
+                            if (activeStrokeStarted && activePage != null) {
+                                latestOnStrokeEnd(activePage)
+                            } else if (activeMarkupStarted && activePage != null) {
+                                val s = startNormalizedPt
+                                val e = lastNormalizedPt
+                                if (s != null && e != null) latestOnMarkupEnd(activePage, s, e)
+                            }
+                        }
+                        activeStrokeStarted = false
+                        activeMarkupStarted = false
+                    }
+                    if (pressedChanges.isEmpty()) break
+                    continue
+                }
+
+                // All pointers lifted -> finish current page's stroke segment cleanly
+                if (pressedChanges.isEmpty()) {
+                    val activePage = currentPageNumber
+                    if (!strokeCancelledByMultiTouch && activePage != null) {
+                        val elapsedMs = (System.currentTimeMillis() - strokeStartTimeMs).coerceAtLeast(0L)
+                        if (activeStrokeStarted) {
+                            val settings = latestSettings
+                            val isQuickTapDot = maxTravelPx <= DOT_TAP_SNAP_TRAVEL_PX &&
+                                elapsedMs <= DOT_TAP_MAX_DURATION_MS
+                            if (isQuickTapDot && startNormalizedPt != null) {
+                                latestOnSingleTapDot(activePage, startNormalizedPt!!)
+                            }
+                            latestOnStrokeEnd(activePage)
+
+                            if (activePointerWasStylus &&
+                                settings.enableCanvasStylusDoubleTap &&
+                                maxTravelPx <= STYLUS_TAP_MAX_TRAVEL_PX &&
+                                elapsedMs <= STYLUS_TAP_MAX_DURATION_MS &&
+                                settings.stylusDoubleTapAction != StylusShortcutAction.NONE
+                            ) {
+                                val nowUpMs = System.currentTimeMillis()
+                                val tapGapMs = nowUpMs - lastStylusTapUpTimeMs
+                                val tapDistPx = hypot(
+                                    startViewportPos.x - lastStylusTapUpPos.x,
+                                    startViewportPos.y - lastStylusTapUpPos.y
+                                )
+                                if (tapGapMs in 35L..STYLUS_DOUBLE_TAP_WINDOW_MS &&
+                                    tapDistPx <= STYLUS_DOUBLE_TAP_SLOP_PX &&
+                                    nowUpMs - lastStylusTapDownTimeMs < 700L
+                                ) {
+                                    lastStylusTapUpTimeMs = 0L
+                                    latestOnStylusTrigger(StylusHardwareTrigger.DOUBLE_TAP)
+                                } else {
+                                    lastStylusTapUpTimeMs = nowUpMs
+                                    lastStylusTapUpPos = startViewportPos
+                                }
+                            }
+                        } else if (activeMarkupStarted) {
+                            val s = startNormalizedPt
+                            val e = lastNormalizedPt
+                            if (s != null && e != null) {
+                                latestOnMarkupEnd(activePage, s, e)
+                            }
+                        }
+                    }
+                    latestOnHardwareEraser(false)
+                    lastHoveredPage?.let { p -> latestOnStylusHover(p, null) }
+                    lastHoveredPage = null
+                    break
+                }
+
+                val primary = pressedChanges.firstOrNull { it.id == activePointerId } ?: pressedChanges.first()
+                if (activePointerId == null) {
+                    activePointerId = primary.id
+                }
+
+                val settings = latestSettings
+                val isStylus = primary.type == PointerType.Stylus || primary.type == PointerType.Eraser
+                val isHardwareEraser = primary.type == PointerType.Eraser
+                val mode = gestureState.interactionMode
+
+                // Instant stylus wake: touching the PDF with a stylus in READ mode switches directly to PEN mode
+                if (isStylus && mode == PdfInteractionMode.READ) {
+                    gestureState.interactionMode = PdfInteractionMode.PEN
+                }
+                val effectiveMode = gestureState.interactionMode
+
+                // Palm Rejection: finger touches in PEN/READ mode pass straight through to LazyColumn scroll!
+                val shouldDraw = when {
+                    isStylus -> true
+                    effectiveMode == PdfInteractionMode.READ -> false
+                    effectiveMode == PdfInteractionMode.MARKUP -> true
+                    effectiveMode == PdfInteractionMode.PEN -> !settings.palmRejectionStylusOnly
+                    else -> false
+                }
+                if (!shouldDraw) {
+                    continue
+                }
+
+                if (primary.isConsumed && !activeStrokeStarted && !activeMarkupStarted) {
+                    continue
+                }
+
+                // Hardware barrel button detection
+                val barrelButtonPressed =
+                    event.buttons.isSecondaryPressed || event.buttons.isTertiaryPressed
+                if (isStylus && barrelButtonPressed && !barrelButtonWasDown && !barrelTriggeredThisGesture) {
+                    barrelTriggeredThisGesture = true
+                    if (activeStrokeStarted && maxTravelPx < 16f) {
+                        latestOnStrokeCancel()
+                        activeStrokeStarted = false
+                        strokeCancelledByMultiTouch = true
+                    }
+                    latestOnStylusTrigger(StylusHardwareTrigger.MAIN_BUTTON_SINGLE_CLICK)
+                }
+                barrelButtonWasDown = barrelButtonPressed
+                if (barrelTriggeredThisGesture && !activeStrokeStarted) {
+                    primary.consume()
+                    continue
+                }
+
+                val rects = latestGetRects()
+                if (rects.isEmpty()) continue
+
+                val sampleStartNs = System.nanoTime()
+                val rawPressure = if (isStylus) {
+                    if (primary.pressure > 0.01f) primary.pressure else 0.72f
+                } else {
+                    1.0f
+                }
+                val pressure = settings.applyPenPressureSensitivity(rawPressure)
+                val currentTilt = if (isStylus) StylusHardwareEventBus.latestHardwareTilt else 0f
+
+                // Helper to process a single viewport sample (used for both historical 120Hz points & current point)
+                fun dispatchSample(vx: Float, vy: Float, samplePressure: Float) {
+                    val hintPage = currentPageNumber
+                    val mapped = ContinuousPdfStylusMapper.mapViewportToPage(
+                        vx = vx,
+                        vy = vy,
+                        visiblePages = rects,
+                        activePageHint = hintPage,
+                        pressure = samplePressure,
+                        tilt = currentTilt
+                    ) ?: return
+
+                    if (effectiveMode == PdfInteractionMode.MARKUP) {
+                        val anchorPage = hintPage ?: mapped.pageNumber
+                        val anchorRect = rects.firstOrNull { it.pageNumber == anchorPage } ?: return
+                        val pt = anchorRect.toNormalizedPoint(vx, vy, samplePressure, tilt = currentTilt)
+                        if (!activeMarkupStarted) {
+                            activeMarkupStarted = true
+                            currentPageNumber = anchorPage
+                            activePointerWasStylus = isStylus
+                            startViewportPos = Offset(vx, vy)
+                            lastViewportPos = Offset(vx, vy)
+                            startNormalizedPt = pt
+                            lastNormalizedPt = pt
+                            strokeStartTimeMs = System.currentTimeMillis()
+                            latestOnPageActivated(anchorPage)
+                            latestOnMarkupStart(anchorPage, pt)
+                        } else {
+                            lastViewportPos = Offset(vx, vy)
+                            lastNormalizedPt = pt
+                            latestOnMarkupMove(anchorPage, pt)
+                        }
+                        return
+                    }
+
+                    // PEN / ERASER / HIGHLIGHTER / LASSO / LASER mode
+                    if (!activeStrokeStarted) {
+                        activeStrokeStarted = true
+                        currentPageNumber = mapped.pageNumber
+                        activePointerWasStylus = isStylus
+                        startViewportPos = Offset(vx, vy)
+                        lastViewportPos = Offset(vx, vy)
+                        startNormalizedPt = mapped.point
+                        lastNormalizedPt = mapped.point
+                        strokeStartTimeMs = System.currentTimeMillis()
+                        if (isStylus) lastStylusTapDownTimeMs = strokeStartTimeMs
+                        maxTravelPx = 0f
+                        latestOnHardwareEraser(isHardwareEraser)
+                        latestOnPageActivated(mapped.pageNumber)
+                        latestOnStrokeStart(mapped.pageNumber, mapped.point)
+                        return
+                    }
+
+                    val travel = hypot(vx - startViewportPos.x, vy - startViewportPos.y)
+                    maxTravelPx = max(maxTravelPx, travel)
+
+                    val prevPageNum = currentPageNumber
+                    if (prevPageNum != null && mapped.pageNumber != prevPageNum) {
+                        if (latestAllowCrossPage) {
+                            val prevRect = rects.firstOrNull { it.pageNumber == prevPageNum }
+                            val nextRect = rects.firstOrNull { it.pageNumber == mapped.pageNumber }
+                            val prevPt = lastNormalizedPt
+                            if (prevRect != null && nextRect != null && prevPt != null) {
+                                val split = ContinuousPdfStylusMapper.computeBoundarySplit(
+                                    fromPage = prevRect,
+                                    toPage = nextRect,
+                                    prevViewportX = lastViewportPos.x,
+                                    prevViewportY = lastViewportPos.y,
+                                    prevPoint = prevPt,
+                                    currViewportX = vx,
+                                    currViewportY = vy,
+                                    currPoint = mapped.point
+                                )
+                                // 1. Finish previous page segment seamlessly at its exact edge
+                                latestOnStrokeMove(prevPageNum, split.exitPoint)
+                                latestOnStrokeEnd(prevPageNum)
+                                PerformanceMonitor.recordStylusCrossPageTransition()
+
+                                // 2. Continue immediately on the newly entered page without lifting pen!
+                                currentPageNumber = mapped.pageNumber
+                                latestOnPageActivated(mapped.pageNumber)
+                                latestOnStrokeStart(mapped.pageNumber, split.entryPoint)
+                                latestOnStrokeMove(mapped.pageNumber, mapped.point)
+                                lastViewportPos = Offset(vx, vy)
+                                lastNormalizedPt = mapped.point
+                                return
+                            }
+                        } else {
+                            // Tool does not split across pages (e.g., Lasso): clamp to originating page
+                            val stayRect = rects.firstOrNull { it.pageNumber == prevPageNum } ?: return
+                            val stayPt = stayRect.toNormalizedPoint(vx, vy, samplePressure, tilt = currentTilt)
+                            latestOnStrokeMove(prevPageNum, stayPt)
+                            lastViewportPos = Offset(vx, vy)
+                            lastNormalizedPt = stayPt
+                            return
+                        }
+                    }
+
+                    val targetPage = currentPageNumber ?: mapped.pageNumber
+                    latestOnStrokeMove(targetPage, mapped.point)
+                    lastViewportPos = Offset(vx, vy)
+                    lastNormalizedPt = mapped.point
+                }
+
+                // Process 120Hz historical samples first for silky-smooth curves across seams
+                var processedSamples = 0
+                if (activeStrokeStarted && primary.historical.isNotEmpty()) {
+                    for (h in primary.historical) {
+                        dispatchSample(h.position.x, h.position.y, pressure)
+                        processedSamples++
+                    }
+                }
+                if (!activeStrokeStarted && !activeMarkupStarted) {
+                    dispatchSample(primary.position.x, primary.position.y, pressure)
+                    processedSamples++
+                } else if (primary.positionChanged()) {
+                    dispatchSample(primary.position.x, primary.position.y, pressure)
+                    processedSamples++
+                }
+
+                // Subtle auto-edge-scroll when dragging near top/bottom viewport margin while drawing continuously
+                if (activeStrokeStarted && latestAllowCrossPage && maxTravelPx > 14f) {
+                    val edgeZonePx = (size.height * 0.085f).coerceIn(36f, 84f)
+                    val scrollDelta = ContinuousPdfStylusMapper.computeAutoEdgeScrollDeltaPx(
+                        vy = primary.position.y,
+                        viewportHeightPx = size.height.toFloat(),
+                        edgeZonePx = edgeZonePx,
+                        maxStepPx = 16f
+                    )
+                    if (abs(scrollDelta) > 0.5f) {
+                        latestOnAutoEdgeScroll(scrollDelta)
+                    }
+                }
+
+                // Stylus stationary long-press shortcut
+                if (isStylus && activeStrokeStarted && !longPressTriggeredThisGesture &&
+                    settings.stylusButtonLongPressAction != StylusShortcutAction.NONE &&
+                    maxTravelPx <= STYLUS_TAP_MAX_TRAVEL_PX &&
+                    (System.currentTimeMillis() - strokeStartTimeMs) >= 540L
+                ) {
+                    longPressTriggeredThisGesture = true
+                    latestOnStrokeCancel()
+                    activeStrokeStarted = false
+                    strokeCancelledByMultiTouch = true
+                    latestOnStylusTrigger(StylusHardwareTrigger.BUTTON_LONG_PRESS)
+                }
+
+                if (processedSamples > 0) {
+                    val elapsedUs = (System.nanoTime() - sampleStartNs) / 1_000L
+                    PerformanceMonitor.recordStylusSampleBatch(processedSamples, elapsedUs)
+                }
+
+                if (activeStrokeStarted || activeMarkupStarted) {
+                    primary.consume()
+                }
+            }
+        }
+    }
 }
 
 private fun computeCentroid(changes: List<PointerInputChange>): Offset {

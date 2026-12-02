@@ -1,6 +1,7 @@
 package com.example.domain.pdf
 
 import android.graphics.Bitmap
+import com.example.core.PerformanceMonitor
 import java.util.LinkedHashMap
 
 /**
@@ -41,12 +42,18 @@ class PdfRenderCache(
     fun get(fileKey: String, pageIndexZeroBased: Int, bucketWidthPx: Int): Bitmap? {
         val key = buildKey(fileKey, pageIndexZeroBased, bucketWidthPx)
         synchronized(lock) {
-            val entry = lruMap[key] ?: return null
+            val entry = lruMap[key]
+            if (entry == null) {
+                PerformanceMonitor.recordPdfCacheMiss()
+                return null
+            }
             if (isBitmapRecycledSafely(entry.bitmap)) {
                 lruMap.remove(key)
                 currentBytes = (currentBytes - entry.sizeBytes).coerceAtLeast(0L)
+                PerformanceMonitor.recordPdfCacheMiss()
                 return null
             }
+            PerformanceMonitor.recordPdfCacheHit()
             return entry.bitmap
         }
     }

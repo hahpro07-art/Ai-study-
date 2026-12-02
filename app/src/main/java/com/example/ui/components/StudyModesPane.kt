@@ -130,6 +130,12 @@ fun StudyModesPane(
     streamingText: String?,
     isGenerating: Boolean,
     errorMessage: String?,
+    availableTopics: List<com.example.data.local.KnowledgeTopicEntity> = emptyList(),
+    selectedStudyTopicIds: Set<String> = emptySet(),
+    wholeStudyProgress: com.example.domain.intelligence.WholeStudyProgressUpdate? = null,
+    wholeStudyPartialResumeAvailable: Boolean = false,
+    onToggleStudyTopicSelection: (String) -> Unit = {},
+    onClearStudyTopicSelection: () -> Unit = {},
     onOpenAiEngineClick: () -> Unit = {},
     onSelectMode: (StudyMode) -> Unit,
     onSelectScopeFile: (String?) -> Unit,
@@ -494,18 +500,100 @@ fun StudyModesPane(
                                 }
                             }
                         }
+
+                        // Explicit Study Scope Strip (Entire PDF vs Single Topic vs Selected Topics)
+                        val supportsWholeDocScope = com.example.domain.intelligence.WholeDocumentStudyEngine
+                            .supportsMultiStageWholeCoverage(activeMode)
+                        val scopedMainTopics = remember(availableTopics, scopeFileId) {
+                            if (scopeFileId == null) emptyList()
+                            else availableTopics.filter { it.documentId == scopeFileId && it.level == 0 }
+                                .sortedBy { it.orderIndex }
+                        }
+                        if (supportsWholeDocScope && scopeFileId != null) {
+                            val isArLang = language == AppLanguage.AR
+                            val scopeBadgeText = when (selectedStudyTopicIds.size) {
+                                0 -> if (isArLang) "النطاق: الملف بالكامل (جميع المواضيع والصفحات بالترتيب)" else "Scope: Entire PDF (all topics & pages in order)"
+                                1 -> if (isArLang) "النطاق: موضوع واحد محدد فقط" else "Scope: Single selected topic only"
+                                else -> if (isArLang) "النطاق: ${selectedStudyTopicIds.size} مواضيع محددة" else "Scope: ${selectedStudyTopicIds.size} selected topics"
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = scopeBadgeText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.testTag("study_scope_indicator_label")
+                                )
+                                if (scopedMainTopics.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        FilterChip(
+                                            selected = selectedStudyTopicIds.isEmpty(),
+                                            onClick = onClearStudyTopicSelection,
+                                            label = {
+                                                Text(
+                                                    if (isArLang) "الملف بالكامل" else "Entire PDF",
+                                                    style = MaterialTheme.typography.labelSmall
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("study_scope_entire_pdf_chip")
+                                        )
+                                        scopedMainTopics.forEach { topic ->
+                                            val isPicked = topic.topicId in selectedStudyTopicIds
+                                            FilterChip(
+                                                selected = isPicked,
+                                                onClick = { onToggleStudyTopicSelection(topic.topicId) },
+                                                label = {
+                                                    Text(
+                                                        text = topic.title.take(28),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        maxLines = 1
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("study_scope_topic_chip_${topic.topicId}")
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
 
             if (!errorMessage.isNullOrBlank()) {
                 item {
-                    AiActionableErrorCard(
-                        message = errorMessage,
-                        language = language,
-                        onOpenAiEngineClick = onOpenAiEngineClick,
-                        onRetry = if (hasFiles && !isGenerating) ({ onGenerateMode(focusTopic, quizCount, true) }) else null
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AiActionableErrorCard(
+                            message = errorMessage,
+                            language = language,
+                            onOpenAiEngineClick = onOpenAiEngineClick,
+                            onRetry = if (hasFiles && !isGenerating) ({
+                                // When partial batches are saved, retry resumes strictly from the failed batch (forceRefresh = false)
+                                onGenerateMode(focusTopic, quizCount, !wholeStudyPartialResumeAvailable)
+                            }) else null
+                        )
+                        if (wholeStudyPartialResumeAvailable && hasFiles && !isGenerating) {
+                            FilledTonalButton(
+                                onClick = { onGenerateMode(focusTopic, quizCount, false) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("resume_whole_study_batches_button")
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (language == AppLanguage.AR) "استئناف من آخر دفعة متبقية (دون إعادة المكتمل)"
+                                    else "Resume Remaining Batches (Keep Completed)"
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -514,15 +602,44 @@ fun StudyModesPane(
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
                         shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("study_generation_progress_card")
                     ) {
-                        Row(
-                            modifier = Modifier.padding(18.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(22.dp))
-                            Text(strings.generatingWithAi, style = MaterialTheme.typography.bodyMedium)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.4.dp)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = wholeStudyProgress?.statusMessage ?: strings.generatingWithAi,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (wholeStudyProgress != null && wholeStudyProgress.totalUnits > 1) {
+                                        Text(
+                                            text = if (language == AppLanguage.AR) {
+                                                "التغطية التدريجية: ${wholeStudyProgress.completedUnits} / ${wholeStudyProgress.totalUnits} دفعة مكتملة"
+                                            } else {
+                                                "Staged coverage: ${wholeStudyProgress.completedUnits} / ${wholeStudyProgress.totalUnits} batches completed"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                        )
+                                    }
+                                }
+                            }
+                            if (wholeStudyProgress != null && wholeStudyProgress.totalUnits > 1) {
+                                LinearProgressIndicator(
+                                    progress = { wholeStudyProgress.fraction.coerceIn(0.04f, 1f) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
                     }
                 }

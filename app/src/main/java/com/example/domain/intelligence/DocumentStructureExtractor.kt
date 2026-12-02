@@ -1,5 +1,7 @@
 package com.example.domain.intelligence
 
+import com.example.data.local.decodeStringListJson
+
 import com.example.data.ai.DocumentIntelligenceModelConfig
 import com.example.data.local.DocumentBlockEntity
 import com.example.data.local.DocumentCoverageEntity
@@ -654,43 +656,51 @@ object DocumentStructureExtractor {
         )
     }
 
-    fun parseJsonStringList(rawJson: String): List<String> {
-        if (rawJson.isBlank() || rawJson == "[]") return emptyList()
-        val out = mutableListOf<String>()
-        runCatching {
-            val arr = JSONArray(rawJson)
-            for (i in 0 until arr.length()) {
-                val s = arr.optString(i).trim()
-                if (s.isNotEmpty()) out += s
-            }
-        }
-        return out
-    }
+    fun parseJsonStringList(rawJson: String): List<String> =
+        decodeStringListJson(rawJson)
 
     fun parseJsonIntList(rawJson: String): List<Int> {
         if (rawJson.isBlank() || rawJson == "[]") return emptyList()
-        val out = mutableListOf<Int>()
-        runCatching {
+        val parsedViaOrgJson = runCatching {
             val arr = JSONArray(rawJson)
-            for (i in 0 until arr.length()) {
-                val v = arr.optInt(i, -1)
-                if (v > 0) out += v
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val v = arr.optInt(i, -1)
+                    if (v > 0) add(v)
+                }
             }
-        }
-        return out.distinct().sorted()
+        }.getOrNull()
+        if (parsedViaOrgJson != null) return parsedViaOrgJson.distinct().sorted()
+        return Regex("\\d+").findAll(rawJson)
+            .mapNotNull { it.value.toIntOrNull() }
+            .filter { it > 0 }
+            .distinct()
+            .sorted()
+            .toList()
     }
 
     fun encodeStringList(items: List<String>, maxItems: Int = 200): String {
-        val arr = JSONArray()
-        items.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(maxItems).forEach { arr.put(it) }
-        return arr.toString()
+        val cleaned = items.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(maxItems)
+        return cleaned.joinToString(prefix = "[", postfix = "]") { item ->
+            buildString(item.length + 2) {
+                append('"')
+                for (ch in item) {
+                    when (ch) {
+                        '\\' -> append("\\\\")
+                        '"' -> append("\\\"")
+                        '\n' -> append("\\n")
+                        '\r' -> append("\\r")
+                        '\t' -> append("\\t")
+                        else -> append(ch)
+                    }
+                }
+                append('"')
+            }
+        }
     }
 
-    fun encodeIntList(items: List<Int>): String {
-        val arr = JSONArray()
-        items.filter { it > 0 }.distinct().sorted().forEach { arr.put(it) }
-        return arr.toString()
-    }
+    fun encodeIntList(items: List<Int>): String =
+        items.filter { it > 0 }.distinct().sorted().joinToString(prefix = "[", postfix = "]")
 
     /**
      * Accepts clean concise academic slide pages (e.g., title/bullet/diagram slides with 20–44

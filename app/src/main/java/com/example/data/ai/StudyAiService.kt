@@ -3528,24 +3528,29 @@ class StudyAiService(
         }
 
         val prompt = """
-            You are an elite University Professor teaching "$topicTitle" from "$documentName".
+            You are an elite University Professor teaching ONLY the selected topic "$topicTitle" from "$documentName".
             ${languagePrompt(language, assembledEvidence.take(1200))}
             $sectionDirective
 
+            STRICT TOPIC SCOPE CONTRACT (NON-NEGOTIABLE):
+            - Explain ONLY "$topicTitle" using ONLY the topic-scoped source blocks provided below.
+            - NEVER drift into, summarize, or mix content from other topics or chapters of the PDF.
+            - Do NOT invent a "Related Topics" section inside this main body (any genuinely related topics are handled separately after the main explanation).
+
             DEEP ACADEMIC TEACHING STANDARDS:
-            1. Teach from the foundations upward so the student can master the topic completely without needing to hunt through dozens of pages.
-            2. Define every important scientific term and explain HOW and WHY each mechanism or process occurs.
-            3. Break complex pathways/mechanisms into numbered, crystal-clear sequential steps (including substrates, enzymes, products, energy balance, reversible vs irreversible steps, and regulation whenever present in the source).
+            1. Teach "$topicTitle" thoroughly from foundations upward so the student masters this exact topic completely.
+            2. Define every important scientific term belonging to "$topicTitle" and explain HOW and WHY each mechanism or process occurs.
+            3. Break complex pathways/mechanisms into numbered, crystal-clear sequential steps (including substrates, enzymes, products, energy balance, reversible vs irreversible steps, and regulation whenever present in the provided blocks).
             4. Write every standalone equation on dedicated ${'$'}${'$'} ... ${'$'}${'$'} lines and explain EVERY variable and unit. Inside normal prose sentences, use clean Unicode scientific symbols (→, ⇌, ±, ×, ÷, Δ, α, β, Na⁺, K⁺, Ca²⁺, Cl⁻, H₂O) instead of raw LaTeX code.
-            5. Explicitly interpret all tables, figures, classifications, comparisons, worked examples, and clinical/practical applications found in the source blocks.
-            6. Connect distributed information across different chapters/pages and highlight common student misconceptions.
+            5. Explicitly interpret all tables, figures, classifications, comparisons, worked examples, and clinical/practical applications found in the provided topic-scoped blocks.
+            6. Highlight common student misconceptions strictly within "$topicTitle".
             7. NEVER invent facts and claim they came from the PDF. If an OCR_PENDING or FAILED block appears in the evidence, explicitly inform the student which page needs OCR instead of guessing its content.
             8. NEVER output internal block headers like [B:p2_1|P2|P|COMPLETED] or block IDs (p2_1) in the explanation text; cite pages ONLY using $citationFmt.
 
             $provenanceLegend
 
-            ${if (relatedTopicsContext.isNotBlank()) "RELATED KNOWLEDGE MAP CONTEXT:\n$relatedTopicsContext\n" else ""}
-            ASSEMBLED ORIGINAL DOCUMENT BLOCKS (SOURCE OF TRUTH):
+            ${if (relatedTopicsContext.isNotBlank()) "SELECTED TOPIC METADATA (STRICTLY SCOPED):\n$relatedTopicsContext\n" else ""}
+            TOPIC-SCOPED ORIGINAL DOCUMENT BLOCKS (SOURCE OF TRUTH FOR "$topicTitle" ONLY):
             $assembledEvidence
         """.trimIndent()
 
@@ -3557,6 +3562,220 @@ class StudyAiService(
             textPrompt = prompt,
             taskLabel = "DeepTopicTeach_${sectionIndex + 1}_of_$totalSections",
             taskProfile = AiTaskProfile.DEEP_TEACHING,
+            auditContext = auditContext
+        ).collect { partial ->
+            accumulated = partial
+        }
+        return accumulated.trim()
+    }
+
+    /**
+     * Multi-stage Whole-PDF Study Batch generator for SUMMARY, DETAILED, EXPLAIN (Normal Study),
+     * SIMPLIFIED, and EXAM_REVIEW. Processes ONE ordered topic/section unit cleanly without truncating
+     * the document or skipping later topics.
+     */
+    suspend fun generateWholeStudyBatch(
+        mode: StudyMode,
+        subjectTitle: String,
+        scopeLabel: String,
+        unit: com.example.domain.intelligence.StudyBatchUnit,
+        unitIndex: Int,
+        totalUnits: Int,
+        priorHeadingsOutline: String,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption,
+        customMemoryPromptBlock: String = "",
+        auditContext: AiCallAuditContext = AiCallAuditContext(stage = "WHOLE_STUDY_${mode.key}")
+    ): String {
+        val citationFmt = if (language == AppLanguage.AR) {
+            "[${unit.documentName} - صفحة X]"
+        } else {
+            "[${unit.documentName} - p. X]"
+        }
+        val pageRange = com.example.domain.intelligence.WholeDocumentStudyEngine.formatPageRange(unit.pageNumbers)
+
+        val modeDirective = when (mode) {
+            StudyMode.SUMMARY -> if (language == AppLanguage.AR) {
+                """
+                نمط التلخيص الشامل للمستند (الدفعة ${unitIndex + 1} من $totalUnits — "${unit.title}", صفحات: $pageRange):
+                - ابدأ بعنوان واضح `## ${unitIndex + 1}. ${unit.title} (ص $pageRange)`.
+                - لخّص هذا القسم بشكل منظم ومركز يغطي: الفكرة الأساسية، المصطلحات والتعاريف المهمة، الخطوات أو الآليات أو المقارنات الأساسية، وأهم الجداول أو الأشكال أو المعادلات الواردة في هذا القسم.
+                - حافظ على التسلسل المنطقي للمستند ولا تتجاوز أي مفهوم رئيسي في هذه الدفعة.
+                - لا تعِد تلخيص الدفعات السابقة ولا تختلق معلومات خارج المصدر.
+                """.trimIndent()
+            } else {
+                """
+                WHOLE-DOCUMENT SUMMARY MODE (Batch ${unitIndex + 1} of $totalUnits — "${unit.title}", Pages: $pageRange):
+                - Start with `## ${unitIndex + 1}. ${unit.title} (p. $pageRange)`.
+                - Deliver a structured, high-clarity summary covering: core ideas, key terms & definitions, important processes/comparisons, and key equations/tables/figures present in this batch.
+                - Preserve source order, omit no major point from this batch, and do not repeat prior batches.
+                """.trimIndent()
+            }
+
+            StudyMode.DETAILED -> if (language == AppLanguage.AR) {
+                """
+                نمط الدراسة التفصيلية الشاملة (الدفعة ${unitIndex + 1} من $totalUnits — "${unit.title}", صفحات: $pageRange):
+                - ابدأ بعنوان `## ${unitIndex + 1}. ${unit.title} (ص $pageRange)` واشرح هذا الموضوع بالتفصيل الجامعي الكامل دون حذف أو اختصار مخل.
+                - نظّم الشرح باستخدام المحاور الواضحة التالية (عند توفرها في المصدر):
+                  1. **نظرة عامة على الموضوع**
+                  2. **المفاهيم الأساسية والتعريفات**
+                  3. **الشرح التفصيلي خطوة بخطوة**
+                  4. **المصطلحات العلمية والمفاتيح**
+                  5. **العمليات والآليات والعلاقات**
+                  6. **المعادلات والجداول والمخططات** (المعادلات على أسطر ${'$'}${'$'} ... ${'$'}${'$'} مستقلة مع شرح كل رمز)
+                  7. **الأمثلة والتطبيقات العملية/الإكلينيكية**
+                  8. **نقاط مهمة للامتحان والمراجعة**
+                  9. **ملخص سريع لهذا الموضوع**
+                - لا تخلط حدود هذا الموضوع بمواضيع أخرى ولا تختصر التفاصيل العلمية المهمة.
+                """.trimIndent()
+            } else {
+                """
+                WHOLE-DOCUMENT DETAILED STUDY MODE (Batch ${unitIndex + 1} of $totalUnits — "${unit.title}", Pages: $pageRange):
+                - Start with `## ${unitIndex + 1}. ${unit.title} (p. $pageRange)` and teach this topic exhaustively without skipping details.
+                - Structure clearly with labelled subsections (whenever supported by source evidence):
+                  1. **Topic Overview**
+                  2. **Core Concepts & Definitions**
+                  3. **Full Step-by-Step Explanation**
+                  4. **Key Terms**
+                  5. **Processes, Mechanisms & Relationships**
+                  6. **Equations, Tables & Diagrams** (standalone ${'$'}${'$'} ... ${'$'}${'$'} lines with every variable explained)
+                  7. **Examples & Applications**
+                  8. **Important Exam / Study Points**
+                  9. **Topic Mini-Summary**
+                - Do NOT mix boundaries with other topics or compress away important mechanisms.
+                """.trimIndent()
+            }
+
+            StudyMode.SIMPLIFIED -> if (language == AppLanguage.AR) {
+                """
+                نمط الشرح المبسّط الكامل (الدفعة ${unitIndex + 1} من $totalUnits — "${unit.title}", صفحات: $pageRange):
+                - ابدأ بعنوان `## ${unitIndex + 1}. ${unit.title} (ص $pageRange)`.
+                - اشرح كل أفكار هذا القسم بأسلوب سهل وواضح ومتدرج من الصفر مع أمثلة تشبيهية دقيقة دون حذف أي فكرة أساسية من صفحات هذه الدفعة.
+                """.trimIndent()
+            } else {
+                """
+                COMPLETE SIMPLIFIED STUDY MODE (Batch ${unitIndex + 1} of $totalUnits — "${unit.title}", Pages: $pageRange):
+                - Start with `## ${unitIndex + 1}. ${unit.title} (p. $pageRange)`.
+                - Explain every concept in this batch in clear, beginner-friendly step-by-step language without omitting any topic in these pages.
+                """.trimIndent()
+            }
+
+            StudyMode.EXAM_REVIEW -> if (language == AppLanguage.AR) {
+                """
+                نمط مراجعة الامتحان الشاملة (الدفعة ${unitIndex + 1} من $totalUnits — "${unit.title}", صفحات: $pageRange):
+                - ابدأ بعنوان `## ${unitIndex + 1}. ${unit.title} (ص $pageRange)`.
+                - استخرج جميع النقاط عالية الأهمية للامتحان، التعاريف الدقيقة، الفروقات والمقارنات، القوانين، والأخطاء الشائعة من هذا القسم بالكامل.
+                """.trimIndent()
+            } else {
+                """
+                COMPREHENSIVE EXAM REVIEW MODE (Batch ${unitIndex + 1} of $totalUnits — "${unit.title}", Pages: $pageRange):
+                - Start with `## ${unitIndex + 1}. ${unit.title} (p. $pageRange)`.
+                - Extract all high-yield exam points, exact definitions, comparisons, formulas, and common exam traps from this entire section.
+                """.trimIndent()
+            }
+
+            else -> if (language == AppLanguage.AR) {
+                """
+                نمط الشرح الدراسي الكامل (الدفعة ${unitIndex + 1} من $totalUnits — "${unit.title}", صفحات: $pageRange):
+                - ابدأ بعنوان `## ${unitIndex + 1}. ${unit.title} (ص $pageRange)`.
+                - اشرح هذا القسم بأسلوب تدريسي واضح ومتوازن يغطي جميع المفاهيم والتعريفات والآليات والأمثلة الواردة في هذه الصفحات بالترتيب الطبيعي للمستند، دون توقف أو اختصار مخل.
+                """.trimIndent()
+            } else {
+                """
+                COMPLETE NORMAL STUDY MODE (Batch ${unitIndex + 1} of $totalUnits — "${unit.title}", Pages: $pageRange):
+                - Start with `## ${unitIndex + 1}. ${unit.title} (p. $pageRange)`.
+                - Explain every concept, definition, mechanism, and example in these pages in clear, balanced normal study style following document order without skipping content.
+                """.trimIndent()
+            }
+        }
+
+        val prompt = buildString {
+            appendLine("Subject: $subjectTitle | Scope: $scopeLabel")
+            appendLine(languagePrompt(language, unit.sourceText.take(1000)))
+            appendLine()
+            appendLine(modeDirective)
+            appendLine()
+            appendLine("GROUNDING & CITATION RULES:")
+            appendLine("- Cite original pages using $citationFmt.")
+            appendLine("- Cover ALL important content present in the source excerpts below; do NOT fabricate missing details.")
+            appendLine("- Use clean Markdown headings, bullet lists, and standalone ${'$'}${'$'} ... ${'$'}${'$'} math blocks when formulas appear.")
+            if (priorHeadingsOutline.isNotBlank()) {
+                appendLine()
+                appendLine("PREVIOUSLY COVERED SECTIONS (DO NOT REPEAT THEM — CONTINUE SEQUENTIALLY):")
+                appendLine(priorHeadingsOutline)
+            }
+            if (customMemoryPromptBlock.isNotBlank()) {
+                appendLine()
+                appendLine(customMemoryPromptBlock)
+            }
+            appendLine()
+            appendLine("SOURCE EXCERPTS FOR THIS BATCH ONLY:")
+            appendLine(unit.sourceText)
+        }.trim()
+
+        val taskProfile = AiTaskProfile.STUDY_MODE
+
+        var accumulated = ""
+        streamWithResilientFallback(
+            selectedModel = selectedModel,
+            pdfSources = emptyList(),
+            pageSnapshots = emptyList(),
+            textPrompt = prompt,
+            taskLabel = "WholeStudy_${mode.key}_${unitIndex + 1}_of_$totalUnits",
+            taskProfile = taskProfile,
+            auditContext = auditContext
+        ).collect { partial ->
+            accumulated = partial
+        }
+        return accumulated.trim()
+    }
+
+    /**
+     * Synthesizes a concise Final Integrated Document Recap / Review after all ordered batches
+     * of a multi-topic PDF have been verified complete.
+     */
+    suspend fun generateWholeStudyIntegratedRecap(
+        mode: StudyMode,
+        scopeLabel: String,
+        orderedOutline: String,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption,
+        auditContext: AiCallAuditContext = AiCallAuditContext(stage = "WHOLE_STUDY_RECAP")
+    ): String {
+        val prompt = if (language == AppLanguage.AR) {
+            """
+            اكتب قسماً ختامياً موجزاً ومنظماً بعنوان `## الخلاصة الشاملة والمراجعة المتكاملة للملف` للمستند "$scopeLabel" (نمط: ${mode.key}).
+            بناءً على تسلسل المواضيع التي تمت تغطيتها بالكامل:
+            $orderedOutline
+
+            قدّم:
+            1. خريطة ذهنية سريعة تربط تسلسل مواضيع الملف من البداية حتى النهاية.
+            2. أبرز 5–8 أفكار محورية يجب أن يخرج بها الطالب من كامل المستند.
+            3. خطة مراجعة سريعة (كيف يراجع الطالب هذه المواضيع بالترتيب دون إغفال أي موضوع).
+            لا تكرر الشرح المطوّل ولا تخترع عناوين خارج القائمة أعلاه.
+            """.trimIndent()
+        } else {
+            """
+            Write a concise closing section titled `## Final Integrated Document Review` for "$scopeLabel" (mode: ${mode.key}).
+            Based strictly on the verified ordered topics covered across the document:
+            $orderedOutline
+
+            Provide:
+            1. A concise big-picture synthesis showing how all covered topics connect from start to finish.
+            2. The top 5–8 high-yield takeaways across the entire PDF.
+            3. A quick ordered study checklist so the student misses no topic.
+            Do not repeat full explanations or invent topics outside the list above.
+            """.trimIndent()
+        }
+
+        var accumulated = ""
+        streamWithResilientFallback(
+            selectedModel = selectedModel,
+            pdfSources = emptyList(),
+            pageSnapshots = emptyList(),
+            textPrompt = prompt,
+            taskLabel = "WholeStudyRecap_${mode.key}",
+            taskProfile = AiTaskProfile.STUDY_MODE,
             auditContext = auditContext
         ).collect { partial ->
             accumulated = partial

@@ -932,10 +932,19 @@ class HybridStudyRepository(
     suspend fun getCompleteAnalysisCache(cacheKey: String): AiAnalysisCacheEntity? =
         localWorkspaceDao.getCompleteAnalysisCache(cacheKey)
 
+    suspend fun getAnyAnalysisCache(cacheKey: String): AiAnalysisCacheEntity? =
+        localWorkspaceDao.getAnyAnalysisCache(cacheKey)
+
     suspend fun saveAnalysisCache(entry: AiAnalysisCacheEntity) {
         if (!entry.isComplete || entry.resultJson.isBlank()) return
         localWorkspaceDao.upsertAnalysisCache(entry)
         runCatching { localWorkspaceDao.pruneOldAnalysisCache(maxEntries = 80) }
+    }
+
+    suspend fun saveResumableAnalysisCache(entry: AiAnalysisCacheEntity) {
+        if (entry.resultJson.isBlank()) return
+        localWorkspaceDao.upsertAnalysisCache(entry)
+        runCatching { localWorkspaceDao.pruneOldAnalysisCache(maxEntries = 100) }
     }
 
     // --- SEMANTIC CHUNK EMBEDDINGS ---

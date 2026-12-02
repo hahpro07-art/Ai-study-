@@ -334,7 +334,10 @@ data class WorkspaceUiState(
     val studyErrorByKey: Map<String, String> = emptyMap(),
     val activeSourceHighlight: ActiveSourceHighlight? = null,
     val previousReadingPosition: PdfNavigationUndoEntry? = null,
-    val isExportingAnnotatedPdf: Boolean = false
+    val isExportingAnnotatedPdf: Boolean = false,
+    val selectedStudyTopicIds: Set<String> = emptySet(),
+    val wholeStudyProgress: com.example.domain.intelligence.WholeStudyProgressUpdate? = null,
+    val wholeStudyPartialResumeAvailable: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -1598,21 +1601,31 @@ class StudyAppViewModel(
         selectPdfFile(prev.documentId, prev.pageNumber)
     }
 
-    // --- PEN & ANNOTATION ACTIONS ---
+    // --- PEN & ANNOTATION ACTIONS (Off-main-thread persistence + debounced backup sync) ---
+    private var annotationSyncDebounceJob: Job? = null
+
+    private fun scheduleDebouncedAnnotationMutationNotice() {
+        annotationSyncDebounceJob?.cancel()
+        annotationSyncDebounceJob = viewModelScope.launch {
+            delay(2_000L)
+            onLocalDataMutated()
+        }
+    }
+
     fun addPdfAnnotation(annotation: PdfPageAnnotation) {
         val repo = annotationRepository ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repo.addAnnotation(annotation)
-            onLocalDataMutated()
+            scheduleDebouncedAnnotationMutationNotice()
         }
     }
 
     fun deletePdfAnnotations(annotations: List<PdfPageAnnotation>) {
         val repo = annotationRepository ?: return
         val fileId = _workspace.value.selectedPdfFileId ?: annotations.firstOrNull()?.pdfFileId ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repo.deleteAnnotations(fileId, annotations)
-            onLocalDataMutated()
+            scheduleDebouncedAnnotationMutationNotice()
         }
     }
 
@@ -1625,18 +1638,18 @@ class StudyAppViewModel(
             ?: oldAnnotations.firstOrNull()?.pdfFileId
             ?: newAnnotations.firstOrNull()?.pdfFileId
             ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repo.replaceAnnotations(fileId, oldAnnotations, newAnnotations)
-            onLocalDataMutated()
+            scheduleDebouncedAnnotationMutationNotice()
         }
     }
 
     fun clearPageAnnotations(pageNumber: Int) {
         val repo = annotationRepository ?: return
         val fileId = _workspace.value.selectedPdfFileId ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
             repo.clearPageAnnotations(fileId, pageNumber)
-            onLocalDataMutated()
+            scheduleDebouncedAnnotationMutationNotice()
         }
     }
 
@@ -1804,7 +1817,37 @@ class StudyAppViewModel(
     }
 
     fun setScopeFileId(fileId: String?) {
-        _workspace.update { it.copy(scopeFileId = fileId) }
+        _workspace.update {
+            it.copy(
+                scopeFileId = fileId,
+                selectedStudyTopicIds = emptySet(),
+                wholeStudyPartialResumeAvailable = false
+            )
+        }
+    }
+
+    fun toggleStudyTopicSelection(topicId: String) {
+        if (topicId.isBlank()) return
+        _workspace.update { state ->
+            val next = if (topicId in state.selectedStudyTopicIds) {
+                state.selectedStudyTopicIds - topicId
+            } else {
+                state.selectedStudyTopicIds + topicId
+            }
+            state.copy(
+                selectedStudyTopicIds = next,
+                wholeStudyPartialResumeAvailable = false
+            )
+        }
+    }
+
+    fun clearStudyTopicSelection() {
+        _workspace.update {
+            it.copy(
+                selectedStudyTopicIds = emptySet(),
+                wholeStudyPartialResumeAvailable = false
+            )
+        }
     }
 
     fun setSelectedSnippet(snippet: String) {
@@ -2197,11 +2240,12 @@ class StudyAppViewModel(
                     return@launch
                 }
 
+                val selectedTopicIdsForScope = _workspace.value.selectedStudyTopicIds
                 val materialHash = ContentHashUtil.computeMaterialHash(allFiles, allPages, scopeFileId = scopeId)
                 val focusKey = when (mode) {
                     StudyMode.COMPARISON, StudyMode.EXPLAIN_3D, StudyMode.WHITEBOARD -> comparisonFocus.trim()
                     StudyMode.QUIZ -> quizQuestionCount.toString()
-                    else -> ""
+                    else -> if (selectedTopicIdsForScope.isEmpty()) "" else "topics:${selectedTopicIdsForScope.sorted().joinToString(",")}"
                 }
                 val cacheKey = ContentHashUtil.buildAnalysisCacheKey(
                     subjectId = subjectId,
@@ -2350,7 +2394,7 @@ class StudyAppViewModel(
                     StudyMode.EXPLAIN, StudyMode.SUMMARY, StudyMode.SIMPLIFIED,
                     StudyMode.DETAILED, StudyMode.EXAM_REVIEW -> {
                         val activeFileIdForMem = scopeId ?: _workspace.value.selectedPdfFileId
-                        val activeFileNameForMem = subjectPdfFiles.value.firstOrNull { it.id == activeFileIdForMem }?.displayName
+                        val activeFileNameForMem = allFiles.firstOrNull { it.id == activeFileIdForMem }?.displayName
                         val docMem = activeFileIdForMem?.let { cloudRepo.getDocumentAiMemory(it) }
                         val customMemoryPromptBlock = AiMemoryPromptComposer.composeMemoryPromptBlock(
                             globalConfig = preferences.value.globalAiMemory,
@@ -2359,61 +2403,221 @@ class StudyAppViewModel(
                             activePdfFileName = activeFileNameForMem,
                             language = lang
                         )
-                        // Accumulate full AI response silently in the background so UI renders ONCE when complete (zero jank!)
-                        var finalContent = ""
-                        aiService.streamProseStudyMode(
-                            mode = mode,
-                            subjectTitle = subject.title,
-                            scopeLabel = scopeLabel,
-                            pdfSources = pdfSources,
-                            pageSnapshots = pageSnapshots,
-                            chunks = selectedChunks,
-                            language = lang,
-                            selectedModel = activeModel,
-                            lazyPageSnapshots = {
-                                renderCompactPageSnapshots(subjectId, scopeFileId = scopeId, maxPages = 4)
-                            },
-                            customMemoryPromptBlock = customMemoryPromptBlock
-                        ).collect { partial ->
-                            finalContent = partial
+
+                        val knowledgeTopics = withContext(Dispatchers.IO) {
+                            val dao = docIntelligenceDao ?: return@withContext emptyList()
+                            if (scopeId != null) {
+                                val map = dao.getKnowledgeMapForDocument(scopeId)
+                                if (map != null) dao.getTopicsForMap(map.mapId)
+                                else dao.getTopicsForSubject(subjectId).filter { it.documentId == scopeId }
+                            } else {
+                                dao.getTopicsForSubject(subjectId)
+                            }
                         }
 
-                        val title = "${mode.key} - $scopeLabel"
-                        val scopedChars = selectedChunks.sumOf { it.text.length }
-                        val truncReason = AiCompletenessValidator.detectTruncationReason(
-                            text = finalContent,
-                            finishReason = "STOP",
-                            isStream = false,
-                            requireSubstantiveProse = true,
-                            sourceChars = scopedChars
-                        )
-                        if (truncReason != null) {
-                            throw IncompleteStreamException(
-                                partialText = finalContent,
-                                reason = truncReason
+                        val targetScopeFile = scopeId?.let { id -> allFiles.firstOrNull { it.id == id } }
+                        val validSelectedTopics = knowledgeTopics.filter { it.topicId in selectedTopicIdsForScope }
+                        val studyScope: com.example.domain.intelligence.DocumentStudyScope = when {
+                            targetScopeFile != null && validSelectedTopics.size == 1 -> {
+                                val t = validSelectedTopics.first()
+                                com.example.domain.intelligence.DocumentStudyScope.SingleTopic(
+                                    documentId = targetScopeFile.id,
+                                    documentName = targetScopeFile.displayName,
+                                    topicId = t.topicId,
+                                    topicTitle = t.title
+                                )
+                            }
+                            targetScopeFile != null && validSelectedTopics.size > 1 -> {
+                                com.example.domain.intelligence.DocumentStudyScope.SelectedTopics(
+                                    documentId = targetScopeFile.id,
+                                    documentName = targetScopeFile.displayName,
+                                    topicIds = validSelectedTopics.map { it.topicId },
+                                    topicTitles = validSelectedTopics.map { it.title }
+                                )
+                            }
+                            targetScopeFile != null -> {
+                                com.example.domain.intelligence.DocumentStudyScope.EntireDocument(
+                                    documentId = targetScopeFile.id,
+                                    documentName = targetScopeFile.displayName
+                                )
+                            }
+                            else -> {
+                                com.example.domain.intelligence.DocumentStudyScope.EntireSubject(
+                                    subjectId = subjectId,
+                                    subjectTitle = subject.title
+                                )
+                            }
+                        }
+
+                        val freshPlan = withContext(Dispatchers.Default) {
+                            com.example.domain.intelligence.WholeDocumentStudyEngine.buildStudyPlan(
+                                subjectId = subjectId,
+                                mode = mode,
+                                scope = studyScope,
+                                materialHash = materialHash,
+                                language = lang,
+                                files = allFiles,
+                                pages = allPages,
+                                chunks = allChunks,
+                                knowledgeTopics = knowledgeTopics
                             )
                         }
 
-                        cacheLocalArtifact(
-                            subjectId = subjectId,
-                            mode = mode.key,
-                            title = title,
-                            content = finalContent,
-                            scopeLabel = scopeLabel
-                        )
-                        val existingId = subjectArtifacts.value.firstOrNull { it.mode == mode.key }?.id
-                        cloudRepo.saveArtifact(
-                            subjectId = subjectId,
-                            mode = mode.key,
-                            title = title,
-                            content = finalContent,
-                            scopeLabel = scopeLabel,
-                            existingArtifactId = existingId
-                        )
-                        recordStudyProgress(subject, "STUDY_MODE", mode.key)
-                        generatedContentForCache = finalContent
-                        generatedTitleForCache = title
-                        cacheShouldBeSaved = true
+                        if (freshPlan.units.isEmpty()) {
+                            // Fallback for scanned/image-only PDFs that have no extracted text yet
+                            var finalContent = ""
+                            aiService.streamProseStudyMode(
+                                mode = mode,
+                                subjectTitle = subject.title,
+                                scopeLabel = studyScope.displayLabel,
+                                pdfSources = pdfSources,
+                                pageSnapshots = pageSnapshots,
+                                chunks = selectedChunks,
+                                language = lang,
+                                selectedModel = activeModel,
+                                lazyPageSnapshots = {
+                                    renderCompactPageSnapshots(subjectId, scopeFileId = scopeId, maxPages = 4)
+                                },
+                                customMemoryPromptBlock = customMemoryPromptBlock
+                            ).collect { partial ->
+                                finalContent = partial
+                            }
+                            val title = "${mode.key} - ${studyScope.displayLabel}"
+                            cacheLocalArtifact(subjectId, mode.key, title, finalContent, studyScope.displayLabel)
+                            val existingId = subjectArtifacts.value.firstOrNull { it.mode == mode.key }?.id
+                            cloudRepo.saveArtifact(subjectId, mode.key, title, finalContent, studyScope.displayLabel, existingId)
+                            recordStudyProgress(subject, "STUDY_MODE", mode.key)
+                            generatedContentForCache = finalContent
+                            generatedTitleForCache = title
+                            cacheShouldBeSaved = true
+                        } else {
+                            val persistedEntity = withContext(Dispatchers.IO) {
+                                cloudRepo.getAnyAnalysisCache(freshPlan.ledgerKey)
+                            }
+                            val sourceLookup = freshPlan.units.associate { it.unitId to it.sourceText }
+                            val persistedLedger = persistedEntity?.resultJson?.let { raw ->
+                                com.example.domain.intelligence.DocumentStudyCoverageLedger.fromJsonString(raw, sourceLookup)
+                            }
+                            val startLedger = com.example.domain.intelligence.WholeDocumentStudyEngine.reconcileForResume(
+                                freshPlan = freshPlan,
+                                persistedLedger = persistedLedger,
+                                forceRefresh = forceRefresh
+                            )
+
+                            val completedLedger = com.example.domain.intelligence.WholeDocumentStudyEngine.executeOrResume(
+                                initialLedger = startLedger,
+                                mode = mode,
+                                language = lang,
+                                onPersistLedger = { updatedLedger ->
+                                    withContext(Dispatchers.IO) {
+                                        cloudRepo.saveResumableAnalysisCache(
+                                            AiAnalysisCacheEntity(
+                                                cacheKey = updatedLedger.ledgerKey,
+                                                subjectId = subjectId,
+                                                operationType = com.example.domain.intelligence.WholeDocumentStudyEngine.ledgerOperationType(mode),
+                                                scopeFileId = scopeId.orEmpty(),
+                                                materialHash = materialHash,
+                                                focusKey = updatedLedger.scopeKey,
+                                                languageCode = lang.code,
+                                                title = "${mode.key} - ${updatedLedger.scopeLabel}",
+                                                resultJson = updatedLedger.toJsonString(),
+                                                modelUsed = activeModel.modelId,
+                                                isComplete = updatedLedger.isFullyCompleted,
+                                                updatedAtMillis = System.currentTimeMillis()
+                                            )
+                                        )
+                                    }
+                                },
+                                onProgress = { progress ->
+                                    _workspace.update {
+                                        it.copy(
+                                            wholeStudyProgress = progress,
+                                            wholeStudyPartialResumeAvailable = false
+                                        )
+                                    }
+                                },
+                                executeBatch = { unit, unitIndex, totalUnits, priorOutline ->
+                                    aiService.generateWholeStudyBatch(
+                                        mode = mode,
+                                        subjectTitle = subject.title,
+                                        scopeLabel = studyScope.displayLabel,
+                                        unit = unit,
+                                        unitIndex = unitIndex,
+                                        totalUnits = totalUnits,
+                                        priorHeadingsOutline = priorOutline,
+                                        language = lang,
+                                        selectedModel = activeModel,
+                                        customMemoryPromptBlock = customMemoryPromptBlock,
+                                        auditContext = com.example.domain.ai.AiCallAuditContext(
+                                            documentId = unit.documentId,
+                                            documentFingerprint = allFiles.firstOrNull { it.id == unit.documentId }?.contentHash.orEmpty(),
+                                            stage = "WHOLE_STUDY_${mode.key}",
+                                            pageNumbersCsv = unit.pageNumbers.joinToString(","),
+                                            batchIndex = unitIndex
+                                        )
+                                    )
+                                },
+                                synthesizeIntegratedReview = { _, orderedOutline ->
+                                    aiService.generateWholeStudyIntegratedRecap(
+                                        mode = mode,
+                                        scopeLabel = studyScope.displayLabel,
+                                        orderedOutline = orderedOutline,
+                                        language = lang,
+                                        selectedModel = activeModel,
+                                        auditContext = com.example.domain.ai.AiCallAuditContext(
+                                            documentId = scopeId.orEmpty(),
+                                            stage = "WHOLE_STUDY_RECAP_${mode.key}"
+                                        )
+                                    )
+                                }
+                            )
+
+                            _workspace.update { it.copy(wholeStudyProgress = null) }
+
+                            if (!completedLedger.isFullyCompleted) {
+                                val done = completedLedger.completedUnitsCount
+                                val total = completedLedger.totalUnitsCount
+                                val partialMsg = if (lang == AppLanguage.AR) {
+                                    "توقفت المعالجة عند الدفعة ${done + 1} من $total. تم حفظ الدفعات المكتملة ($done/$total) ويمكنك الضغط على استئناف لإكمال الباقي دون إعادة المعالجة."
+                                } else {
+                                    "Processing paused at batch ${done + 1} of $total. Completed batches ($done/$total) are saved — tap Resume to continue without re-running completed sections."
+                                }
+                                _workspace.update {
+                                    it.copy(wholeStudyPartialResumeAvailable = done > 0)
+                                }
+                                updateModeGenerationState(
+                                    subjectId = subjectId,
+                                    mode = mode,
+                                    isGenerating = false,
+                                    error = partialMsg
+                                )
+                                return@launch
+                            }
+
+                            val finalContent = completedLedger.mergedMarkdown
+                            val title = "${mode.key} - ${studyScope.displayLabel}"
+                            cacheLocalArtifact(
+                                subjectId = subjectId,
+                                mode = mode.key,
+                                title = title,
+                                content = finalContent,
+                                scopeLabel = studyScope.displayLabel
+                            )
+                            val existingId = subjectArtifacts.value.firstOrNull { it.mode == mode.key }?.id
+                            cloudRepo.saveArtifact(
+                                subjectId = subjectId,
+                                mode = mode.key,
+                                title = title,
+                                content = finalContent,
+                                scopeLabel = studyScope.displayLabel,
+                                existingArtifactId = existingId
+                            )
+                            recordStudyProgress(subject, "STUDY_MODE", mode.key)
+                            _workspace.update { it.copy(wholeStudyPartialResumeAvailable = false) }
+                            generatedContentForCache = finalContent
+                            generatedTitleForCache = title
+                            cacheShouldBeSaved = true
+                        }
                     }
 
                     StudyMode.WHITEBOARD -> {

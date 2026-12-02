@@ -5,6 +5,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import com.example.core.PerformanceMonitor
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -14,7 +16,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.util.LinkedHashMap
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 sealed interface PdfValidationResult {
     data class Valid(val pageCount: Int) : PdfValidationResult
@@ -79,6 +83,8 @@ class PdfPageRenderer(
     private val poolMutex = Mutex()
     private val maxOpenSessions = 4
     private val sessionPool = LinkedHashMap<String, OpenPdfSession>(8, 0.75f, true)
+    private val inFlightRenders = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
+    private val activeForegroundRenders = AtomicInteger(0)
 
     private fun fileSessionKey(file: File): String =
         runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
@@ -247,7 +253,8 @@ class PdfPageRenderer(
         pageIndexZeroBased: Int,
         targetWidthPx: Int = 1280,
         zoomScale: Float = 1f,
-        useCache: Boolean = true
+        useCache: Boolean = true,
+        isPrefetch: Boolean = false
     ): Bitmap? = withContext(Dispatchers.IO) {
         currentCoroutineContext().ensureActive()
         if (!file.exists()) return@withContext null
@@ -258,60 +265,98 @@ class PdfPageRenderer(
             renderCache.get(key, pageIndexZeroBased, bucketWidth)?.let { return@withContext it }
         }
 
-        val session = acquireSession(file) ?: return@withContext null
-        currentCoroutineContext().ensureActive()
-
-        val rendered = session.pageMutex.withLock {
-            currentCoroutineContext().ensureActive()
-            if (session.isClosed.get()) return@withLock null
-            if (useCache) {
-                renderCache.get(key, pageIndexZeroBased, bucketWidth)?.let { return@withLock it }
-            }
-            if (pageIndexZeroBased !in 0 until session.renderer.pageCount) return@withLock null
-
-            try {
-                session.renderer.openPage(pageIndexZeroBased).use { page ->
-                    val rawW = page.width.coerceAtLeast(1)
-                    val rawH = page.height.coerceAtLeast(1)
-                    session.dimensionsByPage[pageIndexZeroBased] = PdfPageDimensions(rawW, rawH)
-                    val aspect = rawH.toFloat() / rawW.toFloat()
-
-                    var width = bucketWidth.coerceIn(480, 1760)
-                    var height = (width * aspect).toInt().coerceAtLeast(320)
-                    if (height > 2360) {
-                        val clampScale = 2360f / height.toFloat()
-                        height = 2360
-                        width = (width * clampScale).toInt().coerceAtLeast(320)
-                    }
-
-                    val rawBitmap = try {
-                        session.obtainScratchBitmap(width, height)
-                    } catch (_: OutOfMemoryError) {
-                        renderCache.clear()
-                        val halfW = (width / 2).coerceAtLeast(360)
-                        val halfH = (height / 2).coerceAtLeast(240)
-                        session.obtainScratchBitmap(halfW, halfH)
-                    }
-                    val canvas = Canvas(rawBitmap)
-                    canvas.drawColor(Color.WHITE)
-                    page.render(rawBitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-
-                    // PDF pages are opaque white: copy from reusable scratch buffer into compact RGB_565 (50% less RAM & GPU upload)
-                    runCatching {
-                        rawBitmap.copy(Bitmap.Config.RGB_565, false)
-                    }.getOrNull() ?: runCatching {
-                        rawBitmap.copy(Bitmap.Config.ARGB_8888, false)
-                    }.getOrNull()
+        // Deduplicate concurrent renders for the exact same (file, page, resolution bucket)
+        val renderKey = "$key#$pageIndexZeroBased#$bucketWidth"
+        if (useCache) {
+            inFlightRenders[renderKey]?.let { existingDeferred ->
+                val awaited = runCatching { existingDeferred.await() }.getOrNull()
+                if (awaited != null && !awaited.isRecycled) {
+                    return@withContext awaited
                 }
-            } catch (_: Exception) {
-                null
             }
         }
 
-        if (rendered != null && useCache) {
-            renderCache.put(key, pageIndexZeroBased, bucketWidth, rendered)
+        if (isPrefetch && activeForegroundRenders.get() > 0) {
+            return@withContext null
         }
-        rendered
+
+        val ownDeferred = if (useCache) CompletableDeferred<Bitmap?>() else null
+        if (ownDeferred != null) {
+            val racer = inFlightRenders.putIfAbsent(renderKey, ownDeferred)
+            if (racer != null) {
+                val awaited = runCatching { racer.await() }.getOrNull()
+                if (awaited != null && !awaited.isRecycled) {
+                    return@withContext awaited
+                }
+            }
+        }
+
+        if (!isPrefetch) activeForegroundRenders.incrementAndGet()
+        val renderStartNs = System.nanoTime()
+        var rendered: Bitmap? = null
+        try {
+            val session = acquireSession(file) ?: return@withContext null
+            currentCoroutineContext().ensureActive()
+
+            rendered = session.pageMutex.withLock {
+                currentCoroutineContext().ensureActive()
+                if (session.isClosed.get()) return@withLock null
+                if (useCache) {
+                    renderCache.get(key, pageIndexZeroBased, bucketWidth)?.let { return@withLock it }
+                }
+                if (pageIndexZeroBased !in 0 until session.renderer.pageCount) return@withLock null
+
+                try {
+                    session.renderer.openPage(pageIndexZeroBased).use { page ->
+                        val rawW = page.width.coerceAtLeast(1)
+                        val rawH = page.height.coerceAtLeast(1)
+                        session.dimensionsByPage[pageIndexZeroBased] = PdfPageDimensions(rawW, rawH)
+                        val aspect = rawH.toFloat() / rawW.toFloat()
+
+                        var width = bucketWidth.coerceIn(480, 1760)
+                        var height = (width * aspect).toInt().coerceAtLeast(320)
+                        if (height > 2360) {
+                            val clampScale = 2360f / height.toFloat()
+                            height = 2360
+                            width = (width * clampScale).toInt().coerceAtLeast(320)
+                        }
+
+                        val rawBitmap = try {
+                            session.obtainScratchBitmap(width, height)
+                        } catch (_: OutOfMemoryError) {
+                            renderCache.clear()
+                            val halfW = (width / 2).coerceAtLeast(360)
+                            val halfH = (height / 2).coerceAtLeast(240)
+                            session.obtainScratchBitmap(halfW, halfH)
+                        }
+                        val canvas = Canvas(rawBitmap)
+                        canvas.drawColor(Color.WHITE)
+                        page.render(rawBitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+
+                        // PDF pages are opaque white: copy from reusable scratch buffer into compact RGB_565 (50% less RAM & GPU upload)
+                        runCatching {
+                            rawBitmap.copy(Bitmap.Config.RGB_565, false)
+                        }.getOrNull() ?: runCatching {
+                            rawBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                        }.getOrNull()
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+            }
+
+            if (rendered != null && useCache) {
+                renderCache.put(key, pageIndexZeroBased, bucketWidth, rendered)
+            }
+            PerformanceMonitor.recordPdfRenderMs((System.nanoTime() - renderStartNs) / 1_000_000L)
+            rendered
+        } finally {
+            if (!isPrefetch) activeForegroundRenders.decrementAndGet()
+            if (ownDeferred != null) {
+                ownDeferred.complete(rendered)
+                inFlightRenders.remove(renderKey, ownDeferred)
+            }
+        }
     }
 
     /**
@@ -332,12 +377,14 @@ class PdfPageRenderer(
         for (neighborIdx in neighbors) {
             currentCoroutineContext().ensureActive()
             if (renderCache.get(key, neighborIdx, bucketWidth) == null) {
+                if (activeForegroundRenders.get() > 0) continue
                 renderPageBitmap(
                     file = file,
                     pageIndexZeroBased = neighborIdx,
                     targetWidthPx = bucketWidth,
                     zoomScale = 1f,
-                    useCache = true
+                    useCache = true,
+                    isPrefetch = true
                 )
             }
         }

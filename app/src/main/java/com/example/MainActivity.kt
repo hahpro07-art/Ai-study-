@@ -1081,6 +1081,8 @@ private fun StudyAppShell(
                 }
             },
             onSelectScopeFile = { viewModel.setScopeFileId(it) },
+            onToggleStudyTopicSelection = { viewModel.toggleStudyTopicSelection(it) },
+            onClearStudyTopicSelection = { viewModel.clearStudyTopicSelection() },
             onRunPageOcr = { viewModel.runOcrOnCurrentPage() },
             onBuildKnowledgeBase = { forceRefresh -> viewModel.buildSubjectKnowledgeBase(forceRefresh) },
             onSelectStudyMode = { viewModel.selectStudyMode(it) },
