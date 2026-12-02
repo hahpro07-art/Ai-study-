@@ -1771,9 +1771,19 @@ private fun PdfContinuousPageSurface(
     onAspectRatioMeasured: (Float) -> Unit,
     onExpireLaserStrokes: (Long) -> Unit
 ) {
+    // Preserve previous crisp bitmap during zoomBucket upgrades -> ZERO white flash when zooming!
+    var lastValidBitmap by remember(pdfFileId, pageNumber) {
+        mutableStateOf(
+            pdfLocalFile?.let { file ->
+                pdfPageRenderer?.getCachedPageBitmap(file, pageNumber, 960, 1.0f)
+            } ?: fallbackCurrentPageBitmap
+        )
+    }
+
     DisposableEffect(pdfFileId, pageNumber) {
         onDispose {
             onPageViewportRectChanged(null)
+            lastValidBitmap = null
         }
     }
 
@@ -1792,15 +1802,6 @@ private fun PdfContinuousPageSurface(
                 }
             }
         }
-    }
-
-    // Preserve previous crisp bitmap during zoomBucket upgrades -> ZERO white flash when zooming!
-    var lastValidBitmap by remember(pdfFileId, pageNumber) {
-        mutableStateOf(
-            pdfLocalFile?.let { file ->
-                pdfPageRenderer?.getCachedPageBitmap(file, pageNumber, 960, 1.0f)
-            } ?: fallbackCurrentPageBitmap
-        )
     }
 
     val pageBitmap by produceState<Bitmap?>(

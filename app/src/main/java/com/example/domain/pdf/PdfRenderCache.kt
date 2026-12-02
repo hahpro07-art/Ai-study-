@@ -125,6 +125,21 @@ class PdfRenderCache(
         }
     }
 
+    /**
+     * Evicts least-recently-used pages until memory usage is at or below [fraction] of [budgetBytes].
+     */
+    fun trimToFraction(fraction: Float) {
+        val targetBytes = (budgetBytes * fraction.coerceIn(0f, 1f)).toLong()
+        synchronized(lock) {
+            val iter = lruMap.entries.iterator()
+            while (currentBytes > targetBytes && iter.hasNext()) {
+                val eldest = iter.next().value
+                iter.remove()
+                currentBytes = (currentBytes - eldest.sizeBytes).coerceAtLeast(0L)
+            }
+        }
+    }
+
     fun currentUsageBytes(): Long = synchronized(lock) { currentBytes }
 
     fun cachedEntryCount(): Int = synchronized(lock) { lruMap.size }
@@ -146,7 +161,7 @@ class PdfRenderCache(
 
         fun defaultCacheBudgetBytes(): Long {
             val maxHeap = runCatching { Runtime.getRuntime().maxMemory() }.getOrDefault(256L * 1024L * 1024L)
-            return (maxHeap / 5L).coerceIn(24L * 1024L * 1024L, 72L * 1024L * 1024L)
+            return (maxHeap / 7L).coerceIn(16L * 1024L * 1024L, 56L * 1024L * 1024L)
         }
 
         /**

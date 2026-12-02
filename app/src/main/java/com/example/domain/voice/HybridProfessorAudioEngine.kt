@@ -1268,6 +1268,7 @@ private class AndroidProfessorAudioDriver(
     override fun release() {
         stopActivePlayback()
         abandonAudioFocus()
+        mainHandler.removeCallbacksAndMessages(null)
         runCatching { tts?.shutdown() }
         tts = null
     }
@@ -1427,7 +1428,8 @@ class HybridProfessorAudioEngine internal constructor(
     private val cloudTtsProvider: suspend (text: String, language: AppLanguage) -> CloudTtsResult,
     dispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val diskCacheDir: File? = null,
-    private val offlineOnlyMode: Boolean = false
+    private val offlineOnlyMode: Boolean = false,
+    private val ioDispatcher: CoroutineDispatcher = dispatcher
 ) {
     constructor(
         context: Context,
@@ -1439,7 +1441,8 @@ class HybridProfessorAudioEngine internal constructor(
         cloudTtsProvider = cloudTtsProvider,
         dispatcher = Dispatchers.Main.immediate,
         diskCacheDir = File(context.applicationContext.cacheDir, "professor_tts_cache"),
-        offlineOnlyMode = true
+        offlineOnlyMode = true,
+        ioDispatcher = Dispatchers.IO
     )
 
     private val engineScope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -2127,13 +2130,22 @@ class HybridProfessorAudioEngine internal constructor(
         val cacheKey = buildAudioCacheKey(text, language)
         cloudPlaybackJob = engineScope.launch {
             try {
-                val cachedPayload = readCachedCloudAudio(cacheKey)
+                val cachedPayload = synchronized(memoryAudioCache) { memoryAudioCache[cacheKey] }
+                    ?: if (diskCacheDir != null) {
+                        withContext(ioDispatcher) { readCachedCloudAudio(cacheKey) }
+                    } else {
+                        null
+                    }
                 val result = if (cachedPayload != null) {
                     CloudTtsResult.Success(cachedPayload)
                 } else {
                     cloudTtsProvider(text, language).also { res ->
                         if (res is CloudTtsResult.Success && res.payload.bytes.size > 44) {
-                            writeCachedCloudAudio(cacheKey, res.payload)
+                            if (diskCacheDir != null) {
+                                withContext(ioDispatcher) { writeCachedCloudAudio(cacheKey, res.payload) }
+                            } else {
+                                writeCachedCloudAudio(cacheKey, res.payload)
+                            }
                         }
                     }
                 }
@@ -2500,6 +2512,9 @@ class HybridProfessorAudioEngine internal constructor(
     fun release() {
         isSelfTestActive = false
         stopInternal(resetQueue = true)
+        synchronized(memoryAudioCache) {
+            memoryAudioCache.clear()
+        }
         driver.release()
         engineScope.cancel()
     }

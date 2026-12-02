@@ -342,4 +342,12 @@ interface DocumentIntelligenceDao {
 
     @Query("DELETE FROM teaching_duplicate_findings")
     suspend fun deleteAllTeachingDuplicateFindings()
+
+    @androidx.room.Transaction
+    suspend fun deleteSubjectIntelligenceAtomically(subjectId: String) {
+        deleteKnowledgeMapsForSubject(subjectId)
+        deleteTopicsForSubject(subjectId)
+        deleteCoverageForSubject(subjectId)
+        deleteExplanationsForSubject(subjectId)
+    }
 }

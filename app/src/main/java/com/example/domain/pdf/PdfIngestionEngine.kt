@@ -71,6 +71,8 @@ class PdfIngestionEngine(
     private val aiService: StudyAiService,
     private val docIntelligenceDao: DocumentIntelligenceDao? = null
 ) {
+    private val inFlightUriKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     /**
      * Incrementally ingests one or multiple study files into a subject without losing
      * previously analyzed files or artifacts. Supports replacing an existing file ID
@@ -85,6 +87,7 @@ class PdfIngestionEngine(
         replaceFileId: String? = null,
         onProgress: (IngestionProgress) -> Unit
     ): IngestionSummary {
+        val uniqueUris = uris.distinctBy { it.toString() }
         val existingFiles = localDao.getPdfFiles(subjectId)
         var nextOrder = (existingFiles.maxOfOrNull { it.sortOrder } ?: -1) + 1
         val failed = mutableListOf<Pair<String, String>>()
@@ -93,10 +96,15 @@ class PdfIngestionEngine(
         var lastAutoOcrError: Throwable? = null
         var anyAutoOcrSucceeded = false
 
-        uris.forEachIndexed { index, uri ->
+        uniqueUris.forEachIndexed { index, uri ->
             currentCoroutineContext().ensureActive()
-            val baseFraction = index.toFloat() / uris.size.coerceAtLeast(1)
-            val stepSize = 1f / uris.size.coerceAtLeast(1)
+            val uriLockKey = "$subjectId|${uri}|${replaceFileId.orEmpty()}"
+            if (!inFlightUriKeys.add(uriLockKey)) {
+                Log.i(INGEST_TAG, "Skipping duplicate in-flight ingestion for $uri")
+                return@forEachIndexed
+            }
+            val baseFraction = index.toFloat() / uniqueUris.size.coerceAtLeast(1)
+            val stepSize = 1f / uniqueUris.size.coerceAtLeast(1)
             var displayName = "PDF #${index + 1}"
 
             try {
@@ -625,13 +633,15 @@ class PdfIngestionEngine(
                 throw e
             } catch (e: Exception) {
                 failed.add(displayName to (e.localizedMessage ?: "CORRUPTED"))
+            } finally {
+                inFlightUriKeys.remove(uriLockKey)
             }
         }
 
         onProgress(
             IngestionProgress(
-                currentFileIndex = uris.size,
-                totalFiles = uris.size,
+                currentFileIndex = uniqueUris.size,
+                totalFiles = uniqueUris.size,
                 currentFileName = "",
                 stage = IngestionStage.COMPLETE,
                 fraction = 1f,

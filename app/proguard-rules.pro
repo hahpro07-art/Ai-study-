@@ -1,33 +1,54 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# ScholarAI Production R8 / ProGuard Rules
+# Preserves Firebase, Firestore, Gemini AI Logic, Credential Manager, Room, WorkManager,
+# PDFBox-Android, Coroutines, and Android TTS/SpeechRecognizer under full R8 minification.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
-
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
-
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+-keepattributes SourceFile,LineNumberTable
+-keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,AnnotationDefault
 
 # Preserve Android TextToSpeech, SpeechRecognizer, and AudioFocus callbacks in Release APKs
 -keep class android.speech.tts.** { *; }
 -keep class android.speech.** { *; }
 -keep class com.example.domain.voice.** { *; }
 
-# Preserve AI structured models and Room entities for serialization and Firebase AI Logic
+# Preserve AI structured models, Room entities/DAOs, backup DTOs, and PDF/domain models
 -keep class com.example.data.ai.** { *; }
 -keep class com.example.data.local.** { *; }
 -keep class com.example.data.remote.** { *; }
--keepattributes Signature, InnerClasses, EnclosingMethod
+-keep class com.example.domain.backup.** { *; }
+-keep class com.example.domain.pdf.** { *; }
+-keep class com.example.domain.intelligence.** { *; }
 
+# Firebase Firestore / Auth / App Check / AI Logic (reflection & serialization safety)
+-keepattributes *Annotation*
+-keep class com.google.firebase.** { *; }
+-keep class com.google.android.gms.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-keep class androidx.credentials.** { *; }
+-keepclassmembers class * {
+    @com.google.firebase.firestore.PropertyName <fields>;
+    @com.google.firebase.firestore.PropertyName <methods>;
+}
+
+# AndroidX Room generated implementations
+-keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao class * { *; }
+
+# AndroidX WorkManager workers (reflection instantiation)
+-keep public class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}
+
+# PDFBox-Android & optional crypto/awt references
+-keep class com.tom_roush.pdfbox.** { *; }
+-keep class com.tom_roush.fontbox.** { *; }
+-dontwarn com.tom_roush.pdfbox.**
+-dontwarn com.tom_roush.fontbox.**
+-dontwarn org.bouncycastle.**
+-dontwarn java.awt.**
+-dontwarn javax.imageio.**
+
+# Kotlin Coroutines & Metadata
+-keepclassmembers class kotlinx.coroutines.android.AndroidDispatcherFactory { *; }
+-keepclassmembers class kotlinx.coroutines.android.AndroidExceptionPreHandler { *; }
+-dontwarn kotlinx.coroutines.**

@@ -569,8 +569,40 @@ class InFlightRequestCoordinator {
 
     private val mutex = Mutex()
     private val inFlightKeys = ConcurrentHashMap.newKeySet<String>()
+    private val activeJobs = ConcurrentHashMap<String, kotlinx.coroutines.Job>()
 
     fun tryAcquire(key: String): Boolean = inFlightKeys.add(key)
+
+    fun trackJob(key: String, job: kotlinx.coroutines.Job) {
+        val previous = activeJobs.put(key, job)
+        if (previous != null && previous !== job && previous.isActive) {
+            previous.cancel()
+        }
+        job.invokeOnCompletion {
+            activeJobs.remove(key, job)
+        }
+    }
+
+    fun cancelKey(key: String) {
+        activeJobs.remove(key)?.cancel()
+        inFlightKeys.remove(key)
+    }
+
+    fun cancelByPrefix(prefix: String) {
+        val keysToCancel = activeJobs.keys.filter { it.startsWith(prefix) } +
+            inFlightKeys.filter { it.startsWith(prefix) }
+        keysToCancel.distinct().forEach { key ->
+            activeJobs.remove(key)?.cancel()
+            inFlightKeys.remove(key)
+        }
+    }
+
+    fun cancelAll() {
+        val snapshot = activeJobs.values.toList()
+        activeJobs.clear()
+        inFlightKeys.clear()
+        snapshot.forEach { it.cancel() }
+    }
 
     fun release(key: String) {
         inFlightKeys.remove(key)

@@ -992,7 +992,7 @@ class StudyAiService(
                         responseSchemaKey = schemaKey,
                         maxOutputTokens = maxOutputTokensLimit,
                         thinkingBudget = primaryThinking.thinkingBudget,
-                        maxCascadeModels = 6,
+                        maxCascadeModels = MAX_CASCADE_CANDIDATES,
                         onAttemptFailed = { failedModel, statusCode, errMsg ->
                             restAttemptCount++
                             emitUsageValues(
@@ -1087,7 +1087,7 @@ class StudyAiService(
                                 responseSchemaKey = schemaKey,
                                 maxOutputTokens = maxOutputTokensLimit,
                                 thinkingBudget = primaryThinking.thinkingBudget,
-                                maxCascadeModels = 6
+                                maxCascadeModels = 2
                             )
                         }
                     }.getOrNull()
@@ -1442,7 +1442,7 @@ class StudyAiService(
                         textPrompt = textPrompt,
                         maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
                         thinkingBudget = primaryThinking.thinkingBudget,
-                        maxCascadeModels = 10,
+                        maxCascadeModels = MAX_CASCADE_CANDIDATES,
                         onAttemptFailed = { failedModel, statusCode, errMsg ->
                             restRetryAttempt++
                             emitUsageValues(
@@ -1495,7 +1495,7 @@ class StudyAiService(
                             )
                         }
                     ),
-                    firstItemTimeoutMs = 95_000L,
+                    firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS,
                     idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
                     maxTotalDurationMs = STREAM_MAX_TOTAL_DURATION_MS
                 ) { partial ->
@@ -1537,8 +1537,16 @@ class StudyAiService(
                 throw IncompleteStreamException(accumulatedRest.toString(), restFinishReason, restError)
             }
 
-            // If primary stream stalled/errored with < 120 chars, discard stub and retry cleanly on compact fallback
-            if (restFailed && accumulatedRest.length < 120) {
+            // If primary stream stalled/errored with < 120 chars AND had heavy inline media (not quota/400), retry cleanly on compact fallback
+            val restHttpCode = (restError as? GeminiApiHttpException)?.statusCode
+            val canRetryCompactRest = restFailed &&
+                accumulatedRest.length < 120 &&
+                primaryParts.isNotEmpty() &&
+                restHttpCode != 400 &&
+                restHttpCode != 401 &&
+                restHttpCode != 403 &&
+                restHttpCode != 429
+            if (canRetryCompactRest) {
                 if (!isOnlineProvider()) {
                     throw restError ?: java.io.IOException("Device is offline.")
                 }
@@ -1557,7 +1565,7 @@ class StudyAiService(
                             textPrompt = textPrompt,
                             maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
                             thinkingBudget = null,
-                            maxCascadeModels = 10,
+                            maxCascadeModels = 2,
                             onCompleted = { usedModel, usage ->
                                 restModelUsed = usedModel
                                 restFinishReason = usage.finishReason
@@ -1588,7 +1596,7 @@ class StudyAiService(
                                 )
                             }
                         ),
-                        firstItemTimeoutMs = 95_000L,
+                        firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS,
                         idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
                         maxTotalDurationMs = STREAM_MAX_TOTAL_DURATION_MS
                     ) { partial ->
@@ -2203,7 +2211,7 @@ class StudyAiService(
                         readTimeoutMs = perRequestReadTimeout,
                         maxOutputTokens = 4096,
                         thinkingBudget = resolvedThinking.thinkingBudget,
-                        maxCascadeModels = 10,
+                        maxCascadeModels = MAX_CASCADE_CANDIDATES,
                         onAttemptFailed = { failedModel, statusCode, errMsg ->
                             emitUsageValues(
                                 modelId = failedModel,
@@ -2279,7 +2287,8 @@ class StudyAiService(
             } else {
                 compactInlinePart
             }
-            val compactParsed = if (retryPart.bytes.isNotEmpty()) {
+            val firstHttpCode = (firstError as? GeminiApiHttpException)?.statusCode
+            val compactParsed = if (retryPart.bytes.isNotEmpty() && firstHttpCode != 429 && firstHttpCode != 401 && firstHttpCode != 403) {
                 try {
                     val compactRes = withTimeout(FALLBACK_TIMEOUT_MS.coerceAtLeast(22_000L)) {
                         GeminiDirectRestClient.generateContent(
@@ -2291,7 +2300,7 @@ class StudyAiService(
                             readTimeoutMs = 20_000,
                             maxOutputTokens = 4096,
                             thinkingBudget = null,
-                            maxCascadeModels = 10
+                            maxCascadeModels = 2
                         )
                     }
                     val parsed = parseOcrOutcome(compactRes.text, compactRes.modelUsed)

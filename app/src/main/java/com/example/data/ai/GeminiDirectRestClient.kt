@@ -5,6 +5,9 @@ import android.util.Log
 import com.example.core.AiFallbackPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -574,8 +577,36 @@ object GeminiDirectRestClient {
         return AiFallbackPolicy.orderByQuotaAvailability(merged)
     }
 
-    private fun isFallbackableHttpStatus(code: Int): Boolean =
-        code == 400 || code == 404 || code == 408 || code == 429 || code == 500 || code == 502 || code == 503 || code == 504
+    internal const val MAX_ALLOWED_CASCADE_MODELS = 5
+
+    internal fun capCascadeCandidates(
+        candidates: List<String>,
+        maxCascadeModels: Int
+    ): List<String> = candidates.take(maxCascadeModels.coerceIn(1, MAX_ALLOWED_CASCADE_MODELS))
+
+    internal fun shouldAttemptUnaryRescue(
+        lastError: Throwable?,
+        hadPartialOutput: Boolean
+    ): Boolean {
+        if (hadPartialOutput) return false
+        if (lastError == null) return true
+        if (lastError is CancellationException && lastError !is kotlinx.coroutines.TimeoutCancellationException) {
+            return false
+        }
+        if (lastError is java.net.UnknownHostException || lastError is java.net.ConnectException) {
+            return false
+        }
+        if (lastError is GeminiApiHttpException) {
+            val code = lastError.statusCode
+            if (code == 400 || code == 401 || code == 403 || code == 429) {
+                return false
+            }
+        }
+        return true
+    }
+
+    internal fun isFallbackableHttpStatus(code: Int): Boolean =
+        code == 404 || code == 408 || code == 429 || code == 500 || code == 502 || code == 503 || code == 504
 
     private fun isInvalidApiKeyError(code: Int, errorMessage: String): Boolean =
         code == 401 || code == 403 ||
@@ -731,13 +762,16 @@ object GeminiDirectRestClient {
         ).toString()
 
         val primaryRequestedModel = modelCandidates.firstOrNull()?.trim().orEmpty()
-        val resolvedCandidates = resolveTextModelCandidatesFast(cleanKey, modelCandidates)
-            .take(maxOf(maxCascadeModels, 10))
+        val resolvedCandidates = capCascadeCandidates(
+            resolveTextModelCandidatesFast(cleanKey, modelCandidates),
+            maxCascadeModels
+        )
         var lastError: Throwable? = null
         val boundedReadTimeout = readTimeoutMs.coerceIn(10_000, 60_000)
         val failedInCascade = HashSet<String>()
 
         for ((index, modelId) in resolvedCandidates.withIndex()) {
+            currentCoroutineContext().ensureActive()
             if (shouldSkipRedundantRoutedAlias(modelId, failedInCascade)) {
                 Log.i(REST_TAG, "Skipping redundant compatibility-routed alias $modelId because its target backend already failed in this cascade")
                 continue
@@ -752,11 +786,13 @@ object GeminiDirectRestClient {
                 null
             }
             while (endpointIdx < endpoints.size && attempt <= 2) {
+                currentCoroutineContext().ensureActive()
                 var conn: HttpURLConnection? = null
+                var cancelHandle: kotlinx.coroutines.DisposableHandle? = null
                 try {
                     val bodyToSend = buildBody(useJsonMime, activeThinkingBudget)
                     val url = URL(endpoints[endpointIdx])
-                    conn = (url.openConnection() as HttpURLConnection).apply {
+                    val opened = (url.openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         doOutput = true
                         connectTimeout = 10_000
@@ -764,12 +800,16 @@ object GeminiDirectRestClient {
                         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                         setRequestProperty("x-goog-api-key", cleanKey)
                     }
-                    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                    conn = opened
+                    cancelHandle = currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion { cause ->
+                        if (cause != null) runCatching { opened.disconnect() }
+                    }
+                    OutputStreamWriter(opened.outputStream, Charsets.UTF_8).use { writer ->
                         writer.write(bodyToSend)
                         writer.flush()
                     }
-                    val code = conn.responseCode
-                    val body = readStreamText(if (code in 200..299) conn.inputStream else conn.errorStream)
+                    val code = opened.responseCode
+                    val body = readStreamText(if (code in 200..299) opened.inputStream else opened.errorStream)
                     if (code !in 200..299) {
                         val errMsg = parseErrorMessage(body, code)
                         val httpEx = GeminiApiHttpException(code, errMsg)
@@ -891,6 +931,8 @@ object GeminiDirectRestClient {
                     if (isOfflineOrDns) throw e
                     break
                 } finally {
+                    cancelHandle?.dispose()
+                    cancelHandle = null
                     conn?.disconnect()
                 }
             }
@@ -1187,13 +1229,16 @@ object GeminiDirectRestClient {
         ).toString()
 
         val primaryRequestedModel = modelCandidates.firstOrNull()?.trim().orEmpty()
-        val resolvedCandidates = resolveTextModelCandidatesFast(cleanKey, modelCandidates)
-            .take(maxOf(maxCascadeModels, 10))
+        val resolvedCandidates = capCascadeCandidates(
+            resolveTextModelCandidatesFast(cleanKey, modelCandidates),
+            maxCascadeModels
+        )
         var lastError: Throwable? = null
         var succeeded = false
         val failedInCascade = HashSet<String>()
 
         for (modelId in resolvedCandidates) {
+            currentCoroutineContext().ensureActive()
             if (shouldSkipRedundantRoutedAlias(modelId, failedInCascade)) {
                 Log.i(REST_TAG, "Skipping redundant compatibility-routed streaming alias $modelId because its target backend already failed in this cascade")
                 continue
@@ -1205,6 +1250,7 @@ object GeminiDirectRestClient {
                 querySuffix = "?alt=sse"
             )
             var conn: HttpURLConnection? = null
+            var cancelHandle: kotlinx.coroutines.DisposableHandle? = null
             val accumulated = StringBuilder()
             var latestUsage = RestUsage()
             var latestFinishReason = ""
@@ -1217,10 +1263,11 @@ object GeminiDirectRestClient {
             var epIdx = 0
 
             while (epIdx < streamEndpoints.size) {
+                currentCoroutineContext().ensureActive()
                 val endpointUrl = streamEndpoints[epIdx]
                 try {
                     val url = URL(endpointUrl)
-                    conn = (url.openConnection() as HttpURLConnection).apply {
+                    val opened = (url.openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         doOutput = true
                         connectTimeout = 9_000
@@ -1230,13 +1277,17 @@ object GeminiDirectRestClient {
                         setRequestProperty("Accept", "text/event-stream")
                         setRequestProperty("x-goog-api-key", cleanKey)
                     }
-                    OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                    conn = opened
+                    cancelHandle = currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion { cause ->
+                        if (cause != null) runCatching { opened.disconnect() }
+                    }
+                    OutputStreamWriter(opened.outputStream, Charsets.UTF_8).use { writer ->
                         writer.write(buildStreamBody(activeBudget))
                         writer.flush()
                     }
-                    val code = conn.responseCode
+                    val code = opened.responseCode
                     if (code !in 200..299) {
-                        val errBody = readStreamText(conn.errorStream)
+                        val errBody = readStreamText(opened.errorStream)
                         val errMsg = parseErrorMessage(errBody, code)
                         val httpEx = GeminiApiHttpException(code, errMsg)
                         lastError = httpEx
@@ -1287,6 +1338,7 @@ object GeminiDirectRestClient {
                     BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
                         var line: String?
                         while (reader.readLine().also { line = it } != null) {
+                            currentCoroutineContext().ensureActive()
                             val trimmed = line?.trim().orEmpty()
                             if (!trimmed.startsWith("data:")) continue
                             val jsonStr = trimmed.removePrefix("data:").trim()
@@ -1365,6 +1417,8 @@ object GeminiDirectRestClient {
                     if (accumulated.isNotBlank() || isOfflineOrDns) throw e
                     break
                 } finally {
+                    cancelHandle?.dispose()
+                    cancelHandle = null
                     conn?.disconnect()
                     conn = null
                 }
@@ -1372,22 +1426,28 @@ object GeminiDirectRestClient {
             if (succeeded) break
         }
 
-        // If SSE streaming encountered 503/network buffering issues across candidates, rescue via unary generateContent
-        if (!succeeded) {
-            val unaryRescue = runCatching {
+        // Only rescue via unary generateContent on transient SSE transport/503 failure — never after 400/401/403/429/offline/cancel
+        if (!succeeded && shouldAttemptUnaryRescue(lastError, hadPartialOutput = false)) {
+            currentCoroutineContext().ensureActive()
+            val unaryRescue = try {
                 generateContent(
                     apiKey = cleanKey,
-                    modelCandidates = resolvedCandidates,
+                    modelCandidates = resolvedCandidates.take(1),
                     inlineParts = inlineParts,
                     textPrompt = textPrompt,
                     responseSchemaKey = null,
-                    readTimeoutMs = 50_000,
+                    readTimeoutMs = 30_000,
                     maxOutputTokens = maxOutputTokens,
                     thinkingBudget = thinkingBudget,
-                    maxCascadeModels = 2,
+                    maxCascadeModels = 1,
                     onAttemptFailed = onAttemptFailed
                 )
-            }.getOrNull()
+            } catch (e: CancellationException) {
+                if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                null
+            } catch (_: Exception) {
+                null
+            }
             if (unaryRescue != null && unaryRescue.text.isNotBlank()) {
                 emit(unaryRescue.text)
                 onCompleted(unaryRescue.modelUsed, unaryRescue.usage)

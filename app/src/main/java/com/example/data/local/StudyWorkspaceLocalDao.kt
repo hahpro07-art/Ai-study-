@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -12,11 +13,17 @@ interface StudyWorkspaceLocalDao {
     @Query("SELECT * FROM local_subjects ORDER BY updatedAtMillis DESC, createdAtMillis DESC")
     fun observeSubjects(): Flow<List<LocalSubjectEntity>>
 
+    @Query("SELECT * FROM local_subjects")
+    suspend fun getAllSubjectsSnapshot(): List<LocalSubjectEntity>
+
     @Query("SELECT * FROM local_subjects WHERE id = :subjectId LIMIT 1")
     suspend fun getSubjectById(subjectId: String): LocalSubjectEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSubject(subject: LocalSubjectEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSubjects(subjects: List<LocalSubjectEntity>)
 
     @Query(
         "UPDATE local_subjects SET title = :title, description = :description, " +
@@ -484,5 +491,24 @@ interface StudyWorkspaceLocalDao {
 
     @Query("DELETE FROM document_ai_memory")
     suspend fun deleteAllDocumentAiMemories()
+
+    @Transaction
+    suspend fun deleteSubjectWorkspaceAtomically(subjectId: String) {
+        deleteArtifactsBySubject(subjectId)
+        deleteFlashcardsBySubject(subjectId)
+        deleteQuizResultsBySubject(subjectId)
+        deleteChatMessagesBySubject(subjectId)
+        deleteConversationsBySubject(subjectId)
+        deleteChunkEmbeddingsForSubject(subjectId)
+        deleteActivitiesBySubject(subjectId)
+        deleteTopicMasteryBySubject(subjectId)
+        invalidateSubjectAnalysisCache(subjectId)
+        deleteSubjectMemory(subjectId)
+        deleteCourseTopicsBySubject(subjectId)
+        deleteExtractionReport(subjectId)
+        deleteAutonomousSession(subjectId)
+        deleteDocumentAiMemoryBySubject(subjectId)
+        deleteSubject(subjectId)
+    }
 }
 

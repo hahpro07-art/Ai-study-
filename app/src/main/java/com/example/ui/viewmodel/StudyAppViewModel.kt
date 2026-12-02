@@ -426,7 +426,7 @@ class StudyAppViewModel(
 
     val subjectPdfFiles: StateFlow<List<PdfFileEntity>> = activeSubjectIdFlow
         .flatMapLatest { sid ->
-            if (sid.isNullOrBlank()) flowOf(emptyList()) else localDao.observePdfFiles(sid)
+            if (sid.isNullOrBlank()) flowOf(emptyList()) else localDao.observePdfFiles(sid).distinctUntilChanged()
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
@@ -454,7 +454,7 @@ class StudyAppViewModel(
         .flatMapLatest { fid ->
             val repo = annotationRepository
             if (fid.isNullOrBlank() || repo == null) flowOf(emptyList())
-            else repo.observeAnnotationsForFile(fid)
+            else repo.observeAnnotationsForFile(fid).distinctUntilChanged()
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
@@ -464,7 +464,7 @@ class StudyAppViewModel(
     val activeDocumentAiMemory: StateFlow<DocumentAiMemory?> = selectedPdfFileIdFlow
         .flatMapLatest { fid ->
             if (fid.isNullOrBlank()) flowOf(null)
-            else cloudRepo.observeDocumentAiMemory(fid)
+            else cloudRepo.observeDocumentAiMemory(fid).distinctUntilChanged()
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
@@ -816,23 +816,48 @@ class StudyAppViewModel(
     }
 
     fun closeSubject() {
+        val closingSubjectId = _workspace.value.activeSubjectId
         autonomousObserversJob?.cancel()
         autonomousObserversJob = null
+        syllabusPipelineJob?.cancel()
+        syllabusPipelineJob = null
+        tutorTurnJob?.cancel()
+        tutorTurnJob = null
+        lessonPrefetchJob?.cancel()
+        lessonPrefetchJob = null
+        professorActionJob?.cancel()
+        professorActionJob = null
+        autopilotAdvanceJob?.cancel()
+        autopilotAdvanceJob = null
+        deepTopicTeachingJob?.cancel()
+        deepTopicTeachingJob = null
+        duplicateAnalysisJob?.cancel()
+        duplicateAnalysisJob = null
+        selectPdfPageJob?.cancel()
+        selectPdfPageJob = null
+        scrollPageSettleJob?.cancel()
+        scrollPageSettleJob = null
+        if (!closingSubjectId.isNullOrBlank()) {
+            requestCoordinator.cancelByPrefix("chat:$closingSubjectId")
+            requestCoordinator.cancelByPrefix("mode:$closingSubjectId:")
+        }
+        // Release native PdfRenderer handles and trim cached bitmaps promptly when exiting a subject workspace
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { pageRenderer.closeAllSessions() }
+            runCatching { pageRenderer.renderCache.trimToFraction(0.35f) }
+        }
         _autonomousTutorState.value = AutonomousTutorUiState()
         _docIntelControl.update {
             it.copy(
                 activeExplanationId = null,
                 activeExplanationOverride = null,
                 indexingError = null,
-                teachingError = null
+                teachingError = null,
+                isTeachingTopic = false
             )
         }
-        _workspace.update { prev ->
-            WorkspaceUiState(
-                generatingStudyKeys = prev.generatingStudyKeys,
-                streamingStudyTextByKey = prev.streamingStudyTextByKey,
-                studyErrorByKey = prev.studyErrorByKey
-            )
+        _workspace.update {
+            WorkspaceUiState()
         }
     }
 
@@ -2213,7 +2238,7 @@ class StudyAppViewModel(
         val scopeLabel = subjectPdfFiles.value.firstOrNull { it.id == scopeId }?.displayName
             ?: if (preferences.value.language == AppLanguage.AR) "جميع الملفات" else "All Files"
 
-        viewModelScope.launch {
+        val job = viewModelScope.launch {
             updateModeGenerationState(
                 subjectId = subjectId,
                 mode = mode,
@@ -2897,6 +2922,7 @@ class StudyAppViewModel(
                 requestCoordinator.release(reqKey)
             }
         }
+        requestCoordinator.trackJob(reqKey, job)
     }
 
     // --- INTERACTIVE PROFESSOR SMARTBOARD DIALOGUE ---
@@ -3390,8 +3416,10 @@ class StudyAppViewModel(
         val reqKey = "homework_solve"
         if (!requestCoordinator.tryAcquire(reqKey)) return
 
-        viewModelScope.launch {
-            if (!networkMonitor.isCurrentlyOnline()) {
+        requestCoordinator.trackJob(
+            reqKey,
+            viewModelScope.launch {
+                if (!networkMonitor.isCurrentlyOnline()) {
                 requestCoordinator.release(reqKey)
                 _solverState.value = HomeworkSolverUiState(
                     isSolving = false,
@@ -3460,7 +3488,7 @@ class StudyAppViewModel(
             } finally {
                 requestCoordinator.release(reqKey)
             }
-        }
+        })
     }
 
     fun askHomeworkFollowUp(question: String) {
@@ -3731,8 +3759,10 @@ class StudyAppViewModel(
             ?: _workspace.value.selectedSnippet.takeIf { it.isNotBlank() }
         lastTutorPromptBySubject[subjectId] = cleanQuestion to snippet
 
-        viewModelScope.launch {
-            if (!networkMonitor.isCurrentlyOnline()) {
+        requestCoordinator.trackJob(
+            reqKey,
+            viewModelScope.launch {
+                if (!networkMonitor.isCurrentlyOnline()) {
                 requestCoordinator.release(reqKey)
                 _workspace.update {
                     it.copy(
@@ -4058,7 +4088,7 @@ class StudyAppViewModel(
             } finally {
                 requestCoordinator.release(reqKey)
             }
-        }
+        })
     }
 
     fun clearSubjectChat() {
@@ -7530,6 +7560,18 @@ class StudyAppViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        requestCoordinator.cancelAll()
+        examTimerJob?.cancel()
+        autonomousObserversJob?.cancel()
+        syllabusPipelineJob?.cancel()
+        tutorTurnJob?.cancel()
+        lessonPrefetchJob?.cancel()
+        professorActionJob?.cancel()
+        autopilotAdvanceJob?.cancel()
+        pdfIngestionJob?.cancel()
+        selectPdfPageJob?.cancel()
+        scrollPageSettleJob?.cancel()
+        annotationSyncDebounceJob?.cancel()
         knowledgeMapIndexingJob?.cancel()
         deepTopicTeachingJob?.cancel()
         duplicateAnalysisJob?.cancel()

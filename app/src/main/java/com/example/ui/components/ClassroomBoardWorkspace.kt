@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -971,11 +972,28 @@ private fun EmbeddedProfessorBay(
                 }
             }
 
+            val liveFlows = presentation.liveAudioFlows
+            val liveViseme = if (liveFlows != null) {
+                liveFlows.activeViseme.collectAsStateWithLifecycle().value
+            } else {
+                presentation.effectiveViseme
+            }
+            val liveAmplitude = if (liveFlows != null) {
+                liveFlows.audioAmplitude.collectAsStateWithLifecycle().value
+            } else {
+                presentation.effectiveAudioAmplitude
+            }
+            val liveMicRms = if (liveFlows != null) {
+                liveFlows.studentMicRms.collectAsStateWithLifecycle().value
+            } else {
+                studentMicRms
+            }
+
             AnimatedTutorStudioCard(
                 expression = presentation.professorExpression,
-                viseme = presentation.effectiveViseme,
-                audioAmplitude = presentation.effectiveAudioAmplitude,
-                studentMicRms = studentMicRms,
+                viseme = if (presentation.isSpeaking) liveViseme else com.example.domain.voice.MouthViseme.CLOSED,
+                audioAmplitude = if (presentation.isSpeaking) liveAmplitude else 0f,
+                studentMicRms = liveMicRms,
                 isSpeaking = presentation.isSpeaking,
                 isListening = presentation.isListening,
                 isThinking = presentation.isThinking,
@@ -1032,8 +1050,11 @@ private fun SmartboardStageArea(
         presentation.activeSegmentIndex >= 0 -> presentation.activeSegmentIndex
         else -> state.activeSegmentIndexSaved.coerceAtLeast(0)
     }
+    val liveSegmentProgress = presentation.liveAudioFlows?.let { flows ->
+        flows.segmentProgress.collectAsStateWithLifecycle().value
+    } ?: presentation.segmentProgress
     val effectiveSegProgress = if (presentation.isSpeaking) {
-        presentation.segmentProgress
+        liveSegmentProgress
     } else if (activeBoard != null && effectiveSegIndex in activeBoard.spokenSegmentIndices) {
         1f
     } else {

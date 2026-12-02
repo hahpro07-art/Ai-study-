@@ -31,6 +31,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -963,8 +964,20 @@ class AutonomousTutorAiClient(
                     readTimeoutMs = 32_000
                 )
             }
-            if (pair != null) {
-                val bmp = BitmapFactory.decodeByteArray(pair.first, 0, pair.first.size)
+            if (pair != null && pair.first.isNotEmpty()) {
+                val rawBytes = pair.first
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+                var sampleSize = 1
+                val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                while (maxDim > 0 && maxDim / sampleSize > 1280) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.RGB_565
+                }
+                val bmp = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
                 if (bmp != null) return bmp
             }
             throw IllegalStateException(
@@ -1250,6 +1263,7 @@ class AutonomousTutorAiClient(
             try {
                 return AiRequestRetryPolicy.executeWithRetry(
                     maxAttempts = 2,
+                    shouldFastFailOnQuota = true,
                     onRetry = { attempt, cat, delayMs ->
                         retried = true
                         retryReason = cat.name
@@ -1267,7 +1281,8 @@ class AutonomousTutorAiClient(
                             inlineParts = emptyList(),
                             textPrompt = prompt,
                             responseSchemaKey = null,
-                            readTimeoutMs = boundedTimeoutMs.toInt()
+                            readTimeoutMs = boundedTimeoutMs.toInt(),
+                            maxCascadeModels = if (attempt == 0) 3 else 2
                         )
                     }
                     val extracted = extractJsonObject(res.text)
@@ -1312,11 +1327,12 @@ class AutonomousTutorAiClient(
             throw customKeyError ?: IOException("Device is offline — internet connection is required.")
         }
 
-        // Resilient Firebase AI Logic full-catalog cascade across ALL active Gemini versions
-        val firebaseCandidates = AiFallbackPolicy.buildCandidateModelIds(selectedModel)
+        // Resilient Firebase AI Logic bounded cascade (primary + up to 2 fallbacks)
+        val firebaseCandidates = AiFallbackPolicy.buildCandidateModelIds(selectedModel).take(3)
         var lastError: Throwable? = customKeyError
 
         for ((modelIdx, modelId) in firebaseCandidates.withIndex()) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             if (!isOnlineProvider()) {
                 lastError = IOException("Connection lost during $taskLabel.")
                 break

@@ -129,18 +129,28 @@ import org.json.JSONArray
  * - Smartboard active linked elements & progressive drawing progress
  * - Audio playback state & active segment index
  */
+@androidx.compose.runtime.Stable
+data class ClassroomLiveAudioFlows(
+    val segmentProgress: kotlinx.coroutines.flow.StateFlow<Float>,
+    val audioAmplitude: kotlinx.coroutines.flow.StateFlow<Float>,
+    val activeViseme: kotlinx.coroutines.flow.StateFlow<MouthViseme>,
+    val studentMicRms: kotlinx.coroutines.flow.StateFlow<Float>
+)
+
+@androidx.compose.runtime.Stable
 data class ClassroomPresentationState(
     val professorExpression: TutorExpression,
-    val effectiveViseme: MouthViseme,
-    val effectiveAudioAmplitude: Float,
+    val effectiveViseme: MouthViseme = MouthViseme.CLOSED,
+    val effectiveAudioAmplitude: Float = 0f,
     val isSpeaking: Boolean,
     val isListening: Boolean,
     val isThinking: Boolean,
     val activeSegmentIndex: Int,
     val activeSegment: SpokenBoardSegment?,
     val activeLinkedElementIds: Set<String>,
-    val segmentProgress: Float,
-    val stageFocus: TutorStageFocus
+    val segmentProgress: Float = 0f,
+    val stageFocus: TutorStageFocus,
+    val liveAudioFlows: ClassroomLiveAudioFlows? = null
 )
 
 /**
@@ -228,14 +238,20 @@ fun AutonomousTutorStudioPane(
     val selectedVoiceId by audioEngine.selectedVoiceId.collectAsStateWithLifecycle()
     val activeSegmentIndex by audioEngine.activeSegmentIndex.collectAsStateWithLifecycle()
     val activeSegment by audioEngine.activeSegment.collectAsStateWithLifecycle()
-    val segmentProgress by audioEngine.segmentProgress.collectAsStateWithLifecycle()
-    val audioAmplitude by audioEngine.audioAmplitude.collectAsStateWithLifecycle()
-    val activeViseme by audioEngine.activeViseme.collectAsStateWithLifecycle()
 
     val isListening by speechController.isListening.collectAsStateWithLifecycle()
-    val studentMicRms by speechController.rmsLevel.collectAsStateWithLifecycle()
     val partialSpeech by speechController.partialTranscript.collectAsStateWithLifecycle()
     val speechError by speechController.errorMessage.collectAsStateWithLifecycle()
+
+    // High-frequency 20Hz audio telemetry flows stay uncollected at pane root to eliminate full-screen recomposition
+    val liveAudioFlows = remember(audioEngine, speechController) {
+        ClassroomLiveAudioFlows(
+            segmentProgress = audioEngine.segmentProgress,
+            audioAmplitude = audioEngine.audioAmplitude,
+            activeViseme = audioEngine.activeViseme,
+            studentMicRms = speechController.rmsLevel
+        )
+    }
 
     var showCurriculumMap by rememberSaveable { mutableStateOf(false) }
     var showAudioDiagnostics by rememberSaveable { mutableStateOf(false) }
@@ -405,13 +421,11 @@ fun AutonomousTutorStudioPane(
         isSpeaking,
         activeSegmentIndex,
         activeSegment,
-        activeViseme,
-        audioAmplitude,
-        segmentProgress,
         effectiveStageFocus,
         state.checkpointQuestion,
         state.interruptStack,
-        state.tutorExpression
+        state.tutorExpression,
+        liveAudioFlows
     ) {
         val currentSegment = activeSegment
         val resolvedExpression = when {
@@ -425,23 +439,18 @@ fun AutonomousTutorStudioPane(
         }
         ClassroomPresentationState(
             professorExpression = resolvedExpression,
-            effectiveViseme = if (isSpeaking) activeViseme else MouthViseme.CLOSED,
-            effectiveAudioAmplitude = if (isSpeaking) audioAmplitude else 0f,
             isSpeaking = isSpeaking,
             isListening = isListening,
             isThinking = isTutorThinking,
             activeSegmentIndex = activeSegmentIndex,
             activeSegment = activeSegment,
             activeLinkedElementIds = activeSegment?.linkedElementIds?.toSet().orEmpty(),
-            segmentProgress = segmentProgress,
-            stageFocus = effectiveStageFocus
+            stageFocus = effectiveStageFocus,
+            liveAudioFlows = liveAudioFlows
         )
     }
 
     val activeLinkedElementIds = classroomState.activeLinkedElementIds
-    val effectiveExpression = classroomState.professorExpression
-    val effectiveViseme = classroomState.effectiveViseme
-    val effectiveAudioAmplitude = classroomState.effectiveAudioAmplitude
 
     Column(
         modifier = modifier
@@ -934,7 +943,7 @@ fun AutonomousTutorStudioPane(
             playbackState = playbackState,
             isMuted = isMuted,
             speechRate = speechRate,
-            segmentProgress = segmentProgress,
+            segmentProgressFlow = audioEngine.segmentProgress,
             hasSegments = state.segments.isNotEmpty(),
             diagnostics = diagnostics,
             voiceCount = availableVoices.size,
@@ -984,7 +993,7 @@ fun AutonomousTutorStudioPane(
             state = state,
             presentation = classroomState,
             playbackState = playbackState,
-            studentMicRms = studentMicRms,
+            studentMicRms = 0f,
             language = language,
             actions = effectiveClassroomActions,
             onPlayOrResumeVoice = {
@@ -1030,6 +1039,7 @@ fun AutonomousTutorStudioPane(
 
         // Preserve legacy single-turn Smartboard display if user generated a single turn before running 3-phase multi-board preparation
         if (state.classroomBoards.isEmpty() && state.boardElements.isNotEmpty()) {
+            val legacyProgress by audioEngine.segmentProgress.collectAsStateWithLifecycle()
             DynamicSmartboardCanvas(
                 elements = state.boardElements,
                 activeLinkedElementIds = activeLinkedElementIds,
@@ -1043,7 +1053,7 @@ fun AutonomousTutorStudioPane(
                 onClearBoard = onClearSmartboard,
                 segments = state.segments,
                 activeSegmentIndex = activeSegmentIndex,
-                segmentProgress = segmentProgress
+                segmentProgress = legacyProgress
             )
         }
 
@@ -1595,7 +1605,7 @@ private fun HybridAudioControlBar(
     playbackState: AudioPlaybackState,
     isMuted: Boolean,
     speechRate: Float,
-    segmentProgress: Float,
+    segmentProgressFlow: kotlinx.coroutines.flow.StateFlow<Float>,
     hasSegments: Boolean,
     diagnostics: com.example.domain.voice.AudioDiagnostics,
     voiceCount: Int,
@@ -1776,8 +1786,9 @@ private fun HybridAudioControlBar(
             }
 
             if (playbackState == AudioPlaybackState.PLAYING) {
+                val liveSegmentProgress by segmentProgressFlow.collectAsStateWithLifecycle()
                 LinearProgressIndicator(
-                    progress = { segmentProgress.coerceIn(0f, 1f) },
+                    progress = { liveSegmentProgress.coerceIn(0f, 1f) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(4.dp)

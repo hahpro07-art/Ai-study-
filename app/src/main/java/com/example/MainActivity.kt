@@ -227,6 +227,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         unregisterOemStylusBroadcastReceiver()
         stylusButtonController.reset()
+        stylusUiHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
@@ -703,8 +704,8 @@ private fun StudyAppShell(
                     if (savedExhausted.isNotEmpty()) {
                         com.example.core.AiFallbackPolicy.restoreExhaustedModels(savedExhausted)
                     }
+                    runCatching { com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(app) }
                 }
-                runCatching { com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(app) }
                 val aiService = StudyAiService(
                     customApiKeyProvider = { prefsRepo.getCustomGeminiApiKeyNow() },
                     isOnlineProvider = { networkMonitor.isCurrentlyOnline() },
@@ -797,38 +798,10 @@ private fun StudyAppShell(
 
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val aiUsageStats by viewModel.aiUsageStats.collectAsStateWithLifecycle()
-    val aiUsageLogs by viewModel.aiUsageLogs.collectAsStateWithLifecycle()
     val strings = remember(prefs.language) { stringsFor(prefs.language) }
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val subjectsState by viewModel.subjectsState.collectAsStateWithLifecycle()
-    val activitiesState by viewModel.activitiesState.collectAsStateWithLifecycle()
     val workspace by viewModel.workspace.collectAsStateWithLifecycle()
-    val subjectPdfFiles by viewModel.subjectPdfFiles.collectAsStateWithLifecycle()
-    val subjectPdfPages by viewModel.subjectPdfPages.collectAsStateWithLifecycle()
-    val subjectPdfChunks by viewModel.subjectPdfChunks.collectAsStateWithLifecycle()
-    val activeFileAnnotations by viewModel.activeFileAnnotations.collectAsStateWithLifecycle()
-    val activeDocumentAiMemory by viewModel.activeDocumentAiMemory.collectAsStateWithLifecycle()
-    val documentIntelligenceState by viewModel.documentIntelligenceState.collectAsStateWithLifecycle()
-    val penToolSettingsMap by viewModel.penToolSettingsMap.collectAsStateWithLifecycle()
-    val annotationHistoryByFile by viewModel.annotationHistoryByFile.collectAsStateWithLifecycle()
-    val subjectArtifacts by viewModel.subjectArtifacts.collectAsStateWithLifecycle()
-    val subjectFlashcards by viewModel.subjectFlashcards.collectAsStateWithLifecycle()
-    val subjectQuizResults by viewModel.subjectQuizResults.collectAsStateWithLifecycle()
-    val subjectChatMessages by viewModel.subjectChatMessages.collectAsStateWithLifecycle()
-    val subjectConversations by viewModel.subjectConversations.collectAsStateWithLifecycle()
-    val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
-    val hasOlderConversationMessages by viewModel.hasOlderMessagesForActiveConversation.collectAsStateWithLifecycle()
-
-    // Solvely Global Platform States
-    val allLocalFlashcards by viewModel.allLocalFlashcards.collectAsStateWithLifecycle()
-    val allTopicMastery by viewModel.allTopicMastery.collectAsStateWithLifecycle()
-    val homeworkHistory by viewModel.homeworkHistory.collectAsStateWithLifecycle()
-    val solverState by viewModel.solverState.collectAsStateWithLifecycle()
-    val examLabState by viewModel.examLabState.collectAsStateWithLifecycle()
-    val autonomousTutorState by viewModel.autonomousTutorState.collectAsStateWithLifecycle()
-
-    val allActivePdfFiles by viewModel.allActivePdfFiles.collectAsStateWithLifecycle()
-    val trashedPdfFiles by viewModel.trashedPdfFiles.collectAsStateWithLifecycle()
 
     var activeNavTab by rememberSaveable { mutableStateOf(AppNavTab.HOME) }
     var showCreateSubjectDialog by remember { mutableStateOf(false) }
@@ -885,29 +858,39 @@ private fun StudyAppShell(
         }
         pendingReplaceTarget = null
     }
-    val dueFlashcardsCount = remember(allLocalFlashcards) {
-        allLocalFlashcards.count { Sm2Scheduler.isDue(it.nextReviewAtMillis) }
-    }
-    val weakTopicsCount = remember(allTopicMastery) {
-        allTopicMastery.count { it.accuracyPercent < 70 }
-    }
-
-    val mergedArtifacts = remember(subjectArtifacts, workspace.localArtifactsCache) {
-        if (workspace.localArtifactsCache.isEmpty()) {
-            subjectArtifacts
-        } else {
-            val byMode = LinkedHashMap<String, com.example.data.remote.StudyArtifact>()
-            subjectArtifacts.forEach { byMode[it.mode] = it }
-            workspace.localArtifactsCache.forEach { (mode, localArt) ->
-                if (!byMode.containsKey(mode) || localArt.content.isNotBlank()) {
-                    byMode[mode] = localArt
-                }
-            }
-            byMode.values.toList()
-        }
-    }
-
     if (activeSubject != null) {
+        // Scoped workspace collections — unsubscribed automatically when outside SubjectWorkspaceScreen!
+        val subjectPdfFiles by viewModel.subjectPdfFiles.collectAsStateWithLifecycle()
+        val subjectPdfPages by viewModel.subjectPdfPages.collectAsStateWithLifecycle()
+        val subjectPdfChunks by viewModel.subjectPdfChunks.collectAsStateWithLifecycle()
+        val activeFileAnnotations by viewModel.activeFileAnnotations.collectAsStateWithLifecycle()
+        val activeDocumentAiMemory by viewModel.activeDocumentAiMemory.collectAsStateWithLifecycle()
+        val documentIntelligenceState by viewModel.documentIntelligenceState.collectAsStateWithLifecycle()
+        val penToolSettingsMap by viewModel.penToolSettingsMap.collectAsStateWithLifecycle()
+        val annotationHistoryByFile by viewModel.annotationHistoryByFile.collectAsStateWithLifecycle()
+        val subjectArtifacts by viewModel.subjectArtifacts.collectAsStateWithLifecycle()
+        val subjectFlashcards by viewModel.subjectFlashcards.collectAsStateWithLifecycle()
+        val subjectQuizResults by viewModel.subjectQuizResults.collectAsStateWithLifecycle()
+        val subjectChatMessages by viewModel.subjectChatMessages.collectAsStateWithLifecycle()
+        val subjectConversations by viewModel.subjectConversations.collectAsStateWithLifecycle()
+        val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
+        val hasOlderConversationMessages by viewModel.hasOlderMessagesForActiveConversation.collectAsStateWithLifecycle()
+        val autonomousTutorState by viewModel.autonomousTutorState.collectAsStateWithLifecycle()
+
+        val mergedArtifacts = remember(subjectArtifacts, workspace.localArtifactsCache) {
+            if (workspace.localArtifactsCache.isEmpty()) {
+                subjectArtifacts
+            } else {
+                val byMode = LinkedHashMap<String, com.example.data.remote.StudyArtifact>()
+                subjectArtifacts.forEach { byMode[it.mode] = it }
+                workspace.localArtifactsCache.forEach { (mode, localArt) ->
+                    if (!byMode.containsKey(mode) || localArt.content.isNotBlank()) {
+                        byMode[mode] = localArt
+                    }
+                }
+                byMode.values.toList()
+            }
+        }
         val currentHistoryState = workspace.selectedPdfFileId?.let { annotationHistoryByFile[it] }
         SubjectWorkspaceScreen(
             subject = activeSubject,
@@ -1318,6 +1301,15 @@ private fun StudyAppShell(
                     ) {
                         when (activeNavTab) {
                             AppNavTab.HOME -> {
+                                val activitiesState by viewModel.activitiesState.collectAsStateWithLifecycle()
+                                val allLocalFlashcards by viewModel.allLocalFlashcards.collectAsStateWithLifecycle()
+                                val allTopicMastery by viewModel.allTopicMastery.collectAsStateWithLifecycle()
+                                val dueFlashcardsCount = remember(allLocalFlashcards) {
+                                    allLocalFlashcards.count { Sm2Scheduler.isDue(it.nextReviewAtMillis) }
+                                }
+                                val weakTopicsCount = remember(allTopicMastery) {
+                                    allTopicMastery.count { it.accuracyPercent < 70 }
+                                }
                                 HomeDashboardScreen(
                                     strings = strings,
                                     language = prefs.language,
@@ -1359,6 +1351,8 @@ private fun StudyAppShell(
                             }
 
                             AppNavTab.SOLVER -> {
+                                val solverState by viewModel.solverState.collectAsStateWithLifecycle()
+                                val homeworkHistory by viewModel.homeworkHistory.collectAsStateWithLifecycle()
                                 HomeworkSolverScreen(
                                     strings = strings,
                                     language = prefs.language,
@@ -1376,6 +1370,8 @@ private fun StudyAppShell(
                             }
 
                             AppNavTab.MATERIALS -> {
+                                val allActivePdfFiles by viewModel.allActivePdfFiles.collectAsStateWithLifecycle()
+                                val trashedPdfFiles by viewModel.trashedPdfFiles.collectAsStateWithLifecycle()
                                 com.example.ui.components.MaterialsLibraryScreen(
                                     strings = strings,
                                     language = prefs.language,
@@ -1445,6 +1441,9 @@ private fun StudyAppShell(
                             }
 
                             AppNavTab.TOOLS -> {
+                                val examLabState by viewModel.examLabState.collectAsStateWithLifecycle()
+                                val allLocalFlashcards by viewModel.allLocalFlashcards.collectAsStateWithLifecycle()
+                                val allTopicMastery by viewModel.allTopicMastery.collectAsStateWithLifecycle()
                                 StudyToolsScreen(
                                     strings = strings,
                                     language = prefs.language,
@@ -1473,6 +1472,11 @@ private fun StudyAppShell(
                             }
 
                             AppNavTab.SETTINGS -> {
+                                val allLocalFlashcards by viewModel.allLocalFlashcards.collectAsStateWithLifecycle()
+                                val homeworkHistory by viewModel.homeworkHistory.collectAsStateWithLifecycle()
+                                val dueFlashcardsCount = remember(allLocalFlashcards) {
+                                    allLocalFlashcards.count { Sm2Scheduler.isDue(it.nextReviewAtMillis) }
+                                }
                                 SettingsScreen(
                                     strings = strings,
                                     language = prefs.language,
@@ -1553,6 +1557,7 @@ private fun StudyAppShell(
     }
 
     if (showAiEngineDialog) {
+        val aiUsageLogs by viewModel.aiUsageLogs.collectAsStateWithLifecycle()
         AiModelAndUsageDialog(
             strings = strings,
             language = prefs.language,

@@ -1341,7 +1341,9 @@ private fun AiScientificImageRenderer(
         if (element.imageCachePath.isNotBlank()) {
             bitmap = withContext(Dispatchers.IO) {
                 val f = File(element.imageCachePath)
-                if (f.exists() && f.length() > 0L) BitmapFactory.decodeFile(f.absolutePath) else null
+                if (f.exists() && f.length() > 0L) {
+                    com.example.domain.pdf.MultiFormatDocumentExtractor.decodeSampledImageBitmap(f, maxDimensionPx = 1280)
+                } else null
             }
         } else {
             bitmap = null

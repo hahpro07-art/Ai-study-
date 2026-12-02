@@ -41,6 +41,7 @@ import java.util.concurrent.ConcurrentHashMap
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import java.util.UUID
@@ -67,34 +68,45 @@ class HybridStudyRepository(
     fun observeSubjects(signedInUserId: String?): Flow<List<StudySubject>> {
         val uid = activeCloudUid(signedInUserId)
         return if (uid != null) {
-            cloudRepo.observeSubjects(uid).onEach { cloudSubjects ->
-                // Non-destructively mirror cloud subjects into Room so Google Drive backup always captures them
+            cloudRepo.observeSubjects(uid).distinctUntilChanged().onEach { cloudSubjects ->
+                // Diff-checked single-transaction batch mirror into Room (0 writes when unchanged!)
                 runCatching {
-                    cloudSubjects.forEach { s ->
-                        if (s.id.isNotBlank()) {
-                            localWorkspaceDao.upsertSubject(
-                                LocalSubjectEntity(
-                                    id = s.id,
-                                    title = s.title,
-                                    description = s.description,
-                                    colorIndex = s.colorIndex,
-                                    iconKey = s.iconKey,
-                                    fileCount = s.fileCount,
-                                    totalPages = s.totalPages,
-                                    progressPercent = s.progressPercent,
-                                    lastFileName = s.lastFileName,
-                                    lastPageRead = s.lastPageRead,
-                                    knowledgeSummary = s.knowledgeSummary,
-                                    createdAtMillis = s.createdAt?.toDate()?.time ?: System.currentTimeMillis(),
-                                    updatedAtMillis = s.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
-                                )
-                            )
-                        }
+                    val existingById = localWorkspaceDao.getAllSubjectsSnapshot().associateBy { it.id }
+                    val changed = cloudSubjects.mapNotNull { s ->
+                        if (s.id.isBlank()) return@mapNotNull null
+                        val existing = existingById[s.id]
+                        val createdMs = s.createdAt?.toDate()?.time
+                            ?: existing?.createdAtMillis
+                            ?: System.currentTimeMillis()
+                        val updatedMs = s.updatedAt?.toDate()?.time
+                            ?: existing?.updatedAtMillis
+                            ?: System.currentTimeMillis()
+                        val candidate = LocalSubjectEntity(
+                            id = s.id,
+                            title = s.title,
+                            description = s.description,
+                            colorIndex = s.colorIndex,
+                            iconKey = s.iconKey,
+                            fileCount = s.fileCount,
+                            totalPages = s.totalPages,
+                            progressPercent = s.progressPercent,
+                            lastFileName = s.lastFileName,
+                            lastPageRead = s.lastPageRead,
+                            knowledgeSummary = s.knowledgeSummary,
+                            createdAtMillis = createdMs,
+                            updatedAtMillis = updatedMs
+                        )
+                        if (existing == candidate) null else candidate
+                    }
+                    if (changed.isNotEmpty()) {
+                        localWorkspaceDao.upsertSubjects(changed)
                     }
                 }
             }
         } else {
-            localWorkspaceDao.observeSubjects().map { list -> list.map { it.toDomain() } }
+            localWorkspaceDao.observeSubjects()
+                .distinctUntilChanged()
+                .map { list -> list.map { it.toDomain() } }
         }
     }
 
@@ -227,27 +239,8 @@ class HybridStudyRepository(
     suspend fun deleteSubject(subjectId: String): Result<Unit> {
         if (subjectId.isBlank()) return Result.success(Unit)
         return try {
-            localWorkspaceDao.deleteArtifactsBySubject(subjectId)
-            localWorkspaceDao.deleteFlashcardsBySubject(subjectId)
-            localWorkspaceDao.deleteQuizResultsBySubject(subjectId)
-            localWorkspaceDao.deleteChatMessagesBySubject(subjectId)
-            localWorkspaceDao.deleteConversationsBySubject(subjectId)
-            localWorkspaceDao.deleteChunkEmbeddingsForSubject(subjectId)
-            localWorkspaceDao.deleteActivitiesBySubject(subjectId)
-            localWorkspaceDao.deleteTopicMasteryBySubject(subjectId)
-            localWorkspaceDao.invalidateSubjectAnalysisCache(subjectId)
-            localWorkspaceDao.deleteSubjectMemory(subjectId)
-            localWorkspaceDao.deleteCourseTopicsBySubject(subjectId)
-            localWorkspaceDao.deleteExtractionReport(subjectId)
-            localWorkspaceDao.deleteAutonomousSession(subjectId)
-            localWorkspaceDao.deleteDocumentAiMemoryBySubject(subjectId)
-            docIntelligenceDao?.let { dao ->
-                dao.deleteKnowledgeMapsForSubject(subjectId)
-                dao.deleteTopicsForSubject(subjectId)
-                dao.deleteCoverageForSubject(subjectId)
-                dao.deleteExplanationsForSubject(subjectId)
-            }
-            localWorkspaceDao.deleteSubject(subjectId)
+            docIntelligenceDao?.deleteSubjectIntelligenceAtomically(subjectId)
+            localWorkspaceDao.deleteSubjectWorkspaceAtomically(subjectId)
             if (activeCloudUid() != null) {
                 cloudRepo.deleteSubject(subjectId)
             } else {
@@ -264,9 +257,11 @@ class HybridStudyRepository(
     fun observeArtifacts(signedInUserId: String?, subjectId: String): Flow<List<StudyArtifact>> {
         val uid = activeCloudUid(signedInUserId)
         return if (uid != null) {
-            cloudRepo.observeArtifacts(uid, subjectId)
+            cloudRepo.observeArtifacts(uid, subjectId).distinctUntilChanged()
         } else {
-            localWorkspaceDao.observeArtifacts(subjectId).map { list -> list.map { it.toDomain() } }
+            localWorkspaceDao.observeArtifacts(subjectId)
+                .distinctUntilChanged()
+                .map { list -> list.map { it.toDomain() } }
         }
     }
 
