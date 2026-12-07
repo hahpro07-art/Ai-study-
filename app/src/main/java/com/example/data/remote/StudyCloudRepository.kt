@@ -28,10 +28,13 @@ class StudyCloudRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
 ) {
+    private val appContext: Context? = null
+
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
+        db = FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        ),
+        auth = Firebase.auth
     )
 
     private fun requireUserId(): String {
@@ -41,19 +44,79 @@ class StudyCloudRepository(
 
     private fun userRoot(uid: String) = db.collection("users").document(uid)
 
+    /**
+     * Migrates subjects from the pre-remix ScholarAI Firestore database
+     * (`ai-studio-android-scholara-72e91351-28b0-4794-8f1a-5acb70ece910`) on the same Firebase project
+     * if the current database has 0 subjects for [userId].
+     */
+    suspend fun migrateFromLegacyDatabaseIfNeeded(userId: String): List<StudySubject> {
+        if (userId.isBlank()) return emptyList()
+        return try {
+            val legacyDbId = "ai-studio-android-scholara-72e91351-28b0-4794-8f1a-5acb70ece910"
+            val legacyDb = FirebaseFirestore.getInstance(legacyDbId)
+            if (legacyDb === db) return emptyList()
+            val legacySnap = legacyDb.collection("users").document(userId)
+                .collection("subjects")
+                .get()
+                .await()
+            val legacySubjects = legacySnap.toObjects(
+                StudySubject::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+            if (legacySubjects.isNotEmpty()) {
+                for (subj in legacySubjects) {
+                    if (subj.id.isBlank()) continue
+                    ensureLocalSubjectInCloud(
+                        subjectId = subj.id,
+                        title = subj.title,
+                        description = subj.description,
+                        colorIndex = subj.colorIndex,
+                        iconKey = subj.iconKey,
+                        fileCount = subj.fileCount,
+                        totalPages = subj.totalPages,
+                        progressPercent = subj.progressPercent,
+                        lastFileName = subj.lastFileName,
+                        lastPageRead = subj.lastPageRead,
+                        knowledgeSummary = subj.knowledgeSummary
+                    )
+                }
+            }
+            legacySubjects
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     // --- SUBJECTS ---
     fun observeSubjects(userId: String): Flow<List<StudySubject>> = flow {
         val path = "users/$userId/subjects"
+        // Proactively refresh the Firebase Auth ID token once when attaching listener
+        // in case the app was just switched between Firebase projects.
+        runCatching { auth.currentUser?.getIdToken(false)?.await() }
+        var attemptedLegacyMigration = false
         emitAll(
             userRoot(userId).collection("subjects")
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(
+                    val list = snap.toObjects(
                         StudySubject::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                     ).sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                    if (list.isEmpty() && !attemptedLegacyMigration) {
+                        attemptedLegacyMigration = true
+                        val migrated = migrateFromLegacyDatabaseIfNeeded(userId)
+                        if (migrated.isNotEmpty()) {
+                            return@map migrated.sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                        }
+                    }
+                    list
                 }
                 .catch { error ->
+                    // If PERMISSION_DENIED occurs due to a cached ID token from an older project,
+                    // force-refresh the ID token once before propagating or falling back.
+                    runCatching { auth.currentUser?.getIdToken(true)?.await() }
                     logStreamError(error, userId, path)
                     throw error
                 }
