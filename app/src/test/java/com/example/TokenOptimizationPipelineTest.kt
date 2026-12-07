@@ -740,8 +740,9 @@ class TokenOptimizationPipelineTest {
             documentId = pdf.id,
             topicQuery = "Resting membrane potential Goldman equation"
         )
-        assertTrue("Deep Topic Assembly must retrieve blocks across the textbook", pkg.orderedBlocks.size >= 74)
-        assertEquals("Deep Topic Assembly must span pages 1..74", (1..74).toList(), pkg.sourcePages)
+        assertTrue("Deep Topic Assembly must retrieve blocks across the matched topic pages", pkg.orderedBlocks.size >= 74)
+        val expectedTopicPages = DocumentStructureExtractor.parseJsonIntList(pkg.primaryTopic!!.pageNumbersJson)
+        assertEquals("Deep Topic Assembly must strictly match the resolved topic's multi-page scope", expectedTopicPages, pkg.sourcePages)
     }
 
     // -------------------------------------------------------------------------

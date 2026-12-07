@@ -719,9 +719,9 @@ class ScholarAiLongTaskWorker(
         runCatching { runtime.hybridRepo.syncTopicExplanation(explanation) }
 
         val summary = if (language == AppLanguage.AR) {
-            "اكتمل الشرح العميق لموضوع: ${explanation.topicTitle}"
+            "اكتمل الشرح العميق لموضوع: ${explanation.title}"
         } else {
-            "Deep explanation ready: ${explanation.topicTitle}"
+            "Deep explanation ready: ${explanation.title}"
         }
         return TaskCompletion(
             summaryStage = summary,
@@ -815,7 +815,8 @@ class ScholarAiLongTaskWorker(
 
         val studyScope = when {
             validSelectedTopics.isNotEmpty() -> DocumentStudyScope.SelectedTopics(
-                documentId = targetScopeFile?.id,
+                documentId = targetScopeFile?.id.orEmpty(),
+                documentName = targetScopeFile?.displayName ?: subjectTitle,
                 topicIds = validSelectedTopics.map { it.topicId },
                 topicTitles = validSelectedTopics.map { it.title }
             )
@@ -836,7 +837,7 @@ class ScholarAiLongTaskWorker(
         ).ifBlank { "${task.subjectId}:${allFiles.size}:${allPages.size}" }
 
         val customMemoryPromptBlock = runCatching {
-            runtime.hybridRepo.getSubjectMemory(task.subjectId)?.summaryText.orEmpty()
+            runtime.hybridRepo.getSubjectMemory(task.subjectId)?.summaryDigest.orEmpty()
         }.getOrDefault("")
 
         val freshPlan = withContext(Dispatchers.Default) {
@@ -868,7 +869,11 @@ class ScholarAiLongTaskWorker(
                 ""
             )
             val scopedChunks = if (scopeId != null) allChunks.filter { it.pdfFileId == scopeId } else allChunks
-            val selectedChunks = RagRetriever.selectRepresentativeChunks(scopedChunks, maxChunks = 20)
+            val selectedChunks = RagRetriever.selectRepresentativeChunks(
+                allChunks = scopedChunks,
+                scopeFileId = scopeId,
+                maxTotalChars = 11_000
+            )
             val snapshots = buildCompactSnapshots(runtime, allFiles, scopeId, maxPages = 4)
             var latestText = ""
             runtime.aiService.streamProseStudyMode(
@@ -935,7 +940,7 @@ class ScholarAiLongTaskWorker(
                         .coerceIn(0.05f, 0.96f)
                     kotlinx.coroutines.runBlocking {
                         onProgress(
-                            progress.phaseLabel,
+                            progress.statusMessage,
                             frac,
                             progress.completedUnits,
                             progress.totalUnits,

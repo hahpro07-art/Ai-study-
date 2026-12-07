@@ -80,6 +80,7 @@ fun PdfSplitWorkspace(
     pdfPanelContent: @Composable (Modifier) -> Unit,
     aiPanelContent: @Composable (Modifier) -> Unit,
     showTopControlBar: Boolean = true,
+    onResizingChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -89,6 +90,7 @@ fun PdfSplitWorkspace(
     // Keep live references so divider gestures NEVER read stale closures
     val currentSplitRatio by rememberUpdatedState(splitRatio)
     val currentOnSplitRatioChange by rememberUpdatedState(onSplitRatioChange)
+    val currentOnResizingChanged by rememberUpdatedState(onResizingChanged)
     val currentIsRtl by rememberUpdatedState(isRtl)
 
     val latestPdfPanelContent by rememberUpdatedState(pdfPanelContent)
@@ -269,10 +271,10 @@ fun PdfSplitWorkspace(
                                 movablePdfPanel(Modifier.fillMaxSize())
                             }
 
-                            // SLEEK 16dp DRAGGABLE DIVIDER HANDLE (RTL/LTR Aware, Live State — more width for PDF + AI!)
+                            // SLEEK 18dp DRAGGABLE DIVIDER HANDLE (RTL/LTR Aware, Live State — more width for PDF + AI!)
                             Box(
                                 modifier = Modifier
-                                    .width(16.dp)
+                                    .width(18.dp)
                                     .fillMaxHeight()
                                     .pointerInput(Unit) {
                                         detectTapGestures(
@@ -283,9 +285,18 @@ fun PdfSplitWorkspace(
                                     }
                                     .pointerInput(totalWidthPx) {
                                         detectHorizontalDragGestures(
-                                            onDragStart = { isDraggingDivider = true },
-                                            onDragEnd = { isDraggingDivider = false },
-                                            onDragCancel = { isDraggingDivider = false },
+                                            onDragStart = {
+                                                isDraggingDivider = true
+                                                currentOnResizingChanged(true)
+                                            },
+                                            onDragEnd = {
+                                                isDraggingDivider = false
+                                                currentOnResizingChanged(false)
+                                            },
+                                            onDragCancel = {
+                                                isDraggingDivider = false
+                                                currentOnResizingChanged(false)
+                                            },
                                             onHorizontalDrag = { change, dragAmount ->
                                                 change.consume()
                                                 val deltaRatio = dragAmount / totalWidthPx
@@ -380,9 +391,18 @@ fun PdfSplitWorkspace(
                                     }
                                     .pointerInput(totalHeightPx) {
                                         detectVerticalDragGestures(
-                                            onDragStart = { isDraggingDivider = true },
-                                            onDragEnd = { isDraggingDivider = false },
-                                            onDragCancel = { isDraggingDivider = false },
+                                            onDragStart = {
+                                                isDraggingDivider = true
+                                                currentOnResizingChanged(true)
+                                            },
+                                            onDragEnd = {
+                                                isDraggingDivider = false
+                                                currentOnResizingChanged(false)
+                                            },
+                                            onDragCancel = {
+                                                isDraggingDivider = false
+                                                currentOnResizingChanged(false)
+                                            },
                                             onVerticalDrag = { change, dragAmount ->
                                                 change.consume()
                                                 val deltaRatio = dragAmount / totalHeightPx

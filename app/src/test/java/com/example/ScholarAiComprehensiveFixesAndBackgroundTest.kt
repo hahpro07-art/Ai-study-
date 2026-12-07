@@ -25,7 +25,7 @@ import com.example.domain.pdf.NormalizedStrokePoint
 import com.example.domain.pdf.PdfNavigationStateController
 import com.example.domain.pdf.StylusPressureEraserController
 import com.example.domain.pdf.StylusPressureEraserTransition
-import com.example.ui.components.IncrementalBlockParseState
+import com.example.ui.components.IncrementalParseState
 import com.example.ui.components.PdfLiveDrawingState
 import com.example.ui.components.PreparedEducationalBlocksCache
 import com.example.ui.components.StylusInputPolicy
@@ -86,21 +86,29 @@ class ScholarAiComprehensiveFixesAndBackgroundTest {
         // Incremental streaming parse test with unclosed code fence safety
         val chunk1 = "# عنوان الدرس\n\nفقرة تمهيدية واضحة.\n\n```kotlin\nval x = 1"
         val state1 = parsePreparedEducationalBlocksIncremental(
-            fullText = chunk1,
-            previous = IncrementalBlockParseState()
+            previous = IncrementalParseState(),
+            newRawText = chunk1,
+            language = AppLanguage.AR
         )
         assertTrue("Partial stream must parse immediately", state1.allBlocks.isNotEmpty())
-        assertEquals("Unclosed code fence must remain uncommitted until closed", 0, state1.committedCharCount)
+        assertEquals("Unclosed code fence must remain uncommitted until closed", 0, state1.stablePrefixLength)
 
         val chunk2 = chunk1 + "\n```\n\nفقرة ختامية بعد إغلاق الكود."
         val state2 = parsePreparedEducationalBlocksIncremental(
-            fullText = chunk2,
-            previous = state1
+            previous = state1,
+            newRawText = chunk2,
+            language = AppLanguage.AR
         )
         assertTrue("Completed blocks must grow on append", state2.allBlocks.size >= state1.allBlocks.size)
 
         // LRU cache hit returns exact cached list instance
-        val cacheKey = PreparedEducationalBlocksCache.buildKey(chunk2, 240, true)
+        val cacheKey = PreparedEducationalBlocksCache.buildKey(
+            rawText = chunk2,
+            language = AppLanguage.AR,
+            fileSignature = "doc1",
+            enableCitations = true,
+            fallbackAnchorsCount = 0
+        )
         PreparedEducationalBlocksCache.put(cacheKey, state2.allBlocks)
         assertSame(state2.allBlocks, PreparedEducationalBlocksCache.get(cacheKey))
     }
@@ -122,14 +130,14 @@ class ScholarAiComprehensiveFixesAndBackgroundTest {
         assertEquals("Adjacent page 4 must NOT redraw", p4Before, liveState.pageDrawTick(4))
 
         // Hover cursor update on page 3 invalidates page 3 once, then ignores sub-0.0025 micro-jitter
-        liveState.updateHover(3, NormalizedStrokePoint(0.5000f, 0.5000f), isEraser = false)
+        liveState.updateStylusHover(3, NormalizedStrokePoint(0.5000f, 0.5000f), isEraser = false)
         val afterFirstHover = liveState.pageDrawTick(3)
         assertEquals("Hover on page 3 must NOT touch page 2", p2Before, liveState.pageDrawTick(2))
 
-        liveState.updateHover(3, NormalizedStrokePoint(0.5008f, 0.5006f), isEraser = false)
+        liveState.updateStylusHover(3, NormalizedStrokePoint(0.5008f, 0.5006f), isEraser = false)
         assertEquals("Sub-threshold hover jitter must be deduplicated", afterFirstHover, liveState.pageDrawTick(3))
 
-        liveState.updateHover(3, NormalizedStrokePoint(0.5400f, 0.5400f), isEraser = false)
+        liveState.updateStylusHover(3, NormalizedStrokePoint(0.5400f, 0.5400f), isEraser = false)
         assertEquals("Meaningful hover move must redraw target page", afterFirstHover + 1, liveState.pageDrawTick(3))
     }
 
@@ -243,6 +251,7 @@ class ScholarAiComprehensiveFixesAndBackgroundTest {
             status = "READY",
             contentHash = "sha256_bio_v1"
         )
+        db.studyLocalDao().upsertPdfFile(pdf)
         val pages = (1..6).map { p ->
             PdfPageEntity(
                 pdfFileId = docId,
@@ -262,7 +271,8 @@ class ScholarAiComprehensiveFixesAndBackgroundTest {
             aiService = dummyAiService,
             batchAnalyzerOverride = { _, _, content, _, _ ->
                 aiCalls.incrementAndGet()
-                val pNum = Regex("""\[PAGE\s+(\d+)\]""").find(content)?.groupValues?.get(1)?.toIntOrNull() ?: 1
+                val pNum = Regex("""(?:P:|\[PAGE\s+|page\s+)(\d+)""", RegexOption.IGNORE_CASE)
+                    .find(content)?.groupValues?.get(1)?.toIntOrNull() ?: 1
                 val topicName = if (pNum == 6) "Citric Acid Cycle" else "Glycolysis Pathway"
                 """
                 {

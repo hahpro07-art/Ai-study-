@@ -320,7 +320,7 @@ private fun isInsideUnclosedFence(text: String): Boolean {
     return mathCount % 2 == 1
 }
 
-private fun splitLongParagraphForVirtualization(text: String, maxChunkChars: Int = 850): List<String> {
+internal fun splitLongParagraphForVirtualization(text: String, maxChunkChars: Int = 850): List<String> {
     if (text.length <= maxChunkChars) return listOf(text)
     val result = mutableListOf<String>()
     var start = 0
