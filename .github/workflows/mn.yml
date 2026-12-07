@@ -1,0 +1,44 @@
+
+name: Cleanup Old Artifacts
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete all repository artifacts
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            let deleted = 0;
+
+            while (true) {
+              const result = await github.rest.actions.listArtifactsForRepo({
+                owner,
+                repo,
+                per_page: 100,
+                page: 1
+              });
+
+              const artifacts = result.data.artifacts;
+
+              if (artifacts.length === 0) break;
+
+              for (const artifact of artifacts) {
+                await github.rest.actions.deleteArtifact({
+                  owner,
+                  repo,
+                  artifact_id: artifact.id
+                });
+                deleted++;
+                core.info(`Deleted: ${artifact.name}`);
+              }
+            }
+
+            core.info(`Total artifacts deleted: ${deleted}`);
