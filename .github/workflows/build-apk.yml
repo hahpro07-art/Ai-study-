@@ -1,3 +1,4 @@
+
 name: Build Android APK
 
 on:
@@ -186,14 +187,19 @@ jobs:
       # 14. Verify APK
       - name: Verify APK
         run: |
-          echo "=== APK Files ==="
-          find app/build/outputs/apk -name "*.apk" -type f
+          APK_DIR="app/build/outputs/apk/$BUILD_TYPE"
 
-          if [ "$BUILD_TYPE" = "debug" ]; then
-            test -s app/build/outputs/apk/debug/*.apk
-          else
-            test -s app/build/outputs/apk/release/*.apk
+          echo "=== APK Files ==="
+          find "$APK_DIR" -maxdepth 1 -type f -name "*.apk"
+
+          APK_PATH=$(find "$APK_DIR" -maxdepth 1 -type f -name "*.apk" -print -quit)
+
+          if [ -z "$APK_PATH" ] || [ ! -s "$APK_PATH" ]; then
+            echo "::error::APK file not found or empty."
+            exit 1
           fi
+
+          echo "APK_PATH=$APK_PATH" >> "$GITHUB_ENV"
 
       # 15. Diagnostics
       - name: Print Build Diagnostics on Failure
@@ -216,22 +222,62 @@ jobs:
           ls -la
           ls -la app || true
 
-      # 16. Upload Debug APK
-      - name: Upload Debug APK Artifact
-        if: success() && env.BUILD_TYPE == 'debug'
-        uses: actions/upload-artifact@v4
-        with:
-          name: AI-Study-Companion-Debug-APK
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 30
+      # 16. Install rclone and restore Google Drive configuration
+      - name: Configure Google Drive
+        if: success()
+        env:
+          RCLONE_CONFIG_BASE64: ${{ secrets.RCLONE_CONFIG_BASE64 }}
+        run: |
+          set -e
 
-      # 17. Upload Release APK
-      - name: Upload Release APK Artifact
-        if: success() && env.BUILD_TYPE == 'release'
-        uses: actions/upload-artifact@v4
-        with:
-          name: AI-Study-Companion-Release-APK
-          path: app/build/outputs/apk/release/*.apk
-          if-no-files-found: error
-          retention-days: 30
+          if [ -z "$RCLONE_CONFIG_BASE64" ]; then
+            echo "::error::Missing RCLONE_CONFIG_BASE64 secret."
+            exit 1
+          fi
+
+          sudo apt-get update
+          sudo apt-get install -y rclone
+
+          mkdir -p "$HOME/.config/rclone"
+
+          printf '%s' "$RCLONE_CONFIG_BASE64" \
+            | base64 --decode \
+            > "$HOME/.config/rclone/rclone.conf"
+
+          chmod 600 "$HOME/.config/rclone/rclone.conf"
+
+          echo "Checking Google Drive connection..."
+          rclone lsd gdrive:
+
+      # 17. Upload APK to Google Drive
+      - name: Upload APK to Google Drive
+        if: success()
+        run: |
+          set -e
+
+          APK_NAME="ScholarAI-${BUILD_TYPE}-run-${GITHUB_RUN_NUMBER}-${GITHUB_SHA:0:7}.apk"
+          LATEST_NAME="ScholarAI-${BUILD_TYPE}-latest.apk"
+
+          DRIVE_DIR="gdrive:ScholarAI Builds"
+
+          echo "Creating Google Drive folder if needed..."
+          rclone mkdir "$DRIVE_DIR"
+
+          echo "Uploading versioned APK..."
+          rclone copyto "$APK_PATH" "$DRIVE_DIR/$APK_NAME"
+
+          echo "Updating latest APK..."
+          rclone copyto "$APK_PATH" "$DRIVE_DIR/$LATEST_NAME"
+
+          echo "Google Drive upload completed successfully."
+          echo "Uploaded: $APK_NAME"
+          echo "Latest: $LATEST_NAME"
+
+      # 18. Cleanup sensitive files
+      - name: Cleanup signing and configuration files
+        if: always()
+        run: |
+          rm -f "$GITHUB_WORKSPACE/my-upload-key.jks"
+          rm -f "$GITHUB_WORKSPACE/app/google-services.json"
+          rm -f "$HOME/.config/rclone/rclone.conf"
+          rm -f "$GITHUB_WORKSPACE/debug.keystore"
