@@ -353,8 +353,24 @@ class StudyAppViewModel(
     val currentUserId: String?,
     val annotationRepository: PdfAnnotationRepository? = null,
     private val docIntelligenceDao: DocumentIntelligenceDao? = null,
-    private val onLocalDataMutated: () -> Unit = {}
+    private val onLocalDataMutated: () -> Unit = {},
+    private val appContext: android.content.Context? = null
 ) : ViewModel() {
+
+    private val navStateController = com.example.domain.pdf.PdfNavigationStateController()
+
+    private val backgroundOwnerUserId: String
+        get() = currentUserId?.takeIf { it.isNotBlank() } ?: "local_guest"
+
+    val backgroundTasks: StateFlow<List<com.example.data.local.BackgroundTaskEntity>> =
+        if (appContext == null) {
+            MutableStateFlow<List<com.example.data.local.BackgroundTaskEntity>>(emptyList()).asStateFlow()
+        } else {
+            com.example.data.local.StudyLocalDatabase.getInstance(appContext)
+                .backgroundTaskDao()
+                .observeTasksForOwner(backgroundOwnerUserId)
+                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+        }
 
     suspend fun claimLocalOwnershipAndSync(uid: String) {
         cloudRepo.claimLocalOwnershipAndSyncSubjects(uid)
@@ -503,6 +519,23 @@ class StudyAppViewModel(
             val hideRepeatedPrefFlow = prefsRepo.preferencesFlow
                 .map { it.hideRepeatedInformation }
                 .distinctUntilChanged()
+            val checkpointsFlow = activeSubjectIdFlow.flatMapLatest { sid ->
+                if (sid.isNullOrBlank()) flowOf(emptyList()) else docIntelligenceDao.observePageCheckpointsForSubject(sid)
+            }
+            val missingPagesMapFlow: Flow<Map<String, List<Int>>> = combine(
+                subjectPdfFiles,
+                checkpointsFlow
+            ) { files, checkpoints ->
+                val indexedByDoc = checkpoints
+                    .filter { it.stage == com.example.data.local.PageProcessingStage.KNOWLEDGE_INDEXED }
+                    .groupBy { it.documentId }
+                    .mapValues { (_, list) -> list.map { it.pageNumber }.toSet() }
+                files.associate { file ->
+                    val indexed = indexedByDoc[file.id].orEmpty()
+                    val missing = (1..file.pageCount.coerceAtLeast(1)).filter { it !in indexed }
+                    file.id to missing
+                }
+            }
 
             val baseDocIntelFlow = combine(
                 mapsFlow,
@@ -530,7 +563,7 @@ class StudyAppViewModel(
                 )
             }
 
-            combine(
+            val enrichedDocIntelFlow = combine(
                 baseDocIntelFlow,
                 learningProgressFlow,
                 activeSectionProgressFlow,
@@ -542,6 +575,53 @@ class StudyAppViewModel(
                     activeSectionProgressBySectionId = sectionProgressList.associateBy { it.sectionId },
                     activeDuplicateFindingsByBlockId = duplicateFindings.associateBy { it.currentBlockId },
                     hideRepeatedInformation = hideRepeated
+                )
+            }
+
+            combine(
+                enrichedDocIntelFlow,
+                missingPagesMapFlow,
+                backgroundTasks,
+                activeSubjectIdFlow
+            ) { state, missingMap, bgTasks, activeSid ->
+                val subjectActiveTasks = bgTasks.filter {
+                    it.isActive && (activeSid.isNullOrBlank() || it.subjectId == activeSid)
+                }
+                val activeIndexTask = subjectActiveTasks.firstOrNull {
+                    it.taskType == com.example.data.local.BackgroundTaskType.KNOWLEDGE_MAP_INDEX
+                }
+                val activeIncrementalTask = subjectActiveTasks.firstOrNull {
+                    it.taskType == com.example.data.local.BackgroundTaskType.INCREMENTAL_KB_PAGES
+                }
+                val activeTeachTask = subjectActiveTasks.firstOrNull {
+                    it.taskType == com.example.data.local.BackgroundTaskType.DEEP_TOPIC_TEACHING ||
+                        it.taskType == com.example.data.local.BackgroundTaskType.COMPLETE_PAGE_EXPLANATION
+                }
+                val effectiveIndexProgress = state.indexingProgress ?: (activeIndexTask ?: activeIncrementalTask)?.let { t ->
+                    KnowledgeMapBuildProgress(
+                        documentId = t.documentId,
+                        documentName = t.documentName,
+                        currentBatch = t.completedItems,
+                        totalBatches = t.totalItems.coerceAtLeast(1),
+                        phaseLabel = t.currentStage,
+                        fraction = t.progressFraction
+                    )
+                }
+                val effectiveTeachProgress = state.teachingProgress ?: activeTeachTask?.let { t ->
+                    DeepTeachingProgress(
+                        topicTitle = t.titleAr.ifBlank { t.titleEn },
+                        currentSection = t.completedItems.coerceAtLeast(1),
+                        totalSections = t.totalItems.coerceAtLeast(1),
+                        statusLabel = t.currentStage
+                    )
+                }
+                state.copy(
+                    missingPagesByDocumentId = missingMap,
+                    isIndexing = state.isIndexing || activeIndexTask != null,
+                    isAddingPagesIncrementally = activeIncrementalTask != null,
+                    indexingProgress = effectiveIndexProgress,
+                    isTeachingTopic = state.isTeachingTopic || activeTeachTask != null,
+                    teachingProgress = effectiveTeachProgress
                 )
             }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), DocumentIntelligenceUiState())
         }
@@ -1409,9 +1489,27 @@ class StudyAppViewModel(
         scrollPageSettleJob?.cancel()
         selectPdfPageJob = viewModelScope.launch {
             val file = withContext(Dispatchers.IO) { localDao.getPdfFileById(pdfFileId) } ?: return@launch
-            val clampedPage = pageNumber.coerceIn(1, file.pageCount.coerceAtLeast(1))
+            val totalPages = file.pageCount.coerceAtLeast(1)
+            val clampedPage = pageNumber.coerceIn(1, totalPages)
             val format = DocumentFormat.fromStored(file.docFormat)
             val isSameFile = _workspace.value.selectedPdfFileId == pdfFileId
+
+            val navSnapshot = if (!isSameFile) {
+                navStateController.onDocumentOpened(
+                    documentId = pdfFileId,
+                    initialPage = clampedPage,
+                    pageCount = totalPages
+                )
+            } else if (isExplicitNavigation) {
+                navStateController.requestExplicitNavigation(
+                    documentId = pdfFileId,
+                    targetPage = clampedPage,
+                    pageCount = totalPages,
+                    reason = com.example.domain.pdf.PdfNavigationReason.EXPLICIT_BUTTON
+                )
+            } else {
+                navStateController.currentSnapshot()
+            }
 
             // Native PDF pages are rendered & cached directly by PdfContinuousPageSurface via PdfPageRenderer.
             // Only decode a fallback bitmap for standalone IMAGE documents to eliminate duplicate rendering!
@@ -1420,16 +1518,16 @@ class StudyAppViewModel(
             _workspace.update {
                 it.copy(
                     selectedPdfFileId = pdfFileId,
-                    currentPageNumber = clampedPage,
-                    explicitPageNavNonce = if (isExplicitNavigation || !isSameFile) it.explicitPageNavNonce + 1L else it.explicitPageNavNonce,
+                    currentPageNumber = navSnapshot.authoritativePage,
+                    explicitPageNavNonce = if (isExplicitNavigation || !isSameFile) navSnapshot.sequenceToken else it.explicitPageNavNonce,
                     isRenderingPage = needsFallbackBitmap,
                     renderedBitmap = if (isSameFile) it.renderedBitmap else null
                 )
             }
 
             val pageEntity = withContext(Dispatchers.IO) {
-                localDao.updateLastReadPage(pdfFileId, clampedPage)
-                localDao.getPage(pdfFileId, clampedPage)
+                localDao.updateLastReadPage(pdfFileId, navSnapshot.authoritativePage)
+                localDao.getPage(pdfFileId, navSnapshot.authoritativePage)
             }
 
             val bitmap = if (needsFallbackBitmap) {
@@ -1440,12 +1538,16 @@ class StudyAppViewModel(
                 null
             }
 
-            _workspace.update {
-                it.copy(
-                    renderedBitmap = if (needsFallbackBitmap) bitmap else it.renderedBitmap,
-                    isRenderingPage = false,
-                    currentPageEntity = pageEntity
-                )
+            if (navStateController.isAsyncSyncStillValid(pdfFileId, navSnapshot.authoritativePage, navSnapshot.sequenceToken)) {
+                _workspace.update {
+                    it.copy(
+                        renderedBitmap = if (needsFallbackBitmap) bitmap else it.renderedBitmap,
+                        isRenderingPage = false,
+                        currentPageEntity = pageEntity
+                    )
+                }
+            } else if (needsFallbackBitmap) {
+                _workspace.update { it.copy(isRenderingPage = false) }
             }
 
             // Persist last read file & page + reading progress asynchronously (throttled when same file)
@@ -1459,7 +1561,7 @@ class StudyAppViewModel(
                 cloudRepo.updateSubjectProgress(
                     subjectId = sid,
                     lastFileName = file.displayName,
-                    lastPageRead = clampedPage,
+                    lastPageRead = navSnapshot.authoritativePage,
                     progressPercent = updatedPct
                 )
             }
@@ -1468,37 +1570,82 @@ class StudyAppViewModel(
 
     /**
      * Explicit page navigation (Next/Prev buttons, sidebar, citation jump):
-     * increments `explicitPageNavNonce` so the PDF LazyColumn scrolls to the requested page.
+     * issues a monotonic [PdfNavigationStateController] sequence token so stale passive
+     * scroll callbacks from before/during the scroll are strictly rejected.
      */
     fun goToPage(pageNumber: Int) {
         val currentFileId = _workspace.value.selectedPdfFileId ?: return
-        val clamped = pageNumber.coerceAtLeast(1)
+        val totalPages = subjectPdfFiles.value
+            .firstOrNull { it.id == currentFileId }
+            ?.pageCount
+            ?.coerceAtLeast(1)
+            ?: Int.MAX_VALUE
+        val navSnapshot = navStateController.requestExplicitNavigation(
+            documentId = currentFileId,
+            targetPage = pageNumber,
+            pageCount = totalPages,
+            reason = com.example.domain.pdf.PdfNavigationReason.EXPLICIT_BUTTON
+        )
         _workspace.update {
             it.copy(
-                currentPageNumber = clamped,
-                explicitPageNavNonce = it.explicitPageNavNonce + 1L
+                currentPageNumber = navSnapshot.authoritativePage,
+                explicitPageNavNonce = navSnapshot.sequenceToken
             )
         }
-        scheduleSettledPageSync(currentFileId, clamped, debounceMs = 180L)
+        scheduleSettledPageSync(
+            pdfFileId = currentFileId,
+            pageNumber = navSnapshot.authoritativePage,
+            debounceMs = 180L,
+            expectedToken = navSnapshot.sequenceToken
+        )
+    }
+
+    fun onProgrammaticNavigationSettled(token: Long) {
+        navStateController.confirmProgrammaticSettled(token)
+    }
+
+    fun onLayoutResizeAnchorLock(isResizing: Boolean) {
+        navStateController.setResizeInProgress(isResizing)
+    }
+
+    fun onStylusWritingStateChanged(isWriting: Boolean) {
+        navStateController.setStylusWritingActive(isWriting)
     }
 
     /**
      * Lightweight passive scroll synchronization when the user scrolls the continuous PDF viewer.
-     * NEVER triggers immediate Room writes, Firestore cloud syncs, or LazyColumn echo-scrolls!
-     * Eliminates page-transition stutter and zoom jump-back bugs.
+     * Guarded by [PdfNavigationStateController] so programmatic jumps, split-screen resizing,
+     * and active stylus writing can NEVER be reverted by stale scroll callbacks.
      */
     fun onVisiblePageScrolled(pageNumber: Int) {
         val currentFileId = _workspace.value.selectedPdfFileId ?: return
-        val clamped = pageNumber.coerceAtLeast(1)
-        if (_workspace.value.currentPageNumber == clamped) return
-        _workspace.update { it.copy(currentPageNumber = clamped) }
-        scheduleSettledPageSync(currentFileId, clamped, debounceMs = 650L)
+        val acceptedPage = navStateController.onPassiveScrollCandidate(
+            documentId = currentFileId,
+            candidatePage = pageNumber
+        ) ?: return
+        if (_workspace.value.currentPageNumber == acceptedPage) return
+        val currentToken = navStateController.sequenceToken
+        _workspace.update { it.copy(currentPageNumber = acceptedPage) }
+        scheduleSettledPageSync(
+            pdfFileId = currentFileId,
+            pageNumber = acceptedPage,
+            debounceMs = 650L,
+            expectedToken = currentToken
+        )
     }
 
-    private fun scheduleSettledPageSync(pdfFileId: String, pageNumber: Int, debounceMs: Long) {
+    private fun scheduleSettledPageSync(
+        pdfFileId: String,
+        pageNumber: Int,
+        debounceMs: Long,
+        expectedToken: Long
+    ) {
         scrollPageSettleJob?.cancel()
         scrollPageSettleJob = viewModelScope.launch {
             delay(debounceMs)
+            if (!navStateController.isAsyncSyncStillValid(pdfFileId, pageNumber, expectedToken)) {
+                return@launch
+            }
             if (_workspace.value.selectedPdfFileId != pdfFileId) return@launch
             val file = withContext(Dispatchers.IO) { localDao.getPdfFileById(pdfFileId) } ?: return@launch
             val clamped = pageNumber.coerceIn(1, file.pageCount.coerceAtLeast(1))
@@ -1508,7 +1655,10 @@ class StudyAppViewModel(
                 }
                 localDao.getPage(pdfFileId, clamped)
             }
-            if (_workspace.value.selectedPdfFileId == pdfFileId && _workspace.value.currentPageNumber == clamped) {
+            if (navStateController.isAsyncSyncStillValid(pdfFileId, clamped, expectedToken) &&
+                _workspace.value.selectedPdfFileId == pdfFileId &&
+                _workspace.value.currentPageNumber == clamped
+            ) {
                 _workspace.update { it.copy(currentPageEntity = pageEntity) }
             }
 
@@ -1890,6 +2040,46 @@ class StudyAppViewModel(
                         "التحليل البصري OCR يتطلب اتصالاً بالإنترنت."
                     else "Vision OCR requires an active internet connection."
                 )
+            }
+            return
+        }
+        val ctx = appContext
+        if (ctx != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val pdfFile = localDao.getPdfFileById(fileId) ?: return@launch
+                val payload = org.json.JSONObject().apply {
+                    put("languageCode", lang.code)
+                    put("modelId", preferences.value.selectedModel.modelId)
+                    put("pageNumbers", org.json.JSONArray(listOf(pageNum)))
+                    put("bypassCache", false)
+                }
+                com.example.domain.background.BackgroundTaskCoordinator.enqueueOrAttachTask(
+                    context = ctx,
+                    request = com.example.domain.background.BackgroundTaskRequest(
+                        ownerUserId = backgroundOwnerUserId,
+                        taskType = com.example.data.local.BackgroundTaskType.DOCUMENT_OCR,
+                        subjectId = pdfFile.subjectId,
+                        documentId = pdfFile.id,
+                        documentName = pdfFile.displayName,
+                        scopeKey = "page_$pageNum",
+                        titleAr = "قراءة بصرية (OCR) لصفحة $pageNum",
+                        titleEn = "Vision OCR — Page $pageNum",
+                        initialStageAr = "تمت الجدولة في الخلفية لصفحة $pageNum...",
+                        initialStageEn = "Scheduled in background for page $pageNum...",
+                        pageRangeCsv = pageNum.toString(),
+                        payloadJson = payload.toString(),
+                        totalItems = 1,
+                        requiresNetwork = true
+                    ),
+                    language = lang
+                )
+                _workspace.update {
+                    it.copy(
+                        statusBannerMessage = if (lang == AppLanguage.AR)
+                            "جارٍ تحليل الصفحة $pageNum في الخلفية — يمكنك متابعة الدراسة أو مغادرة التطبيق بأمان."
+                        else "Analyzing page $pageNum in background — safe to switch apps."
+                    )
+                }
             }
             return
         }
@@ -2472,6 +2662,53 @@ class StudyAppViewModel(
                                     subjectTitle = subject.title
                                 )
                             }
+                        }
+
+                        // Persistent background continuation via WorkManager when appContext is available:
+                        // survives Home, app switch, screen lock, and Activity destruction!
+                        val bgCtx = appContext
+                        if (bgCtx != null) {
+                            val payload = org.json.JSONObject().apply {
+                                put("languageCode", lang.code)
+                                put("modelId", activeModel.modelId)
+                                put("modeKey", mode.key)
+                                put("scopeFileId", scopeId.orEmpty())
+                                put("subjectTitle", subject.title)
+                                put("forceRefresh", forceRefresh)
+                                put("selectedTopicIds", org.json.JSONArray(selectedTopicIdsForScope.toList()))
+                            }
+                            com.example.domain.background.BackgroundTaskCoordinator.enqueueOrAttachTask(
+                                context = bgCtx,
+                                request = com.example.domain.background.BackgroundTaskRequest(
+                                    ownerUserId = backgroundOwnerUserId,
+                                    taskType = com.example.data.local.BackgroundTaskType.STUDY_MODE_GENERATION,
+                                    subjectId = subjectId,
+                                    documentId = scopeId.orEmpty(),
+                                    documentName = targetScopeFile?.displayName ?: subject.title,
+                                    scopeKey = "${mode.key}|${scopeId.orEmpty()}|${selectedTopicIdsForScope.sorted().joinToString(",")}",
+                                    titleAr = "توليد وضع الدراسة (${mode.key}) — ${studyScope.displayLabel}",
+                                    titleEn = "Study Mode (${mode.key}) — ${studyScope.displayLabel}",
+                                    initialStageAr = "جارٍ تجهيز خطة الشرح الكامل في الخلفية...",
+                                    initialStageEn = "Preparing full study generation in background...",
+                                    payloadJson = payload.toString(),
+                                    requiresNetwork = true
+                                ),
+                                language = lang
+                            )
+                            updateModeGenerationState(
+                                subjectId = subjectId,
+                                mode = mode,
+                                isGenerating = false,
+                                clearError = true
+                            )
+                            _workspace.update {
+                                it.copy(
+                                    statusBannerMessage = if (lang == AppLanguage.AR)
+                                        "بدأ التوليد في الخلفية عبر مركز المهام — سيستمر العمل حتى لو غادرت التطبيق."
+                                    else "Generation started in Background Task Center — continues even if you leave ScholarAI."
+                                )
+                            }
+                            return@launch
                         }
 
                         val freshPlan = withContext(Dispatchers.Default) {
@@ -6970,6 +7207,50 @@ class StudyAppViewModel(
             }
             return
         }
+        val bgCtx = appContext
+        if (bgCtx != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val allFiles = localDao.getPdfFiles(subjectId)
+                val targetFileId = pdfFileId ?: _workspace.value.scopeFileId ?: _workspace.value.selectedPdfFileId
+                val targetFile = allFiles.firstOrNull { it.id == targetFileId } ?: allFiles.firstOrNull()
+                if (targetFile == null) {
+                    _docIntelControl.update {
+                        it.copy(
+                            indexingError = if (lang == AppLanguage.AR)
+                                "يرجى رفع ملف PDF واحد على الأقل لبناء خريطة المعرفة."
+                            else "Please upload at least one PDF file to build its Knowledge Map."
+                        )
+                    }
+                    return@launch
+                }
+                _docIntelControl.update { it.copy(indexingError = null) }
+                val payload = org.json.JSONObject().apply {
+                    put("languageCode", lang.code)
+                    put("modelId", preferences.value.selectedModel.modelId)
+                    put("forceRebuild", forceRebuild)
+                }
+                com.example.domain.background.BackgroundTaskCoordinator.enqueueOrAttachTask(
+                    context = bgCtx,
+                    request = com.example.domain.background.BackgroundTaskRequest(
+                        ownerUserId = backgroundOwnerUserId,
+                        taskType = com.example.data.local.BackgroundTaskType.KNOWLEDGE_MAP_INDEX,
+                        subjectId = subjectId,
+                        documentId = targetFile.id,
+                        documentName = targetFile.displayName,
+                        scopeKey = if (forceRebuild) "rebuild" else "resume",
+                        titleAr = "بناء خريطة المعرفة: ${targetFile.displayName}",
+                        titleEn = "Knowledge Map: ${targetFile.displayName}",
+                        initialStageAr = "جارٍ بدء الفهرسة والقراءة البصرية في الخلفية...",
+                        initialStageEn = "Starting indexing & Vision OCR in background...",
+                        payloadJson = payload.toString(),
+                        totalItems = targetFile.pageCount.coerceAtLeast(1),
+                        requiresNetwork = true
+                    ),
+                    language = lang
+                )
+            }
+            return
+        }
         if (knowledgeMapIndexingJob?.isActive == true) return
 
         // Synchronous immediate UI response on tap (never snap back silently!)
@@ -7161,11 +7442,41 @@ class StudyAppViewModel(
     fun cancelDocumentKnowledgeMapIndexing() {
         knowledgeMapIndexingJob?.cancel()
         knowledgeMapIndexingJob = null
+        val ctx = appContext ?: return
+        val activeIndexTasks = backgroundTasks.value.filter {
+            it.isActive && (
+                it.taskType == com.example.data.local.BackgroundTaskType.KNOWLEDGE_MAP_INDEX ||
+                    it.taskType == com.example.data.local.BackgroundTaskType.INCREMENTAL_KB_PAGES
+                )
+        }
+        if (activeIndexTasks.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                activeIndexTasks.forEach { task ->
+                    com.example.domain.background.BackgroundTaskCoordinator.cancelTask(ctx, task.taskId)
+                }
+            }
+        }
     }
 
     fun cancelDeepTopicTeaching() {
         deepTopicTeachingJob?.cancel()
         deepTopicTeachingJob = null
+        val ctx = appContext
+        if (ctx != null) {
+            val activeTeachTasks = backgroundTasks.value.filter {
+                it.isActive && (
+                    it.taskType == com.example.data.local.BackgroundTaskType.DEEP_TOPIC_TEACHING ||
+                        it.taskType == com.example.data.local.BackgroundTaskType.COMPLETE_PAGE_EXPLANATION
+                    )
+            }
+            if (activeTeachTasks.isNotEmpty()) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    activeTeachTasks.forEach { task ->
+                        com.example.domain.background.BackgroundTaskCoordinator.cancelTask(ctx, task.taskId)
+                    }
+                }
+            }
+        }
         _docIntelControl.update {
             it.copy(isTeachingTopic = false, teachingProgress = null, teachingError = null)
         }
@@ -7217,6 +7528,45 @@ class StudyAppViewModel(
         val cleanQuery = topicQuery.trim()
         if (cleanQuery.isBlank() && topicId.isNullOrBlank()) return
         val lang = preferences.value.language
+
+        val bgCtx = appContext
+        if (bgCtx != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val allFiles = localDao.getPdfFiles(subjectId)
+                val targetFile = allFiles.firstOrNull { it.id == (pdfFileId ?: _workspace.value.scopeFileId ?: _workspace.value.selectedPdfFileId) }
+                    ?: allFiles.firstOrNull()
+                    ?: return@launch
+                _docIntelControl.update { it.copy(teachingError = null) }
+                val payload = org.json.JSONObject().apply {
+                    put("languageCode", lang.code)
+                    put("modelId", preferences.value.selectedModel.modelId)
+                    put("topicQuery", cleanQuery)
+                    put("topicId", topicId.orEmpty())
+                    put("includeExternalKnowledge", _docIntelControl.value.includeExternalKnowledge)
+                    put("forceRegenerate", forceRegenerate)
+                }
+                com.example.domain.background.BackgroundTaskCoordinator.enqueueOrAttachTask(
+                    context = bgCtx,
+                    request = com.example.domain.background.BackgroundTaskRequest(
+                        ownerUserId = backgroundOwnerUserId,
+                        taskType = com.example.data.local.BackgroundTaskType.DEEP_TOPIC_TEACHING,
+                        subjectId = subjectId,
+                        documentId = targetFile.id,
+                        documentName = targetFile.displayName,
+                        scopeKey = topicId?.ifBlank { cleanQuery.lowercase() } ?: cleanQuery.lowercase(),
+                        titleAr = "شرح عميق: ${cleanQuery.ifBlank { "موضوع محدد" }}",
+                        titleEn = "Deep Teaching: ${cleanQuery.ifBlank { "Selected Topic" }}",
+                        initialStageAr = "جارٍ تجميع مقاطع الموضوع وتوليد الشرح في الخلفية...",
+                        initialStageEn = "Assembling topic sections in background...",
+                        payloadJson = payload.toString(),
+                        totalItems = 1,
+                        requiresNetwork = true
+                    ),
+                    language = lang
+                )
+            }
+            return
+        }
 
         deepTopicTeachingJob?.cancel()
         _docIntelControl.update {
@@ -7307,6 +7657,45 @@ class StudyAppViewModel(
         val subjectId = _workspace.value.activeSubjectId ?: return
         val engine = deepTopicTeachingEngine ?: return
         val lang = preferences.value.language
+
+        val bgCtx = appContext
+        if (bgCtx != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val allFiles = localDao.getPdfFiles(subjectId)
+                val targetFile = allFiles.firstOrNull { it.id == (pdfFileId ?: _workspace.value.selectedPdfFileId) }
+                    ?: allFiles.firstOrNull()
+                    ?: return@launch
+                val safePage = pageNumber.coerceIn(1, targetFile.pageCount.coerceAtLeast(1))
+                _docIntelControl.update { it.copy(teachingError = null) }
+                val payload = org.json.JSONObject().apply {
+                    put("languageCode", lang.code)
+                    put("modelId", preferences.value.selectedModel.modelId)
+                    put("pageNumber", safePage)
+                    put("forceRegenerate", forceRegenerate)
+                }
+                com.example.domain.background.BackgroundTaskCoordinator.enqueueOrAttachTask(
+                    context = bgCtx,
+                    request = com.example.domain.background.BackgroundTaskRequest(
+                        ownerUserId = backgroundOwnerUserId,
+                        taskType = com.example.data.local.BackgroundTaskType.COMPLETE_PAGE_EXPLANATION,
+                        subjectId = subjectId,
+                        documentId = targetFile.id,
+                        documentName = targetFile.displayName,
+                        scopeKey = "page_$safePage",
+                        titleAr = "شرح كامل للصفحة $safePage",
+                        titleEn = "Complete Explanation — Page $safePage",
+                        initialStageAr = "جارٍ قراءة الصفحة $safePage ومخططاتها في الخلفية...",
+                        initialStageEn = "Reading page $safePage & diagrams in background...",
+                        pageRangeCsv = safePage.toString(),
+                        payloadJson = payload.toString(),
+                        totalItems = 1,
+                        requiresNetwork = true
+                    ),
+                    language = lang
+                )
+            }
+            return
+        }
 
         deepTopicTeachingJob?.cancel()
         _docIntelControl.update {
@@ -7554,6 +7943,173 @@ class StudyAppViewModel(
                 analyzedDuplicateHashes[explanation.explanationId] = parsed.contentHash
             } finally {
                 _docIntelControl.update { it.copy(isAnalyzingDuplicates = false) }
+            }
+        }
+    }
+
+    /**
+     * Non-destructive incremental Knowledge Base addition for specific page(s)
+     * (current page, custom range `36-38`, or missing pages).
+     * Never deletes or rebuilds existing KB data; runs cleanly in the background via WorkManager.
+     */
+    fun addPagesIncrementallyToKnowledgeBase(
+        pdfFileId: String,
+        pageNumbers: List<Int>,
+        generateExplanation: Boolean = false
+    ) {
+        val cleanPages = pageNumbers.filter { it > 0 }.distinct().sorted()
+        if (cleanPages.isEmpty()) return
+        val lang = preferences.value.language
+        if (!networkMonitor.isCurrentlyOnline()) {
+            _workspace.update {
+                it.copy(
+                    statusBannerMessage = if (lang == AppLanguage.AR)
+                        "إضافة الصفحات إلى قاعدة المعرفة تتطلب اتصالاً بالإنترنت."
+                    else "Adding pages to the Knowledge Base requires an internet connection."
+                )
+            }
+            return
+        }
+
+        val ctx = appContext
+        if (ctx != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val pdfFile = localDao.getPdfFileById(pdfFileId) ?: return@launch
+                val rangeLabel = if (cleanPages.size <= 3) {
+                    cleanPages.joinToString(",")
+                } else {
+                    "${cleanPages.first()}-${cleanPages.last()} (${cleanPages.size})"
+                }
+                val payload = org.json.JSONObject().apply {
+                    put("languageCode", lang.code)
+                    put("modelId", preferences.value.selectedModel.modelId)
+                    put("pageNumbers", org.json.JSONArray(cleanPages))
+                    put("forceReprocess", false)
+                    put("generateExplanation", generateExplanation)
+                }
+                com.example.domain.background.BackgroundTaskCoordinator.enqueueOrAttachTask(
+                    context = ctx,
+                    request = com.example.domain.background.BackgroundTaskRequest(
+                        ownerUserId = backgroundOwnerUserId,
+                        taskType = com.example.data.local.BackgroundTaskType.INCREMENTAL_KB_PAGES,
+                        subjectId = pdfFile.subjectId,
+                        documentId = pdfFile.id,
+                        documentName = pdfFile.displayName,
+                        scopeKey = cleanPages.joinToString(","),
+                        titleAr = "إضافة تزايدية لقاعدة المعرفة (ص $rangeLabel)",
+                        titleEn = "Incremental KB Add (p. $rangeLabel)",
+                        initialStageAr = "جارٍ فحص وإضافة الصفحات ($rangeLabel) دون المساس بقاعدة المعرفة الحالية...",
+                        initialStageEn = "Adding page(s) ($rangeLabel) incrementally without touching existing KB...",
+                        pageRangeCsv = cleanPages.joinToString(","),
+                        payloadJson = payload.toString(),
+                        totalItems = cleanPages.size,
+                        requiresNetwork = true
+                    ),
+                    language = lang
+                )
+                _workspace.update {
+                    it.copy(
+                        statusBannerMessage = if (lang == AppLanguage.AR)
+                            "تمت جدولة إضافة الصفحات ($rangeLabel) تزايدياً في الخلفية — لن تُحذف أي بيانات سابقة."
+                        else "Scheduled incremental KB addition for page(s) $rangeLabel in background."
+                    )
+                }
+            }
+            return
+        }
+
+        val engine = docIntelligenceEngine ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val pdfFile = localDao.getPdfFileById(pdfFileId) ?: return@launch
+            val pages = localDao.getPagesForSubject(pdfFile.subjectId).filter { it.pdfFileId == pdfFile.id }
+            runCatching {
+                engine.addPagesIncrementallyToKnowledgeBase(
+                    pdfFile = pdfFile,
+                    pages = pages,
+                    requestedPageNumbers = cleanPages,
+                    language = lang,
+                    userSelectedModel = preferences.value.selectedModel
+                )
+            }
+        }
+    }
+
+    fun reconcileBackgroundTasks() {
+        val ctx = appContext ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.domain.background.BackgroundTaskCoordinator.reconcileInterruptedTasksOnAppStart(
+                context = ctx,
+                ownerUserId = backgroundOwnerUserId
+            )
+        }
+    }
+
+    fun cancelBackgroundTask(taskId: String) {
+        val ctx = appContext ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.domain.background.BackgroundTaskCoordinator.cancelTask(ctx, taskId)
+        }
+    }
+
+    fun retryOrResumeBackgroundTask(taskId: String) {
+        val ctx = appContext ?: return
+        val lang = preferences.value.language
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.domain.background.BackgroundTaskCoordinator.retryOrResumeTask(ctx, taskId, lang)
+        }
+    }
+
+    fun dismissBackgroundTask(taskId: String) {
+        val ctx = appContext ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            com.example.domain.background.BackgroundTaskCoordinator.dismissTaskFromBanner(ctx, taskId)
+        }
+    }
+
+    fun openBackgroundTaskTarget(task: com.example.data.local.BackgroundTaskEntity) {
+        openBackgroundTaskTargetByIds(
+            subjectId = task.subjectId,
+            documentId = task.documentId,
+            pageNumber = task.primaryPageNumber,
+            resultReferenceId = task.resultReferenceId,
+            taskType = task.taskType
+        )
+    }
+
+    fun openBackgroundTaskTargetByIds(
+        subjectId: String,
+        documentId: String,
+        pageNumber: Int?,
+        resultReferenceId: String = "",
+        taskType: String = ""
+    ) {
+        if (subjectId.isNotBlank()) {
+            openSubject(subjectId)
+        }
+        if (documentId.isNotBlank()) {
+            selectPdfFile(
+                pdfFileId = documentId,
+                pageNumber = (pageNumber ?: 1).coerceAtLeast(1),
+                isExplicitNavigation = true
+            )
+        }
+        if (taskType == com.example.data.local.BackgroundTaskType.STUDY_MODE_GENERATION && resultReferenceId.isNotBlank()) {
+            selectStudyMode(StudyMode.fromKey(resultReferenceId))
+        } else if (resultReferenceId.isNotBlank() &&
+            (taskType == com.example.data.local.BackgroundTaskType.DEEP_TOPIC_TEACHING ||
+                taskType == com.example.data.local.BackgroundTaskType.COMPLETE_PAGE_EXPLANATION ||
+                taskType == com.example.data.local.BackgroundTaskType.INCREMENTAL_KB_PAGES)
+        ) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val exp = docIntelligenceDao?.getTopicExplanationById(resultReferenceId)
+                if (exp != null) {
+                    _docIntelControl.update {
+                        it.copy(
+                            activeExplanationId = exp.explanationId,
+                            activeExplanationOverride = exp
+                        )
+                    }
+                }
             }
         }
     }

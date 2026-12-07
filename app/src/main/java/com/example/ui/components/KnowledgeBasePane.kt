@@ -221,6 +221,7 @@ fun KnowledgeBasePane(
     onDismissActiveExplanation: () -> Unit = {},
     onToggleExternalKnowledge: (Boolean) -> Unit = {},
     onRunRemainingOcr: () -> Unit = {},
+    onAddMissingPagesIncrementally: (pdfFileId: String, missingPages: List<Int>) -> Unit = { _, _ -> },
     deepTeachingReaderActions: DeepTeachingReaderActions = DeepTeachingReaderActions(),
     modifier: Modifier = Modifier
 ) {
@@ -382,13 +383,15 @@ fun KnowledgeBasePane(
             KnowledgeSubTab.COVERAGE -> DocumentCoverageDashboardSection(
                 coverages = documentIntelligenceState.coverages,
                 language = language,
-                isIndexing = documentIntelligenceState.isIndexing,
+                isIndexing = documentIntelligenceState.isIndexing || documentIntelligenceState.isAddingPagesIncrementally,
                 isRunningOcr = isRunningOcr,
                 onRunRemainingOcr = onRunRemainingOcr,
                 onResumeIndexing = { docId ->
                     activeSubTab = KnowledgeSubTab.MAP
                     onBuildOrResumeKnowledgeMap(docId, false)
                 },
+                missingPagesByDocumentId = documentIntelligenceState.missingPagesByDocumentId,
+                onAddMissingPagesIncrementally = onAddMissingPagesIncrementally,
                 modifier = Modifier.weight(1f)
             )
 

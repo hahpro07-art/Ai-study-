@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -658,3 +659,15 @@ private fun iconForAnnotationTool(tool: PdfAnnotationTool): ImageVector {
         PdfAnnotationTool.LASER_POINTER -> Icons.Default.RadioButtonChecked
     }
 }
+
+@Composable
+private fun ToolbarClusterDivider() {
+    Box(
+        modifier = Modifier
+            .padding(horizontal = 3.dp)
+            .width(1.dp)
+            .height(22.dp)
+            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+    )
+}
+

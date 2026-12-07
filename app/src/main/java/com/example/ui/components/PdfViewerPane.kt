@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.IosShare
+import androidx.compose.material.icons.filled.LibraryAdd
 import androidx.compose.material.icons.filled.LocationSearching
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
@@ -211,6 +212,13 @@ fun PdfViewerPane(
     onSaveCustomPenPreset: (CustomPenPreset) -> Unit = {},
     onDeleteCustomPenPreset: (String) -> Unit = {},
     onToggleFavoritePenColor: (Long) -> Unit = {},
+    isSplitResizing: Boolean = false,
+    onProgrammaticNavigationSettled: (Long) -> Unit = {},
+    onLayoutResizeAnchorLock: (Boolean) -> Unit = {},
+    onStylusWritingStateChanged: (Boolean) -> Unit = {},
+    missingKnowledgeBasePages: List<Int> = emptyList(),
+    isAddingPagesToKnowledgeBase: Boolean = false,
+    onAddPagesToKnowledgeBase: ((pageNumbers: List<Int>, generateExplanation: Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -219,6 +227,7 @@ fun PdfViewerPane(
     var showSnippetDialog by remember { mutableStateOf(false) }
     var showToolsOverflowMenu by remember { mutableStateOf(false) }
     var showStylusSettingsDialog by remember { mutableStateOf(false) }
+    var showAddToKbDialog by remember { mutableStateOf(false) }
     var showToolSettingsPopover by remember { mutableStateOf(false) }
     var showBeautifyPopover by remember { mutableStateOf(false) }
     var showPenStripExpanded by remember { mutableStateOf(true) }
@@ -269,8 +278,12 @@ fun PdfViewerPane(
     // Track real rendered aspect ratio per page so precision source scrolling hits the exact pixel Y
     val pageAspectRatios = remember(selectedFile?.id) { mutableMapOf<Int, Float>() }
 
-    // Live visible page bounds in document-viewport local coordinates for seamless cross-page stylus strokes
+    // Live visible page bounds in document-viewport local coordinates with cached immutable snapshot
+    // (eliminates 240Hz ArrayList allocations during Huawei M-Pencil hover/writing!)
     val visiblePageRectsMap = remember(selectedFile?.id) { java.util.concurrent.ConcurrentHashMap<Int, PageViewportRect>() }
+    val visiblePageRectsSnapshot = remember(selectedFile?.id) {
+        java.util.concurrent.atomic.AtomicReference<List<PageViewportRect>>(emptyList())
+    }
     val documentSurfaceOriginInRoot = remember { mutableStateOf(Offset.Zero) }
 
     // Continuous multi-page list state
@@ -281,6 +294,8 @@ fun PdfViewerPane(
     val coroutineScope = rememberCoroutineScope()
     var programmaticScrollTarget by remember { mutableIntStateOf(-1) }
     var lastHandledHighlightEventId by remember { mutableLongStateOf(-1L) }
+    var layoutAnchorSuppressUntilMs by remember { mutableLongStateOf(0L) }
+    var lastAnchoredViewportWidthPx by remember(selectedFile?.id) { mutableFloatStateOf(0f) }
 
     // Auto-hide Stylus shortcut feedback pill after 1.6s
     LaunchedEffect(stylusToastMessage) {
@@ -381,27 +396,57 @@ fun PdfViewerPane(
 
     val latestCurrentPageNumber by rememberUpdatedState(currentPageNumber)
     val latestOnVisiblePageScrolled by rememberUpdatedState(onVisiblePageScrolled)
+    val latestOnProgrammaticSettled by rememberUpdatedState(onProgrammaticNavigationSettled)
+    val latestOnLayoutResizeLock by rememberUpdatedState(onLayoutResizeAnchorLock)
+    val latestOnStylusWritingChanged by rememberUpdatedState(onStylusWritingStateChanged)
+    val latestIsSplitResizing by rememberUpdatedState(isSplitResizing)
     val isListScrolling by remember { derivedStateOf { listState.isScrollInProgress } }
 
-    // Scroll LazyColumn ONLY on explicit user/AI navigation (file switch, Prev/Next, Sidebar, Citation).
-    // NEVER re-scroll on passive `currentPageNumber` echoes during zoom or scroll (fixes zoom jump-back!).
+    LaunchedEffect(gestureState.isStylusWritingActive) {
+        latestOnStylusWritingChanged(gestureState.isStylusWritingActive)
+    }
+    LaunchedEffect(isSplitResizing) {
+        latestOnLayoutResizeLock(isSplitResizing)
+        if (isSplitResizing) {
+            layoutAnchorSuppressUntilMs = System.currentTimeMillis() + 600L
+        } else {
+            layoutAnchorSuppressUntilMs = System.currentTimeMillis() + 360L
+            val anchorIdx = (latestCurrentPageNumber - 1).coerceIn(0, (safeTotalPages - 1).coerceAtLeast(0))
+            if (listState.firstVisibleItemIndex != anchorIdx) {
+                programmaticScrollTarget = latestCurrentPageNumber
+                runCatching { listState.scrollToItem(anchorIdx) }
+                programmaticScrollTarget = -1
+            }
+        }
+    }
+
+    // SINGLE SOURCE OF TRUTH for explicit navigation (file switch, Prev/Next, Sidebar, Citation).
+    // Runs strictly on explicit sequence token changes — never races with Prev/Next button coroutines!
     LaunchedEffect(selectedFile?.id, explicitPageNavNonce) {
         val pendingHighlight = activeSourceHighlight
         if (pendingHighlight != null &&
             pendingHighlight.eventId != lastHandledHighlightEventId &&
             pendingHighlight.anchor.pageNumber == latestCurrentPageNumber
         ) {
+            latestOnProgrammaticSettled(explicitPageNavNonce)
             return@LaunchedEffect
         }
-        val targetIdx = (latestCurrentPageNumber - 1).coerceIn(0, (safeTotalPages - 1).coerceAtLeast(0))
-        if (listState.firstVisibleItemIndex != targetIdx) {
-            programmaticScrollTarget = latestCurrentPageNumber
-            runCatching { listState.scrollToItem(targetIdx) }
+        val targetPage = latestCurrentPageNumber
+        val targetIdx = (targetPage - 1).coerceIn(0, (safeTotalPages - 1).coerceAtLeast(0))
+        programmaticScrollTarget = targetPage
+        layoutAnchorSuppressUntilMs = System.currentTimeMillis() + 260L
+        try {
+            if (listState.firstVisibleItemIndex != targetIdx || listState.firstVisibleItemScrollOffset > 48) {
+                runCatching { listState.scrollToItem(targetIdx) }
+            }
+        } finally {
             programmaticScrollTarget = -1
+            latestOnProgrammaticSettled(explicitPageNavNonce)
         }
     }
 
-    // Synchronize the true dominant center page back to ViewModel (lightweight, zero Room/Firestore spam!)
+    // Synchronize the true dominant center page back to ViewModel ONLY during genuine user scrolling.
+    // Strictly suppressed during programmatic jumps, split-screen resizing, pinch zoom, and stylus writing!
     LaunchedEffect(listState, safeTotalPages, selectedFile?.id) {
         snapshotFlow {
             val layout = listState.layoutInfo
@@ -417,7 +462,13 @@ fun PdfViewerPane(
         }
             .distinctUntilChanged()
             .collect { visiblePage ->
-                if (programmaticScrollTarget == -1 &&
+                val nowMs = System.currentTimeMillis()
+                val suppressed = programmaticScrollTarget != -1 ||
+                    latestIsSplitResizing ||
+                    gestureState.isMultiTouchActive ||
+                    gestureState.isStylusWritingActive ||
+                    nowMs < layoutAnchorSuppressUntilMs
+                if (!suppressed &&
                     visiblePage in 1..safeTotalPages &&
                     visiblePage != latestCurrentPageNumber
                 ) {
@@ -542,12 +593,8 @@ fun PdfViewerPane(
                         ) {
                             IconButton(
                                 onClick = {
-                                    val prev = (currentPageNumber - 1).coerceAtLeast(1)
-                                    coroutineScope.launch {
-                                        programmaticScrollTarget = prev
-                                        runCatching { listState.animateScrollToItem(prev - 1) }
-                                        programmaticScrollTarget = -1
-                                    }
+                                    // Single source of truth: delegate exclusively to ViewModel sequence token
+                                    // so Prev/Next NEVER races two concurrent scrolls!
                                     onPreviousPage()
                                 },
                                 enabled = currentPageNumber > 1,
@@ -570,12 +617,7 @@ fun PdfViewerPane(
                             )
                             IconButton(
                                 onClick = {
-                                    val next = (currentPageNumber + 1).coerceAtMost(safeTotalPages)
-                                    coroutineScope.launch {
-                                        programmaticScrollTarget = next
-                                        runCatching { listState.animateScrollToItem(next - 1) }
-                                        programmaticScrollTarget = -1
-                                    }
+                                    // Single source of truth: delegate exclusively to ViewModel sequence token
                                     onNextPage()
                                 },
                                 enabled = currentPageNumber < safeTotalPages,
@@ -752,6 +794,51 @@ fun PdfViewerPane(
                                 },
                                 modifier = Modifier.testTag("explain_current_pdf_page_button")
                             )
+                            if (onAddPagesToKnowledgeBase != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text(
+                                                text = if (isAr) {
+                                                    if (isAddingPagesToKnowledgeBase) "جارٍ الإضافة لقاعدة المعرفة..."
+                                                    else "إضافة إلى قاعدة المعرفة (تزايدي)"
+                                                } else {
+                                                    if (isAddingPagesToKnowledgeBase) "Adding to Knowledge Base..."
+                                                    else "Add to Knowledge Base"
+                                                },
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.tertiary
+                                            )
+                                            val missingCount = missingKnowledgeBasePages.size
+                                            Text(
+                                                text = if (isAr) {
+                                                    if (missingCount > 0) "صفحة $currentPageNumber أو نطاق مخصص ($missingCount صفحة ناقصة)"
+                                                    else "صفحة $currentPageNumber أو نطاق مخصص دون حذف البيانات السابقة"
+                                                } else {
+                                                    if (missingCount > 0) "Page $currentPageNumber, range, or $missingCount missing pages"
+                                                    else "Page $currentPageNumber or custom range (non-destructive)"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    enabled = !isAddingPagesToKnowledgeBase,
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.LibraryAdd,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.tertiary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showToolsOverflowMenu = false
+                                        showAddToKbDialog = true
+                                    },
+                                    modifier = Modifier.testTag("pdf_add_to_knowledge_base_menu_item")
+                                )
+                            }
                             DropdownMenuItem(
                                 text = {
                                     Text(
@@ -1024,11 +1111,24 @@ fun PdfViewerPane(
                 val basePageWidthPx = with(density) { basePageWidthDp.toPx().coerceAtLeast(1f) }
 
                 LaunchedEffect(viewportWidthPx, viewportHeightPx, basePageWidthPx) {
+                    val prevWidth = lastAnchoredViewportWidthPx
                     gestureState.updateViewportSize(
                         widthPx = viewportWidthPx,
                         heightPx = viewportHeightPx,
                         pageBaseWidthPx = basePageWidthPx
                     )
+                    if (prevWidth > 1f && abs(viewportWidthPx - prevWidth) > 24f) {
+                        // Split-screen resize, AI panel toggle, or orientation change:
+                        // suppress passive scroll echoes and re-anchor to the authoritative page!
+                        layoutAnchorSuppressUntilMs = System.currentTimeMillis() + 380L
+                        val anchorIdx = (latestCurrentPageNumber - 1).coerceIn(0, (safeTotalPages - 1).coerceAtLeast(0))
+                        if (listState.firstVisibleItemIndex != anchorIdx) {
+                            programmaticScrollTarget = latestCurrentPageNumber
+                            runCatching { listState.scrollToItem(anchorIdx) }
+                            programmaticScrollTarget = -1
+                        }
+                    }
+                    lastAnchoredViewportWidthPx = viewportWidthPx
                 }
 
                 when {
@@ -1149,16 +1249,15 @@ fun PdfViewerPane(
                                     handwritingSettings = handwritingSettings,
                                     allowCrossPageContinuation = allowCrossPageForTool,
                                     getVisiblePageRects = {
-                                        visiblePageRectsMap.values.toList()
+                                        visiblePageRectsSnapshot.get()
                                     },
                                     onAutoEdgeScroll = { deltaPx ->
+                                        // Disabled for stylus by StylusInputPolicy; kept safe for non-stylus calls only
                                         listState.dispatchRawDelta(deltaPx)
                                     },
                                     onPageActivated = { activatedPage ->
+                                        // Track active drawing page locally without hijacking navigation/scrolling!
                                         liveDrawingState.activePageNumber = activatedPage
-                                        if (activatedPage != latestCurrentPageNumber) {
-                                            latestOnVisiblePageScrolled(activatedPage)
-                                        }
                                     },
                                     onStylusTrigger = executeStylusTrigger,
                                     onHardwareEraserActive = { isHwEraser ->
@@ -1378,10 +1477,14 @@ fun PdfViewerPane(
                                         activeSourceHighlight = activeSourceHighlight?.takeIf { it.anchor.pageNumber == pageNum },
                                         getDocumentSurfaceOriginInRoot = { documentSurfaceOriginInRoot.value },
                                         onPageViewportRectChanged = { rect ->
-                                            if (rect != null) {
-                                                visiblePageRectsMap[pageNum] = rect
+                                            val changed = if (rect != null) {
+                                                val prev = visiblePageRectsMap.put(pageNum, rect)
+                                                prev != rect
                                             } else {
-                                                visiblePageRectsMap.remove(pageNum)
+                                                visiblePageRectsMap.remove(pageNum) != null
+                                            }
+                                            if (changed) {
+                                                visiblePageRectsSnapshot.set(visiblePageRectsMap.values.toList())
                                             }
                                         },
                                         onAspectRatioMeasured = { ratio ->
@@ -1656,6 +1759,21 @@ fun PdfViewerPane(
                 OutlinedButton(onClick = { showSnippetDialog = false }) {
                     Text("إلغاء")
                 }
+            }
+        )
+    }
+
+    if (showAddToKbDialog && selectedFile != null && onAddPagesToKnowledgeBase != null) {
+        AddPagesToKnowledgeBaseDialog(
+            documentName = selectedFile.displayName,
+            currentPageNumber = currentPageNumber,
+            totalPages = safeTotalPages,
+            missingPages = missingKnowledgeBasePages,
+            isAr = isAr,
+            onDismiss = { showAddToKbDialog = false },
+            onConfirm = { pages, generateExplanation ->
+                showAddToKbDialog = false
+                onAddPagesToKnowledgeBase(pages, generateExplanation)
             }
         )
     }

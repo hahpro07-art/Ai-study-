@@ -350,4 +350,38 @@ interface DocumentIntelligenceDao {
         deleteCoverageForSubject(subjectId)
         deleteExplanationsForSubject(subjectId)
     }
+
+    /**
+     * Atomically commits incremental Knowledge Base updates for a specific subset of pages
+     * without EVER deleting or modifying blocks, topics, or checkpoints belonging to other pages.
+     */
+    @androidx.room.Transaction
+    suspend fun commitIncrementalPageKnowledgeAtomically(
+        documentId: String,
+        updatedPageNumbers: List<Int>,
+        newBlocksForPages: List<DocumentBlockEntity>,
+        newChunksForPages: List<SemanticChunkEntity>,
+        mergedTopics: List<KnowledgeTopicEntity>,
+        updatedMap: KnowledgeMapEntity,
+        updatedCheckpoints: List<PageProcessingCheckpointEntity>,
+        updatedCoverage: DocumentCoverageEntity
+    ) {
+        for (pageNum in updatedPageNumbers.distinct()) {
+            deleteBlocksForPage(documentId, pageNum)
+        }
+        if (newBlocksForPages.isNotEmpty()) {
+            upsertBlocks(newBlocksForPages)
+        }
+        if (newChunksForPages.isNotEmpty()) {
+            upsertSemanticChunks(newChunksForPages)
+        }
+        if (mergedTopics.isNotEmpty()) {
+            upsertTopics(mergedTopics)
+        }
+        upsertKnowledgeMap(updatedMap)
+        if (updatedCheckpoints.isNotEmpty()) {
+            upsertPageCheckpoints(updatedCheckpoints)
+        }
+        upsertCoverage(updatedCoverage)
+    }
 }

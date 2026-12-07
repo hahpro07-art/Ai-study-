@@ -62,7 +62,10 @@ data class HandwritingToolSettings(
     val palmRejectionStylusOnly: Boolean = false,
     val customDoubleTapKeyCode: Int = 0,
     val smoothingLevel: InkSmoothingLevel = InkSmoothingLevel.MEDIUM,
-    val beautification: HandwritingBeautificationSettings = HandwritingBeautificationSettings()
+    val beautification: HandwritingBeautificationSettings = HandwritingBeautificationSettings(),
+    val pressureEraserEnabled: Boolean = false,
+    val pressureEraserThreshold: Float = DEFAULT_PRESSURE_ERASER_THRESHOLD,
+    val pressureEraserReturnToPen: Boolean = true
 ) {
     /**
      * Normalized minimum distance between recorded stroke points based on [penSensitivity].
@@ -103,11 +106,20 @@ data class HandwritingToolSettings(
         StylusHardwareTrigger.SWIPE_UP_DOWN -> stylusSwipeAction
     }
 
+    val clampedPressureEraserThreshold: Float
+        get() = pressureEraserThreshold.coerceIn(
+            MIN_PRESSURE_ERASER_THRESHOLD,
+            MAX_PRESSURE_ERASER_THRESHOLD
+        )
+
     companion object {
         const val MIN_PEN_SENSITIVITY = 0.3f
         const val MAX_PEN_SENSITIVITY = 2.0f
         const val MIN_ERASER_SENSITIVITY = 0.4f
         const val MAX_ERASER_SENSITIVITY = 2.2f
+        const val MIN_PRESSURE_ERASER_THRESHOLD = 0.60f
+        const val MAX_PRESSURE_ERASER_THRESHOLD = 0.98f
+        const val DEFAULT_PRESSURE_ERASER_THRESHOLD = 0.85f
     }
 }
 
@@ -128,6 +140,11 @@ data class StylusHardwareCapabilities(
     val connectedStylusDeviceNames: List<String> = emptyList(),
     val stylusDetected: Boolean = false,
     val pressureDetected: Boolean = false,
+    val minObservedPressure: Float = 0f,
+    val maxObservedPressure: Float = 0f,
+    val lastObservedPressure: Float = 0f,
+    val pressureSamplesCount: Int = 0,
+    val hasReliableVariablePressure: Boolean = false,
     val tiltDetected: Boolean = false,
     val hoverDetected: Boolean = false,
     val hardwareEraserModeDetected: Boolean = false,
@@ -159,6 +176,29 @@ object StylusHardwareEventBus {
         private set
 
     @Volatile
+    var latestHardwarePressure: Float = 0f
+        private set
+
+    @Volatile
+    var minObservedPressure: Float = Float.MAX_VALUE
+        private set
+
+    @Volatile
+    var maxObservedPressure: Float = 0f
+        private set
+
+    @Volatile
+    var pressureSampleCount: Int = 0
+        private set
+
+    @Volatile
+    var hasReliableVariablePressure: Boolean = false
+        private set
+
+    @Volatile
+    private var lastTelemetryPublishMs: Long = 0L
+
+    @Volatile
     var isCapturingCustomBinding: Boolean = false
 
     @Volatile
@@ -182,6 +222,23 @@ object StylusHardwareEventBus {
     fun resetTouchCancelTimestampsForTest() {
         lastPalmCancelTimeMs = 0L
         lastFullCancelTimeMs = 0L
+    }
+
+    fun resetPressureTelemetryForTest() {
+        latestHardwarePressure = 0f
+        minObservedPressure = Float.MAX_VALUE
+        maxObservedPressure = 0f
+        pressureSampleCount = 0
+        hasReliableVariablePressure = false
+        lastTelemetryPublishMs = 0L
+        _capabilities.value = _capabilities.value.copy(
+            pressureDetected = false,
+            minObservedPressure = 0f,
+            maxObservedPressure = 0f,
+            lastObservedPressure = 0f,
+            pressureSamplesCount = 0,
+            hasReliableVariablePressure = false
+        )
     }
 
     fun initDeviceInfo(manufacturer: String, brand: String, model: String) {
@@ -249,19 +306,55 @@ object StylusHardwareEventBus {
         val normTilt = (tiltRad / 1.15f).coerceIn(0f, 1f)
         latestHardwareTilt = normTilt
         val cur = _capabilities.value
-        val hasRealPressure = cur.pressureDetected || (pressure > 0.01f && pressure != 1.0f)
+
+        // Track real variable pressure telemetry strictly on contact samples (hover pressure is 0)
+        // without allocating or emitting StateFlow updates at 240Hz.
+        var newlyReliablePressure = false
+        if (!isHover && pressure.isFinite() && pressure > 0.005f) {
+            val clampedP = pressure.coerceIn(0f, 2.0f)
+            latestHardwarePressure = clampedP
+            pressureSampleCount += 1
+            if (clampedP < minObservedPressure) minObservedPressure = clampedP
+            if (clampedP > maxObservedPressure) maxObservedPressure = clampedP
+            val spread = maxObservedPressure - minObservedPressure
+            val looksVariable = pressureSampleCount >= 4 &&
+                spread >= 0.08f &&
+                (minObservedPressure < 0.95f || maxObservedPressure > 1.05f)
+            if (looksVariable && !hasReliableVariablePressure) {
+                hasReliableVariablePressure = true
+                newlyReliablePressure = true
+            }
+        }
+
+        val hasRealPressure = cur.pressureDetected ||
+            hasReliableVariablePressure ||
+            (!isHover && pressure > 0.01f && kotlin.math.abs(pressure - 1.0f) > 0.015f)
         val hasRealTilt = cur.tiltDetected || normTilt > 0.06f
         val hasHover = cur.hoverDetected || isHover
         val hasEraser = cur.hardwareEraserModeDetected || isEraserToolType
-        if (!cur.stylusDetected ||
+
+        val nowMs = System.currentTimeMillis()
+        val milestoneChanged = !cur.stylusDetected ||
             hasRealPressure != cur.pressureDetected ||
+            newlyReliablePressure ||
             hasRealTilt != cur.tiltDetected ||
             hasHover != cur.hoverDetected ||
             hasEraser != cur.hardwareEraserModeDetected
-        ) {
+        val periodicTelemetryDue = !isHover &&
+            pressureSampleCount > cur.pressureSamplesCount &&
+            (nowMs - lastTelemetryPublishMs >= 450L)
+
+        if (milestoneChanged || periodicTelemetryDue) {
+            lastTelemetryPublishMs = nowMs
+            val safeMin = if (minObservedPressure == Float.MAX_VALUE) 0f else minObservedPressure
             _capabilities.value = cur.copy(
                 stylusDetected = true,
                 pressureDetected = hasRealPressure,
+                minObservedPressure = safeMin,
+                maxObservedPressure = maxObservedPressure,
+                lastObservedPressure = latestHardwarePressure,
+                pressureSamplesCount = pressureSampleCount,
+                hasReliableVariablePressure = hasReliableVariablePressure,
                 tiltDetected = hasRealTilt,
                 hoverDetected = hasHover,
                 hardwareEraserModeDetected = hasEraser,
@@ -283,6 +376,118 @@ object StylusHardwareEventBus {
 
     fun emit(trigger: StylusHardwareTrigger) {
         _events.tryEmit(trigger)
+    }
+}
+
+enum class StylusPressureEraserTransition {
+    NONE,
+    ENTER_ERASER,
+    EXIT_TO_PEN
+}
+
+/**
+ * Pure-Kotlin deterministic controller for opt-in Pressure-Activated Eraser on styluses
+ * that report real variable contact pressure (such as Huawei M-Pencil on MatePad 11.5).
+ *
+ * Safety guarantees:
+ * - Disabled by default (opt-in via [HandwritingToolSettings.pressureEraserEnabled]).
+ * - Rejects bogus/constant `1.0f` pressure devices via [hasReliableVariablePressure].
+ * - Requires sustained firm pressure ([MIN_SUSTAINED_SAMPLES] consecutive samples or >= [MIN_SUSTAINED_MS])
+ *   above threshold before entering eraser mode to prevent accidental switches during bold handwriting.
+ * - Uses hysteresis ([HYSTERESIS_BAND]) to avoid flickering back and forth near threshold.
+ * - Always exits back to pen on [onStylusUp] when `returnToPen` is enabled.
+ */
+class StylusPressureEraserController {
+    var isPressureEraserActive: Boolean = false
+        private set
+
+    private var consecutiveHighSamples: Int = 0
+    private var firstHighSampleTimeMs: Long = -1L
+    private var consecutiveLowSamples: Int = 0
+
+    fun onStylusPressureSample(
+        pressure: Float,
+        timestampMs: Long,
+        enabled: Boolean,
+        threshold: Float,
+        returnToPenOnRelax: Boolean,
+        hasReliableVariablePressure: Boolean
+    ): StylusPressureEraserTransition {
+        if (!enabled || !hasReliableVariablePressure || !pressure.isFinite() || pressure <= 0f) {
+            consecutiveHighSamples = 0
+            firstHighSampleTimeMs = -1L
+            consecutiveLowSamples = 0
+            return if (isPressureEraserActive) {
+                isPressureEraserActive = false
+                StylusPressureEraserTransition.EXIT_TO_PEN
+            } else {
+                StylusPressureEraserTransition.NONE
+            }
+        }
+
+        val safeThreshold = threshold.coerceIn(
+            HandwritingToolSettings.MIN_PRESSURE_ERASER_THRESHOLD,
+            HandwritingToolSettings.MAX_PRESSURE_ERASER_THRESHOLD
+        )
+        val exitThreshold = (safeThreshold - HYSTERESIS_BAND).coerceAtLeast(0.25f)
+
+        if (!isPressureEraserActive) {
+            if (pressure >= safeThreshold) {
+                if (consecutiveHighSamples == 0) {
+                    firstHighSampleTimeMs = timestampMs
+                }
+                consecutiveHighSamples += 1
+                val heldMs = (timestampMs - firstHighSampleTimeMs).coerceAtLeast(0L)
+                if (consecutiveHighSamples >= MIN_SUSTAINED_SAMPLES && heldMs >= MIN_SUSTAINED_MS) {
+                    isPressureEraserActive = true
+                    consecutiveHighSamples = 0
+                    firstHighSampleTimeMs = -1L
+                    consecutiveLowSamples = 0
+                    return StylusPressureEraserTransition.ENTER_ERASER
+                }
+            } else {
+                consecutiveHighSamples = 0
+                firstHighSampleTimeMs = -1L
+            }
+            return StylusPressureEraserTransition.NONE
+        } else {
+            if (returnToPenOnRelax && pressure <= exitThreshold) {
+                consecutiveLowSamples += 1
+                if (consecutiveLowSamples >= MIN_RELAX_SAMPLES) {
+                    isPressureEraserActive = false
+                    consecutiveLowSamples = 0
+                    return StylusPressureEraserTransition.EXIT_TO_PEN
+                }
+            } else {
+                consecutiveLowSamples = 0
+            }
+            return StylusPressureEraserTransition.NONE
+        }
+    }
+
+    fun onStylusUp(returnToPenOnLift: Boolean = true): StylusPressureEraserTransition {
+        consecutiveHighSamples = 0
+        firstHighSampleTimeMs = -1L
+        consecutiveLowSamples = 0
+        if (isPressureEraserActive && returnToPenOnLift) {
+            isPressureEraserActive = false
+            return StylusPressureEraserTransition.EXIT_TO_PEN
+        }
+        return StylusPressureEraserTransition.NONE
+    }
+
+    fun reset() {
+        isPressureEraserActive = false
+        consecutiveHighSamples = 0
+        firstHighSampleTimeMs = -1L
+        consecutiveLowSamples = 0
+    }
+
+    companion object {
+        const val HYSTERESIS_BAND = 0.12f
+        const val MIN_SUSTAINED_SAMPLES = 2
+        const val MIN_SUSTAINED_MS = 35L
+        const val MIN_RELAX_SAMPLES = 2
     }
 }
 

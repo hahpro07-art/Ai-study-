@@ -1068,6 +1068,8 @@ fun DocumentCoverageDashboardSection(
     isRunningOcr: Boolean,
     onRunRemainingOcr: () -> Unit,
     onResumeIndexing: (documentId: String) -> Unit,
+    missingPagesByDocumentId: Map<String, List<Int>> = emptyMap(),
+    onAddMissingPagesIncrementally: ((documentId: String, missingPages: List<Int>) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -1252,6 +1254,24 @@ fun DocumentCoverageDashboardSection(
                                             if (isAr) "تشغيل OCR للصفحات المتبقية (${cov.ocrPendingPages})"
                                             else "Run Vision OCR (${cov.ocrPendingPages} pending)"
                                         }
+                                    )
+                                }
+                            }
+                            val missingPages = missingPagesByDocumentId[cov.documentId].orEmpty()
+                            if (missingPages.isNotEmpty() && onAddMissingPagesIncrementally != null) {
+                                FilledTonalButton(
+                                    onClick = { onAddMissingPagesIncrementally(cov.documentId, missingPages) },
+                                    enabled = !isIndexing,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("coverage_add_missing_pages_button_${cov.documentId}")
+                                ) {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    val preview = missingPages.take(4).joinToString(",") +
+                                        if (missingPages.size > 4) "…" else ""
+                                    Text(
+                                        if (isAr) "إضافة الصفحات الناقصة فقط ($preview)"
+                                        else "Add Missing Pages Only ($preview)"
                                     )
                                 }
                             }

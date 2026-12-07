@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -390,10 +391,43 @@ fun StudyModesPane(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
+        // Hoist background-parsed, cached, incrementally-streamed prose blocks so LazyColumn
+        // virtualizes long AI explanations (100s of blocks) at 60-120fps without Main-Thread stalls.
+        val isProseStudyMode = activeMode == StudyMode.EXPLAIN ||
+            activeMode == StudyMode.SUMMARY ||
+            activeMode == StudyMode.SIMPLIFIED ||
+            activeMode == StudyMode.DETAILED ||
+            activeMode == StudyMode.EXAM_REVIEW
+        val proseTextToDisplay = if (isProseStudyMode) (streamingText ?: savedArtifact?.content) else null
+        val isIncompleteSavedProse = remember(proseTextToDisplay, isGenerating, streamingText, activeMode) {
+            if (isProseStudyMode && !proseTextToDisplay.isNullOrBlank() && !isGenerating && streamingText == null) {
+                AiCompletenessValidator.detectTruncationReason(
+                    text = proseTextToDisplay,
+                    finishReason = "STOP",
+                    isStream = false,
+                    requireSubstantiveProse = true,
+                    sourceChars = 600
+                ) != null
+            } else {
+                false
+            }
+        }
+        val preparedProseBlocks = if (isProseStudyMode && !proseTextToDisplay.isNullOrBlank()) {
+            rememberPreparedEducationalBlocks(
+                rawText = proseTextToDisplay,
+                language = language,
+                pdfFiles = pdfFiles,
+                enableCitations = true,
+                isStreaming = streamingText != null || isGenerating
+            )
+        } else {
+            emptyList()
+        }
+
         // Main Mode Content
         LazyColumn(
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f)
         ) {
             // Mode Header & Generate CTA (Autonomous Private Tutor has its own dedicated studio controls)
@@ -698,32 +732,71 @@ fun StudyModesPane(
 
                 StudyMode.EXPLAIN, StudyMode.SUMMARY, StudyMode.SIMPLIFIED,
                 StudyMode.DETAILED, StudyMode.EXAM_REVIEW -> {
-                    val textToDisplay = streamingText ?: savedArtifact?.content
+                    val textToDisplay = proseTextToDisplay
                     if (!textToDisplay.isNullOrBlank()) {
-                        val isIncompleteSavedArtifact = !isGenerating &&
-                            streamingText == null &&
-                            AiCompletenessValidator.detectTruncationReason(
-                                text = textToDisplay,
-                                finishReason = "STOP",
-                                isStream = false,
-                                requireSubstantiveProse = true,
-                                sourceChars = 600
-                            ) != null
-                        item {
-                            ProseStudyCard(
-                                strings = strings,
-                                language = language,
-                                content = textToDisplay,
-                                isSavedOffline = streamingText == null && !isIncompleteSavedArtifact,
-                                isIncompleteSavedArtifact = isIncompleteSavedArtifact,
-                                pdfFiles = pdfFiles,
-                                pdfPages = pdfPages,
-                                pdfChunks = pdfChunks,
-                                onRegenerate = if (hasFiles && !isGenerating) {
-                                    { onGenerateMode(focusTopic, quizCount, true) }
-                                } else null,
-                                onNavigateToSourceAnchor = effectiveNavigateToAnchor
-                            )
+                        val isSavedOffline = streamingText == null && !isIncompleteSavedProse
+                        val onRegenerate = if (hasFiles && !isGenerating) {
+                            { onGenerateMode(focusTopic, quizCount, true) }
+                        } else null
+
+                        // Status banner header item (incomplete warning or saved-offline badge)
+                        if (isIncompleteSavedProse || isSavedOffline) {
+                            item(key = "prose_status_${activeMode.name}") {
+                                ProseStudyStatusHeader(
+                                    strings = strings,
+                                    language = language,
+                                    isSavedOffline = isSavedOffline,
+                                    isIncompleteSavedArtifact = isIncompleteSavedProse,
+                                    onRegenerate = onRegenerate
+                                )
+                            }
+                        }
+
+                        if (preparedProseBlocks == null) {
+                            item(key = "prose_formatting_spinner_${activeMode.name}") {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = studioHairlineBorder(),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                        Text(
+                                            text = if (language == AppLanguage.AR) "جارٍ تنسيق الشرح الأكاديمي..." else "Formatting academic explanation...",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            // Virtualized block-level rendering: Compose only lays out the ~6-10 visible blocks!
+                            itemsIndexed(
+                                items = preparedProseBlocks,
+                                key = { idx, _ -> "prose_${activeMode.name}_b_$idx" }
+                            ) { idx, preparedBlock ->
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = studioHairlineBorder(0.6f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                                        BilingualEducationalBlockItem(
+                                            prepared = preparedBlock,
+                                            language = language,
+                                            bodyStyle = MaterialTheme.typography.bodyLarge,
+                                            textColor = MaterialTheme.colorScheme.onSurface,
+                                            onNavigateToSourceAnchor = effectiveNavigateToAnchor
+                                        )
+                                    }
+                                }
+                            }
                         }
                     } else if (!isGenerating) {
                         item { ModeEmptyHintCard(strings, hasFiles) }
@@ -889,83 +962,56 @@ fun StudyModesPane(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ProseStudyCard(
+private fun ProseStudyStatusHeader(
     strings: StudyStrings,
     language: AppLanguage,
-    content: String,
     isSavedOffline: Boolean,
     isIncompleteSavedArtifact: Boolean = false,
-    pdfFiles: List<PdfFileEntity> = emptyList(),
-    pdfPages: List<PdfPageEntity> = emptyList(),
-    pdfChunks: List<PdfChunkEntity> = emptyList(),
-    onRegenerate: (() -> Unit)? = null,
-    onNavigateToSourceAnchor: (PdfSourceAnchor) -> Unit
+    onRegenerate: (() -> Unit)? = null
 ) {
-    Card(
-        shape = RoundedCornerShape(18.dp),
-        border = studioHairlineBorder(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+    if (isIncompleteSavedArtifact) {
+        Surface(
+            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            if (isIncompleteSavedArtifact) {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (language == AppLanguage.AR)
+                        "هذا الشرح المحفوظ مسبقاً مبتور أو غير مكتمل."
+                    else "This previously saved explanation appears incomplete.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.weight(1f)
+                )
+                if (onRegenerate != null) {
+                    TextButton(
+                        onClick = onRegenerate,
+                        modifier = Modifier.testTag("regenerate_incomplete_artifact_button")
                     ) {
                         Text(
-                            text = if (language == AppLanguage.AR)
-                                "هذا الشرح المحفوظ مسبقاً مبتور أو غير مكتمل."
-                            else "This previously saved explanation appears incomplete.",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.weight(1f)
+                            text = if (language == AppLanguage.AR) "إعادة التوليد الكامل" else "Regenerate Full",
+                            style = MaterialTheme.typography.labelLarge
                         )
-                        if (onRegenerate != null) {
-                            TextButton(
-                                onClick = onRegenerate,
-                                modifier = Modifier.testTag("regenerate_incomplete_artifact_button")
-                            ) {
-                                Text(
-                                    text = if (language == AppLanguage.AR) "إعادة التوليد الكامل" else "Regenerate Full",
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
-                        }
                     }
                 }
-            } else if (isSavedOffline) {
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text(
-                        text = strings.savedOfflineBadge,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
             }
-            BilingualEducationalText(
-                rawText = content,
-                language = language,
-                bodyStyle = MaterialTheme.typography.bodyLarge,
-                pdfFiles = pdfFiles,
-                pdfPages = pdfPages,
-                pdfChunks = pdfChunks,
-                onNavigateToSourceAnchor = onNavigateToSourceAnchor
+        }
+    } else if (isSavedOffline) {
+        Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            shape = RoundedCornerShape(8.dp)
+        ) {
+            Text(
+                text = strings.savedOfflineBadge,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
             )
         }
     }

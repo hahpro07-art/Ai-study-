@@ -73,6 +73,49 @@ data class PreparedEducationalBlock(
 )
 
 /**
+ * Thread-safe bounded LRU cache for parsed [PreparedEducationalBlock] lists so scrolling,
+ * recompositions, tab switches, or new incoming chat messages NEVER re-parse completed AI answers.
+ */
+object PreparedEducationalBlocksCache {
+    private const val MAX_ENTRIES = 96
+
+    private val lru = object : LinkedHashMap<String, List<PreparedEducationalBlock>>(64, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, List<PreparedEducationalBlock>>?
+        ): Boolean = size > MAX_ENTRIES
+    }
+
+    fun buildKey(
+        rawText: String,
+        language: AppLanguage,
+        fileSignature: String,
+        enableCitations: Boolean,
+        fallbackAnchorsCount: Int
+    ): String {
+        val len = rawText.length
+        val head = if (len <= 48) rawText else rawText.substring(0, 48)
+        val tail = if (len <= 48) "" else rawText.substring(len - 48)
+        return "$len|${rawText.hashCode()}|${head.hashCode()}|${tail.hashCode()}|${language.name}|${fileSignature.hashCode()}|$enableCitations|$fallbackAnchorsCount"
+    }
+
+    @Synchronized
+    fun get(key: String): List<PreparedEducationalBlock>? = lru[key]
+
+    @Synchronized
+    fun put(key: String, blocks: List<PreparedEducationalBlock>) {
+        lru[key] = blocks
+    }
+
+    @Synchronized
+    fun clearForTest() {
+        lru.clear()
+    }
+
+    @Synchronized
+    fun sizeForTest(): Int = lru.size
+}
+
+/**
  * Pure background-safe parser converting raw AI educational markdown + citations into lightweight
  * [PreparedEducationalBlock] items without scanning every PDF page synchronously on the UI thread.
  * Exact bounding-box localization executes lazily on [Dispatchers.Default] when a student taps a dot.
@@ -98,7 +141,7 @@ fun parsePreparedEducationalBlocks(
     val allInlineAnchors = parsedAnchorsResult.anchors
     val blocks = EducationalTextFormatter.parseEducationalBlocks(effectiveRawText, language)
 
-    return blocks.map { block ->
+    return blocks.flatMap { block ->
         val rawBlockText = when (block) {
             is EducationalBlock.Heading -> block.text
             is EducationalBlock.Paragraph -> block.text
@@ -107,12 +150,301 @@ fun parsePreparedEducationalBlocks(
             is EducationalBlock.CalloutBlock -> block.body
         }
         val (cleanText, blockAnchors) = extractBlockAnchors(rawBlockText, allInlineAnchors)
-        PreparedEducationalBlock(
-            block = block,
-            cleanText = cleanText,
-            anchors = if (!enableCitations || block is EducationalBlock.EquationBlock) emptyList() else blockAnchors
+        val effectiveAnchors = if (!enableCitations || block is EducationalBlock.EquationBlock) emptyList() else blockAnchors
+        // Split extraordinarily long unbroken paragraphs (> 1100 chars) on sentence boundaries
+        // so individual Text layouts stay lightweight and LazyColumn virtualization stays granular.
+        if (block is EducationalBlock.Paragraph && cleanText.length > 1_100) {
+            splitLongParagraphForVirtualization(cleanText).mapIndexed { partIdx, part ->
+                PreparedEducationalBlock(
+                    block = EducationalBlock.Paragraph(part),
+                    cleanText = part,
+                    anchors = if (partIdx == 0) effectiveAnchors else emptyList()
+                )
+            }
+        } else {
+            listOf(
+                PreparedEducationalBlock(
+                    block = block,
+                    cleanText = cleanText,
+                    anchors = effectiveAnchors
+                )
+            )
+        }
+    }
+}
+
+/**
+ * Incremental append-only parser for live streaming responses:
+ * When [newRawText] extends [previousRawText] beyond a stable paragraph boundary (`\n\n`),
+ * keeps already-finalized prefix blocks immutable and re-parses ONLY the newly appended tail
+ * (turning O(N^2) streaming parsing into O(delta)).
+ */
+data class IncrementalParseState(
+    val sourceText: String = "",
+    val stablePrefixLength: Int = 0,
+    val stablePrefixBlocks: List<PreparedEducationalBlock> = emptyList(),
+    val allBlocks: List<PreparedEducationalBlock> = emptyList()
+)
+
+fun parsePreparedEducationalBlocksIncremental(
+    previous: IncrementalParseState?,
+    newRawText: String,
+    language: AppLanguage,
+    pdfFiles: List<PdfFileEntity> = emptyList(),
+    fallbackAnchors: List<PdfSourceAnchor> = emptyList(),
+    enableCitations: Boolean = true
+): IncrementalParseState {
+    if (newRawText.isBlank()) {
+        return IncrementalParseState()
+    }
+    if (previous != null && previous.sourceText == newRawText && previous.allBlocks.isNotEmpty()) {
+        return previous
+    }
+
+    val canUsePrefixFastPath = previous != null &&
+        previous.stablePrefixLength > 0 &&
+        newRawText.length >= previous.stablePrefixLength &&
+        newRawText.regionMatches(0, previous.sourceText, 0, previous.stablePrefixLength)
+
+    if (canUsePrefixFastPath && previous != null) {
+        val tailText = newRawText.substring(previous.stablePrefixLength)
+        // Advance stable boundary if the tail now contains completed paragraphs (leave the last paragraph open for streaming)
+        val lastBoundaryInTail = tailText.lastIndexOf("\n\n")
+        if (lastBoundaryInTail > 120 && !isInsideUnclosedFence(newRawText.substring(0, previous.stablePrefixLength + lastBoundaryInTail + 2))) {
+            val newlyStableText = tailText.substring(0, lastBoundaryInTail + 2)
+            val remainingTailText = tailText.substring(lastBoundaryInTail + 2)
+            val newlyStableBlocks = parsePreparedEducationalBlocks(
+                rawText = newlyStableText,
+                language = language,
+                pdfFiles = pdfFiles,
+                fallbackAnchors = fallbackAnchors,
+                enableCitations = enableCitations
+            )
+            val tailBlocks = if (remainingTailText.isBlank()) {
+                emptyList()
+            } else {
+                parsePreparedEducationalBlocks(
+                    rawText = remainingTailText,
+                    language = language,
+                    pdfFiles = pdfFiles,
+                    fallbackAnchors = fallbackAnchors,
+                    enableCitations = enableCitations
+                )
+            }
+            val nextStableBlocks = previous.stablePrefixBlocks + newlyStableBlocks
+            return IncrementalParseState(
+                sourceText = newRawText,
+                stablePrefixLength = previous.stablePrefixLength + lastBoundaryInTail + 2,
+                stablePrefixBlocks = nextStableBlocks,
+                allBlocks = nextStableBlocks + tailBlocks
+            )
+        } else {
+            val tailBlocks = parsePreparedEducationalBlocks(
+                rawText = tailText,
+                language = language,
+                pdfFiles = pdfFiles,
+                fallbackAnchors = fallbackAnchors,
+                enableCitations = enableCitations
+            )
+            return previous.copy(
+                sourceText = newRawText,
+                allBlocks = previous.stablePrefixBlocks + tailBlocks
+            )
+        }
+    }
+
+    // Initial full parse or non-append text replacement: establish a stable prefix boundary if large
+    val lastBoundary = newRawText.lastIndexOf("\n\n")
+    return if (lastBoundary > 240 && !isInsideUnclosedFence(newRawText.substring(0, lastBoundary + 2))) {
+        val stableText = newRawText.substring(0, lastBoundary + 2)
+        val tailText = newRawText.substring(lastBoundary + 2)
+        val stableBlocks = parsePreparedEducationalBlocks(
+            rawText = stableText,
+            language = language,
+            pdfFiles = pdfFiles,
+            fallbackAnchors = fallbackAnchors,
+            enableCitations = enableCitations
+        )
+        val tailBlocks = if (tailText.isBlank()) {
+            emptyList()
+        } else {
+            parsePreparedEducationalBlocks(
+                rawText = tailText,
+                language = language,
+                pdfFiles = pdfFiles,
+                fallbackAnchors = fallbackAnchors,
+                enableCitations = enableCitations
+            )
+        }
+        IncrementalParseState(
+            sourceText = newRawText,
+            stablePrefixLength = lastBoundary + 2,
+            stablePrefixBlocks = stableBlocks,
+            allBlocks = stableBlocks + tailBlocks
+        )
+    } else {
+        val all = parsePreparedEducationalBlocks(
+            rawText = newRawText,
+            language = language,
+            pdfFiles = pdfFiles,
+            fallbackAnchors = fallbackAnchors,
+            enableCitations = enableCitations
+        )
+        IncrementalParseState(
+            sourceText = newRawText,
+            stablePrefixLength = 0,
+            stablePrefixBlocks = emptyList(),
+            allBlocks = all
         )
     }
+}
+
+private fun isInsideUnclosedFence(text: String): Boolean {
+    var fenceCount = 0
+    var idx = 0
+    while (true) {
+        val found = text.indexOf("```", idx)
+        if (found < 0) break
+        fenceCount++
+        idx = found + 3
+    }
+    if (fenceCount % 2 == 1) return true
+    var mathCount = 0
+    idx = 0
+    while (true) {
+        val found = text.indexOf("$$", idx)
+        if (found < 0) break
+        mathCount++
+        idx = found + 2
+    }
+    return mathCount % 2 == 1
+}
+
+private fun splitLongParagraphForVirtualization(text: String, maxChunkChars: Int = 850): List<String> {
+    if (text.length <= maxChunkChars) return listOf(text)
+    val result = mutableListOf<String>()
+    var start = 0
+    while (start < text.length) {
+        val remaining = text.length - start
+        if (remaining <= maxChunkChars) {
+            val tail = text.substring(start).trim()
+            if (tail.isNotEmpty()) result.add(tail)
+            break
+        }
+        val windowEnd = (start + maxChunkChars).coerceAtMost(text.length)
+        var splitAt = -1
+        for (i in windowEnd downTo (start + (maxChunkChars / 2))) {
+            val ch = text[i - 1]
+            if ((ch == '.' || ch == '؟' || ch == '!' || ch == '؛' || ch == '\n') &&
+                (i == text.length || text[i].isWhitespace())
+            ) {
+                splitAt = i
+                break
+            }
+        }
+        if (splitAt <= start) {
+            val spaceIdx = text.lastIndexOf(' ', windowEnd)
+            splitAt = if (spaceIdx > start + 200) spaceIdx + 1 else windowEnd
+        }
+        val piece = text.substring(start, splitAt).trim()
+        if (piece.isNotEmpty()) result.add(piece)
+        start = splitAt
+    }
+    return result.ifEmpty { listOf(text) }
+}
+
+/**
+ * Remembers & asynchronously prepares [PreparedEducationalBlock] items with:
+ * - Instant synchronous LRU cache lookup (zero flash on scroll/recomposition).
+ * - Off-main-thread parsing on [Dispatchers.Default] for long prose (> 1,500 chars) or streaming text.
+ * - Zero spinner flashes during streaming: preserves previous blocks while throttling tail updates.
+ */
+@Composable
+fun rememberPreparedEducationalBlocks(
+    rawText: String,
+    language: AppLanguage,
+    pdfFiles: List<PdfFileEntity> = emptyList(),
+    fallbackAnchors: List<PdfSourceAnchor> = emptyList(),
+    enableCitations: Boolean = true,
+    isStreaming: Boolean = false
+): List<PreparedEducationalBlock>? {
+    val fileSignature = remember(pdfFiles) {
+        pdfFiles.joinToString("|") { "${it.id}:${it.displayName}:${it.pageCount}" }
+    }
+    val cacheKey = remember(rawText, language, fileSignature, enableCitations, fallbackAnchors.size) {
+        PreparedEducationalBlocksCache.buildKey(
+            rawText = rawText,
+            language = language,
+            fileSignature = fileSignature,
+            enableCitations = enableCitations,
+            fallbackAnchorsCount = fallbackAnchors.size
+        )
+    }
+
+    val cachedHit = remember(cacheKey) {
+        if (!isStreaming) PreparedEducationalBlocksCache.get(cacheKey) else null
+    }
+    val isShortSync = !isStreaming && rawText.length <= 1_500
+    val syncBlocks = remember(cacheKey, isShortSync) {
+        when {
+            rawText.isBlank() -> emptyList()
+            cachedHit != null -> cachedHit
+            isShortSync -> {
+                parsePreparedEducationalBlocks(
+                    rawText = rawText,
+                    language = language,
+                    pdfFiles = pdfFiles,
+                    fallbackAnchors = fallbackAnchors,
+                    enableCitations = enableCitations
+                ).also { PreparedEducationalBlocksCache.put(cacheKey, it) }
+            }
+            else -> null
+        }
+    }
+
+    val incrementalStateRef = remember(language, fileSignature, enableCitations) {
+        androidx.compose.runtime.mutableStateOf<IncrementalParseState?>(null)
+    }
+    val latestRenderedRef = remember(language, fileSignature, enableCitations) {
+        androidx.compose.runtime.mutableStateOf<List<PreparedEducationalBlock>?>(syncBlocks)
+    }
+
+    if (syncBlocks != null) {
+        if (latestRenderedRef.value !== syncBlocks) {
+            latestRenderedRef.value = syncBlocks
+        }
+        return syncBlocks
+    }
+
+    androidx.compose.runtime.LaunchedEffect(cacheKey, isStreaming) {
+        if (rawText.isBlank()) {
+            incrementalStateRef.value = null
+            latestRenderedRef.value = emptyList()
+            return@LaunchedEffect
+        }
+        if (isStreaming && latestRenderedRef.value != null) {
+            // Coalesce rapid streaming token emissions so Main Thread stays 60-120fps smooth
+            kotlinx.coroutines.delay(90L)
+        }
+        val prev = incrementalStateRef.value
+        val nextState = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            parsePreparedEducationalBlocksIncremental(
+                previous = prev,
+                newRawText = rawText,
+                language = language,
+                pdfFiles = pdfFiles,
+                fallbackAnchors = fallbackAnchors,
+                enableCitations = enableCitations
+            )
+        }
+        incrementalStateRef.value = nextState
+        latestRenderedRef.value = nextState.allBlocks
+        if (!isStreaming) {
+            PreparedEducationalBlocksCache.put(cacheKey, nextState.allBlocks)
+        }
+    }
+
+    return latestRenderedRef.value
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -127,49 +459,18 @@ fun BilingualEducationalText(
     pdfPages: List<PdfPageEntity> = emptyList(),
     pdfChunks: List<PdfChunkEntity> = emptyList(),
     fallbackAnchors: List<PdfSourceAnchor> = emptyList(),
+    isStreaming: Boolean = false,
     onNavigateToSourceAnchor: ((PdfSourceAnchor) -> Unit)? = null
 ) {
-    val fileSignature = remember(pdfFiles) { pdfFiles.map { "${it.id}:${it.displayName}:${it.pageCount}" } }
-    val enableCitations = onNavigateToSourceAnchor != null
+    val preparedBlocks = rememberPreparedEducationalBlocks(
+        rawText = rawText,
+        language = language,
+        pdfFiles = pdfFiles,
+        fallbackAnchors = fallbackAnchors,
+        enableCitations = onNavigateToSourceAnchor != null,
+        isStreaming = isStreaming
+    )
 
-    // For short/medium prose, parse fast inline (O(n), < 1ms since resolveExactBoundingBoxes = false);
-    // for long university lectures (> 3,500 chars), parse asynchronously on Dispatchers.Default so UI never freezes.
-    val isLongText = rawText.length > 3_500
-    val fastInlineBlocks = remember(rawText, language, fileSignature, fallbackAnchors, enableCitations, isLongText) {
-        if (!isLongText) {
-            parsePreparedEducationalBlocks(
-                rawText = rawText,
-                language = language,
-                pdfFiles = pdfFiles,
-                fallbackAnchors = fallbackAnchors,
-                enableCitations = enableCitations
-            )
-        } else {
-            emptyList()
-        }
-    }
-    val asyncBlocks by androidx.compose.runtime.produceState<List<PreparedEducationalBlock>?>(
-        initialValue = if (isLongText) null else fastInlineBlocks,
-        key1 = rawText,
-        key2 = language,
-        key3 = fileSignature
-    ) {
-        value = if (!isLongText) {
-            fastInlineBlocks
-        } else {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                parsePreparedEducationalBlocks(
-                    rawText = rawText,
-                    language = language,
-                    pdfFiles = pdfFiles,
-                    fallbackAnchors = fallbackAnchors,
-                    enableCitations = enableCitations
-                )
-            }
-        }
-    }
-
-    val preparedBlocks = asyncBlocks
     if (preparedBlocks == null) {
         Row(
             modifier = modifier

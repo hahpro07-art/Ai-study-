@@ -31,7 +31,9 @@ data class DocumentIntelligenceUiState(
     val activeSectionProgressBySectionId: Map<String, TeachingSectionProgressEntity> = emptyMap(),
     val activeDuplicateFindingsByBlockId: Map<String, TeachingDuplicateInfoEntity> = emptyMap(),
     val isAnalyzingDuplicates: Boolean = false,
-    val hideRepeatedInformation: Boolean = false
+    val hideRepeatedInformation: Boolean = false,
+    val missingPagesByDocumentId: Map<String, List<Int>> = emptyMap(),
+    val isAddingPagesIncrementally: Boolean = false
 ) {
     val activeLearningProgress: TeachingLearningProgressEntity?
         get() = activeExplanation?.let { learningProgressByExplanationId[it.explanationId] }

@@ -115,6 +115,9 @@ class PreferencesRepository(private val context: Context) {
         val PALM_REJECTION_STYLUS_ONLY = booleanPreferencesKey("hw_palm_rejection_stylus_only")
         val STYLUS_CUSTOM_DOUBLE_TAP_KEYCODE = intPreferencesKey("hw_stylus_custom_double_tap_keycode")
         val INK_SMOOTHING_LEVEL = stringPreferencesKey("hw_ink_smoothing_level")
+        val PRESSURE_ERASER_ENABLED = booleanPreferencesKey("hw_pressure_eraser_enabled")
+        val PRESSURE_ERASER_THRESHOLD = androidx.datastore.preferences.core.floatPreferencesKey("hw_pressure_eraser_threshold")
+        val PRESSURE_ERASER_RETURN_TO_PEN = booleanPreferencesKey("hw_pressure_eraser_return_to_pen")
 
         val WORKSPACE_SPLIT_MODE = stringPreferencesKey("workspace_split_display_mode")
         val WORKSPACE_SPLIT_RATIO = androidx.datastore.preferences.core.floatPreferencesKey("workspace_split_ratio")
@@ -254,7 +257,14 @@ class PreferencesRepository(private val context: Context) {
                     com.example.domain.pdf.HandwritingBeautificationSettings.MIN_SNAPPING,
                     com.example.domain.pdf.HandwritingBeautificationSettings.MAX_SNAPPING
                 )
-            )
+            ),
+            pressureEraserEnabled = prefs[Keys.PRESSURE_ERASER_ENABLED] ?: false,
+            pressureEraserThreshold = (prefs[Keys.PRESSURE_ERASER_THRESHOLD]
+                ?: com.example.domain.pdf.HandwritingToolSettings.DEFAULT_PRESSURE_ERASER_THRESHOLD).coerceIn(
+                com.example.domain.pdf.HandwritingToolSettings.MIN_PRESSURE_ERASER_THRESHOLD,
+                com.example.domain.pdf.HandwritingToolSettings.MAX_PRESSURE_ERASER_THRESHOLD
+            ),
+            pressureEraserReturnToPen = prefs[Keys.PRESSURE_ERASER_RETURN_TO_PEN] ?: true
         )
         val globalMem = com.example.domain.ai.GlobalAiMemoryConfig(
             globalInstructions = prefs[Keys.GLOBAL_AI_INSTRUCTIONS].orEmpty(),
@@ -409,6 +419,9 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.BEAUTIFY_LANGUAGE] = settings.beautification.writingLanguage.name
             prefs[Keys.BEAUTIFY_UNIFY_SIZE] = settings.beautification.unifySizeAndSpacing
             prefs[Keys.BEAUTIFY_SNAPPING] = settings.beautification.clampedIntensity
+            prefs[Keys.PRESSURE_ERASER_ENABLED] = settings.pressureEraserEnabled
+            prefs[Keys.PRESSURE_ERASER_THRESHOLD] = settings.clampedPressureEraserThreshold
+            prefs[Keys.PRESSURE_ERASER_RETURN_TO_PEN] = settings.pressureEraserReturnToPen
         }
     }
 
@@ -817,6 +830,9 @@ object SafePreferencesBackupCodec {
         "hw_beautify_language" to prefs.handwritingSettings.beautification.writingLanguage.name,
         "hw_beautify_unify_size" to prefs.handwritingSettings.beautification.unifySizeAndSpacing.toString(),
         "hw_beautify_snapping" to prefs.handwritingSettings.beautification.snappingIntensity.toString(),
+        "hw_pressure_eraser_enabled" to prefs.handwritingSettings.pressureEraserEnabled.toString(),
+        "hw_pressure_eraser_threshold" to prefs.handwritingSettings.clampedPressureEraserThreshold.toString(),
+        "hw_pressure_eraser_return_to_pen" to prefs.handwritingSettings.pressureEraserReturnToPen.toString(),
         "ai_global_instructions" to prefs.globalAiMemory.globalInstructions,
         "ai_global_memory_enabled" to prefs.globalAiMemory.globalMemoryEnabled.toString(),
         "ai_document_memory_enabled" to prefs.globalAiMemory.documentMemoryEnabled.toString(),
@@ -885,7 +901,16 @@ object SafePreferencesBackupCodec {
                     ?: hw.beautification.unifySizeAndSpacing,
                 snappingIntensity = safeMap["hw_beautify_snapping"]?.toFloatOrNull()
                     ?: hw.beautification.snappingIntensity
-            )
+            ),
+            pressureEraserEnabled = safeMap["hw_pressure_eraser_enabled"]?.toBooleanStrictOrNull()
+                ?: hw.pressureEraserEnabled,
+            pressureEraserThreshold = (safeMap["hw_pressure_eraser_threshold"]?.toFloatOrNull()
+                ?: hw.pressureEraserThreshold).coerceIn(
+                com.example.domain.pdf.HandwritingToolSettings.MIN_PRESSURE_ERASER_THRESHOLD,
+                com.example.domain.pdf.HandwritingToolSettings.MAX_PRESSURE_ERASER_THRESHOLD
+            ),
+            pressureEraserReturnToPen = safeMap["hw_pressure_eraser_return_to_pen"]?.toBooleanStrictOrNull()
+                ?: hw.pressureEraserReturnToPen
         )
 
         val mem = current.globalAiMemory

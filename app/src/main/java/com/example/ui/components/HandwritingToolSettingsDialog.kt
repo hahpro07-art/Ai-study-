@@ -467,6 +467,157 @@ fun HandwritingToolSettingsDialog(
                                         modifier = Modifier.testTag("palm_rejection_stylus_only_switch")
                                     )
                                 }
+
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                                // Opt-in Pressure-Activated Eraser (M-Pencil / Variable-Pressure Stylus)
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CleaningServices,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.tertiary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Column {
+                                                Text(
+                                                    text = if (isAr) {
+                                                        "تفعيل الممحاة بالضغط القوي على القلم (اختياري)"
+                                                    } else {
+                                                        "Pressure-Activated Eraser (Optional)"
+                                                    },
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Text(
+                                                    text = if (isAr) {
+                                                        "عند الضغط بقوة على سن القلم فوق العتبة المحددة يتحوّل تلقائياً إلى الممحاة، ويعود للقلم فور تخفيف الضغط أو رفع القلم. يتطلب قلماً يدعم مستشعر ضغط حقيقي."
+                                                    } else {
+                                                        "Press firmly past the threshold to erase temporarily, then release to return to pen. Requires real variable stylus pressure."
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Switch(
+                                            checked = settings.pressureEraserEnabled,
+                                            onCheckedChange = { enabled ->
+                                                onUpdateSettings(settings.copy(pressureEraserEnabled = enabled))
+                                            },
+                                            modifier = Modifier.testTag("pressure_eraser_enabled_switch")
+                                        )
+                                    }
+
+                                    // Honest live pressure telemetry badge
+                                    val pressureStatusText = when {
+                                        hardwareCaps.hasReliableVariablePressure -> if (isAr) {
+                                            "✓ تم التحقق من ضغط حقيقي متغيّر (${(hardwareCaps.minObservedPressure * 100).roundToInt()}% – ${(hardwareCaps.maxObservedPressure * 100).roundToInt()}% | آخر قراءة: ${(hardwareCaps.lastObservedPressure * 100).roundToInt()}%)"
+                                        } else {
+                                            "✓ Variable pressure verified (${(hardwareCaps.minObservedPressure * 100).roundToInt()}% – ${(hardwareCaps.maxObservedPressure * 100).roundToInt()}% | last: ${(hardwareCaps.lastObservedPressure * 100).roundToInt()}%)"
+                                        }
+                                        hardwareCaps.pressureSamplesCount >= 4 -> if (isAr) {
+                                            "⚠ القلم يرسل ضغطاً ثابتاً حالياً (${(hardwareCaps.lastObservedPressure * 100).roundToInt()}%). لن يتم تفعيل ممحاة الضغط لمنع المسح بالخطأ — استخدم النقر المزدوج على M-Pencil أو الممحاة اليدوية."
+                                        } else {
+                                            "⚠ Stylus reports constant pressure (${(hardwareCaps.lastObservedPressure * 100).roundToInt()}%). Pressure-eraser stays safely disabled — use M-Pencil double-tap or manual eraser."
+                                        }
+                                        else -> if (isAr) {
+                                            "ℹ اكتب بضع ضربات خفيفة وقوية بالقلم لقياس مدى الضغط الحقيقي على جهازك."
+                                        } else {
+                                            "ℹ Write a few light & firm strokes with your stylus to verify real variable pressure."
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (hardwareCaps.hasReliableVariablePressure) {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                        },
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = pressureStatusText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (hardwareCaps.hasReliableVariablePressure) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                        )
+                                    }
+
+                                    if (settings.pressureEraserEnabled) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = if (isAr) "عتبة الضغط لتفعيل الممحاة" else "Activation Pressure Threshold",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.tertiaryContainer
+                                            ) {
+                                                Text(
+                                                    text = "${(settings.clampedPressureEraserThreshold * 100f).roundToInt()}%",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                        Slider(
+                                            value = settings.clampedPressureEraserThreshold,
+                                            onValueChange = { next ->
+                                                onUpdateSettings(settings.copy(pressureEraserThreshold = next))
+                                            },
+                                            valueRange = HandwritingToolSettings.MIN_PRESSURE_ERASER_THRESHOLD..HandwritingToolSettings.MAX_PRESSURE_ERASER_THRESHOLD,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("pressure_eraser_threshold_slider")
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = if (isAr) {
+                                                    "العودة التلقائية للقلم عند تخفيف الضغط أو رفع القلم"
+                                                } else {
+                                                    "Auto-return to Pen when pressure eases or lifts"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Switch(
+                                                checked = settings.pressureEraserReturnToPen,
+                                                onCheckedChange = { ret ->
+                                                    onUpdateSettings(settings.copy(pressureEraserReturnToPen = ret))
+                                                },
+                                                modifier = Modifier.testTag("pressure_eraser_return_switch")
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
 

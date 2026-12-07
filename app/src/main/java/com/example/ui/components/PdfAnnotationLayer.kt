@@ -21,6 +21,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -149,25 +150,51 @@ class PdfLiveDrawingState {
     var lassoDragRevision: Int = 0
         private set
 
-    // Monotonic draw invalidation counter read inside drawWithContent ONLY
+    // Monotonic global draw invalidation counter (used ONLY for document-wide resets)
     var drawTick by mutableIntStateOf(0)
         private set
 
+    // Per-page draw invalidation counters so 120-240Hz M-Pencil hover/ink on page N
+    // NEVER invalidates or redraws neighboring visible pages!
+    private val pageDrawTicks = mutableStateMapOf<Int, Int>()
+
+    fun pageDrawTick(pageNumber: Int): Int = (pageDrawTicks[pageNumber] ?: 0) + drawTick
+
     fun invalidateDraw() {
         drawTick++
+    }
+
+    fun invalidatePage(pageNumber: Int) {
+        if (pageNumber < 0) {
+            drawTick++
+        } else {
+            pageDrawTicks[pageNumber] = (pageDrawTicks[pageNumber] ?: 0) + 1
+        }
     }
 
     fun updateStylusHover(pageNumber: Int, point: NormalizedStrokePoint?, isEraser: Boolean = false) {
         if (point == null) {
             if (hoverPageNumber == pageNumber && hoverPoint != null) {
                 hoverPoint = null
-                invalidateDraw()
+                invalidatePage(pageNumber)
             }
         } else {
+            val prevPage = hoverPageNumber
+            val prevPt = hoverPoint
+            if (prevPage == pageNumber &&
+                prevPt != null &&
+                hoverIsEraser == isEraser &&
+                hypot(point.x - prevPt.x, point.y - prevPt.y) < HOVER_MICRO_DELTA_NORM
+            ) {
+                return
+            }
             hoverPageNumber = pageNumber
             hoverPoint = point
             hoverIsEraser = isEraser
-            invalidateDraw()
+            if (prevPage >= 0 && prevPage != pageNumber) {
+                invalidatePage(prevPage)
+            }
+            invalidatePage(pageNumber)
         }
     }
 
@@ -193,7 +220,7 @@ class PdfLiveDrawingState {
         }
         lassoDragHasChanges = false
         lassoDragRevision++
-        invalidateDraw()
+        invalidatePage(pageNumber)
     }
 
     fun updateLassoDragPreview(transformed: List<PdfPageAnnotation>) {
@@ -203,7 +230,7 @@ class PdfLiveDrawingState {
         }
         lassoDragHasChanges = true
         lassoDragRevision++
-        invalidateDraw()
+        invalidatePage(lassoDragPageNumber)
     }
 
     fun commitLassoDragSession(
@@ -230,7 +257,7 @@ class PdfLiveDrawingState {
         lassoDragPreviewById.clear()
         lassoDragHasChanges = false
         lassoDragRevision++
-        invalidateDraw()
+        invalidatePage(page)
         return result
     }
 
@@ -280,7 +307,7 @@ class PdfLiveDrawingState {
 
         if (changed) {
             optimisticRevision++
-            invalidateDraw()
+            invalidatePage(pageNumber)
         }
     }
 
@@ -354,7 +381,7 @@ class PdfLiveDrawingState {
         list.add(OptimisticAnnotationEntry(completed, nowMs))
         pendingDeletedByPage[completed.pageNumber]?.remove(completed.id)
         optimisticRevision++
-        invalidateDraw()
+        invalidatePage(completed.pageNumber)
     }
 
     fun recordOptimisticDeletes(
@@ -369,7 +396,7 @@ class PdfLiveDrawingState {
         }
         pendingCommittedByPage[pageNumber]?.removeAll { it.annotation.id in deletedIds }
         optimisticRevision++
-        invalidateDraw()
+        invalidatePage(pageNumber)
     }
 
     fun clearOptimisticBufferForDocument() {
@@ -392,7 +419,7 @@ class PdfLiveDrawingState {
         eraserWorkingList.addAll(effective)
         eraserHasChanges = false
         eraserRevision++
-        invalidateDraw()
+        invalidatePage(pageNumber)
     }
 
     fun applyLiveEraseAt(
@@ -402,7 +429,7 @@ class PdfLiveDrawingState {
     ): Boolean {
         eraserCursorPoint = point
         if (erasingPageNumber < 0 || eraserWorkingList.isEmpty()) {
-            invalidateDraw()
+            invalidatePage(erasingPageNumber)
             return false
         }
 
@@ -453,7 +480,7 @@ class PdfLiveDrawingState {
             eraserHasChanges = true
             eraserRevision++
         }
-        invalidateDraw()
+        invalidatePage(erasingPageNumber)
         return modified
     }
 
@@ -461,7 +488,7 @@ class PdfLiveDrawingState {
         val page = erasingPageNumber
         eraserCursorPoint = null
         if (page < 0) {
-            invalidateDraw()
+            invalidatePage(activePageNumber)
             return null
         }
 
@@ -513,7 +540,7 @@ class PdfLiveDrawingState {
         eraserWorkingList.clear()
         eraserHasChanges = false
         eraserRevision++
-        invalidateDraw()
+        invalidatePage(page)
         return diff
     }
 
@@ -524,7 +551,7 @@ class PdfLiveDrawingState {
         inProgressPoints.add(firstPoint)
         shapeStartPoint = if (meta.tool == PdfAnnotationTool.SHAPE_TOOL) firstPoint else null
         shapeCurrentPoint = if (meta.tool == PdfAnnotationTool.SHAPE_TOOL) firstPoint else null
-        invalidateDraw()
+        invalidatePage(meta.pageNumber)
     }
 
     fun appendStrokePoint(
@@ -539,7 +566,7 @@ class PdfLiveDrawingState {
             val shapePts = ShapeRecognitionEngine.generateShapePoints(activeShapeKind, start, point)
             inProgressPoints.clear()
             inProgressPoints.addAll(shapePts)
-            invalidateDraw()
+            invalidatePage(meta.pageNumber)
             return
         }
 
@@ -552,7 +579,7 @@ class PdfLiveDrawingState {
                 point
             }
             inProgressPoints.add(smoothed)
-            invalidateDraw()
+            invalidatePage(meta?.pageNumber ?: activePageNumber)
         }
     }
 
@@ -561,10 +588,10 @@ class PdfLiveDrawingState {
      * NEVER become tiny slashes due to stylus lift-off micro-jitter.
      */
     fun collapseActiveStrokeToDot(exactPoint: NormalizedStrokePoint) {
-        if (inProgressStrokeMeta == null) return
+        val meta = inProgressStrokeMeta ?: return
         inProgressPoints.clear()
         inProgressPoints.add(exactPoint.clamped())
-        invalidateDraw()
+        invalidatePage(meta.pageNumber)
     }
 
     /**
@@ -586,7 +613,7 @@ class PdfLiveDrawingState {
         shapeCurrentPoint = null
 
         if (meta == null || rawPts.isEmpty()) {
-            invalidateDraw()
+            invalidatePage(meta?.pageNumber ?: activePageNumber)
             return null
         }
 
@@ -644,7 +671,7 @@ class PdfLiveDrawingState {
         if (commitOptimistically && completed.tool != PdfAnnotationTool.LASER_POINTER) {
             commitStrokeOptimistically(completed)
         } else {
-            invalidateDraw()
+            invalidatePage(completed.pageNumber)
         }
         return completed
     }
@@ -674,6 +701,10 @@ class PdfLiveDrawingState {
             lassoDragRevision++
         }
         invalidateDraw()
+    }
+
+    companion object {
+        private const val HOVER_MICRO_DELTA_NORM = 0.0025f
     }
 }
 
@@ -902,9 +933,9 @@ fun Modifier.drawDirectPdfInk(
         // 1. Render the PDF page bitmap directly first
         drawContent()
 
-        // Subscribe ONLY the draw phase to live 120Hz pen/eraser/laser/hover updates!
+        // Subscribe ONLY this page's draw phase to live 120Hz pen/eraser/laser/hover updates!
         @Suppress("UNUSED_VARIABLE")
-        val tick = liveDrawingState.drawTick
+        val tick = liveDrawingState.pageDrawTick(pageNumber)
 
         val w = size.width
         val h = size.height

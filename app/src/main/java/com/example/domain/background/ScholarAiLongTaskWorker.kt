@@ -1,0 +1,1121 @@
+package com.example.domain.background
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.util.Log
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import com.example.core.AppLanguage
+import com.example.core.StudyErrorFormatter
+import com.example.data.ai.GeminiModelOption
+import com.example.data.ai.PdfPageSnapshot
+import com.example.data.local.AiAnalysisCacheEntity
+import com.example.data.local.BackgroundTaskEntity
+import com.example.data.local.BackgroundTaskStatus
+import com.example.data.local.BackgroundTaskType
+import com.example.data.local.PdfFileEntity
+import com.example.domain.ai.AiCallAuditContext
+import com.example.domain.ai.ContentHashUtil
+import com.example.domain.intelligence.DocumentProcessingCoordinator
+import com.example.domain.intelligence.DocumentStructureExtractor
+import com.example.domain.intelligence.DocumentStudyCoverageLedger
+import com.example.domain.intelligence.DocumentStudyScope
+import com.example.domain.intelligence.WholeDocumentStudyEngine
+import com.example.data.remote.StudyMode
+import com.example.domain.pdf.DocumentFormat
+import com.example.domain.pdf.MultiFormatDocumentExtractor
+import com.example.domain.rag.RagRetriever
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.atomic.AtomicLong
+
+private const val WORKER_TAG = "ScholarAiLongTaskWorker"
+
+/**
+ * Persistent foreground-capable WorkManager worker executing all long-running ScholarAI tasks:
+ * - [BackgroundTaskType.KNOWLEDGE_MAP_INDEX]
+ * - [BackgroundTaskType.INCREMENTAL_KB_PAGES]
+ * - [BackgroundTaskType.DOCUMENT_OCR]
+ * - [BackgroundTaskType.DEEP_TOPIC_TEACHING]
+ * - [BackgroundTaskType.COMPLETE_PAGE_EXPLANATION]
+ * - [BackgroundTaskType.STUDY_MODE_GENERATION]
+ *
+ * Guarantees:
+ * - Continues cleanly when the user leaves ScholarAI (Home, app switcher, screen lock, Activity destroyed).
+ * - Uses the exact same full-quality domain engines with zero quality reduction.
+ * - Persists checkpoints incrementally to Room so cancellation, network drops, or OS kills resume cleanly.
+ */
+class ScholarAiLongTaskWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    private val lastProgressEmitMs = AtomicLong(0L)
+
+    override suspend fun doWork(): Result {
+        val taskId = inputData.getString(BackgroundTaskCoordinator.KEY_TASK_ID)?.trim().orEmpty()
+        if (taskId.isBlank()) return Result.failure()
+
+        val runtime = ScholarAiBackgroundRuntime.getInstance(applicationContext)
+        val taskDao = runtime.backgroundTaskDao
+        val task = taskDao.getTaskById(taskId) ?: return Result.failure()
+
+        if (task.status == BackgroundTaskStatus.CANCELLED) {
+            return Result.failure()
+        }
+
+        val payload = runCatching { JSONObject(task.payloadJson.ifBlank { "{}" }) }.getOrElse { JSONObject() }
+        val lang = if (payload.optString("languageCode", "ar").equals("en", ignoreCase = true)) {
+            AppLanguage.EN
+        } else {
+            AppLanguage.AR
+        }
+        val defaultModelId = runCatching {
+            runtime.prefsRepo.preferencesFlow.first().selectedModel.modelId
+        }.getOrDefault(GeminiModelOption.GEMINI_3_8_FLASH.modelId)
+        val selectedModel = GeminiModelOption.fromModelId(
+            payload.optString("modelId", defaultModelId)
+        )
+
+        suspend fun emitProgress(
+            stageText: String,
+            fraction: Float,
+            completedItems: Int = task.completedItems,
+            totalItems: Int = task.totalItems,
+            partialPreview: String = "",
+            force: Boolean = false
+        ) {
+            val now = System.currentTimeMillis()
+            val prev = lastProgressEmitMs.get()
+            if (!force && (now - prev) < 750L) return
+            lastProgressEmitMs.set(now)
+
+            val clamped = fraction.coerceIn(0.01f, 0.99f)
+            runCatching {
+                taskDao.updateTaskProgress(
+                    taskId = taskId,
+                    status = BackgroundTaskStatus.RUNNING,
+                    stage = stageText.take(180),
+                    progressFraction = clamped,
+                    completedItems = completedItems,
+                    totalItems = totalItems,
+                    partialPreview = partialPreview.take(400),
+                    updatedAtMillis = now
+                )
+            }
+            promoteForegroundSafely(
+                task = task,
+                stageText = stageText,
+                progressPercent = (clamped * 100f).toInt(),
+                language = lang
+            )
+        }
+
+        // Promote worker to dataSync foreground service immediately (gracefully degrades if OS restricts FGS)
+        emitProgress(
+            stageText = task.currentStage.ifBlank {
+                if (lang == AppLanguage.AR) "جارٍ البدء في الخلفية..." else "Starting in background..."
+            },
+            fraction = task.progressFraction.coerceAtLeast(0.03f),
+            force = true
+        )
+
+        return try {
+            val completion = when (task.taskType) {
+                BackgroundTaskType.KNOWLEDGE_MAP_INDEX -> executeKnowledgeMapIndex(
+                    runtime = runtime,
+                    task = task,
+                    payload = payload,
+                    language = lang,
+                    selectedModel = selectedModel,
+                    onProgress = { stage, frac, done, total ->
+                        emitProgress(stage, frac, done, total)
+                    }
+                )
+                BackgroundTaskType.INCREMENTAL_KB_PAGES -> executeIncrementalKbPages(
+                    runtime = runtime,
+                    task = task,
+                    payload = payload,
+                    language = lang,
+                    selectedModel = selectedModel,
+                    onProgress = { stage, frac, done, total ->
+                        emitProgress(stage, frac, done, total)
+                    }
+                )
+                BackgroundTaskType.DOCUMENT_OCR -> executeDocumentOcr(
+                    runtime = runtime,
+                    task = task,
+                    payload = payload,
+                    language = lang,
+                    selectedModel = selectedModel,
+                    onProgress = { stage, frac, done, total ->
+                        emitProgress(stage, frac, done, total)
+                    }
+                )
+                BackgroundTaskType.DEEP_TOPIC_TEACHING -> executeDeepTopicTeaching(
+                    runtime = runtime,
+                    task = task,
+                    payload = payload,
+                    language = lang,
+                    selectedModel = selectedModel,
+                    onProgress = { stage, frac, done, total ->
+                        emitProgress(stage, frac, done, total)
+                    }
+                )
+                BackgroundTaskType.COMPLETE_PAGE_EXPLANATION -> executeCompletePageExplanation(
+                    runtime = runtime,
+                    task = task,
+                    payload = payload,
+                    language = lang,
+                    selectedModel = selectedModel,
+                    onProgress = { stage, frac ->
+                        emitProgress(stage, frac)
+                    }
+                )
+                BackgroundTaskType.STUDY_MODE_GENERATION -> executeStudyModeGeneration(
+                    runtime = runtime,
+                    task = task,
+                    payload = payload,
+                    language = lang,
+                    selectedModel = selectedModel,
+                    onProgress = { stage, frac, done, total, preview ->
+                        emitProgress(stage, frac, done, total, preview)
+                    }
+                )
+                else -> throw IllegalArgumentException("Unsupported background task type: ${task.taskType}")
+            }
+
+            // Re-check if user cancelled just as we finished
+            val latest = taskDao.getTaskById(taskId)
+            if (latest?.status == BackgroundTaskStatus.CANCELLED || isStopped) {
+                return Result.failure()
+            }
+
+            val now = System.currentTimeMillis()
+            val completedEntity = (latest ?: task).copy(
+                status = BackgroundTaskStatus.COMPLETED,
+                currentStage = completion.summaryStage,
+                progressFraction = 1f,
+                completedItems = completion.completedItems,
+                totalItems = completion.totalItems.coerceAtLeast(completion.completedItems),
+                errorMessage = "",
+                canCancel = false,
+                canRetry = false,
+                canResume = false,
+                resultReferenceId = completion.resultReferenceId,
+                partialOutputPreview = completion.preview.take(400),
+                updatedAtMillis = now
+            )
+            taskDao.upsertTask(completedEntity)
+            BackgroundTaskNotificationHelper.postTerminalNotification(applicationContext, completedEntity, lang)
+            Result.success()
+        } catch (ce: CancellationException) {
+            val latest = taskDao.getTaskById(taskId)
+            if (latest != null && latest.status == BackgroundTaskStatus.CANCELLED) {
+                BackgroundTaskNotificationHelper.postTerminalNotification(applicationContext, latest, lang)
+                Result.failure()
+            } else {
+                // Worker stopped by OS constraints (e.g., network dropped / Doze) -> mark WAITING and let WorkManager resume!
+                runCatching {
+                    taskDao.updateTaskState(
+                        taskId = taskId,
+                        status = BackgroundTaskStatus.WAITING,
+                        stage = if (lang == AppLanguage.AR) {
+                            "بانتظار استقرار الاتصال/النظام للاستئناف تلقائياً..."
+                        } else {
+                            "Waiting for stable network/system to resume automatically..."
+                        },
+                        progressFraction = latest?.progressFraction ?: task.progressFraction,
+                        errorMessage = "",
+                        retryCount = latest?.retryCount ?: task.retryCount,
+                        canCancel = true,
+                        canRetry = false,
+                        canResume = false,
+                        resultReferenceId = latest?.resultReferenceId.orEmpty()
+                    )
+                }
+                throw ce
+            }
+        } catch (e: Exception) {
+            Log.e(WORKER_TAG, "Background task $taskId (${task.taskType}) failed", e)
+            val latest = taskDao.getTaskById(taskId) ?: task
+            if (latest.status == BackgroundTaskStatus.CANCELLED) {
+                return Result.failure()
+            }
+
+            val hasCustomKey = runCatching {
+                runtime.prefsRepo.getCustomGeminiApiKeyNow().isNotBlank()
+            }.getOrDefault(false)
+            val rawMessage = StudyErrorFormatter.formatDetailedError(
+                error = e,
+                isArabic = lang == AppLanguage.AR,
+                hasCustomApiKey = hasCustomKey,
+                fallbackAr = "تعذّر إكمال المهمة في الخلفية. تم حفظ التقدم المكتمل.",
+                fallbackEn = "Background task paused on error. Completed checkpoints were saved."
+            )
+            val diagnosticText = "${e.message.orEmpty()} ${e.cause?.message.orEmpty()} $rawMessage"
+            val decision = BackgroundTaskCoordinator.classifyErrorForRetry(
+                errorMessage = diagnosticText,
+                retryCount = runAttemptCount,
+                maxRetries = latest.maxRetries
+            )
+
+            if (decision == BackgroundRetryDecision.RETRY_BACKOFF) {
+                val nextRetry = runAttemptCount + 1
+                taskDao.updateTaskState(
+                    taskId = taskId,
+                    status = BackgroundTaskStatus.RETRYING,
+                    stage = if (lang == AppLanguage.AR) {
+                        "انقطع الاتصال — إعادة المحاولة تلقائياً ($nextRetry/${latest.maxRetries})..."
+                    } else {
+                        "Connection interrupted — retrying automatically ($nextRetry/${latest.maxRetries})..."
+                    },
+                    progressFraction = latest.progressFraction,
+                    errorMessage = rawMessage,
+                    retryCount = nextRetry,
+                    canCancel = true,
+                    canRetry = false,
+                    canResume = false,
+                    resultReferenceId = latest.resultReferenceId
+                )
+                Result.retry()
+            } else {
+                val failedEntity = latest.copy(
+                    status = BackgroundTaskStatus.FAILED,
+                    currentStage = if (lang == AppLanguage.AR) {
+                        "توقفت المهمة — التقدم المكتمل محفوظ ويمكنك الاستئناف"
+                    } else {
+                        "Task failed — completed checkpoints saved for resume"
+                    },
+                    errorMessage = rawMessage,
+                    retryCount = runAttemptCount,
+                    canCancel = false,
+                    canRetry = true,
+                    canResume = true,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+                taskDao.upsertTask(failedEntity)
+                BackgroundTaskNotificationHelper.postTerminalNotification(applicationContext, failedEntity, lang)
+                Result.failure()
+            }
+        }
+    }
+
+    private suspend fun promoteForegroundSafely(
+        task: BackgroundTaskEntity,
+        stageText: String,
+        progressPercent: Int,
+        language: AppLanguage
+    ) {
+        val title = if (language == AppLanguage.AR) {
+            task.titleAr.ifBlank { task.titleEn.ifBlank { "ScholarAI" } }
+        } else {
+            task.titleEn.ifBlank { task.titleAr.ifBlank { "ScholarAI" } }
+        }
+        runCatching {
+            val fgInfo = BackgroundTaskNotificationHelper.createForegroundInfo(
+                context = applicationContext,
+                taskId = task.taskId,
+                title = title,
+                stageText = stageText,
+                progressPercent = progressPercent,
+                subjectId = task.subjectId,
+                documentId = task.documentId,
+                pageNumber = task.primaryPageNumber,
+                language = language
+            )
+            setForeground(fgInfo)
+        }.onFailure { err ->
+            Log.w(WORKER_TAG, "setForeground skipped cleanly: ${err.message}")
+        }
+    }
+
+    private data class TaskCompletion(
+        val summaryStage: String,
+        val completedItems: Int,
+        val totalItems: Int,
+        val resultReferenceId: String = "",
+        val preview: String = ""
+    )
+
+    private suspend fun executeKnowledgeMapIndex(
+        runtime: ScholarAiBackgroundRuntime,
+        task: BackgroundTaskEntity,
+        payload: JSONObject,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption,
+        onProgress: suspend (String, Float, Int, Int) -> Unit
+    ): TaskCompletion {
+        val forceRebuild = payload.optBoolean("forceRebuild", false)
+        val allFiles = runtime.localDao.getPdfFiles(task.subjectId)
+        val targetFiles = if (task.documentId.isNotBlank()) {
+            allFiles.filter { it.id == task.documentId }
+        } else {
+            allFiles
+        }
+        if (targetFiles.isEmpty()) {
+            throw IllegalStateException("Document not found for Knowledge Map indexing.")
+        }
+
+        var totalTopics = 0
+        var totalPagesProcessed = 0
+        var lastMapId = ""
+
+        for ((fileIdx, pdf) in targetFiles.withIndex()) {
+            currentCoroutineContext().ensureActive()
+            DocumentProcessingCoordinator.withDocumentLock(pdf.id) {
+                var docPages = runtime.ingestionEngine.ensureAllPdfPageRowsExist(pdf)
+
+                // Phase 1: Rolling Vision OCR waves on pending scanned pages
+                val maxOcrWaves = ((pdf.pageCount.coerceAtLeast(1) + 8) / 9).coerceIn(1, 60) + 2
+                for (waveIdx in 0 until maxOcrWaves) {
+                    currentCoroutineContext().ensureActive()
+                    val pendingOcrCount = docPages.count { DocumentStructureExtractor.pageNeedsVisionOcr(it) }
+                    if (pendingOcrCount <= 0) break
+
+                    val wave = runtime.ingestionEngine.runVisionOcrForDocumentPendingPages(
+                        pdfFile = pdf,
+                        language = language,
+                        selectedModel = selectedModel,
+                        maxPages = 9,
+                        maxConcurrency = 3,
+                        holdLock = false,
+                        onPageProgress = { inWave, _, pageNum, totalPending ->
+                            val doneBefore = (pdf.pageCount - totalPending).coerceAtLeast(0)
+                            val frac = (((doneBefore + inWave).toFloat() / pdf.pageCount.coerceAtLeast(1)) * 0.45f)
+                                .coerceIn(0.05f, 0.48f)
+                            val stage = if (language == AppLanguage.AR) {
+                                "قراءة بصرية (OCR) لصفحة $pageNum من ${pdf.pageCount}..."
+                            } else {
+                                "Vision OCR page $pageNum of ${pdf.pageCount}..."
+                            }
+                            kotlinx.coroutines.runBlocking {
+                                onProgress(stage, frac, doneBefore + inWave, pdf.pageCount)
+                            }
+                        }
+                    )
+                    docPages = runtime.localDao.getPagesForSubject(task.subjectId)
+                        .filter { it.pdfFileId == pdf.id }
+                        .sortedBy { it.pageNumber }
+                    if (wave.processedPages == 0) {
+                        wave.lastError?.let { throw it }
+                        break
+                    }
+                    if (wave.remainingPendingPages <= 0) break
+                }
+
+                // Phase 2: Structure extraction
+                currentCoroutineContext().ensureActive()
+                onProgress(
+                    if (language == AppLanguage.AR) "استخراج البنية الأكاديمية لملف ${pdf.displayName}..."
+                    else "Extracting academic structure for ${pdf.displayName}...",
+                    0.50f,
+                    fileIdx,
+                    targetFiles.size
+                )
+                runtime.documentIntelligenceEngine.ensureExtractedStructure(
+                    pdfFile = pdf,
+                    pages = docPages,
+                    forceRebuild = forceRebuild
+                )
+
+                // Phase 3: Build/Resume Knowledge Map with per-batch checkpoints
+                currentCoroutineContext().ensureActive()
+                val result = runtime.documentIntelligenceEngine.buildOrResumeKnowledgeMap(
+                    pdfFile = pdf,
+                    pages = docPages,
+                    language = language,
+                    userSelectedModel = selectedModel,
+                    forceRebuild = forceRebuild,
+                    runCrossLinkSynthesis = true,
+                    onProgress = { p ->
+                        val frac = (0.50f + p.fraction * 0.48f).coerceIn(0.50f, 0.98f)
+                        kotlinx.coroutines.runBlocking {
+                            onProgress(p.phaseLabel, frac, p.currentBatch, p.totalBatches.coerceAtLeast(1))
+                        }
+                    }
+                )
+                totalTopics += result.topics.size
+                totalPagesProcessed += pdf.pageCount
+                lastMapId = result.map.mapId
+
+                // Phase 4: Sync completed Knowledge Map to Firestore when signed in
+                runCatching {
+                    runtime.hybridRepo.syncKnowledgeMapAndTopics(
+                        map = result.map,
+                        topics = result.topics,
+                        coverage = result.coverage
+                    )
+                }
+            }
+        }
+
+        val summary = if (language == AppLanguage.AR) {
+            "اكتملت خريطة المعرفة بنجاح ($totalTopics موضوع ومفهوم)"
+        } else {
+            "Knowledge Map complete ($totalTopics topics & concepts)"
+        }
+        return TaskCompletion(
+            summaryStage = summary,
+            completedItems = totalPagesProcessed.coerceAtLeast(1),
+            totalItems = totalPagesProcessed.coerceAtLeast(1),
+            resultReferenceId = lastMapId
+        )
+    }
+
+    private suspend fun executeIncrementalKbPages(
+        runtime: ScholarAiBackgroundRuntime,
+        task: BackgroundTaskEntity,
+        payload: JSONObject,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption,
+        onProgress: suspend (String, Float, Int, Int) -> Unit
+    ): TaskCompletion {
+        val pdf = runtime.localDao.getPdfFileById(task.documentId)
+            ?: throw IllegalStateException("Document not found on disk.")
+        val requestedPages = parseIntArray(payload.optJSONArray("pageNumbers"))
+            .ifEmpty {
+                task.pageRangeCsv.split(",").mapNotNull { it.trim().toIntOrNull() }
+            }
+            .filter { it in 1..pdf.pageCount.coerceAtLeast(1) }
+            .distinct()
+            .sorted()
+        if (requestedPages.isEmpty()) {
+            throw IllegalArgumentException("No valid pages requested for incremental Knowledge Base addition.")
+        }
+        val forceReprocess = payload.optBoolean("forceReprocess", false)
+        val generateExplanation = payload.optBoolean("generateExplanation", false)
+
+        return DocumentProcessingCoordinator.withDocumentLock(pdf.id) {
+            var docPages = runtime.ingestionEngine.ensureAllPdfPageRowsExist(pdf)
+            val pageByNum = docPages.associateBy { it.pageNumber }
+
+            // Phase 1: Run Vision OCR strictly on requested pages that actually need OCR
+            val ocrTargets = requestedPages.filter { pageNum ->
+                val page = pageByNum[pageNum]
+                page == null || DocumentStructureExtractor.pageNeedsVisionOcr(page)
+            }
+            ocrTargets.forEachIndexed { idx, pageNum ->
+                currentCoroutineContext().ensureActive()
+                val frac = 0.05f + ((idx.toFloat() / ocrTargets.size.coerceAtLeast(1)) * 0.40f)
+                onProgress(
+                    if (language == AppLanguage.AR) "قراءة بصرية (OCR) للصفحة $pageNum..."
+                    else "Vision OCR for page $pageNum...",
+                    frac,
+                    idx,
+                    requestedPages.size
+                )
+                runtime.ingestionEngine.runVisionOcrForSinglePage(
+                    pdfFile = pdf,
+                    pageNumber = pageNum,
+                    language = language,
+                    selectedModel = selectedModel,
+                    bypassCache = forceReprocess
+                )
+            }
+
+            docPages = runtime.localDao.getPagesForSubject(task.subjectId)
+                .filter { it.pdfFileId == pdf.id }
+                .sortedBy { it.pageNumber }
+
+            // Phase 2: Atomic non-destructive incremental KB merge
+            val addResult = runtime.documentIntelligenceEngine.addPagesIncrementallyToKnowledgeBase(
+                pdfFile = pdf,
+                pages = docPages,
+                requestedPageNumbers = requestedPages,
+                language = language,
+                userSelectedModel = selectedModel,
+                forceReprocess = forceReprocess,
+                onProgress = { p ->
+                    val frac = (0.48f + p.fraction * 0.40f).coerceIn(0.48f, 0.90f)
+                    kotlinx.coroutines.runBlocking {
+                        onProgress(p.phaseLabel, frac, p.currentBatch, p.totalBatches.coerceAtLeast(1))
+                    }
+                }
+            )
+
+            runCatching {
+                runtime.hybridRepo.syncKnowledgeMapAndTopics(
+                    map = addResult.updatedMap,
+                    topics = addResult.updatedTopics,
+                    coverage = addResult.updatedCoverage
+                )
+            }
+
+            var explanationId = ""
+            if (generateExplanation) {
+                val targetExplainPage = addResult.addedPages.firstOrNull() ?: requestedPages.first()
+                onProgress(
+                    if (language == AppLanguage.AR) "توليد شرح الصفحة $targetExplainPage بعد إضافتها..."
+                    else "Generating complete explanation for page $targetExplainPage...",
+                    0.92f,
+                    requestedPages.size,
+                    requestedPages.size
+                )
+                val snapshot = runCatching { renderSinglePageSnapshot(runtime, pdf, targetExplainPage) }.getOrNull()
+                val explanation = runtime.deepTopicTeachingEngine.explainCompletePage(
+                    pdfFile = pdf,
+                    pages = docPages,
+                    pageNumber = targetExplainPage,
+                    pageSnapshot = snapshot,
+                    language = language,
+                    userSelectedModel = selectedModel,
+                    forceRegenerate = false
+                )
+                explanationId = explanation.explanationId
+                runCatching { runtime.hybridRepo.syncTopicExplanation(explanation) }
+            }
+
+            val summary = if (language == AppLanguage.AR) {
+                "تمت إضافة ${addResult.addedPages.size} صفحة (تخطي ${addResult.skippedAlreadyIndexedPages.size} مفهرسة مسبقاً)"
+            } else {
+                "Added ${addResult.addedPages.size} page(s) (${addResult.skippedAlreadyIndexedPages.size} already indexed)"
+            }
+            TaskCompletion(
+                summaryStage = summary,
+                completedItems = addResult.addedPages.size + addResult.skippedAlreadyIndexedPages.size,
+                totalItems = requestedPages.size,
+                resultReferenceId = explanationId.ifBlank { addResult.updatedMap.mapId }
+            )
+        }
+    }
+
+    private suspend fun executeDocumentOcr(
+        runtime: ScholarAiBackgroundRuntime,
+        task: BackgroundTaskEntity,
+        payload: JSONObject,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption,
+        onProgress: suspend (String, Float, Int, Int) -> Unit
+    ): TaskCompletion {
+        val pdf = runtime.localDao.getPdfFileById(task.documentId)
+            ?: throw IllegalStateException("Document not found on disk.")
+        val requestedPages = parseIntArray(payload.optJSONArray("pageNumbers"))
+            .filter { it in 1..pdf.pageCount.coerceAtLeast(1) }
+            .distinct()
+            .sorted()
+        val bypassCache = payload.optBoolean("bypassCache", false)
+
+        return if (requestedPages.isNotEmpty()) {
+            requestedPages.forEachIndexed { idx, pageNum ->
+                currentCoroutineContext().ensureActive()
+                val frac = ((idx.toFloat() / requestedPages.size.coerceAtLeast(1)) * 0.90f).coerceIn(0.05f, 0.95f)
+                onProgress(
+                    if (language == AppLanguage.AR) "قراءة بصرية (OCR) للصفحة $pageNum..."
+                    else "Vision OCR for page $pageNum...",
+                    frac,
+                    idx,
+                    requestedPages.size
+                )
+                runtime.ingestionEngine.runVisionOcrForSinglePage(
+                    pdfFile = pdf,
+                    pageNumber = pageNum,
+                    language = language,
+                    selectedModel = selectedModel,
+                    bypassCache = bypassCache
+                )
+            }
+            val summary = if (language == AppLanguage.AR) {
+                "اكتملت القراءة البصرية لـ ${requestedPages.size} صفحة"
+            } else {
+                "Vision OCR complete for ${requestedPages.size} page(s)"
+            }
+            TaskCompletion(summary, requestedPages.size, requestedPages.size, pdf.id)
+        } else {
+            var totalDone = 0
+            val maxWaves = ((pdf.pageCount.coerceAtLeast(1) + 8) / 9).coerceIn(1, 60) + 2
+            for (waveIdx in 0 until maxWaves) {
+                currentCoroutineContext().ensureActive()
+                val wave = runtime.ingestionEngine.runVisionOcrForDocumentPendingPages(
+                    pdfFile = pdf,
+                    language = language,
+                    selectedModel = selectedModel,
+                    maxPages = 9,
+                    maxConcurrency = 3,
+                    holdLock = true,
+                    onPageProgress = { inWave, _, pageNum, totalPending ->
+                        val doneBefore = (pdf.pageCount - totalPending).coerceAtLeast(0)
+                        val frac = ((doneBefore + inWave).toFloat() / pdf.pageCount.coerceAtLeast(1)).coerceIn(0.05f, 0.96f)
+                        kotlinx.coroutines.runBlocking {
+                            onProgress(
+                                if (language == AppLanguage.AR) "قراءة بصرية لصفحة $pageNum من ${pdf.pageCount}..."
+                                else "Vision OCR page $pageNum of ${pdf.pageCount}...",
+                                frac,
+                                doneBefore + inWave,
+                                pdf.pageCount
+                            )
+                        }
+                    }
+                )
+                totalDone += wave.processedPages
+                if (wave.processedPages == 0) {
+                    wave.lastError?.let { throw it }
+                    break
+                }
+                if (wave.remainingPendingPages <= 0) break
+            }
+            val summary = if (language == AppLanguage.AR) {
+                "اكتملت القراءة البصرية للمستند ($totalDone صفحة)"
+            } else {
+                "Document Vision OCR complete ($totalDone page(s))"
+            }
+            TaskCompletion(summary, totalDone.coerceAtLeast(1), pdf.pageCount.coerceAtLeast(1), pdf.id)
+        }
+    }
+
+    private suspend fun executeDeepTopicTeaching(
+        runtime: ScholarAiBackgroundRuntime,
+        task: BackgroundTaskEntity,
+        payload: JSONObject,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption,
+        onProgress: suspend (String, Float, Int, Int) -> Unit
+    ): TaskCompletion {
+        val pdf = runtime.localDao.getPdfFileById(task.documentId)
+            ?: throw IllegalStateException("Document not found on disk.")
+        val topicQuery = payload.optString("topicQuery").trim()
+        val topicId = payload.optString("topicId").trim().ifBlank { null }
+        val includeExternal = payload.optBoolean("includeExternalKnowledge", false)
+        val forceRegenerate = payload.optBoolean("forceRegenerate", false)
+
+        val filePages = runtime.localDao.getPagesForSubject(task.subjectId)
+            .filter { it.pdfFileId == pdf.id }
+            .sortedBy { it.pageNumber }
+
+        onProgress(
+            if (language == AppLanguage.AR) "تجميع كل مقاطع الموضوع من المستند..."
+            else "Assembling all topic sections across the document...",
+            0.12f,
+            0,
+            1
+        )
+
+        val explanation = runtime.deepTopicTeachingEngine.teachTopicInExtremeDetail(
+            pdfFile = pdf,
+            pages = filePages,
+            topicQuery = topicQuery,
+            topicId = topicId,
+            language = language,
+            userSelectedModel = selectedModel,
+            includeExternalKnowledge = includeExternal,
+            forceRegenerate = forceRegenerate,
+            onProgress = { p ->
+                val frac = (0.15f + (p.currentSection.toFloat() / p.totalSections.coerceAtLeast(1)) * 0.80f)
+                    .coerceIn(0.15f, 0.96f)
+                kotlinx.coroutines.runBlocking {
+                    onProgress(p.statusLabel, frac, p.currentSection, p.totalSections)
+                }
+            }
+        )
+
+        runCatching { runtime.hybridRepo.syncTopicExplanation(explanation) }
+
+        val summary = if (language == AppLanguage.AR) {
+            "اكتمل الشرح العميق لموضوع: ${explanation.topicTitle}"
+        } else {
+            "Deep explanation ready: ${explanation.topicTitle}"
+        }
+        return TaskCompletion(
+            summaryStage = summary,
+            completedItems = 1,
+            totalItems = 1,
+            resultReferenceId = explanation.explanationId,
+            preview = explanation.fullMarkdown.take(320)
+        )
+    }
+
+    private suspend fun executeCompletePageExplanation(
+        runtime: ScholarAiBackgroundRuntime,
+        task: BackgroundTaskEntity,
+        payload: JSONObject,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption,
+        onProgress: suspend (String, Float) -> Unit
+    ): TaskCompletion {
+        val pdf = runtime.localDao.getPdfFileById(task.documentId)
+            ?: throw IllegalStateException("Document not found on disk.")
+        val pageNumber = payload.optInt("pageNumber", task.primaryPageNumber ?: 1)
+            .coerceIn(1, pdf.pageCount.coerceAtLeast(1))
+        val forceRegenerate = payload.optBoolean("forceRegenerate", false)
+
+        onProgress(
+            if (language == AppLanguage.AR) "قراءة الصفحة $pageNumber ومخططاتها وتوليد الشرح الكامل..."
+            else "Reading page $pageNumber & diagrams to generate complete explanation...",
+            0.25f
+        )
+
+        val filePages = runtime.localDao.getPagesForSubject(task.subjectId)
+            .filter { it.pdfFileId == pdf.id }
+            .sortedBy { it.pageNumber }
+        val snapshot = runCatching { renderSinglePageSnapshot(runtime, pdf, pageNumber) }.getOrNull()
+
+        val explanation = runtime.deepTopicTeachingEngine.explainCompletePage(
+            pdfFile = pdf,
+            pages = filePages,
+            pageNumber = pageNumber,
+            pageSnapshot = snapshot,
+            language = language,
+            userSelectedModel = selectedModel,
+            forceRegenerate = forceRegenerate
+        )
+
+        runCatching { runtime.hybridRepo.syncTopicExplanation(explanation) }
+
+        val summary = if (language == AppLanguage.AR) {
+            "اكتمل شرح الصفحة $pageNumber"
+        } else {
+            "Complete explanation ready for page $pageNumber"
+        }
+        return TaskCompletion(
+            summaryStage = summary,
+            completedItems = 1,
+            totalItems = 1,
+            resultReferenceId = explanation.explanationId,
+            preview = explanation.fullMarkdown.take(320)
+        )
+    }
+
+    private suspend fun executeStudyModeGeneration(
+        runtime: ScholarAiBackgroundRuntime,
+        task: BackgroundTaskEntity,
+        payload: JSONObject,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption,
+        onProgress: suspend (String, Float, Int, Int, String) -> Unit
+    ): TaskCompletion {
+        val modeKey = payload.optString("modeKey", StudyMode.EXPLAIN.key)
+        val mode = StudyMode.fromKey(modeKey)
+        val scopeId = payload.optString("scopeFileId").trim().ifBlank { null }
+        val forceRefresh = payload.optBoolean("forceRefresh", false)
+        val selectedTopicIds = parseStringArray(payload.optJSONArray("selectedTopicIds"))
+
+        val subject = runtime.localDb.workspaceLocalDao().getAllSubjectsSnapshot()
+            .firstOrNull { it.id == task.subjectId }
+        val subjectTitle = subject?.title?.ifBlank { payload.optString("subjectTitle", "Study Material") }
+            ?: payload.optString("subjectTitle", "Study Material")
+
+        val allFiles = runtime.localDao.getPdfFiles(task.subjectId)
+        val allPages = runtime.localDao.getPagesForSubject(task.subjectId)
+        val allChunks = runtime.localDao.getChunksForSubject(task.subjectId)
+        val knowledgeTopics = runtime.docIntelligenceDao.getTopicsForSubject(task.subjectId)
+        val targetScopeFile = scopeId?.let { id -> allFiles.firstOrNull { it.id == id } }
+        val validSelectedTopics = if (selectedTopicIds.isNotEmpty()) {
+            knowledgeTopics.filter { it.topicId in selectedTopicIds }
+        } else {
+            emptyList()
+        }
+
+        val studyScope = when {
+            validSelectedTopics.isNotEmpty() -> DocumentStudyScope.SelectedTopics(
+                documentId = targetScopeFile?.id,
+                topicIds = validSelectedTopics.map { it.topicId },
+                topicTitles = validSelectedTopics.map { it.title }
+            )
+            targetScopeFile != null -> DocumentStudyScope.EntireDocument(
+                documentId = targetScopeFile.id,
+                documentName = targetScopeFile.displayName
+            )
+            else -> DocumentStudyScope.EntireSubject(
+                subjectId = task.subjectId,
+                subjectTitle = subjectTitle
+            )
+        }
+
+        val materialHash = ContentHashUtil.computeMaterialHash(
+            files = allFiles,
+            pages = allPages,
+            scopeFileId = scopeId
+        ).ifBlank { "${task.subjectId}:${allFiles.size}:${allPages.size}" }
+
+        val customMemoryPromptBlock = runCatching {
+            runtime.hybridRepo.getSubjectMemory(task.subjectId)?.summaryText.orEmpty()
+        }.getOrDefault("")
+
+        val freshPlan = withContext(Dispatchers.Default) {
+            WholeDocumentStudyEngine.buildStudyPlan(
+                subjectId = task.subjectId,
+                mode = mode,
+                scope = studyScope,
+                materialHash = materialHash,
+                language = language,
+                files = allFiles,
+                pages = allPages,
+                chunks = allChunks,
+                knowledgeTopics = knowledgeTopics
+            )
+        }
+
+        val finalContent: String
+        val finalUnitsDone: Int
+        val finalUnitsTotal: Int
+
+        if (freshPlan.units.isEmpty()) {
+            // Fallback for scanned/image-only PDFs with no extracted text yet
+            onProgress(
+                if (language == AppLanguage.AR) "توليد المحتوى التعليمي من المستند..."
+                else "Generating study mode content...",
+                0.25f,
+                0,
+                1,
+                ""
+            )
+            val scopedChunks = if (scopeId != null) allChunks.filter { it.pdfFileId == scopeId } else allChunks
+            val selectedChunks = RagRetriever.selectRepresentativeChunks(scopedChunks, maxChunks = 20)
+            val snapshots = buildCompactSnapshots(runtime, allFiles, scopeId, maxPages = 4)
+            var latestText = ""
+            runtime.aiService.streamProseStudyMode(
+                mode = mode,
+                subjectTitle = subjectTitle,
+                scopeLabel = studyScope.displayLabel,
+                pdfSources = emptyList(),
+                pageSnapshots = snapshots,
+                chunks = selectedChunks,
+                language = language,
+                selectedModel = selectedModel,
+                customMemoryPromptBlock = customMemoryPromptBlock
+            ).collect { partial ->
+                currentCoroutineContext().ensureActive()
+                latestText = partial
+                onProgress(
+                    if (language == AppLanguage.AR) "جارٍ كتابة الشرح الكامل في الخلفية..."
+                    else "Writing full explanation in background...",
+                    0.65f,
+                    0,
+                    1,
+                    partial.takeLast(280)
+                )
+            }
+            finalContent = latestText
+            finalUnitsDone = 1
+            finalUnitsTotal = 1
+        } else {
+            val persistedEntity = runtime.hybridRepo.getAnyAnalysisCache(freshPlan.ledgerKey)
+            val sourceLookup = freshPlan.units.associate { it.unitId to it.sourceText }
+            val persistedLedger = persistedEntity?.resultJson?.let { raw ->
+                DocumentStudyCoverageLedger.fromJsonString(raw, sourceLookup)
+            }
+            val startLedger = WholeDocumentStudyEngine.reconcileForResume(
+                freshPlan = freshPlan,
+                persistedLedger = persistedLedger,
+                forceRefresh = forceRefresh
+            )
+
+            val completedLedger = WholeDocumentStudyEngine.executeOrResume(
+                initialLedger = startLedger,
+                mode = mode,
+                language = language,
+                onPersistLedger = { updatedLedger ->
+                    runtime.hybridRepo.saveResumableAnalysisCache(
+                        AiAnalysisCacheEntity(
+                            cacheKey = updatedLedger.ledgerKey,
+                            subjectId = task.subjectId,
+                            operationType = WholeDocumentStudyEngine.ledgerOperationType(mode),
+                            scopeFileId = scopeId.orEmpty(),
+                            materialHash = materialHash,
+                            focusKey = updatedLedger.scopeKey,
+                            languageCode = language.code,
+                            title = "${mode.key} - ${updatedLedger.scopeLabel}",
+                            resultJson = updatedLedger.toJsonString(),
+                            modelUsed = selectedModel.modelId,
+                            isComplete = updatedLedger.isFullyCompleted,
+                            updatedAtMillis = System.currentTimeMillis()
+                        )
+                    )
+                },
+                onProgress = { progress ->
+                    val frac = (progress.completedUnits.toFloat() / progress.totalUnits.coerceAtLeast(1))
+                        .coerceIn(0.05f, 0.96f)
+                    kotlinx.coroutines.runBlocking {
+                        onProgress(
+                            progress.phaseLabel,
+                            frac,
+                            progress.completedUnits,
+                            progress.totalUnits,
+                            ""
+                        )
+                    }
+                },
+                executeBatch = { unit, unitIndex, totalUnits, priorOutline ->
+                    runtime.aiService.generateWholeStudyBatch(
+                        mode = mode,
+                        subjectTitle = subjectTitle,
+                        scopeLabel = studyScope.displayLabel,
+                        unit = unit,
+                        unitIndex = unitIndex,
+                        totalUnits = totalUnits,
+                        priorHeadingsOutline = priorOutline,
+                        language = language,
+                        selectedModel = selectedModel,
+                        customMemoryPromptBlock = customMemoryPromptBlock,
+                        auditContext = AiCallAuditContext(
+                            documentId = unit.documentId,
+                            documentFingerprint = allFiles.firstOrNull { it.id == unit.documentId }?.contentHash.orEmpty(),
+                            stage = "WHOLE_STUDY_${mode.key}",
+                            pageNumbersCsv = unit.pageNumbers.joinToString(","),
+                            batchIndex = unitIndex
+                        )
+                    )
+                },
+                synthesizeIntegratedReview = { _, orderedOutline ->
+                    runtime.aiService.generateWholeStudyIntegratedRecap(
+                        mode = mode,
+                        scopeLabel = studyScope.displayLabel,
+                        orderedOutline = orderedOutline,
+                        language = language,
+                        selectedModel = selectedModel,
+                        auditContext = AiCallAuditContext(
+                            documentId = scopeId.orEmpty(),
+                            stage = "WHOLE_STUDY_RECAP_${mode.key}"
+                        )
+                    )
+                }
+            )
+
+            if (!completedLedger.isFullyCompleted) {
+                throw IllegalStateException(
+                    if (language == AppLanguage.AR) {
+                        "توقفت المعالجة عند الدفعة ${completedLedger.completedUnitsCount + 1} من ${completedLedger.totalUnitsCount}. تم حفظ الدفعات المكتملة للاستئناف."
+                    } else {
+                        "Processing stopped at batch ${completedLedger.completedUnitsCount + 1} of ${completedLedger.totalUnitsCount}. Completed batches are saved for resume."
+                    }
+                )
+            }
+            finalContent = completedLedger.mergedMarkdown
+            finalUnitsDone = completedLedger.completedUnitsCount
+            finalUnitsTotal = completedLedger.totalUnitsCount
+        }
+
+        val title = "${mode.key} - ${studyScope.displayLabel}"
+        val existingArtifact = runtime.localDb.workspaceLocalDao()
+            .observeArtifacts(task.subjectId)
+            .first()
+            .firstOrNull { it.mode == mode.key }
+        runtime.hybridRepo.saveArtifact(
+            subjectId = task.subjectId,
+            mode = mode.key,
+            title = title,
+            content = finalContent,
+            scopeLabel = studyScope.displayLabel,
+            existingArtifactId = existingArtifact?.id
+        )
+
+        val focusKey = if (validSelectedTopics.isNotEmpty()) {
+            "topics:${validSelectedTopics.map { it.topicId }.sorted().joinToString(",")}"
+        } else {
+            ""
+        }
+        val cacheKey = ContentHashUtil.buildAnalysisCacheKey(
+            subjectId = task.subjectId,
+            operationType = mode.key,
+            scopeFileId = scopeId,
+            materialHash = materialHash,
+            focusKey = focusKey,
+            languageCode = language.code
+        )
+        runtime.hybridRepo.saveAnalysisCache(
+            AiAnalysisCacheEntity(
+                cacheKey = cacheKey,
+                subjectId = task.subjectId,
+                operationType = "STUDY_MODE_${mode.key}",
+                scopeFileId = scopeId.orEmpty(),
+                materialHash = materialHash,
+                focusKey = focusKey,
+                languageCode = language.code,
+                title = title,
+                resultJson = finalContent,
+                modelUsed = selectedModel.modelId,
+                isComplete = true,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+
+        val summary = if (language == AppLanguage.AR) {
+            "اكتمل توليد وضع الدراسة (${mode.key}) وحفظه بنجاح"
+        } else {
+            "Study mode (${mode.key}) generated and saved"
+        }
+        return TaskCompletion(
+            summaryStage = summary,
+            completedItems = finalUnitsDone,
+            totalItems = finalUnitsTotal,
+            resultReferenceId = mode.key,
+            preview = finalContent.take(320)
+        )
+    }
+
+    private suspend fun renderSinglePageSnapshot(
+        runtime: ScholarAiBackgroundRuntime,
+        doc: PdfFileEntity,
+        pageNumber: Int
+    ): PdfPageSnapshot? = withContext(Dispatchers.IO) {
+        val file = File(doc.localPath)
+        if (!file.exists() || doc.pageCount <= 0) return@withContext null
+        val fmt = DocumentFormat.fromStored(doc.docFormat)
+        val bmp: Bitmap? = when (fmt) {
+            DocumentFormat.IMAGE -> MultiFormatDocumentExtractor.decodeSampledImageBitmap(file, maxDimensionPx = 1152)
+            DocumentFormat.PDF -> runtime.pageRenderer.renderPageBitmap(
+                file = file,
+                pageIndexZeroBased = (pageNumber - 1).coerceIn(0, (doc.pageCount - 1).coerceAtLeast(0)),
+                targetWidthPx = 1152,
+                useCache = false
+            )
+            else -> null
+        }
+        if (bmp == null) return@withContext null
+        try {
+            val bytes = ByteArrayOutputStream().use { out ->
+                bmp.compress(Bitmap.CompressFormat.JPEG, 78, out)
+                out.toByteArray()
+            }
+            if (bytes.isNotEmpty()) PdfPageSnapshot(doc.displayName, pageNumber, bytes) else null
+        } finally {
+            if (!bmp.isRecycled) bmp.recycle()
+        }
+    }
+
+    private suspend fun buildCompactSnapshots(
+        runtime: ScholarAiBackgroundRuntime,
+        allFiles: List<PdfFileEntity>,
+        scopeFileId: String?,
+        maxPages: Int
+    ): List<PdfPageSnapshot> {
+        val targetFiles = if (scopeFileId != null) allFiles.filter { it.id == scopeFileId } else allFiles
+        val out = mutableListOf<PdfPageSnapshot>()
+        for (doc in targetFiles) {
+            for (p in 1..doc.pageCount.coerceAtLeast(1)) {
+                if (out.size >= maxPages) return out
+                val snap = runCatching { renderSinglePageSnapshot(runtime, doc, p) }.getOrNull()
+                if (snap != null) out += snap
+            }
+        }
+        return out
+    }
+
+    private fun parseIntArray(arr: JSONArray?): List<Int> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val v = arr.optInt(i, -1)
+                if (v > 0) add(v)
+            }
+        }
+    }
+
+    private fun parseStringArray(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val s = arr.optString(i).trim()
+                if (s.isNotBlank()) add(s)
+            }
+        }
+    }
+}

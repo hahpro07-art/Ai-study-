@@ -69,6 +69,21 @@ data class KnowledgeMapBuildResult(
     val coverage: DocumentCoverageEntity
 )
 
+data class IncrementalKbAdditionResult(
+    val addedPages: List<Int>,
+    val skippedAlreadyIndexedPages: List<Int>,
+    val failedPages: List<Int>,
+    val topicsBefore: Int,
+    val topicsAfter: Int,
+    val updatedMap: KnowledgeMapEntity,
+    val updatedCoverage: DocumentCoverageEntity,
+    val updatedTopics: List<KnowledgeTopicEntity> = emptyList(),
+    val errorByPage: Map<Int, String> = emptyMap()
+) {
+    val newlyIndexedPages: List<Int>
+        get() = addedPages
+}
+
 /**
  * Orchestrates the complete persistent Document Intelligence pipeline:
  * 1. Structural block extraction & semantic chunking (zero silent discarding).
@@ -747,6 +762,399 @@ class DocumentIntelligenceEngine(
             map = completedMap,
             topics = linkedTopics,
             coverage = finalCoverage
+        )
+    }
+
+    /**
+     * Non-destructive, idempotent, atomic incremental Knowledge Base update for specific pages
+     * (e.g., current page, custom range `36-38`, or previously missing/failed pages).
+     *
+     * Guarantees:
+     * 1. NEVER deletes or rebuilds existing Knowledge Base topics, blocks, or checkpoints for other pages.
+     * 2. Skips already-indexed up-to-date pages with ZERO AI calls unless [forceReprocess] is true.
+     * 3. Extracts blocks/tables/equations/concepts strictly for the requested pages and merges into
+     *    matching existing [KnowledgeTopicEntity] nodes via [mergeDraftsIntoTopics] without duplicates.
+     * 4. Commits blocks, chunks, merged topics, checkpoints, and coverage atomically per chunk via Room
+     *    `@Transaction`; failures leave all existing KB data and already-committed pages intact.
+     */
+    suspend fun addPagesIncrementallyToKnowledgeBase(
+        pdfFile: PdfFileEntity,
+        pages: List<PdfPageEntity>,
+        requestedPageNumbers: List<Int>,
+        language: AppLanguage,
+        userSelectedModel: GeminiModelOption,
+        forceReprocess: Boolean = false,
+        onProgress: (KnowledgeMapBuildProgress) -> Unit = {}
+    ): IncrementalKbAdditionResult {
+        val docPages = pages.filter { it.pdfFileId == pdfFile.id }.sortedBy { it.pageNumber }
+        val maxPage = maxOf(pdfFile.pageCount, docPages.maxOfOrNull { it.pageNumber } ?: 0).coerceAtLeast(1)
+        val cleanRequested = requestedPageNumbers
+            .filter { it in 1..maxPage }
+            .distinct()
+            .sorted()
+
+        val mapId = "kmap_${pdfFile.id}"
+        val docFingerprint = pdfFile.contentHash.ifBlank { pdfFile.id }
+        val materialHash = ContentHashUtil.computeMaterialHash(
+            files = listOf(pdfFile),
+            pages = docPages,
+            scopeFileId = pdfFile.id
+        ).ifBlank { "${pdfFile.id}:${pdfFile.pageCount}:${docPages.size}" }
+        val existingMap = dao.getKnowledgeMapForDocument(pdfFile.id)
+        val existingTopics = if (existingMap != null) dao.getTopicsForMap(existingMap.mapId) else emptyList()
+        val topicsBefore = existingTopics.size
+        val checkpointsByPage = dao.getPageCheckpointsForDocument(pdfFile.id)
+            .associateBy { it.pageNumber }
+            .toMutableMap()
+        val pageByNumber = docPages.associateBy { it.pageNumber }
+
+        if (cleanRequested.isEmpty()) {
+            val coverage = recomputeAndSaveCoverage(pdfFile, docPages, existingTopics)
+            val map = existingMap ?: KnowledgeMapEntity(
+                mapId = mapId,
+                subjectId = pdfFile.subjectId,
+                documentId = pdfFile.id,
+                documentName = pdfFile.displayName,
+                materialHash = materialHash,
+                status = if (coverage.ocrPendingPages > 0 || coverage.failedPages > 0) "PARTIAL" else "COMPLETED",
+                totalTopics = existingTopics.size,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+            return IncrementalKbAdditionResult(
+                addedPages = emptyList(),
+                skippedAlreadyIndexedPages = emptyList(),
+                failedPages = emptyList(),
+                topicsBefore = topicsBefore,
+                topicsAfter = existingTopics.size,
+                updatedMap = map,
+                updatedCoverage = coverage,
+                updatedTopics = existingTopics
+            )
+        }
+
+        val skippedPages = mutableListOf<Int>()
+        val pagesToProcess = mutableListOf<Int>()
+        for (pNum in cleanRequested) {
+            val pageEntity = pageByNumber[pNum]
+            val currentHash = pageEntity?.let { effectivePageHash(it) }.orEmpty()
+            val cp = checkpointsByPage[pNum]
+            val alreadyUpToDate = !forceReprocess &&
+                cp != null &&
+                cp.stage == PageProcessingStage.KNOWLEDGE_INDEXED &&
+                cp.status == "COMPLETED" &&
+                cp.processingVersion == ProcessingPipelineVersion.CURRENT &&
+                cp.indexedContentHash.isNotBlank() &&
+                cp.indexedContentHash == currentHash &&
+                existingTopics.any { pNum in DocumentStructureExtractor.parseJsonIntList(it.pageNumbersJson) }
+            if (alreadyUpToDate) {
+                skippedPages += pNum
+            } else {
+                pagesToProcess += pNum
+            }
+        }
+
+        if (pagesToProcess.isEmpty()) {
+            val coverage = recomputeAndSaveCoverage(pdfFile, docPages, existingTopics)
+            val map = existingMap ?: KnowledgeMapEntity(
+                mapId = mapId,
+                subjectId = pdfFile.subjectId,
+                documentId = pdfFile.id,
+                documentName = pdfFile.displayName,
+                materialHash = materialHash,
+                status = if (coverage.ocrPendingPages > 0 || coverage.failedPages > 0) "PARTIAL" else "COMPLETED",
+                totalTopics = existingTopics.size,
+                updatedAtMillis = System.currentTimeMillis()
+            )
+            return IncrementalKbAdditionResult(
+                addedPages = emptyList(),
+                skippedAlreadyIndexedPages = skippedPages,
+                failedPages = emptyList(),
+                topicsBefore = topicsBefore,
+                topicsAfter = existingTopics.size,
+                updatedMap = map,
+                updatedCoverage = coverage,
+                updatedTopics = existingTopics
+            )
+        }
+
+        var workingMap = existingMap ?: KnowledgeMapEntity(
+            mapId = mapId,
+            subjectId = pdfFile.subjectId,
+            documentId = pdfFile.id,
+            documentName = pdfFile.displayName,
+            materialHash = materialHash,
+            status = "INDEXING",
+            totalBatches = 1,
+            completedBatches = 0,
+            lastCompletedBatchIndex = -1,
+            totalTopics = existingTopics.size,
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        val workingTopics = existingTopics.toMutableList()
+        val addedPages = mutableListOf<Int>()
+        val failedPages = mutableListOf<Int>()
+        val errorByPage = linkedMapOf<Int, String>()
+
+        // Process in small deterministic groups (max 4 pages per Gemini batch) so partial progress
+        // commits atomically and can be resumed seamlessly if a later page fails or is cancelled.
+        val pageGroups = pagesToProcess.chunked(4)
+        val existingBlocksAll = dao.getBlocksForDocument(pdfFile.id)
+        val existingChunksAll = dao.getSemanticChunksForDocument(pdfFile.id)
+        val nextBatchIdxBase = (existingChunksAll.maxOfOrNull { it.batchIndex } ?: -1) + 1
+
+        pageGroups.forEachIndexed { groupIdx, groupPages ->
+            currentCoroutineContext().ensureActive()
+            onProgress(
+                KnowledgeMapBuildProgress(
+                    documentId = pdfFile.id,
+                    documentName = pdfFile.displayName,
+                    currentBatch = groupIdx + 1,
+                    totalBatches = pageGroups.size,
+                    phaseLabel = if (language == AppLanguage.AR) {
+                        "إضافة الصفحات (${groupPages.joinToString(", ")}) إلى قاعدة المعرفة..."
+                    } else {
+                        "Adding pages (${groupPages.joinToString(", ")}) to Knowledge Base..."
+                    },
+                    fraction = (groupIdx.toFloat() / pageGroups.size.coerceAtLeast(1).toFloat()).coerceIn(0.08f, 0.92f),
+                    topicsDiscovered = workingTopics.size
+                )
+            )
+
+            // Mark target pages IN_PROGRESS in checkpoints without touching any other page
+            val startNowMs = System.currentTimeMillis()
+            val inProgressCps = groupPages.map { pNum ->
+                val prev = checkpointsByPage[pNum]
+                (prev ?: PageProcessingCheckpointEntity(
+                    checkpointId = "${pdfFile.id}::p$pNum",
+                    documentId = pdfFile.id,
+                    subjectId = pdfFile.subjectId,
+                    pageNumber = pNum
+                )).copy(
+                    status = "IN_PROGRESS",
+                    lastError = "",
+                    updatedAtMillis = startNowMs
+                )
+            }
+            dao.upsertPageCheckpoints(inProgressCps)
+            inProgressCps.forEach { checkpointsByPage[it.pageNumber] = it }
+
+            val groupPageEntities = groupPages.mapNotNull { pageByNumber[it] }
+            val extractedSubset = DocumentStructureExtractor.extractStructureForDocument(
+                pdfFile = pdfFile,
+                pages = groupPageEntities
+            )
+            val newBlocks = extractedSubset.blocks
+                .filter { it.pageNumber in groupPages }
+                .map { block ->
+                    if (block.extractionStatus == BlockExtractionStatus.COMPLETED) {
+                        block.copy(isIndexed = true)
+                    } else {
+                        block
+                    }
+                }
+            val newChunks = extractedSubset.chunks
+                .filter { chunk -> chunk.pageNumbers().any { it in groupPages } }
+                .mapIndexed { idx, chunk ->
+                    chunk.copy(
+                        chunkId = "${pdfFile.id}_inc_b${nextBatchIdxBase + groupIdx}_c$idx",
+                        batchIndex = nextBatchIdxBase + groupIdx,
+                        isAnalyzed = true
+                    )
+                }
+
+            val groupResult = runCatching {
+                val effectiveChunks = if (newChunks.isNotEmpty()) {
+                    newChunks
+                } else {
+                    // Synthesize fallback chunk when a page has sparse text/captions so it is still tracked
+                    groupPages.mapIndexed { idx, pNum ->
+                        val rawText = pageByNumber[pNum]?.extractedText?.trim().orEmpty()
+                            .ifBlank { "[Page $pNum visual/diagram page]" }
+                        val trimmed = rawText.take(4000)
+                        SemanticChunkEntity(
+                            chunkId = "${pdfFile.id}_inc_b${nextBatchIdxBase + groupIdx}_fb$idx",
+                            documentId = pdfFile.id,
+                            subjectId = pdfFile.subjectId,
+                            fileName = pdfFile.displayName,
+                            chunkOrder = idx,
+                            sectionId = "${pdfFile.id}_sec_p$pNum",
+                            sectionTitle = "Page $pNum",
+                            pageNumbersCsv = pNum.toString(),
+                            blockIdsJson = DocumentStructureExtractor.encodeStringList(
+                                newBlocks.filter { it.pageNumber == pNum }.map { it.blockId }
+                            ),
+                            content = trimmed,
+                            normalizedText = trimmed.lowercase(),
+                            hasTable = false,
+                            hasEquation = false,
+                            hasFigure = rawText.contains("figure", ignoreCase = true) || rawText.contains("شكل"),
+                            batchIndex = nextBatchIdxBase + groupIdx,
+                            isAnalyzed = true
+                        )
+                    }
+                }
+                val validBlockIds = newBlocks.map { it.blockId }.toSet()
+                val compactToFullBlockId = newBlocks.associate { b ->
+                    DocumentStructureExtractor.formatCompactBlockId(b.pageNumber, b.readingOrder) to b.blockId
+                }
+                analyzeBatchSliceWithAutoSplit(
+                    pdfFile = pdfFile,
+                    docFingerprint = docFingerprint,
+                    batchIndex = nextBatchIdxBase + groupIdx,
+                    totalBatches = nextBatchIdxBase + pageGroups.size,
+                    sliceChunks = effectiveChunks,
+                    existingMainTitles = workingTopics.filter { it.level == 0 }.map { it.title }.distinct(),
+                    language = language,
+                    userSelectedModel = userSelectedModel,
+                    validBlockIds = validBlockIds,
+                    compactToFullBlockId = compactToFullBlockId
+                )
+            }
+
+            if (groupResult.isFailure) {
+                val err = groupResult.exceptionOrNull()
+                if (err is CancellationException) throw err
+                val errMsg = err?.message.orEmpty().ifBlank { "Incremental indexing failed" }.take(280)
+                val failMs = System.currentTimeMillis()
+                val failedCps = groupPages.map { pNum ->
+                    failedPages += pNum
+                    errorByPage[pNum] = errMsg
+                    val prev = checkpointsByPage[pNum]
+                    (prev ?: PageProcessingCheckpointEntity(
+                        checkpointId = "${pdfFile.id}::p$pNum",
+                        documentId = pdfFile.id,
+                        subjectId = pdfFile.subjectId,
+                        pageNumber = pNum
+                    )).copy(
+                        status = "FAILED",
+                        lastError = errMsg,
+                        updatedAtMillis = failMs
+                    )
+                }
+                dao.upsertPageCheckpoints(failedCps)
+                failedCps.forEach { checkpointsByPage[it.pageNumber] = it }
+                return@forEachIndexed
+            }
+
+            val parsedDrafts = groupResult.getOrThrow().second
+            val merged = mergeDraftsIntoTopics(
+                existing = workingTopics,
+                drafts = parsedDrafts,
+                mapId = workingMap.mapId,
+                subjectId = pdfFile.subjectId,
+                documentId = pdfFile.id
+            )
+            val linked = linkRelatedTopicsDeterministically(merged)
+            workingTopics.clear()
+            workingTopics.addAll(linked)
+
+            val commitMs = System.currentTimeMillis()
+            val committedCps = groupPages.map { pNum ->
+                val pEntity = pageByNumber[pNum]
+                val pHash = pEntity?.let { effectivePageHash(it) }.orEmpty()
+                val needsReview = pEntity == null || DocumentStructureExtractor.pageNeedsVisionOcr(pEntity)
+                val prev = checkpointsByPage[pNum]
+                (prev ?: PageProcessingCheckpointEntity(
+                    checkpointId = "${pdfFile.id}::p$pNum",
+                    documentId = pdfFile.id,
+                    subjectId = pdfFile.subjectId,
+                    pageNumber = pNum
+                )).copy(
+                    stage = if (needsReview) PageProcessingStage.OCR_REQUIRED else PageProcessingStage.KNOWLEDGE_INDEXED,
+                    processingVersion = ProcessingPipelineVersion.CURRENT,
+                    outputHash = pHash,
+                    indexedContentHash = pHash,
+                    modelUsed = DocumentIntelligenceModelConfig.batchIndexingModel(
+                        userSelectedModel,
+                        denseBatch = newChunks.any { it.hasTable || it.hasEquation }
+                    ).modelId,
+                    status = if (needsReview) "NEEDS_REVIEW" else "COMPLETED",
+                    processCount = (prev?.processCount ?: 0) + 1,
+                    lastReprocessReason = "incremental_user_add",
+                    lastError = "",
+                    updatedAtMillis = commitMs
+                )
+            }
+
+            val combinedBlocksForCoverage = existingBlocksAll
+                .filter { it.pageNumber !in groupPages } + newBlocks
+            val combinedChunksForCoverage = existingChunksAll + newChunks
+            val indexedBlockIds = (
+                workingTopics.flatMap { DocumentStructureExtractor.parseJsonStringList(it.blockIdsJson) } +
+                    combinedBlocksForCoverage.filter { it.isIndexed }.map { it.blockId }
+                ).toSet()
+            val updatedCoverage = DocumentStructureExtractor.computeCoverage(
+                pdfFile = pdfFile,
+                pages = docPages,
+                blocks = combinedBlocksForCoverage,
+                chunks = combinedChunksForCoverage,
+                indexedBlockIds = indexedBlockIds
+            )
+            val updatedStatus = if (updatedCoverage.ocrPendingPages > 0 || updatedCoverage.failedPages > 0 || failedPages.isNotEmpty()) {
+                "PARTIAL"
+            } else {
+                "COMPLETED"
+            }
+            workingMap = workingMap.copy(
+                status = updatedStatus,
+                totalTopics = workingTopics.size,
+                lastError = "",
+                updatedAtMillis = commitMs
+            )
+
+            // SINGLE ATOMIC ROOM TRANSACTION — zero corruption if process crashes mid-way!
+            dao.commitIncrementalPageKnowledgeAtomically(
+                documentId = pdfFile.id,
+                updatedPageNumbers = groupPages,
+                newBlocksForPages = newBlocks,
+                newChunksForPages = newChunks,
+                mergedTopics = workingTopics,
+                updatedMap = workingMap,
+                updatedCheckpoints = committedCps,
+                updatedCoverage = updatedCoverage
+            )
+            committedCps.forEach { checkpointsByPage[it.pageNumber] = it }
+            addedPages.addAll(groupPages)
+        }
+
+        val finalCoverage = recomputeAndSaveCoverage(pdfFile, docPages, workingTopics)
+        val finalMap = workingMap.copy(
+            status = if (finalCoverage.ocrPendingPages > 0 || finalCoverage.failedPages > 0 || failedPages.isNotEmpty()) {
+                "PARTIAL"
+            } else {
+                "COMPLETED"
+            },
+            totalTopics = workingTopics.size,
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        dao.upsertKnowledgeMap(finalMap)
+
+        onProgress(
+            KnowledgeMapBuildProgress(
+                documentId = pdfFile.id,
+                documentName = pdfFile.displayName,
+                currentBatch = pageGroups.size,
+                totalBatches = pageGroups.size,
+                phaseLabel = if (language == AppLanguage.AR) {
+                    "تمت إضافة ${addedPages.size} صفحة إلى قاعدة المعرفة بنجاح"
+                } else {
+                    "Added ${addedPages.size} page(s) to Knowledge Base"
+                },
+                fraction = 1f,
+                topicsDiscovered = workingTopics.size
+            )
+        )
+
+        return IncrementalKbAdditionResult(
+            addedPages = addedPages.distinct().sorted(),
+            skippedAlreadyIndexedPages = skippedPages.distinct().sorted(),
+            failedPages = failedPages.distinct().sorted(),
+            topicsBefore = topicsBefore,
+            topicsAfter = workingTopics.size,
+            updatedMap = finalMap,
+            updatedCoverage = finalCoverage,
+            updatedTopics = workingTopics.toList(),
+            errorByPage = errorByPage
         )
     }
 

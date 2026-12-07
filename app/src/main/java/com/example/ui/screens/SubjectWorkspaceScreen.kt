@@ -266,11 +266,18 @@ fun SubjectWorkspaceScreen(
     onOpenCachedExplanation: (String) -> Unit = {},
     onDismissActiveExplanation: () -> Unit = {},
     onToggleExternalKnowledge: (Boolean) -> Unit = {},
-    deepTeachingReaderActions: com.example.ui.components.DeepTeachingReaderActions = com.example.ui.components.DeepTeachingReaderActions()
+    deepTeachingReaderActions: com.example.ui.components.DeepTeachingReaderActions = com.example.ui.components.DeepTeachingReaderActions(),
+    backgroundTasks: List<com.example.data.local.BackgroundTaskEntity> = emptyList(),
+    onOpenTaskCenterClick: () -> Unit = {},
+    onProgrammaticNavigationSettled: (Long) -> Unit = {},
+    onLayoutResizeAnchorLock: (Boolean) -> Unit = {},
+    onStylusWritingStateChanged: (Boolean) -> Unit = {},
+    onAddPagesIncrementallyToKnowledgeBase: (pdfFileId: String, pageNumbers: List<Int>, generateExplanation: Boolean) -> Unit = { _, _, _ -> }
 ) {
     var isPdfFullscreen by rememberSaveable { mutableStateOf(false) }
     var showAiMemoryDialog by remember { mutableStateOf(false) }
     var showWorkspaceToolsMenu by remember { mutableStateOf(false) }
+    var isSplitResizing by remember { mutableStateOf(false) }
 
     BackHandler(onBack = {
         if (isPdfFullscreen) {
@@ -411,6 +418,19 @@ fun SubjectWorkspaceScreen(
             onSaveCustomPenPreset = onSaveCustomPenPreset,
             onDeleteCustomPenPreset = onDeleteCustomPenPreset,
             onToggleFavoritePenColor = onToggleFavoritePenColor,
+            isSplitResizing = isSplitResizing,
+            onProgrammaticNavigationSettled = onProgrammaticNavigationSettled,
+            onLayoutResizeAnchorLock = onLayoutResizeAnchorLock,
+            onStylusWritingStateChanged = onStylusWritingStateChanged,
+            missingKnowledgeBasePages = selectedPdf?.id?.let {
+                documentIntelligenceState.missingPagesByDocumentId[it]
+            }.orEmpty(),
+            isAddingPagesToKnowledgeBase = documentIntelligenceState.isAddingPagesIncrementally,
+            onAddPagesToKnowledgeBase = { pages, generateExplanation ->
+                selectedPdf?.id?.let { fid ->
+                    onAddPagesIncrementallyToKnowledgeBase(fid, pages, generateExplanation)
+                }
+            },
             modifier = panelModifier
         )
     }
@@ -614,6 +634,9 @@ fun SubjectWorkspaceScreen(
                             onDismissActiveExplanation = onDismissActiveExplanation,
                             onToggleExternalKnowledge = onToggleExternalKnowledge,
                             onRunRemainingOcr = onRunRemainingOcr,
+                            onAddMissingPagesIncrementally = { docId, missingPages ->
+                                onAddPagesIncrementallyToKnowledgeBase(docId, missingPages, false)
+                            },
                             deepTeachingReaderActions = deepTeachingReaderActions
                         )
                     }
@@ -662,6 +685,12 @@ fun SubjectWorkspaceScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
+                            )
+
+                            com.example.ui.components.ActiveBackgroundTasksPill(
+                                tasks = backgroundTasks,
+                                language = language,
+                                onClick = onOpenTaskCenterClick
                             )
 
                             // Compact Standalone "Don't Turn Off Screen" Toggle Pill
@@ -1112,6 +1141,10 @@ fun SubjectWorkspaceScreen(
                             pdfPanelContent = pdfPanelComposable,
                             aiPanelContent = aiPanelComposable,
                             showTopControlBar = false,
+                            onResizingChanged = { resizing ->
+                                isSplitResizing = resizing
+                                onLayoutResizeAnchorLock(resizing)
+                            },
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
@@ -1154,6 +1187,10 @@ fun SubjectWorkspaceScreen(
                                     pdfPanelContent = pdfPanelComposable,
                                     aiPanelContent = aiPanelComposable,
                                     showTopControlBar = false,
+                                    onResizingChanged = { resizing ->
+                                        isSplitResizing = resizing
+                                        onLayoutResizeAnchorLock(resizing)
+                                    },
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }

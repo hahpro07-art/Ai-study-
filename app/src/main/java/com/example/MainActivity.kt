@@ -160,11 +160,18 @@ private val OFFICE_AND_EPUB_MIME_TYPES = arrayOf(
 )
 
 class MainActivity : ComponentActivity() {
+    internal val pendingTaskNavigationIntent = kotlinx.coroutines.flow.MutableStateFlow<Intent?>(null)
+    @Volatile
+    private var lastStylusScanMs: Long = 0L
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // STEP 1: Mandatory App Check configuration with launch Intent before UI/ViewModels
         configureAppCheck(this, intent)
+
+        // Capture background notification deep-link if launched from a task notification
+        captureTaskNavigationIntentIfPresent(intent)
 
         // Initialize honest stylus device telemetry (Huawei MatePad / Samsung / Xiaomi / etc.)
         com.example.domain.pdf.StylusHardwareEventBus.initDeviceInfo(
@@ -184,6 +191,20 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         configureAppCheck(this, intent)
+        captureTaskNavigationIntentIfPresent(intent)
+    }
+
+    private fun captureTaskNavigationIntentIfPresent(intent: Intent?) {
+        if (intent == null) return
+        val hasTaskExtras = intent.getBooleanExtra(
+            com.example.domain.background.BackgroundTaskNotificationHelper.EXTRA_OPEN_TASK_CENTER,
+            false
+        ) || !intent.getStringExtra(
+            com.example.domain.background.BackgroundTaskNotificationHelper.EXTRA_OPEN_TASK_SUBJECT_ID
+        ).isNullOrBlank()
+        if (hasTaskExtras) {
+            pendingTaskNavigationIntent.value = Intent(intent)
+        }
     }
 
     private val stylusUiHandler = Handler(Looper.getMainLooper())
@@ -237,45 +258,46 @@ class MainActivity : ComponentActivity() {
      * system stylus events reach our active study canvas immediately!
      */
     private fun registerOemStylusBroadcastReceiver() {
-        val hwSystemMode = runCatching {
-            Settings.Global.getInt(applicationContext.contentResolver, "double_click_switch_mode", -1)
-        }.getOrDefault(-1)
-
-        if (oemStylusBroadcastReceiver != null) {
-            com.example.domain.pdf.StylusHardwareEventBus.reportHuaweiBroadcastStatus(true, hwSystemMode)
-            return
-        }
-
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context?, intent: Intent?) {
-                val action = intent?.action ?: return
-                com.example.domain.pdf.StylusHardwareEventBus.reportHuaweiBroadcastReceived(action)
-                if (stylusDoubleTapEnabled) {
-                    stylusButtonController.onDirectBarrelDoubleTap(android.os.SystemClock.uptimeMillis())
+        val alreadyRegistered = oemStylusBroadcastReceiver != null
+        if (!alreadyRegistered) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    val action = intent?.action ?: return
+                    com.example.domain.pdf.StylusHardwareEventBus.reportHuaweiBroadcastReceived(action)
+                    if (stylusDoubleTapEnabled) {
+                        stylusButtonController.onDirectBarrelDoubleTap(android.os.SystemClock.uptimeMillis())
+                    }
                 }
             }
+            val filter = IntentFilter().apply {
+                addAction("com.huawei.stylus.action.BUTTON_DOUBLE_PRESSED")
+                addAction("com.huawei.stylus.action.DOUBLE_CLICK")
+                addAction("com.huawei.android.stylus.action.DOUBLE_CLICK")
+                addAction("com.hihonor.stylus.action.BUTTON_DOUBLE_PRESSED")
+                addAction("com.hihonor.stylus.action.DOUBLE_CLICK")
+                addAction("com.oppo.stylus.action.DOUBLE_CLICK")
+                addAction("com.xiaomi.stylus.action.DOUBLE_CLICK")
+                addAction("com.samsung.android.sdk.pen.action.PEN_BUTTON_DOUBLE_CLICK")
+            }
+            runCatching {
+                ContextCompat.registerReceiver(
+                    this,
+                    receiver,
+                    filter,
+                    ContextCompat.RECEIVER_EXPORTED
+                )
+                oemStylusBroadcastReceiver = receiver
+            }
         }
-        val filter = IntentFilter().apply {
-            addAction("com.huawei.stylus.action.BUTTON_DOUBLE_PRESSED")
-            addAction("com.huawei.stylus.action.DOUBLE_CLICK")
-            addAction("com.huawei.android.stylus.action.DOUBLE_CLICK")
-            addAction("com.hihonor.stylus.action.BUTTON_DOUBLE_PRESSED")
-            addAction("com.hihonor.stylus.action.DOUBLE_CLICK")
-            addAction("com.oppo.stylus.action.DOUBLE_CLICK")
-            addAction("com.xiaomi.stylus.action.DOUBLE_CLICK")
-            addAction("com.samsung.android.sdk.pen.action.PEN_BUTTON_DOUBLE_CLICK")
+        val isRegistered = oemStylusBroadcastReceiver != null
+        // Read Settings.Global off the Main Thread so HarmonyOS M-Pencil focus changes never stall frames!
+        val appCtx = applicationContext
+        lifecycleScope.launch(Dispatchers.IO) {
+            val hwSystemMode = runCatching {
+                Settings.Global.getInt(appCtx.contentResolver, "double_click_switch_mode", -1)
+            }.getOrDefault(-1)
+            com.example.domain.pdf.StylusHardwareEventBus.reportHuaweiBroadcastStatus(isRegistered, hwSystemMode)
         }
-        val registered = runCatching {
-            ContextCompat.registerReceiver(
-                this,
-                receiver,
-                filter,
-                ContextCompat.RECEIVER_EXPORTED
-            )
-            oemStylusBroadcastReceiver = receiver
-            true
-        }.getOrDefault(false)
-        com.example.domain.pdf.StylusHardwareEventBus.reportHuaweiBroadcastStatus(registered, hwSystemMode)
     }
 
     private fun unregisterOemStylusBroadcastReceiver() {
@@ -285,22 +307,29 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun scanConnectedStylusDevices() {
-        val stylusNames = runCatching {
-            InputDevice.getDeviceIds().toList().mapNotNull { id ->
-                val dev = InputDevice.getDevice(id) ?: return@mapNotNull null
-                val src = dev.sources
-                val isStylusSource = (src and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS ||
-                    (src and InputDevice.SOURCE_BLUETOOTH_STYLUS) == InputDevice.SOURCE_BLUETOOTH_STYLUS
-                val name = dev.name.orEmpty()
-                val looksLikePen = name.contains("pencil", ignoreCase = true) ||
-                    name.contains("stylus", ignoreCase = true) ||
-                    name.contains("m-pen", ignoreCase = true) ||
-                    name.contains("s-pen", ignoreCase = true) ||
-                    name.contains("spen", ignoreCase = true)
-                if (isStylusSource || looksLikePen) name.ifBlank { "Stylus #$id" } else null
-            }
-        }.getOrDefault(emptyList())
-        com.example.domain.pdf.StylusHardwareEventBus.reportConnectedStylusDevices(stylusNames)
+        // Throttled (>= 2s) and off Main Thread so Huawei M-Pencil magnetic attach/detach or battery popups
+        // never cause Binder/InputManager IPC stutters while reading PDFs or long AI answers.
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastStylusScanMs < 2_000L) return
+        lastStylusScanMs = now
+        lifecycleScope.launch(Dispatchers.IO) {
+            val stylusNames = runCatching {
+                InputDevice.getDeviceIds().toList().mapNotNull { id ->
+                    val dev = InputDevice.getDevice(id) ?: return@mapNotNull null
+                    val src = dev.sources
+                    val isStylusSource = (src and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS ||
+                        (src and InputDevice.SOURCE_BLUETOOTH_STYLUS) == InputDevice.SOURCE_BLUETOOTH_STYLUS
+                    val name = dev.name.orEmpty()
+                    val looksLikePen = name.contains("pencil", ignoreCase = true) ||
+                        name.contains("stylus", ignoreCase = true) ||
+                        name.contains("m-pen", ignoreCase = true) ||
+                        name.contains("s-pen", ignoreCase = true) ||
+                        name.contains("spen", ignoreCase = true)
+                    if (isStylusSource || looksLikePen) name.ifBlank { "Stylus #$id" } else null
+                }
+            }.getOrDefault(emptyList())
+            com.example.domain.pdf.StylusHardwareEventBus.reportConnectedStylusDevices(stylusNames)
+        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -780,7 +809,8 @@ private fun StudyAppShell(
                     currentUserId = currentUser?.uid,
                     annotationRepository = annotationRepo,
                     docIntelligenceDao = docIntelligenceDao,
-                    onLocalDataMutated = { backupManager.notifyImportantDataChanged() }
+                    onLocalDataMutated = { backupManager.notifyImportantDataChanged() },
+                    appContext = app
                 )
             }
         }
@@ -802,15 +832,80 @@ private fun StudyAppShell(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val subjectsState by viewModel.subjectsState.collectAsStateWithLifecycle()
     val workspace by viewModel.workspace.collectAsStateWithLifecycle()
+    val backgroundTasks by viewModel.backgroundTasks.collectAsStateWithLifecycle()
 
     var activeNavTab by rememberSaveable { mutableStateOf(AppNavTab.HOME) }
     var showCreateSubjectDialog by remember { mutableStateOf(false) }
     var subjectToEdit by remember { mutableStateOf<StudySubject?>(null) }
     var showPickSubjectForPdf by remember { mutableStateOf(false) }
     var showAiEngineDialog by remember { mutableStateOf(false) }
+    var showTaskCenterDialog by remember { mutableStateOf(false) }
+    var hasPromptedNotifications by rememberSaveable { mutableStateOf(false) }
     var pendingUploadSubjectId by remember { mutableStateOf<String?>(null) }
     var pendingImageSubjectId by remember { mutableStateOf<String?>(null) }
     var pendingReplaceTarget by remember { mutableStateOf<PdfFileEntity?>(null) }
+
+    // Graceful runtime POST_NOTIFICATIONS request on Android 13+ (never blocks WorkManager execution if denied!)
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> /* Tasks execute cleanly regardless of notification permission */ }
+
+    // Reconcile any interrupted/Force-Stopped tasks honestly on app start
+    LaunchedEffect(sessionKey) {
+        viewModel.reconcileBackgroundTasks()
+    }
+
+    // Request POST_NOTIFICATIONS politely once when the first background task becomes active on Android 13+
+    val hasActiveBackgroundTasks = remember(backgroundTasks) { backgroundTasks.any { it.isActive } }
+    LaunchedEffect(hasActiveBackgroundTasks) {
+        if (hasActiveBackgroundTasks &&
+            !hasPromptedNotifications &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !com.example.domain.background.BackgroundTaskNotificationHelper.hasNotificationPermission(context)
+        ) {
+            hasPromptedNotifications = true
+            notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    // Handle deep-link navigation when user taps a foreground or completion notification
+    val mainActivity = context as? MainActivity
+    val pendingTaskIntent by (mainActivity?.pendingTaskNavigationIntent
+        ?: remember { kotlinx.coroutines.flow.MutableStateFlow<Intent?>(null) }).collectAsStateWithLifecycle()
+    LaunchedEffect(pendingTaskIntent) {
+        val intent = pendingTaskIntent ?: return@LaunchedEffect
+        val sid = intent.getStringExtra(
+            com.example.domain.background.BackgroundTaskNotificationHelper.EXTRA_OPEN_TASK_SUBJECT_ID
+        ).orEmpty()
+        val did = intent.getStringExtra(
+            com.example.domain.background.BackgroundTaskNotificationHelper.EXTRA_OPEN_TASK_DOC_ID
+        ).orEmpty()
+        val page = intent.getIntExtra(
+            com.example.domain.background.BackgroundTaskNotificationHelper.EXTRA_OPEN_TASK_PAGE,
+            -1
+        ).takeIf { it > 0 }
+        val taskId = intent.getStringExtra(
+            com.example.domain.background.BackgroundTaskNotificationHelper.EXTRA_OPEN_TASK_ID
+        ).orEmpty()
+        val matchedTask = backgroundTasks.firstOrNull { it.taskId == taskId }
+        if (matchedTask != null) {
+            viewModel.openBackgroundTaskTarget(matchedTask)
+        } else if (sid.isNotBlank() || did.isNotBlank()) {
+            viewModel.openBackgroundTaskTargetByIds(
+                subjectId = sid,
+                documentId = did,
+                pageNumber = page
+            )
+        }
+        if (intent.getBooleanExtra(
+                com.example.domain.background.BackgroundTaskNotificationHelper.EXTRA_OPEN_TASK_CENTER,
+                false
+            )
+        ) {
+            showTaskCenterDialog = true
+        }
+        mainActivity?.pendingTaskNavigationIntent?.value = null
+    }
 
     val subjects = (subjectsState as? DataUiState.Success)?.data.orEmpty()
     val activeSubject = remember(subjects, workspace.activeSubjectId) {
@@ -987,6 +1082,14 @@ private fun StudyAppShell(
             onToggleKeepScreenOn = { viewModel.toggleKeepScreenOn() },
             onUpdateHandwritingSettings = { viewModel.updateHandwritingSettings(it) },
             onOpenAiEngineClick = { showAiEngineDialog = true },
+            backgroundTasks = backgroundTasks,
+            onOpenTaskCenterClick = { showTaskCenterDialog = true },
+            onProgrammaticNavigationSettled = { token -> viewModel.onProgrammaticNavigationSettled(token) },
+            onLayoutResizeAnchorLock = { resizing -> viewModel.onLayoutResizeAnchorLock(resizing) },
+            onStylusWritingStateChanged = { writing -> viewModel.onStylusWritingStateChanged(writing) },
+            onAddPagesIncrementallyToKnowledgeBase = { docId, pages, generateExplanation ->
+                viewModel.addPagesIncrementallyToKnowledgeBase(docId, pages, generateExplanation)
+            },
             onBack = { viewModel.closeSubject() },
             onUploadPdfs = {
                 pendingUploadSubjectId = activeSubject.id
@@ -1214,6 +1317,12 @@ private fun StudyAppShell(
                             }
                         },
                         actions = {
+                            com.example.ui.components.ActiveBackgroundTasksPill(
+                                tasks = backgroundTasks,
+                                language = prefs.language,
+                                onClick = { showTaskCenterDialog = true },
+                                modifier = Modifier.padding(end = 6.dp)
+                            )
                             GeminiModelUsageChip(
                                 selectedModel = prefs.selectedModel,
                                 usageStats = aiUsageStats,
@@ -1608,6 +1717,22 @@ private fun StudyAppShell(
                 pendingUploadSubjectId = picked.id
                 multiPdfPicker.launch(MULTI_FORMAT_MIME_TYPES)
             }
+        )
+    }
+
+    if (showTaskCenterDialog) {
+        com.example.ui.components.BackgroundTaskCenterDialog(
+            tasks = backgroundTasks,
+            language = prefs.language,
+            onDismissDialog = { showTaskCenterDialog = false },
+            onOpenTask = { task ->
+                showTaskCenterDialog = false
+                viewModel.openBackgroundTaskTarget(task)
+            },
+            onCancelTask = { taskId -> viewModel.cancelBackgroundTask(taskId) },
+            onRetryOrResumeTask = { taskId -> viewModel.retryOrResumeBackgroundTask(taskId) },
+            onDismissTaskCard = { taskId -> viewModel.dismissBackgroundTask(taskId) },
+            onRefreshReconciliation = { viewModel.reconcileBackgroundTasks() }
         )
     }
 }

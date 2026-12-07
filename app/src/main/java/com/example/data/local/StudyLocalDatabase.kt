@@ -41,15 +41,17 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DocumentProcessingJobEntity::class,
         TeachingLearningProgressEntity::class,
         TeachingSectionProgressEntity::class,
-        TeachingDuplicateInfoEntity::class
+        TeachingDuplicateInfoEntity::class,
+        BackgroundTaskEntity::class
     ],
-    version = 12,
+    version = 13,
     exportSchema = false
 )
 abstract class StudyLocalDatabase : RoomDatabase() {
     abstract fun studyLocalDao(): StudyLocalDao
     abstract fun workspaceLocalDao(): StudyWorkspaceLocalDao
     abstract fun documentIntelligenceDao(): DocumentIntelligenceDao
+    abstract fun backgroundTaskDao(): BackgroundTaskDao
 
     companion object {
         @Volatile
@@ -851,6 +853,52 @@ abstract class StudyLocalDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_12_13_STATEMENTS: List<String> = listOf(
+            """
+            CREATE TABLE IF NOT EXISTS `background_tasks` (
+                `taskId` TEXT NOT NULL,
+                `uniqueWorkKey` TEXT NOT NULL,
+                `taskType` TEXT NOT NULL,
+                `ownerUserId` TEXT NOT NULL,
+                `subjectId` TEXT NOT NULL,
+                `documentId` TEXT NOT NULL,
+                `documentName` TEXT NOT NULL,
+                `titleAr` TEXT NOT NULL,
+                `titleEn` TEXT NOT NULL,
+                `pageRangeCsv` TEXT NOT NULL,
+                `payloadJson` TEXT NOT NULL,
+                `status` TEXT NOT NULL,
+                `currentStage` TEXT NOT NULL,
+                `progressFraction` REAL NOT NULL,
+                `completedItems` INTEGER NOT NULL,
+                `totalItems` INTEGER NOT NULL,
+                `startedAtMillis` INTEGER NOT NULL,
+                `updatedAtMillis` INTEGER NOT NULL,
+                `errorMessage` TEXT NOT NULL,
+                `retryCount` INTEGER NOT NULL,
+                `maxRetries` INTEGER NOT NULL,
+                `canCancel` INTEGER NOT NULL,
+                `canRetry` INTEGER NOT NULL,
+                `canResume` INTEGER NOT NULL,
+                `resultReferenceId` TEXT NOT NULL,
+                `partialOutputPreview` TEXT NOT NULL,
+                `isDismissedFromBanner` INTEGER NOT NULL,
+                PRIMARY KEY(`taskId`)
+            )
+            """.trimIndent(),
+            "CREATE INDEX IF NOT EXISTS `index_background_tasks_ownerUserId_updatedAtMillis` ON `background_tasks` (`ownerUserId`, `updatedAtMillis`)",
+            "CREATE INDEX IF NOT EXISTS `index_background_tasks_uniqueWorkKey` ON `background_tasks` (`uniqueWorkKey`)",
+            "CREATE INDEX IF NOT EXISTS `index_background_tasks_status` ON `background_tasks` (`status`)",
+            "CREATE INDEX IF NOT EXISTS `index_background_tasks_subjectId` ON `background_tasks` (`subjectId`)",
+            "CREATE INDEX IF NOT EXISTS `index_background_tasks_documentId` ON `background_tasks` (`documentId`)"
+        )
+
+        internal val MIGRATION_12_13 = object : Migration(12, 13) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_12_13_STATEMENTS.forEach { sql -> db.execSQL(sql) }
+            }
+        }
+
         fun getInstance(context: Context): StudyLocalDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -868,7 +916,8 @@ abstract class StudyLocalDatabase : RoomDatabase() {
                     MIGRATION_8_9,
                     MIGRATION_9_10,
                     MIGRATION_10_11,
-                    MIGRATION_11_12
+                    MIGRATION_11_12,
+                    MIGRATION_12_13
                 )
                     .build()
                     .also { INSTANCE = it }
