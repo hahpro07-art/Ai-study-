@@ -1,5 +1,5 @@
 
-name: Delete Workflow Runs
+name: Delete Old Workflow Runs
 
 on:
   workflow_dispatch:
@@ -11,38 +11,50 @@ jobs:
   cleanup:
     runs-on: ubuntu-latest
     steps:
-      - name: Delete all previous workflow runs
+      - name: Delete completed workflow runs
         uses: actions/github-script@v7
         with:
           script: |
-            const { owner, repo } = context.repo;
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
             const currentRunId = context.runId;
+
+            const runs = await github.paginate(
+              github.rest.actions.listWorkflowRunsForRepo,
+              { owner, repo, per_page: 100 }
+            );
+
             let deleted = 0;
+            let skipped = 0;
+            let failed = 0;
 
-            while (true) {
-              const response = await github.rest.actions.listWorkflowRunsForRepo({
-                owner,
-                repo,
-                per_page: 100,
-                page: 1
-              });
+            for (const run of runs) {
+              if (run.id === currentRunId) continue;
 
-              const runs = response.data.workflow_runs.filter(
-                run => run.id !== currentRunId
-              );
+              if (run.status !== "completed") {
+                console.log(`Skipped active run: ${run.id}`);
+                skipped++;
+                continue;
+              }
 
-              if (runs.length === 0) break;
-
-              for (const run of runs) {
+              try {
                 await github.rest.actions.deleteWorkflowRun({
                   owner,
                   repo,
                   run_id: run.id
                 });
 
+                console.log(`Deleted run: ${run.id}`);
                 deleted++;
-                core.info(`Deleted run: ${run.id}`);
+              } catch (error) {
+                console.log(
+                  `Could not delete ${run.id}: ${error.status} - ${error.message}`
+                );
+                failed++;
               }
             }
 
-            core.info(`Total workflow runs deleted: ${deleted}`);
+            console.log("Cleanup finished.");
+            console.log(`Deleted: ${deleted}`);
+            console.log(`Skipped: ${skipped}`);
+            console.log(`Failed: ${failed}`);
