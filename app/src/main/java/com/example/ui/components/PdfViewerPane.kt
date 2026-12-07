@@ -179,6 +179,7 @@ fun PdfViewerPane(
     language: AppLanguage = AppLanguage.AR,
     pdfLocalFile: File? = null,
     pdfPageRenderer: PdfPageRenderer? = null,
+    allDocumentPages: List<PdfPageEntity> = emptyList(),
     fileAnnotations: List<PdfPageAnnotation> = emptyList(),
     toolSettingsMap: Map<PdfAnnotationTool, PenToolSettings> = emptyMap(),
     handwritingSettings: HandwritingToolSettings = HandwritingToolSettings(),
@@ -221,6 +222,7 @@ fun PdfViewerPane(
     onAddPagesToKnowledgeBase: ((pageNumbers: List<Int>, generateExplanation: Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val isAr = language == AppLanguage.AR
     var showTextOverlay by remember { mutableStateOf(false) }
     var selectedTextSnippet by remember { mutableStateOf("") }
@@ -237,6 +239,51 @@ fun PdfViewerPane(
     var floatingToolbarOffsetY by remember { mutableFloatStateOf(0f) }
     var stylusToastMessage by remember { mutableStateOf<String?>(null) }
 
+    // Resolve local PDF binary resiliently across symlinks, relative paths, and on-demand Cloud Backup recovery
+    var recoveredLocalFile by remember(selectedFile?.id, selectedFile?.localPath, pdfLocalFile?.absolutePath) {
+        mutableStateOf(
+            pdfLocalFile?.takeIf { it.exists() && it.length() > 0L }
+                ?: com.example.data.local.PdfStorageManager.resolveLocalPdfFile(context, selectedFile)
+                ?: pdfLocalFile
+        )
+    }
+    var isRecoveringPdfFromCloud by remember(selectedFile?.id) { mutableStateOf(false) }
+
+    LaunchedEffect(selectedFile?.id, selectedFile?.localPath, pdfLocalFile?.absolutePath) {
+        val currentFileEntity = selectedFile ?: return@LaunchedEffect
+        val resolvedNow = pdfLocalFile?.takeIf { it.exists() && it.length() > 0L }
+            ?: com.example.data.local.PdfStorageManager.resolveLocalPdfFile(context, currentFileEntity)
+        if (resolvedNow != null && resolvedNow.exists() && resolvedNow.length() > 0L) {
+            recoveredLocalFile = resolvedNow
+            isRecoveringPdfFromCloud = false
+        } else {
+            isRecoveringPdfFromCloud = true
+            val cloudRecovered = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    com.example.data.backup.ScholarAIBackupManager.getInstance(context)
+                        .recoverMissingPdfFileFromCloudIfPossible(currentFileEntity)
+                }.getOrNull()
+            }
+            if (cloudRecovered != null && cloudRecovered.exists() && cloudRecovered.length() > 0L) {
+                recoveredLocalFile = cloudRecovered
+            }
+            isRecoveringPdfFromCloud = false
+        }
+    }
+
+    val effectivePdfLocalFile = recoveredLocalFile?.takeIf { it.exists() && it.length() > 0L }
+        ?: pdfLocalFile?.takeIf { it.exists() && it.length() > 0L }
+        ?: recoveredLocalFile
+        ?: pdfLocalFile
+
+    val pagesByNumber = remember(allDocumentPages, currentPageEntity) {
+        val map = allDocumentPages.associateBy { it.pageNumber }.toMutableMap()
+        if (currentPageEntity != null) {
+            map[currentPageEntity.pageNumber] = currentPageEntity
+        }
+        map
+    }
+
     // Gesture, Drawing & Document-Scoped LRU Ink Cache State
     val gestureState = rememberPdfGestureState(initialMode = PdfInteractionMode.READ)
     val liveDrawingState = rememberPdfLiveDrawingState()
@@ -246,6 +293,7 @@ fun PdfViewerPane(
     var previousTool by remember { mutableStateOf(PdfAnnotationTool.FOUNTAIN_PEN) }
     var activeShapeKind by remember { mutableStateOf(ShapeToolKind.AUTO) }
     var hardwareEraserOverride by remember { mutableStateOf(false) }
+    val syncHardwareEraserOverride = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     var eraserBehaviorMode by remember { mutableStateOf(EraserBehaviorMode.PARTIAL_SPLIT) }
     var markupSubTool by remember { mutableStateOf(MarkupSubTool.TEXT_HIGHLIGHT) }
     var lastTinyDotAddedAtMs by remember { mutableLongStateOf(0L) }
@@ -256,6 +304,7 @@ fun PdfViewerPane(
     }
     LaunchedEffect(selectedFile?.id) {
         liveDrawingState.clearOptimisticBufferForDocument()
+        syncHardwareEraserOverride.set(false)
         hardwareEraserOverride = false
     }
 
@@ -1226,6 +1275,7 @@ fun PdfViewerPane(
                         }
                         val latestAnnotationsByPage by rememberUpdatedState(annotationsByPage)
                         val latestSelectedFile by rememberUpdatedState(selectedFile)
+                        val latestActiveTool by rememberUpdatedState(activeTool)
                         val latestEffectiveTool by rememberUpdatedState(effectiveTool)
                         val latestActiveToolSettings by rememberUpdatedState(activeToolSettings)
                         val latestEraserBehavior by rememberUpdatedState(eraserBehaviorMode)
@@ -1249,7 +1299,22 @@ fun PdfViewerPane(
                                     handwritingSettings = handwritingSettings,
                                     allowCrossPageContinuation = allowCrossPageForTool,
                                     getVisiblePageRects = {
-                                        visiblePageRectsSnapshot.get()
+                                        // CRITICAL 0px ALIGNMENT FIX:
+                                        // Child page surfaces record their raw positionInRoot() in visiblePageRectsSnapshot.
+                                        // Subtract documentSurfaceOriginInRoot.value dynamically here at pointer-event
+                                        // read time so parent/child onGloballyPositioned ordering never shifts stylus coordinates!
+                                        val origin = documentSurfaceOriginInRoot.value
+                                        val rawList = visiblePageRectsSnapshot.get()
+                                        if (origin.x == 0f && origin.y == 0f) {
+                                            rawList
+                                        } else {
+                                            rawList.map { raw ->
+                                                raw.copy(
+                                                    leftPx = raw.leftPx - origin.x,
+                                                    topPx = raw.topPx - origin.y
+                                                )
+                                            }
+                                        }
                                     },
                                     onAutoEdgeScroll = { deltaPx ->
                                         // Disabled for stylus by StylusInputPolicy; kept safe for non-stylus calls only
@@ -1261,10 +1326,15 @@ fun PdfViewerPane(
                                     },
                                     onStylusTrigger = executeStylusTrigger,
                                     onHardwareEraserActive = { isHwEraser ->
+                                        syncHardwareEraserOverride.set(isHwEraser)
                                         hardwareEraserOverride = isHwEraser
                                     },
                                     onStylusHover = { pageNum, hoverPt ->
-                                        liveDrawingState.updateStylusHover(pageNum, hoverPt)
+                                        liveDrawingState.updateStylusHover(
+                                            pageNumber = pageNum,
+                                            point = hoverPt,
+                                            isEraser = syncHardwareEraserOverride.get() || latestEffectiveTool == PdfAnnotationTool.ERASER
+                                        )
                                     },
                                     onSingleTapDot = { _, exactPt ->
                                         liveDrawingState.collapseActiveStrokeToDot(exactPt)
@@ -1274,12 +1344,17 @@ fun PdfViewerPane(
                                         if (showBeautifyPopover) showBeautifyPopover = false
                                         val file = latestSelectedFile ?: return@pdfDocumentStylusDispatcher
                                         val pageAnns = latestAnnotationsByPage[pageNum].orEmpty()
+                                        val toolNow = if (syncHardwareEraserOverride.get()) {
+                                            PdfAnnotationTool.ERASER
+                                        } else {
+                                            latestActiveTool
+                                        }
                                         handlePenStrokeStart(
                                             pageNumber = pageNum,
                                             subjectId = file.subjectId,
                                             pdfFileId = file.id,
                                             point = pt,
-                                            activeTool = latestEffectiveTool,
+                                            activeTool = toolNow,
                                             toolSettings = latestActiveToolSettings,
                                             eraserRadiusNorm = latestHandwritingSettings.effectiveEraserRadiusNorm,
                                             eraserMode = latestEraserBehavior,
@@ -1299,10 +1374,15 @@ fun PdfViewerPane(
                                         val effectiveLiveStab = (latestActiveToolSettings.stabilization +
                                             latestHandwritingSettings.beautification.effectiveLiveSmoothingBoost)
                                             .coerceIn(0f, 0.92f)
+                                        val toolNow = if (syncHardwareEraserOverride.get()) {
+                                            PdfAnnotationTool.ERASER
+                                        } else {
+                                            latestActiveTool
+                                        }
                                         handlePenStrokeMove(
                                             pageNumber = pageNum,
                                             point = pt,
-                                            activeTool = latestEffectiveTool,
+                                            activeTool = toolNow,
                                             stabilization = effectiveLiveStab,
                                             strokeMinDistanceNorm = latestHandwritingSettings.effectiveStrokeMinDistanceNorm,
                                             eraserRadiusNorm = latestHandwritingSettings.effectiveEraserRadiusNorm,
@@ -1320,9 +1400,14 @@ fun PdfViewerPane(
                                     },
                                     onStrokeEnd = { pageNum ->
                                         val pageAnns = latestAnnotationsByPage[pageNum].orEmpty()
+                                        val toolNow = if (syncHardwareEraserOverride.get()) {
+                                            PdfAnnotationTool.ERASER
+                                        } else {
+                                            latestActiveTool
+                                        }
                                         handlePenStrokeEnd(
                                             pageNumber = pageNum,
-                                            activeTool = latestEffectiveTool,
+                                            activeTool = toolNow,
                                             stabilization = latestActiveToolSettings.stabilization,
                                             autoShapeEnabled = latestActiveToolSettings.autoShapeEnabled,
                                             beautificationSettings = latestHandwritingSettings.beautification,
@@ -1350,6 +1435,7 @@ fun PdfViewerPane(
                                     },
                                     onStrokeCancel = {
                                         liveDrawingState.cancelAllActive()
+                                        syncHardwareEraserOverride.set(false)
                                         hardwareEraserOverride = false
                                         isDraggingLassoMove = false
                                         isDraggingLassoResize = false
@@ -1462,8 +1548,10 @@ fun PdfViewerPane(
                                         totalPages = safeTotalPages,
                                         basePageWidthDp = basePageWidthDp,
                                         isListScrolling = isListScrolling,
-                                        pdfLocalFile = pdfLocalFile,
+                                        pdfLocalFile = effectivePdfLocalFile,
                                         pdfPageRenderer = pdfPageRenderer,
+                                        pageEntity = pagesByNumber[pageNum],
+                                        isRecoveringPdfFromCloud = isRecoveringPdfFromCloud,
                                         fallbackCurrentPageBitmap = if (pageNum == currentPageNumber) renderedBitmap else null,
                                         isFallbackRendering = if (pageNum == currentPageNumber) isRendering else false,
                                         gestureState = gestureState,
@@ -1475,7 +1563,6 @@ fun PdfViewerPane(
                                         eraserRadiusNorm = handwritingSettings.effectiveEraserRadiusNorm,
                                         laserStrokes = pageLasers,
                                         activeSourceHighlight = activeSourceHighlight?.takeIf { it.anchor.pageNumber == pageNum },
-                                        getDocumentSurfaceOriginInRoot = { documentSurfaceOriginInRoot.value },
                                         onPageViewportRectChanged = { rect ->
                                             val changed = if (rect != null) {
                                                 val prev = visiblePageRectsMap.put(pageNum, rect)
@@ -1873,6 +1960,8 @@ private fun PdfContinuousPageSurface(
     isListScrolling: Boolean,
     pdfLocalFile: File?,
     pdfPageRenderer: PdfPageRenderer?,
+    pageEntity: PdfPageEntity?,
+    isRecoveringPdfFromCloud: Boolean,
     fallbackCurrentPageBitmap: Bitmap?,
     isFallbackRendering: Boolean,
     gestureState: PdfGestureState,
@@ -1884,18 +1973,23 @@ private fun PdfContinuousPageSurface(
     eraserRadiusNorm: Float,
     laserStrokes: List<TemporaryLaserStroke>,
     activeSourceHighlight: ActiveSourceHighlight?,
-    getDocumentSurfaceOriginInRoot: () -> Offset,
     onPageViewportRectChanged: (PageViewportRect?) -> Unit,
     onAspectRatioMeasured: (Float) -> Unit,
     onExpireLaserStrokes: (Long) -> Unit
 ) {
+    val fileExists = pdfLocalFile != null && pdfLocalFile.exists() && pdfLocalFile.length() > 0L
+    val fileModified = if (fileExists) pdfLocalFile?.lastModified() ?: 0L else 0L
+
     // Preserve previous crisp bitmap during zoomBucket upgrades -> ZERO white flash when zooming!
     var lastValidBitmap by remember(pdfFileId, pageNumber) {
         mutableStateOf(
-            pdfLocalFile?.let { file ->
+            pdfLocalFile?.takeIf { fileExists }?.let { file ->
                 pdfPageRenderer?.getCachedPageBitmap(file, pageNumber, 960, 1.0f)
             } ?: fallbackCurrentPageBitmap
         )
+    }
+    var isPageRenderInFlight by remember(pdfFileId, pageNumber, fileExists) {
+        mutableStateOf(fileExists && lastValidBitmap == null)
     }
 
     DisposableEffect(pdfFileId, pageNumber) {
@@ -1923,35 +2017,44 @@ private fun PdfContinuousPageSurface(
     }
 
     val pageBitmap by produceState<Bitmap?>(
-        initialValue = lastValidBitmap ?: pdfLocalFile?.let { file ->
+        initialValue = lastValidBitmap ?: pdfLocalFile?.takeIf { fileExists }?.let { file ->
             pdfPageRenderer?.getCachedPageBitmap(file, pageNumber, 960, zoomBucket)
         } ?: fallbackCurrentPageBitmap,
-        key1 = pdfFileId,
-        key2 = pageNumber,
-        key3 = zoomBucket
+        pdfFileId,
+        pageNumber,
+        zoomBucket,
+        pdfLocalFile?.absolutePath,
+        fileExists,
+        fileModified
     ) {
         val file = pdfLocalFile
         val renderer = pdfPageRenderer
-        if (file != null && renderer != null && file.exists()) {
-            val cached = renderer.getCachedPageBitmap(file, pageNumber, 960, zoomBucket)
-            if (cached != null && !cached.isRecycled) {
-                lastValidBitmap = cached
-                value = cached
-            }
-            if (zoomBucket > 1.0f) {
-                delay(110L)
-            }
-            val rendered = renderer.renderPageToBitmap(
-                file = file,
-                pageNumber = pageNumber,
-                maxDimension = 960,
-                zoomScale = zoomBucket
-            )
-            if (rendered != null && !rendered.isRecycled) {
-                lastValidBitmap = rendered
-                value = rendered
+        if (file != null && renderer != null && file.exists() && file.length() > 0L) {
+            isPageRenderInFlight = true
+            try {
+                val cached = renderer.getCachedPageBitmap(file, pageNumber, 960, zoomBucket)
+                if (cached != null && !cached.isRecycled) {
+                    lastValidBitmap = cached
+                    value = cached
+                }
+                if (zoomBucket > 1.0f) {
+                    delay(110L)
+                }
+                val rendered = renderer.renderPageToBitmap(
+                    file = file,
+                    pageNumber = pageNumber,
+                    maxDimension = 960,
+                    zoomScale = zoomBucket
+                )
+                if (rendered != null && !rendered.isRecycled) {
+                    lastValidBitmap = rendered
+                    value = rendered
+                }
+            } finally {
+                isPageRenderInFlight = false
             }
         } else {
+            isPageRenderInFlight = false
             value = fallbackCurrentPageBitmap
         }
     }
@@ -1992,7 +2095,6 @@ private fun PdfContinuousPageSurface(
                     translationX = gestureState.panOffsetX
                 }
                 .onGloballyPositioned { coords ->
-                    val origin = getDocumentSurfaceOriginInRoot()
                     val pos = coords.positionInRoot()
                     val w = coords.size.width.toFloat()
                     val h = coords.size.height.toFloat()
@@ -2000,8 +2102,8 @@ private fun PdfContinuousPageSurface(
                         onPageViewportRectChanged(
                             PageViewportRect(
                                 pageNumber = pageNumber,
-                                leftPx = pos.x - origin.x,
-                                topPx = pos.y - origin.y,
+                                leftPx = pos.x,
+                                topPx = pos.y,
                                 widthPx = w,
                                 heightPx = h
                             )
@@ -2038,7 +2140,7 @@ private fun PdfContinuousPageSurface(
                     contentScale = ContentScale.FillBounds,
                     modifier = directInkModifier
                 )
-            } else if (isFallbackRendering || pdfLocalFile != null) {
+            } else if (isPageRenderInFlight || isFallbackRendering || isRecoveringPdfFromCloud) {
                 Box(
                     modifier = directInkModifier,
                     contentAlignment = Alignment.Center
@@ -2047,10 +2149,70 @@ private fun PdfContinuousPageSurface(
                         CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "صفحة $pageNumber...",
+                            text = if (isRecoveringPdfFromCloud) {
+                                "جاري استعادة صفحة $pageNumber من النسخة الاحتياطية..."
+                            } else {
+                                "صفحة $pageNumber..."
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.DarkGray
                         )
+                    }
+                }
+            } else {
+                // Fallback paper sheet when binary PDF is absent or text-only backup was restored:
+                // Displays restored extracted page text + full stylus annotation support instead of an infinite spinner!
+                val restoredText = pageEntity?.extractedText?.trim().orEmpty()
+                Box(
+                    modifier = directInkModifier.padding(horizontal = 24.dp, vertical = 28.dp)
+                ) {
+                    if (restoredText.isNotBlank()) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFFF1F5F9)
+                            ) {
+                                Text(
+                                    text = "محتوى الصفحة $pageNumber المسترجع (يمكنك الكتابة والتظليل بالقلم مباشرة)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF475569),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                            Text(
+                                text = restoredText,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFF1E293B),
+                                lineHeight = 22.sp
+                            )
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PictureAsPdf,
+                                contentDescription = null,
+                                tint = Color(0xFF94A3B8),
+                                modifier = Modifier.size(32.dp)
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "صفحة $pageNumber جاهزة للكتابة بالقلم",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFF475569),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "ملف PDF الأصلي غير متوفر محلياً — ملاحظاتك ورسوماتك محفوظة على هذه الصفحة",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF64748B)
+                            )
+                        }
                     }
                 }
             }

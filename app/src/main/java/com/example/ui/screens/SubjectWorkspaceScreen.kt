@@ -317,8 +317,14 @@ fun SubjectWorkspaceScreen(
     val selectedPdf = remember(pdfFiles, workspace.selectedPdfFileId) {
         pdfFiles.firstOrNull { it.id == workspace.selectedPdfFileId } ?: pdfFiles.firstOrNull()
     }
-    val selectedPdfLocalFile = remember(selectedPdf?.localPath) {
-        selectedPdf?.localPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+    val localContext = androidx.compose.ui.platform.LocalContext.current
+    val selectedPdfLocalFile = remember(selectedPdf?.id, selectedPdf?.localPath) {
+        com.example.data.local.PdfStorageManager.resolveLocalPdfFile(localContext, selectedPdf)
+            ?: selectedPdf?.localPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+    }
+    val pdfPagesForSelectedFile = remember(pdfPages, selectedPdf?.id) {
+        val fid = selectedPdf?.id.orEmpty()
+        if (fid.isBlank()) emptyList() else pdfPages.filter { it.pdfFileId == fid }
     }
     val totalPagesForSelectedPdf = (selectedPdf?.pageCount ?: 1).coerceAtLeast(1)
     val accent = SubjectAccentColors[subject.colorIndex.coerceIn(0, SubjectAccentColors.lastIndex)]
@@ -379,6 +385,7 @@ fun SubjectWorkspaceScreen(
             language = language,
             pdfLocalFile = selectedPdfLocalFile,
             pdfPageRenderer = pdfPageRenderer,
+            allDocumentPages = pdfPagesForSelectedFile,
             fileAnnotations = fileAnnotations,
             toolSettingsMap = penToolSettingsMap,
             handwritingSettings = handwritingSettings,

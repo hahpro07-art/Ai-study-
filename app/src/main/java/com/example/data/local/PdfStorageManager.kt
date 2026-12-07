@@ -103,6 +103,57 @@ class PdfStorageManager(private val context: Context) {
             val clean = rawId.replace(Regex("[^a-zA-Z0-9_-]"), "").take(48)
             return clean.takeIf { it.isNotBlank() }
         }
+
+        /**
+         * Resolves the best local [File] for a [PdfFileEntity], automatically recovering across
+         * `/data/user/0` vs `/data/data` symlinks, relative backup paths (`study_pdfs/doc_xxx.pdf`),
+         * or package-name changes after restore.
+         */
+        fun resolveLocalPdfFile(context: Context, pdfFile: PdfFileEntity?): File? {
+            if (pdfFile == null) return null
+            val rawPath = pdfFile.localPath.trim()
+            if (rawPath.isNotBlank()) {
+                val direct = File(rawPath)
+                if (direct.exists() && direct.isFile && direct.length() > 16L) {
+                    return direct
+                }
+            }
+            val filesRoot = context.applicationContext.filesDir
+            val pdfDir = File(filesRoot, "study_pdfs")
+            if (rawPath.isNotBlank() && !rawPath.startsWith("/")) {
+                val relCandidate = File(filesRoot, rawPath)
+                if (relCandidate.exists() && relCandidate.isFile && relCandidate.length() > 16L) {
+                    return relCandidate
+                }
+            }
+            val fileName = rawPath.replace('\\', '/').substringAfterLast('/').takeIf { it.isNotBlank() }
+            if (fileName != null) {
+                val byName = File(pdfDir, fileName)
+                if (byName.exists() && byName.isFile && byName.length() > 16L) {
+                    return byName
+                }
+            }
+            val ext = pdfFile.docFormat.lowercase().ifBlank { "pdf" }
+            val byIdExt = File(pdfDir, "${pdfFile.id}.$ext")
+            if (byIdExt.exists() && byIdExt.isFile && byIdExt.length() > 16L) {
+                return byIdExt
+            }
+            val byIdPdf = File(pdfDir, "${pdfFile.id}.pdf")
+            if (byIdPdf.exists() && byIdPdf.isFile && byIdPdf.length() > 16L) {
+                return byIdPdf
+            }
+            val matchedInDir = pdfDir.listFiles()?.firstOrNull { f ->
+                f.isFile && f.length() > 16L && f.name.startsWith("${pdfFile.id}.", ignoreCase = true)
+            }
+            if (matchedInDir != null) {
+                return matchedInDir
+            }
+            return if (fileName != null) {
+                File(pdfDir, fileName)
+            } else {
+                byIdPdf
+            }
+        }
     }
 
     suspend fun saveSmartboardImage(

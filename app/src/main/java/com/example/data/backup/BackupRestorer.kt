@@ -115,7 +115,8 @@ class BackupRestorer(
         manifest: BackupManifest,
         snapshot: BackupSnapshotEntry,
         strategy: ConflictResolutionStrategy,
-        onProgress: (BackupProgress) -> Unit
+        onProgress: (BackupProgress) -> Unit,
+        folderIds: RemoteFolderIds = RemoteFolderIds()
     ): RestoreResult = withContext(Dispatchers.IO) {
         val stagingDir = File(context.cacheDir, "backup_restore_${UUID.randomUUID().toString().take(8)}")
         val rollbackFilesDir = File(stagingDir, "rollback_files")
@@ -220,7 +221,7 @@ class BackupRestorer(
 
             // Remap portable relative paths to current device's filesDir
             val remappedPdfFiles = mergedSnapshot.pdfFiles.map { f ->
-                f.copy(localPath = BackupCollector.resolveRestoredLocalPath(f.localPath, filesRoot))
+                f.copy(localPath = BackupCollector.resolveRestoredLocalPath(f.localPath, filesRoot, fallbackFileId = f.id))
             }
             val remappedHomeworks = mergedSnapshot.homeworkSolutions.map { hw ->
                 hw.copy(imagePath = BackupCollector.resolveRestoredLocalPath(hw.imagePath, filesRoot))
@@ -252,6 +253,49 @@ class BackupRestorer(
                 targetFile.parentFile?.mkdirs()
                 stagedFile.copyTo(targetFile, overwrite = true)
                 restoredFileCount++
+            }
+
+            // Step 6b: Fallback recovery for any restored PDF whose binary wasn't listed in manifest.assetIndex
+            // (e.g. when restoring a previousSnapshot/history snapshot after an empty-device backup ran).
+            // Scans the remote `documents/` folder directly and matches by `<hash>_<fileName>` or `<pdfId>`.
+            val missingPdfEntities = remappedPdfFiles.filter { pdf ->
+                val target = File(pdf.localPath)
+                !target.exists() || target.length() <= 0L
+            }
+            if (missingPdfEntities.isNotEmpty() && folderIds.documentsFolderId.isNotBlank()) {
+                val remoteDocs = provider.listFilesInFolder(folderIds.documentsFolderId).getOrDefault(emptyList())
+                if (remoteDocs.isNotEmpty()) {
+                    for (pdf in missingPdfEntities) {
+                        val targetFile = File(pdf.localPath)
+                        val expectedName = targetFile.name
+                        val matchedRemote = remoteDocs.firstOrNull { rf ->
+                            rf.name.equals(expectedName, ignoreCase = true) ||
+                                rf.name.endsWith("_$expectedName", ignoreCase = true) ||
+                                rf.name.contains(pdf.id, ignoreCase = true) ||
+                                (pdf.displayName.isNotBlank() && rf.name.endsWith("_${pdf.displayName}", ignoreCase = true))
+                        } ?: manifest.assetIndex.values.firstOrNull { a ->
+                            a.remoteFileId.isNotBlank() && (
+                                a.fileName.equals(expectedName, ignoreCase = true) ||
+                                    a.relativePath.contains(pdf.id, ignoreCase = true)
+                                )
+                        }?.let { a ->
+                            RemoteFileInfo(id = a.remoteFileId, name = a.fileName, sizeBytes = a.sizeBytes)
+                        }
+
+                        if (matchedRemote != null && matchedRemote.id.isNotBlank()) {
+                            runCatching {
+                                targetFile.parentFile?.mkdirs()
+                                provider.downloadFileStreaming(matchedRemote.id, targetFile).getOrThrow()
+                                if (targetFile.exists() && targetFile.length() > 0L) {
+                                    overwrittenTargets.add(targetFile to null)
+                                    restoredFileCount++
+                                }
+                            }.onFailure {
+                                Log.w(TAG, "Fallback Drive PDF download warning for ${pdf.id}: ${it.javaClass.simpleName}")
+                            }
+                        }
+                    }
+                }
             }
 
             // Step 7: Transactional Room DB restoration (parent-before-child foreign key order!)

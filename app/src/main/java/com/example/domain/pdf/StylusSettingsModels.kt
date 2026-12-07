@@ -63,7 +63,7 @@ data class HandwritingToolSettings(
     val customDoubleTapKeyCode: Int = 0,
     val smoothingLevel: InkSmoothingLevel = InkSmoothingLevel.MEDIUM,
     val beautification: HandwritingBeautificationSettings = HandwritingBeautificationSettings(),
-    val pressureEraserEnabled: Boolean = false,
+    val pressureEraserEnabled: Boolean = true,
     val pressureEraserThreshold: Float = DEFAULT_PRESSURE_ERASER_THRESHOLD,
     val pressureEraserReturnToPen: Boolean = true
 ) {
@@ -117,9 +117,9 @@ data class HandwritingToolSettings(
         const val MAX_PEN_SENSITIVITY = 2.0f
         const val MIN_ERASER_SENSITIVITY = 0.4f
         const val MAX_ERASER_SENSITIVITY = 2.2f
-        const val MIN_PRESSURE_ERASER_THRESHOLD = 0.60f
+        const val MIN_PRESSURE_ERASER_THRESHOLD = 0.50f
         const val MAX_PRESSURE_ERASER_THRESHOLD = 0.98f
-        const val DEFAULT_PRESSURE_ERASER_THRESHOLD = 0.85f
+        const val DEFAULT_PRESSURE_ERASER_THRESHOLD = 0.76f
     }
 }
 
@@ -317,9 +317,9 @@ object StylusHardwareEventBus {
             if (clampedP < minObservedPressure) minObservedPressure = clampedP
             if (clampedP > maxObservedPressure) maxObservedPressure = clampedP
             val spread = maxObservedPressure - minObservedPressure
-            val looksVariable = pressureSampleCount >= 4 &&
-                spread >= 0.08f &&
-                (minObservedPressure < 0.95f || maxObservedPressure > 1.05f)
+            val isNonDummyPressure = kotlin.math.abs(clampedP - 1.0f) > 0.025f
+            val looksVariable = isNonDummyPressure ||
+                (pressureSampleCount >= 2 && spread >= 0.04f && (minObservedPressure < 0.96f || maxObservedPressure > 1.04f))
             if (looksVariable && !hasReliableVariablePressure) {
                 hasReliableVariablePressure = true
                 newlyReliablePressure = true

@@ -258,7 +258,7 @@ class PreferencesRepository(private val context: Context) {
                     com.example.domain.pdf.HandwritingBeautificationSettings.MAX_SNAPPING
                 )
             ),
-            pressureEraserEnabled = prefs[Keys.PRESSURE_ERASER_ENABLED] ?: false,
+            pressureEraserEnabled = prefs[Keys.PRESSURE_ERASER_ENABLED] ?: true,
             pressureEraserThreshold = (prefs[Keys.PRESSURE_ERASER_THRESHOLD]
                 ?: com.example.domain.pdf.HandwritingToolSettings.DEFAULT_PRESSURE_ERASER_THRESHOLD).coerceIn(
                 com.example.domain.pdf.HandwritingToolSettings.MIN_PRESSURE_ERASER_THRESHOLD,

@@ -102,7 +102,7 @@ data class BackupManifest(
     companion object {
         const val CURRENT_MANIFEST_VERSION = 1
         const val CURRENT_BACKUP_FORMAT_VERSION = 1
-        const val CURRENT_DB_SCHEMA_VERSION = 12
+        const val CURRENT_DB_SCHEMA_VERSION = 13
     }
 }
 

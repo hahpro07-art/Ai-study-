@@ -589,7 +589,8 @@ class ScholarAIBackupManager private constructor(
                     manifest = manifest,
                     snapshot = snapshot,
                     strategy = strategy,
-                    onProgress = { prog -> liveProgress.value = prog }
+                    onProgress = { prog -> liveProgress.value = prog },
+                    folderIds = folderIds
                 )
 
                 if (restoreOutcome.success) {
@@ -607,6 +608,90 @@ class ScholarAIBackupManager private constructor(
             }
             onComplete(result)
         }
+    }
+
+    /**
+     * On-demand cloud binary recovery: if a restored [com.example.data.local.PdfFileEntity] is opened
+     * in the PDF viewer and its local binary file is missing on disk, attempts to download it
+     * automatically from the user's Google Drive `ScholarAI Backup/documents/` folder.
+     */
+    suspend fun recoverMissingPdfFileFromCloudIfPossible(
+        pdfFile: com.example.data.local.PdfFileEntity
+    ): java.io.File? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        val filesRoot = appContext.filesDir
+        val resolvedPath = BackupCollector.resolveRestoredLocalPath(
+            storedPath = pdfFile.localPath,
+            filesRoot = filesRoot,
+            fallbackFileId = pdfFile.id
+        )
+        val targetFile = java.io.File(resolvedPath)
+        if (targetFile.exists() && targetFile.length() > 16L) {
+            if (pdfFile.localPath != targetFile.absolutePath) {
+                runCatching { database.studyLocalDao().upsertPdfFile(pdfFile.copy(localPath = targetFile.absolutePath)) }
+            }
+            return@withContext targetFile
+        }
+
+        // Check if file exists under study_pdfs/<id>.<ext>
+        val studyPdfsDir = java.io.File(filesRoot, "study_pdfs").apply { if (!exists()) mkdirs() }
+        val byIdCandidate = studyPdfsDir.listFiles()?.firstOrNull { f ->
+            f.isFile && f.length() > 16L && (
+                f.name.startsWith("${pdfFile.id}.", ignoreCase = true) ||
+                    f.name.equals(targetFile.name, ignoreCase = true)
+                )
+        }
+        if (byIdCandidate != null) {
+            if (pdfFile.localPath != byIdCandidate.absolutePath) {
+                runCatching { database.studyLocalDao().upsertPdfFile(pdfFile.copy(localPath = byIdCandidate.absolutePath)) }
+            }
+            return@withContext byIdCandidate
+        }
+
+        val user = runCatching { Firebase.auth.currentUser }.getOrNull() ?: return@withContext null
+        val prefs = prefsRepo.getPreferencesNow()
+        if (!prefs.cloudBackup.googleDriveConnected && !googleDriveProvider.isAuthorized()) {
+            return@withContext null
+        }
+
+        runCatching {
+            val folderIds = googleDriveProvider.ensureBackupFolderStructure(prefs.cloudBackup.toRemoteFolderIds())
+                .getOrNull() ?: return@runCatching null
+            persistFolderIds(folderIds)
+            val manifest = googleDriveProvider.readManifest(folderIds).getOrNull()
+            val expectedName = targetFile.name.ifBlank { "${pdfFile.id}.pdf" }
+
+            val remoteIdFromManifest = manifest?.assetIndex?.values?.firstOrNull { a ->
+                a.remoteFileId.isNotBlank() && (
+                    a.fileName.equals(expectedName, ignoreCase = true) ||
+                        a.relativePath.contains(pdfFile.id, ignoreCase = true)
+                    )
+            }?.remoteFileId
+
+            val remoteIdToDownload = if (!remoteIdFromManifest.isNullOrBlank()) {
+                remoteIdFromManifest
+            } else if (folderIds.documentsFolderId.isNotBlank()) {
+                val remoteDocs = googleDriveProvider.listFilesInFolder(folderIds.documentsFolderId).getOrDefault(emptyList())
+                remoteDocs.firstOrNull { rf ->
+                    rf.name.equals(expectedName, ignoreCase = true) ||
+                        rf.name.endsWith("_$expectedName", ignoreCase = true) ||
+                        rf.name.contains(pdfFile.id, ignoreCase = true) ||
+                        (pdfFile.displayName.isNotBlank() && rf.name.endsWith("_${pdfFile.displayName}", ignoreCase = true))
+                }?.id
+            } else {
+                null
+            }
+
+            if (!remoteIdToDownload.isNullOrBlank()) {
+                val downloadTarget = java.io.File(studyPdfsDir, expectedName)
+                googleDriveProvider.downloadFileStreaming(remoteIdToDownload, downloadTarget).getOrThrow()
+                if (downloadTarget.exists() && downloadTarget.length() > 16L) {
+                    database.studyLocalDao().upsertPdfFile(pdfFile.copy(localPath = downloadTarget.absolutePath))
+                    Log.i(TAG, "Recovered missing PDF binary from Google Drive for ${pdfFile.id} (${user.uid.take(6)})")
+                    return@runCatching downloadTarget
+                }
+            }
+            null
+        }.getOrNull()
     }
 
     fun connectOneDriveWithToken(accessToken: String, accountEmail: String) {

@@ -316,11 +316,18 @@ fun Modifier.pdfViewportZoomPanRouter(
                         break
                     }
 
-                    // Stylus palm rejection: if a stylus/eraser is active, never treat palm touches as multi-touch zoom
+                    // Stylus palm rejection: if a stylus/eraser is active or within post-stylus cooldown,
+                    // never treat resting palm touches as multi-touch zoom or single-finger pan
                     val hasStylus = pressed.any {
                         it.type == PointerType.Stylus || it.type == PointerType.Eraser
                     }
-                    if (hasStylus) {
+                    val inStylusOrCooldown = hasStylus ||
+                        gestureState.isStylusWritingActive ||
+                        StylusInputPolicy.isWithinPostStylusPalmCooldown(
+                            nowMs = System.currentTimeMillis(),
+                            lastStylusUpMs = gestureState.lastStylusContactUpMs
+                        )
+                    if (inStylusOrCooldown) {
                         if (inMultiTouch) {
                             inMultiTouch = false
                             gestureState.isMultiTouchActive = false
@@ -1066,13 +1073,27 @@ fun Modifier.pdfDocumentStylusDispatcher(
                         if (pressedChanges.isEmpty()) {
                             break
                         } else {
-                            // Residual palm still on screen right after stylus lift: consume and exit gesture cleanly
+                            // CRITICAL PALM REJECTION FIX:
+                            // Residual palm pointers are still pressed on screen right after stylus lift.
+                            // NEVER `break` out of the loop while palm pointers remain pressed, because
+                            // Compose's `awaitEachGesture` calls `awaitAllPointersUp()` on exit and would
+                            // freeze all subsequent stylus strokes until the user lifts their entire palm!
                             for (c in pressedChanges) {
                                 if (!StylusInputPolicy.isStylusPointer(c.type)) c.consume()
                             }
                             activeStrokeStarted = false
                             activeMarkupStarted = false
-                            break
+                            strokeCancelledByMultiTouch = false
+                            currentPageNumber = null
+                            activePointerId = null
+                            activePointerWasStylus = false
+                            startNormalizedPt = null
+                            lastNormalizedPt = null
+                            maxTravelPx = 0f
+                            barrelTriggeredThisGesture = false
+                            longPressTriggeredThisGesture = false
+                            gestureState.isStylusWritingActive = false
+                            continue
                         }
                     }
 
@@ -1159,7 +1180,16 @@ fun Modifier.pdfDocumentStylusDispatcher(
                         1.0f
                     }
 
-                    // Opt-in Pressure-Activated Eraser (only activates when hardware reports real variable pressure!)
+                    if (isStylus) {
+                        StylusHardwareEventBus.reportStylusSample(
+                            pressure = rawPressure,
+                            tiltRad = StylusHardwareEventBus.latestHardwareTilt * 1.15f,
+                            isHover = false,
+                            isEraserToolType = isHardwareEraser
+                        )
+                    }
+
+                    // Pressure-Activated Eraser (activates when hardware reports real variable pressure)
                     if (isStylus && !isHardwareEraser && effectiveMode == PdfInteractionMode.PEN) {
                         val pressureTransition = pressureEraserController.onStylusPressureSample(
                             pressure = rawPressure,
@@ -1172,7 +1202,13 @@ fun Modifier.pdfDocumentStylusDispatcher(
                         when (pressureTransition) {
                             StylusPressureEraserTransition.ENTER_ERASER -> {
                                 if (activeStrokeStarted && currentPageNumber != null) {
-                                    latestOnStrokeEnd(currentPageNumber!!)
+                                    // If user pressed firmly right at touch-down (< 38px travel) intending to erase,
+                                    // discard the tiny tentative ink mark instead of committing an unwanted pen dot!
+                                    if (maxTravelPx < 38f) {
+                                        latestOnStrokeCancel()
+                                    } else {
+                                        latestOnStrokeEnd(currentPageNumber!!)
+                                    }
                                     activeStrokeStarted = false
                                 }
                                 lastEraserDispatchState = true

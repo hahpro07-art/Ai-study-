@@ -167,19 +167,34 @@ class BackupCollector(
             val normalizedRoot = filesRootCanonical.trimEnd('/', '\\')
             val normalizedPath = rawPath.replace('\\', '/')
             val rootSlash = normalizedRoot.replace('\\', '/') + "/"
-            return if (normalizedPath.startsWith(rootSlash)) {
-                normalizedPath.removePrefix(rootSlash)
-            } else {
-                rawPath
+            if (normalizedPath.startsWith(rootSlash)) {
+                return normalizedPath.removePrefix(rootSlash)
             }
+            val canonicalRaw = runCatching { File(rawPath).canonicalPath.replace('\\', '/') }.getOrDefault("")
+            if (canonicalRaw.startsWith(rootSlash)) {
+                return canonicalRaw.removePrefix(rootSlash)
+            }
+            for (knownDir in listOf("study_pdfs/", "smartboard_images/", "attachments/", "exports/")) {
+                val idx = normalizedPath.indexOf(knownDir)
+                if (idx >= 0) {
+                    val rel = normalizedPath.substring(idx)
+                    if (BackupVerifier.isSafeRelativePath(rel)) {
+                        return rel
+                    }
+                }
+            }
+            return rawPath
         }
 
-        fun resolveRestoredLocalPath(storedPath: String, filesRoot: File): String {
+        fun resolveRestoredLocalPath(storedPath: String, filesRoot: File, fallbackFileId: String = ""): String {
+            if (storedPath.isBlank() && fallbackFileId.isNotBlank()) {
+                return File(File(filesRoot, "study_pdfs"), "$fallbackFileId.pdf").absolutePath
+            }
             if (storedPath.isBlank()) return ""
             if (BackupVerifier.isSafeRelativePath(storedPath) && !storedPath.startsWith("/")) {
                 return BackupVerifier.resolveConfinedTarget(filesRoot, storedPath).absolutePath
             }
-            // Legacy absolute path from another device: extract known subfolder if present
+            // Legacy absolute path from another device or symlink: extract known subfolder if present
             val normalized = storedPath.replace('\\', '/')
             for (knownDir in listOf("study_pdfs/", "smartboard_images/", "attachments/", "exports/")) {
                 val idx = normalized.indexOf(knownDir)
@@ -189,6 +204,10 @@ class BackupCollector(
                         return BackupVerifier.resolveConfinedTarget(filesRoot, rel).absolutePath
                     }
                 }
+            }
+            val fileNameOnly = normalized.substringAfterLast('/').takeIf { it.isNotBlank() }
+            if (fileNameOnly != null && BackupVerifier.isSafeRelativePath("study_pdfs/$fileNameOnly")) {
+                return BackupVerifier.resolveConfinedTarget(filesRoot, "study_pdfs/$fileNameOnly").absolutePath
             }
             return storedPath
         }

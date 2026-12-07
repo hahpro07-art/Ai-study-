@@ -407,9 +407,12 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         val actionMasked = ev.actionMasked
-        if (actionMasked == MotionEvent.ACTION_DOWN && ev.pointerCount > 0) {
-            val toolType = ev.getToolType(0)
-            if (toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER) {
+        if ((actionMasked == MotionEvent.ACTION_DOWN || actionMasked == MotionEvent.ACTION_POINTER_DOWN) && ev.pointerCount > 0) {
+            val hasStylusPointer = (0 until ev.pointerCount).any { idx ->
+                val tt = ev.getToolType(idx)
+                tt == MotionEvent.TOOL_TYPE_STYLUS || tt == MotionEvent.TOOL_TYPE_ERASER
+            }
+            if (hasStylusPointer) {
                 // Official Android low-latency stylus pattern: bypass VSync input batching for immediate pen response
                 runCatching { window?.decorView?.requestUnbufferedDispatch(ev) }
             }
@@ -440,16 +443,20 @@ class MainActivity : ComponentActivity() {
      */
     private fun inspectStylusMotionButtons(ev: MotionEvent) {
         if (ev.pointerCount <= 0) return
-        val toolType = ev.getToolType(0)
-        if (toolType != MotionEvent.TOOL_TYPE_STYLUS && toolType != MotionEvent.TOOL_TYPE_ERASER) return
+        val stylusIndex = (0 until ev.pointerCount).firstOrNull { idx ->
+            val tt = ev.getToolType(idx)
+            tt == MotionEvent.TOOL_TYPE_STYLUS || tt == MotionEvent.TOOL_TYPE_ERASER
+        } ?: return
+        val toolType = ev.getToolType(stylusIndex)
 
         val actionMasked = ev.actionMasked
         val isHover = actionMasked == MotionEvent.ACTION_HOVER_MOVE ||
             actionMasked == MotionEvent.ACTION_HOVER_ENTER ||
             actionMasked == MotionEvent.ACTION_HOVER_EXIT
-        val tiltRad = runCatching { ev.getAxisValue(MotionEvent.AXIS_TILT, 0) }.getOrDefault(0f)
+        val tiltRad = runCatching { ev.getAxisValue(MotionEvent.AXIS_TILT, stylusIndex) }.getOrDefault(0f)
+        val stylusPressure = runCatching { ev.getPressure(stylusIndex) }.getOrDefault(ev.pressure)
         com.example.domain.pdf.StylusHardwareEventBus.reportStylusSample(
-            pressure = ev.pressure,
+            pressure = stylusPressure,
             tiltRad = tiltRad,
             isHover = isHover,
             isEraserToolType = toolType == MotionEvent.TOOL_TYPE_ERASER

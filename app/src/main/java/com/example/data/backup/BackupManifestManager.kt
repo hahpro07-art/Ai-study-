@@ -79,6 +79,16 @@ object BackupManifestManager {
             }
         }
 
+        val mergedAssetIndex = LinkedHashMap<String, BackupFileAsset>()
+        existingManifest?.assetIndex?.forEach { (k, v) ->
+            if (v.remoteFileId.isNotBlank()) {
+                mergedAssetIndex[k] = v
+            }
+        }
+        finalAssetIndex.forEach { (k, v) ->
+            mergedAssetIndex[k] = v
+        }
+
         return BackupManifest(
             manifestVersion = BackupManifest.CURRENT_MANIFEST_VERSION,
             backupFormatVersion = BackupManifest.CURRENT_BACKUP_FORMAT_VERSION,
@@ -90,7 +100,7 @@ object BackupManifestManager {
             history = combinedHistory.values
                 .sortedByDescending { it.createdAtMillis }
                 .take(MAX_HISTORY_ENTRIES),
-            assetIndex = finalAssetIndex
+            assetIndex = mergedAssetIndex
         )
     }
 }
