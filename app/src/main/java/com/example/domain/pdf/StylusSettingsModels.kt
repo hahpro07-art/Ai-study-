@@ -334,13 +334,14 @@ object StylusHardwareEventBus {
         val hasEraser = cur.hardwareEraserModeDetected || isEraserToolType
 
         val nowMs = System.currentTimeMillis()
+        val hasObservers = _capabilities.subscriptionCount.value > 0
         val milestoneChanged = !cur.stylusDetected ||
             hasRealPressure != cur.pressureDetected ||
             newlyReliablePressure ||
-            hasRealTilt != cur.tiltDetected ||
-            hasHover != cur.hoverDetected ||
-            hasEraser != cur.hardwareEraserModeDetected
-        val periodicTelemetryDue = !isHover &&
+            hasEraser != cur.hardwareEraserModeDetected ||
+            (hasObservers && (hasRealTilt != cur.tiltDetected || hasHover != cur.hoverDetected))
+        val periodicTelemetryDue = hasObservers &&
+            !isHover &&
             pressureSampleCount > cur.pressureSamplesCount &&
             (nowMs - lastTelemetryPublishMs >= 450L)
 

@@ -99,8 +99,6 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -326,14 +324,11 @@ fun PdfViewerPane(
 
     // Track real rendered aspect ratio per page so precision source scrolling hits the exact pixel Y
     val pageAspectRatios = remember(selectedFile?.id) { mutableMapOf<Int, Float>() }
-
-    // Live visible page bounds in document-viewport local coordinates with cached immutable snapshot
-    // (eliminates 240Hz ArrayList allocations during Huawei M-Pencil hover/writing!)
-    val visiblePageRectsMap = remember(selectedFile?.id) { java.util.concurrent.ConcurrentHashMap<Int, PageViewportRect>() }
-    val visiblePageRectsSnapshot = remember(selectedFile?.id) {
-        java.util.concurrent.atomic.AtomicReference<List<PageViewportRect>>(emptyList())
+    val onAspectRatioMeasuredCallback = remember(selectedFile?.id) {
+        { pageNum: Int, ratio: Float ->
+            pageAspectRatios[pageNum] = ratio
+        }
     }
-    val documentSurfaceOriginInRoot = remember { mutableStateOf(Offset.Zero) }
 
     // Continuous multi-page list state
     val safeTotalPages = totalPages.coerceAtLeast(1)
@@ -524,10 +519,19 @@ fun PdfViewerPane(
             if (items.isEmpty()) {
                 listState.firstVisibleItemIndex + 1
             } else {
-                PdfZoomAnchorMath.findDominantVisiblePage(
-                    visibleItems = items.map { VisiblePageSnapshot(it.index, it.offset, it.size) },
-                    viewportHeightPx = layout.viewportSize.height.toFloat().coerceAtLeast(1f)
-                )
+                val viewportCenter = layout.viewportSize.height.toFloat().coerceAtLeast(1f) * 0.5f
+                var bestPage = items[0].index + 1
+                var bestDist = Float.MAX_VALUE
+                for (i in items.indices) {
+                    val item = items[i]
+                    val itemCenter = item.offset + item.size * 0.5f
+                    val dist = abs(itemCenter - viewportCenter)
+                    if (dist < bestDist) {
+                        bestDist = dist
+                        bestPage = item.index + 1
+                    }
+                }
+                bestPage
             }
         }
             .distinctUntilChanged()
@@ -1307,14 +1311,18 @@ fun PdfViewerPane(
                             effectiveTool == PdfAnnotationTool.ERASER ||
                             effectiveTool == PdfAnnotationTool.LASER_POINTER
 
+                        val onExpireLaserStrokesCallback = remember(laserStrokes) {
+                            { nowMillis: Long ->
+                                laserStrokes.removeAll { it.isExpired(nowMillis) }
+                                Unit
+                            }
+                        }
+
                         // Document-level continuous stylus surface wrapping LazyColumn ONLY
                         // (underneath the floating writing toolbar so toolbar taps are never intercepted!)
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .onGloballyPositioned { coords ->
-                                    documentSurfaceOriginInRoot.value = coords.positionInRoot()
-                                }
                                 .pdfDocumentStylusDispatcher(
                                     gestureState = gestureState,
                                     handwritingSettings = handwritingSettings,
@@ -1338,18 +1346,7 @@ fun PdfViewerPane(
                                                 )
                                             }
                                         } else {
-                                            val origin = documentSurfaceOriginInRoot.value
-                                            val rawList = visiblePageRectsSnapshot.get()
-                                            if (origin.x == 0f && origin.y == 0f) {
-                                                rawList
-                                            } else {
-                                                rawList.map { raw ->
-                                                    raw.copy(
-                                                        leftPx = raw.leftPx - origin.x,
-                                                        topPx = raw.topPx - origin.y
-                                                    )
-                                                }
-                                            }
+                                            emptyList()
                                         }
                                     },
                                     onAutoEdgeScroll = { deltaPx ->
@@ -1583,13 +1580,12 @@ fun PdfViewerPane(
                                         pageNumber = pageNum,
                                         totalPages = safeTotalPages,
                                         basePageWidthDp = basePageWidthDp,
-                                        isListScrolling = isListScrolling,
                                         pdfLocalFile = effectivePdfLocalFile,
                                         pdfPageRenderer = pdfPageRenderer,
                                         pageEntity = pagesByNumber[pageNum],
                                         isRecoveringPdfFromCloud = isRecoveringPdfFromCloud,
-                                        fallbackCurrentPageBitmap = if (pageNum == currentPageNumber) renderedBitmap else null,
-                                        isFallbackRendering = if (pageNum == currentPageNumber) isRendering else false,
+                                        fallbackCurrentPageBitmap = if (renderedBitmap != null && pageNum == currentPageNumber) renderedBitmap else null,
+                                        isFallbackRendering = if (renderedBitmap != null && pageNum == currentPageNumber) isRendering else false,
                                         gestureState = gestureState,
                                         liveDrawingState = liveDrawingState,
                                         bakedInkCachePool = bakedInkCachePool,
@@ -1599,23 +1595,8 @@ fun PdfViewerPane(
                                         eraserRadiusNorm = handwritingSettings.effectiveEraserRadiusNorm,
                                         laserStrokes = pageLasers,
                                         activeSourceHighlight = activeSourceHighlight?.takeIf { it.anchor.pageNumber == pageNum },
-                                        onPageViewportRectChanged = { rect ->
-                                            val changed = if (rect != null) {
-                                                val prev = visiblePageRectsMap.put(pageNum, rect)
-                                                prev != rect
-                                            } else {
-                                                visiblePageRectsMap.remove(pageNum) != null
-                                            }
-                                            if (changed) {
-                                                visiblePageRectsSnapshot.set(visiblePageRectsMap.values.toList())
-                                            }
-                                        },
-                                        onAspectRatioMeasured = { ratio ->
-                                            pageAspectRatios[pageNum] = ratio
-                                        },
-                                        onExpireLaserStrokes = { nowMillis ->
-                                            laserStrokes.removeAll { it.isExpired(nowMillis) }
-                                        }
+                                        onAspectRatioMeasured = onAspectRatioMeasuredCallback,
+                                        onExpireLaserStrokes = onExpireLaserStrokesCallback
                                     )
                                 }
                             }
@@ -1993,7 +1974,6 @@ private fun PdfContinuousPageSurface(
     pageNumber: Int,
     totalPages: Int,
     basePageWidthDp: Dp,
-    isListScrolling: Boolean,
     pdfLocalFile: File?,
     pdfPageRenderer: PdfPageRenderer?,
     pageEntity: PdfPageEntity?,
@@ -2009,12 +1989,17 @@ private fun PdfContinuousPageSurface(
     eraserRadiusNorm: Float,
     laserStrokes: List<TemporaryLaserStroke>,
     activeSourceHighlight: ActiveSourceHighlight?,
-    onPageViewportRectChanged: (PageViewportRect?) -> Unit,
-    onAspectRatioMeasured: (Float) -> Unit,
+    onAspectRatioMeasured: (Int, Float) -> Unit,
     onExpireLaserStrokes: (Long) -> Unit
 ) {
-    val fileExists = pdfLocalFile != null && pdfLocalFile.exists() && pdfLocalFile.length() > 0L
-    val fileModified = if (fileExists) pdfLocalFile?.lastModified() ?: 0L else 0L
+    val fileMeta = remember(pdfFileId, pdfLocalFile?.absolutePath, isRecoveringPdfFromCloud) {
+        val f = pdfLocalFile
+        val exists = f != null && f.exists() && f.length() > 0L
+        val mod = if (exists) f?.lastModified() ?: 0L else 0L
+        exists to mod
+    }
+    val fileExists = fileMeta.first
+    val fileModified = fileMeta.second
 
     // Preserve previous crisp bitmap during zoomBucket upgrades -> ZERO white flash when zooming!
     var lastValidBitmap by remember(pdfFileId, pageNumber) {
@@ -2030,24 +2015,19 @@ private fun PdfContinuousPageSurface(
 
     DisposableEffect(pdfFileId, pageNumber) {
         onDispose {
-            onPageViewportRectChanged(null)
             lastValidBitmap = null
         }
     }
 
-    // Quantize zoom scale into discrete resolution buckets so pinch changes reuse cached bitmaps smoothly.
-    // While actively flinging, stay on fast 1.0f bucket so page transitions NEVER stutter!
-    val zoomBucket by remember(isListScrolling) {
+    // Quantize zoom scale into discrete resolution buckets so pinch changes reuse cached bitmaps smoothly
+    // without recomposing every visible PDF page on scroll start/stop!
+    val zoomBucket by remember {
         derivedStateOf {
-            if (isListScrolling) {
-                1.0f
-            } else {
-                when {
-                    gestureState.zoomScale < 1.30f -> 1.0f
-                    gestureState.zoomScale < 1.90f -> 1.45f
-                    gestureState.zoomScale < 2.65f -> 1.90f
-                    else -> 2.35f
-                }
+            when {
+                gestureState.zoomScale < 1.30f -> 1.0f
+                gestureState.zoomScale < 1.90f -> 1.45f
+                gestureState.zoomScale < 2.65f -> 1.90f
+                else -> 2.35f
             }
         }
     }
@@ -2065,7 +2045,7 @@ private fun PdfContinuousPageSurface(
     ) {
         val file = pdfLocalFile
         val renderer = pdfPageRenderer
-        if (file != null && renderer != null && file.exists() && file.length() > 0L) {
+        if (file != null && renderer != null && fileExists) {
             isPageRenderInFlight = true
             try {
                 val cached = renderer.getCachedPageBitmap(file, pageNumber, 960, zoomBucket)
@@ -2074,7 +2054,7 @@ private fun PdfContinuousPageSurface(
                     value = cached
                 }
                 if (zoomBucket > 1.0f) {
-                    delay(110L)
+                    delay(130L)
                 }
                 val rendered = renderer.renderPageToBitmap(
                     file = file,
@@ -2107,8 +2087,8 @@ private fun PdfContinuousPageSurface(
         }
     }
 
-    LaunchedEffect(aspectRatio) {
-        onAspectRatioMeasured(aspectRatio)
+    LaunchedEffect(pageNumber, aspectRatio) {
+        onAspectRatioMeasured(pageNumber, aspectRatio)
     }
 
     // True zoomed dimensions: LazyColumn handles full vertical scroll with ZERO clipping,
@@ -2129,22 +2109,6 @@ private fun PdfContinuousPageSurface(
                 .height(zoomedPageHeightDp)
                 .graphicsLayer {
                     translationX = gestureState.panOffsetX
-                }
-                .onGloballyPositioned { coords ->
-                    val pos = coords.positionInRoot()
-                    val w = coords.size.width.toFloat()
-                    val h = coords.size.height.toFloat()
-                    if (w > 1f && h > 1f) {
-                        onPageViewportRectChanged(
-                            PageViewportRect(
-                                pageNumber = pageNumber,
-                                leftPx = pos.x,
-                                topPx = pos.y,
-                                widthPx = w,
-                                heightPx = h
-                            )
-                        )
-                    }
                 }
                 .background(Color.White)
                 .testTag("pdf_page_surface_$pageNumber")

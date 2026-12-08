@@ -163,6 +163,13 @@ class MainActivity : ComponentActivity() {
     internal val pendingTaskNavigationIntent = kotlinx.coroutines.flow.MutableStateFlow<Intent?>(null)
     @Volatile
     private var lastStylusScanMs: Long = 0L
+    @Volatile
+    private var lastReceiverBindMs: Long = 0L
+    @Volatile
+    private var lastHwSettingsReadMs: Long = 0L
+    @Volatile
+    private var lastMotionTelemetrySampleMs: Long = 0L
+    private var lastObservedStylusToolType: Int = -1
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -261,7 +268,13 @@ class MainActivity : ComponentActivity() {
      * system stylus events reach our active study canvas immediately!
      */
     private fun registerOemStylusBroadcastReceiver(forceRebind: Boolean = false) {
+        val nowUptime = android.os.SystemClock.uptimeMillis()
         if (forceRebind && oemStylusBroadcastReceiver != null) {
+            // Avoid synchronous Binder unregister/register stalls during rapid HarmonyOS M-Pencil
+            // attach/detach HUD popups or transient focus changes (< 2.5s).
+            if (nowUptime - lastReceiverBindMs < 2_500L) {
+                return
+            }
             unregisterOemStylusBroadcastReceiver()
         }
         val alreadyRegistered = oemStylusBroadcastReceiver != null
@@ -299,16 +312,20 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 oemStylusBroadcastReceiver = receiver
+                lastReceiverBindMs = nowUptime
             }
         }
         val isRegistered = oemStylusBroadcastReceiver != null
-        // Read Settings.Global off the Main Thread so HarmonyOS M-Pencil focus changes never stall frames!
-        val appCtx = applicationContext
-        lifecycleScope.launch(Dispatchers.IO) {
-            val hwSystemMode = runCatching {
-                Settings.Global.getInt(appCtx.contentResolver, "double_click_switch_mode", -1)
-            }.getOrDefault(-1)
-            com.example.domain.pdf.StylusHardwareEventBus.reportHuaweiBroadcastStatus(isRegistered, hwSystemMode)
+        // Read Settings.Global off the Main Thread and throttle to >= 8s to avoid IPC churn on pen detach/attach!
+        if (nowUptime - lastHwSettingsReadMs >= 8_000L || lastHwSettingsReadMs == 0L) {
+            lastHwSettingsReadMs = nowUptime
+            val appCtx = applicationContext
+            lifecycleScope.launch(Dispatchers.IO) {
+                val hwSystemMode = runCatching {
+                    Settings.Global.getInt(appCtx.contentResolver, "double_click_switch_mode", -1)
+                }.getOrDefault(-1)
+                com.example.domain.pdf.StylusHardwareEventBus.reportHuaweiBroadcastStatus(isRegistered, hwSystemMode)
+            }
         }
     }
 
@@ -319,10 +336,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun scanConnectedStylusDevices() {
-        // Throttled (>= 2s) and off Main Thread so Huawei M-Pencil magnetic attach/detach or battery popups
-        // never cause Binder/InputManager IPC stutters while reading PDFs or long AI answers.
+        // Throttled (>= 8s) and off Main Thread so Huawei M-Pencil magnetic attach/detach or battery popups
+        // never cause Binder/InputManager IPC stutters while reading PDFs or navigating.
         val now = android.os.SystemClock.uptimeMillis()
-        if (now - lastStylusScanMs < 2_000L) return
+        if (now - lastStylusScanMs < 8_000L) return
         lastStylusScanMs = now
         lifecycleScope.launch(Dispatchers.IO) {
             val stylusNames = runCatching {
@@ -418,13 +435,32 @@ class MainActivity : ComponentActivity() {
             }
             else -> {
                 // Automatic Huawei M-Pencil / NearLink / Bluetooth Stylus HID KeyEvent detection:
-                // Any non-system KeyEvent emitted directly by a stylus InputDevice is a barrel button/double-tap!
-                if (!isSystemNavOrVolumeKey) {
+                // Avoid intercepting standard navigation/typing/media keys on composite accessories!
+                val isStandardNavOrTypingKey = code == KeyEvent.KEYCODE_DPAD_UP ||
+                    code == KeyEvent.KEYCODE_DPAD_DOWN ||
+                    code == KeyEvent.KEYCODE_DPAD_LEFT ||
+                    code == KeyEvent.KEYCODE_DPAD_RIGHT ||
+                    code == KeyEvent.KEYCODE_DPAD_CENTER ||
+                    code == KeyEvent.KEYCODE_ENTER ||
+                    code == KeyEvent.KEYCODE_NUMPAD_ENTER ||
+                    code == KeyEvent.KEYCODE_SPACE ||
+                    code == KeyEvent.KEYCODE_TAB ||
+                    code == KeyEvent.KEYCODE_ESCAPE ||
+                    code == KeyEvent.KEYCODE_DEL ||
+                    code == KeyEvent.KEYCODE_FORWARD_DEL ||
+                    code == KeyEvent.KEYCODE_MENU ||
+                    code == KeyEvent.KEYCODE_SEARCH ||
+                    KeyEvent.isModifierKey(code)
+                if (!isSystemNavOrVolumeKey && !isStandardNavOrTypingKey) {
                     val src = event.source
-                    val isStylusSource = (src and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS ||
+                    val isBtStylusSource =
                         (src and InputDevice.SOURCE_BLUETOOTH_STYLUS) == InputDevice.SOURCE_BLUETOOTH_STYLUS
-                    val devName = runCatching { event.device?.name.orEmpty() }.getOrDefault("")
-                    val isStylusDevice = isStylusSource ||
+                    val devName = try {
+                        event.device?.name.orEmpty()
+                    } catch (_: Throwable) {
+                        ""
+                    }
+                    val isStylusDevice = isBtStylusSource ||
                         devName.contains("pencil", ignoreCase = true) ||
                         devName.contains("stylus", ignoreCase = true) ||
                         devName.contains("m-pen", ignoreCase = true) ||
@@ -474,32 +510,57 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Inspects stylus hover & touch MotionEvents for real hardware pressure, tilt angle (AXIS_TILT),
-     * TOOL_TYPE_ERASER mode (used by Huawei M-Pencil OS double-tap-to-eraser), ACTION_BUTTON_PRESS/RELEASE,
-     * and physical barrel buttons.
+     * Zero-allocation hot-path inspector for stylus hover & touch MotionEvents:
+     * captures hardware pressure, tilt angle (AXIS_TILT), TOOL_TYPE_ERASER, and barrel buttons.
      */
     private fun inspectStylusMotionButtons(ev: MotionEvent) {
-        if (ev.pointerCount <= 0) return
-        val stylusIndex = (0 until ev.pointerCount).firstOrNull { idx ->
-            val tt = ev.getToolType(idx)
-            tt == MotionEvent.TOOL_TYPE_STYLUS || tt == MotionEvent.TOOL_TYPE_ERASER
-        } ?: return
-        val toolType = ev.getToolType(stylusIndex)
+        val pCount = ev.pointerCount
+        if (pCount <= 0) return
+        var stylusIndex = -1
+        var toolType = MotionEvent.TOOL_TYPE_UNKNOWN
+        for (i in 0 until pCount) {
+            val tt = ev.getToolType(i)
+            if (tt == MotionEvent.TOOL_TYPE_STYLUS || tt == MotionEvent.TOOL_TYPE_ERASER) {
+                stylusIndex = i
+                toolType = tt
+                break
+            }
+        }
+        if (stylusIndex < 0) return
 
         val actionMasked = ev.actionMasked
         val isHover = actionMasked == MotionEvent.ACTION_HOVER_MOVE ||
             actionMasked == MotionEvent.ACTION_HOVER_ENTER ||
             actionMasked == MotionEvent.ACTION_HOVER_EXIT
-        val tiltRad = runCatching { ev.getAxisValue(MotionEvent.AXIS_TILT, stylusIndex) }.getOrDefault(0f)
-        val stylusPressure = runCatching { ev.getPressure(stylusIndex) }.getOrDefault(ev.pressure)
-        com.example.domain.pdf.StylusHardwareEventBus.reportStylusSample(
-            pressure = stylusPressure,
-            tiltRad = tiltRad,
-            isHover = isHover,
-            isEraserToolType = toolType == MotionEvent.TOOL_TYPE_ERASER
-        )
-
         val nowMs = ev.eventTime
+        val isBoundaryEvent = actionMasked == MotionEvent.ACTION_DOWN ||
+            actionMasked == MotionEvent.ACTION_UP ||
+            actionMasked == MotionEvent.ACTION_HOVER_ENTER ||
+            actionMasked == MotionEvent.ACTION_HOVER_EXIT ||
+            actionMasked == MotionEvent.ACTION_BUTTON_PRESS ||
+            actionMasked == MotionEvent.ACTION_BUTTON_RELEASE ||
+            toolType != lastObservedStylusToolType
+        val throttleWindowMs = if (isHover) 64L else 32L
+        if (isBoundaryEvent || nowMs - lastMotionTelemetrySampleMs >= throttleWindowMs) {
+            lastObservedStylusToolType = toolType
+            lastMotionTelemetrySampleMs = nowMs
+            val tiltRad = try {
+                ev.getAxisValue(MotionEvent.AXIS_TILT, stylusIndex)
+            } catch (_: Throwable) {
+                0f
+            }
+            val stylusPressure = try {
+                ev.getPressure(stylusIndex)
+            } catch (_: Throwable) {
+                ev.pressure
+            }
+            com.example.domain.pdf.StylusHardwareEventBus.reportStylusSample(
+                pressure = stylusPressure,
+                tiltRad = tiltRad,
+                isHover = isHover,
+                isEraserToolType = toolType == MotionEvent.TOOL_TYPE_ERASER
+            )
+        }
         // Explicitly catch API 23+ ACTION_BUTTON_PRESS / ACTION_BUTTON_RELEASE (some OEM pens clear buttonState early)
         if (actionMasked == MotionEvent.ACTION_BUTTON_PRESS || actionMasked == MotionEvent.ACTION_BUTTON_RELEASE) {
             val actionBtn = ev.actionButton

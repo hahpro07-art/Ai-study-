@@ -876,11 +876,15 @@ fun Modifier.drawDirectPdfInk(
     val localFallbackCache = remember(pageNumber, bakedInkCachePool) {
         if (bakedInkCachePool == null) PageBakedInkCache() else null
     }
+    val vectorStrokeCache = remember(pageNumber) { PageVectorStrokeCache() }
     val reusableLivePath = remember(pageNumber) { Path() }
     val reusableLassoPath = remember(pageNumber) { Path() }
 
     DisposableEffect(localFallbackCache) {
         onDispose { localFallbackCache?.release() }
+    }
+    DisposableEffect(vectorStrokeCache) {
+        onDispose { vectorStrokeCache.clear() }
     }
 
     // Reconcile optimistic pending commits/deletes as soon as Room emits new savedAnnotations
@@ -976,26 +980,26 @@ fun Modifier.drawDirectPdfInk(
             }
         }
 
-        // 3. Committed & optimistic page ink (zero-allocation direct vector draw for < 14 strokes;
-        //    baked GPU bitmap blit only for dense handwritten pages >= 14 strokes!)
+        // 3. Committed & optimistic page ink (cached GPU vector Paths for < 14 strokes;
+        //    baked GPU bitmap blit for dense handwritten pages >= 14 strokes — 0ms per-frame CPU outline math!)
         val effectiveAnnotations = liveDrawingState.resolveEffectivePageAnnotations(pageNumber, savedAnnotations)
         if (effectiveAnnotations.isNotEmpty()) {
             if (effectiveAnnotations.size < 14) {
-                // Zero bitmap allocation, zero GC pause, 100% vector-sharp at any zoom!
+                // Zero bitmap allocation, zero GC pause, cached Path geometry, 100% vector-sharp at any zoom!
                 bakedInkCachePool?.releaseForPage(pageNumber)
                 localFallbackCache?.release()
+                vectorStrokeCache.pruneToIds(effectiveAnnotations)
                 for (ann in effectiveAnnotations) {
-                    drawLivePdfAnnotation(
+                    drawCachedCompletedPdfAnnotation(
                         annotation = ann,
-                        pointsOverride = ann.points,
                         canvasW = w,
                         canvasH = h,
-                        reusablePath = reusableLivePath,
-                        smoothingLevel = smoothingLevel,
-                        isComplete = true
+                        cache = vectorStrokeCache,
+                        smoothingLevel = smoothingLevel
                     )
                 }
             } else {
+                vectorStrokeCache.clear()
                 val isErasing = liveDrawingState.isErasingPage(pageNumber)
                 val isDraggingLasso = liveDrawingState.isDraggingLassoOnPage(pageNumber)
                 val hasOptimistic = liveDrawingState.hasOptimisticChangesForPage(pageNumber)
@@ -1023,6 +1027,7 @@ fun Modifier.drawDirectPdfInk(
                 }
             }
         } else {
+            vectorStrokeCache.clear()
             bakedInkCachePool?.releaseForPage(pageNumber)
             localFallbackCache?.release()
         }
@@ -1502,6 +1507,275 @@ private val LASSO_DASH_EFFECT = PathEffect.dashPathEffect(floatArrayOf(12f, 10f)
 private val LASSO_BOX_DASH_EFFECT = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
 
 private val SHARED_TEXT_NOTE_PAINT = Paint(Paint.ANTI_ALIAS_FLAG)
+
+private class CachedVectorStroke(
+    val signature: Long,
+    val path: Path,
+    val isFill: Boolean,
+    val isDot: Boolean,
+    val dotX: Float,
+    val dotY: Float,
+    val dotRadius: Float,
+    val isUnderline: Boolean,
+    val underlineStart: Offset,
+    val underlineEnd: Offset,
+    val baseWidthPx: Float,
+    val avgTilt: Float
+)
+
+private class PageVectorStrokeCache {
+    private val entries = HashMap<String, CachedVectorStroke>(16)
+
+    fun clear() {
+        if (entries.isNotEmpty()) entries.clear()
+    }
+
+    fun pruneToIds(active: List<PdfPageAnnotation>) {
+        if (entries.isEmpty()) return
+        val iter = entries.keys.iterator()
+        while (iter.hasNext()) {
+            val cachedId = iter.next()
+            var stillExists = false
+            for (i in active.indices) {
+                if (active[i].id == cachedId) {
+                    stillExists = true
+                    break
+                }
+            }
+            if (!stillExists) iter.remove()
+        }
+    }
+
+    fun getOrBuild(
+        annotation: PdfPageAnnotation,
+        canvasW: Float,
+        canvasH: Float,
+        smoothingLevel: InkSmoothingLevel
+    ): CachedVectorStroke {
+        val pts = annotation.points
+        val wInt = canvasW.roundToInt()
+        val hInt = canvasH.roundToInt()
+        var sig = annotation.updatedAtMillis
+        sig = sig * 31L + pts.size
+        sig = sig * 31L + wInt
+        sig = sig * 31L + hInt
+        sig = sig * 31L + smoothingLevel.ordinal
+        sig = sig * 31L + annotation.strokeWidthNormalized.toBits()
+        sig = sig * 31L + annotation.tool.ordinal
+
+        val existing = entries[annotation.id]
+        if (existing != null && existing.signature == sig) {
+            return existing
+        }
+
+        val baseDim = min(canvasW, canvasH).coerceAtLeast(1f)
+        val baseWidthPx = (annotation.strokeWidthNormalized * baseDim).coerceIn(1.6f, 76f)
+        val path = existing?.path ?: Path()
+        path.rewind()
+
+        if (annotation.isUnderlineMarkup && pts.size >= 2) {
+            val first = pts.first()
+            val last = pts.last()
+            val y = ((first.y + last.y) * 0.5f) * canvasH
+            return CachedVectorStroke(
+                signature = sig,
+                path = path,
+                isFill = false,
+                isDot = false,
+                dotX = 0f,
+                dotY = 0f,
+                dotRadius = 0f,
+                isUnderline = true,
+                underlineStart = Offset(first.x * canvasW, y),
+                underlineEnd = Offset(last.x * canvasW, y),
+                baseWidthPx = baseWidthPx,
+                avgTilt = 0f
+            ).also { entries[annotation.id] = it }
+        }
+
+        if (isDotStrokeInPixels(pts, canvasW, canvasH)) {
+            val pt = pts[0]
+            val pressureBoost = if (annotation.pressureSensitive) pt.pressure.coerceIn(0.75f, 1.35f) else 1f
+            val dotRadius = max(baseWidthPx * 0.58f * pressureBoost, 2.35f)
+            return CachedVectorStroke(
+                signature = sig,
+                path = path,
+                isFill = true,
+                isDot = true,
+                dotX = pt.x * canvasW,
+                dotY = pt.y * canvasH,
+                dotRadius = dotRadius,
+                isUnderline = false,
+                underlineStart = Offset.Zero,
+                underlineEnd = Offset.Zero,
+                baseWidthPx = baseWidthPx,
+                avgTilt = 0f
+            ).also { entries[annotation.id] = it }
+        }
+
+        val avgTilt = computeAverageTilt(pts)
+        var isFill = false
+        when (annotation.tool) {
+            PdfAnnotationTool.FOUNTAIN_PEN,
+            PdfAnnotationTool.BRUSH_PEN,
+            PdfAnnotationTool.STANDARD_PEN,
+            PdfAnnotationTool.BALLPOINT_PEN,
+            PdfAnnotationTool.TECHNICAL_PEN -> {
+                val opts = FreehandInkEngine.optionsForTool(
+                    tool = annotation.tool,
+                    baseWidthPx = baseWidthPx,
+                    pressureSensitive = annotation.pressureSensitive,
+                    smoothingLevel = smoothingLevel,
+                    hasRealHardwarePressure = FreehandInkEngine.hasRealPressureVariation(pts),
+                    avgTilt = avgTilt,
+                    isComplete = true
+                )
+                val outline = FreehandInkEngine.getStrokeOutline(pts, canvasW, canvasH, opts)
+                if (FreehandInkEngine.fillComposeOutlinePath(path, outline)) {
+                    isFill = true
+                } else {
+                    fillSmoothComposePath(path, pts, canvasW, canvasH)
+                }
+            }
+            PdfAnnotationTool.SHAPE_TOOL -> {
+                fillPolylineComposePath(path, pts, canvasW, canvasH)
+            }
+            else -> {
+                fillSmoothComposePath(path, pts, canvasW, canvasH)
+            }
+        }
+
+        return CachedVectorStroke(
+            signature = sig,
+            path = path,
+            isFill = isFill,
+            isDot = false,
+            dotX = 0f,
+            dotY = 0f,
+            dotRadius = 0f,
+            isUnderline = false,
+            underlineStart = Offset.Zero,
+            underlineEnd = Offset.Zero,
+            baseWidthPx = baseWidthPx,
+            avgTilt = avgTilt
+        ).also { entries[annotation.id] = it }
+    }
+}
+
+private fun DrawScope.drawCachedCompletedPdfAnnotation(
+    annotation: PdfPageAnnotation,
+    canvasW: Float,
+    canvasH: Float,
+    cache: PageVectorStrokeCache,
+    smoothingLevel: InkSmoothingLevel
+) {
+    val pts = annotation.points
+    if (pts.isEmpty()) return
+
+    if (annotation.textOverlay.isNotBlank()) {
+        drawIntoCanvas { canvas ->
+            drawTextNoteOnAndroidCanvas(
+                canvas = canvas.nativeCanvas,
+                text = annotation.textOverlay,
+                anchor = pts.first(),
+                colorArgb = annotation.colorArgb.toInt(),
+                canvasW = canvasW,
+                canvasH = canvasH,
+                paint = SHARED_TEXT_NOTE_PAINT
+            )
+        }
+        return
+    }
+
+    val entry = cache.getOrBuild(annotation, canvasW, canvasH, smoothingLevel)
+    val baseColor = Color(annotation.colorArgb).copy(
+        alpha = annotation.opacity.coerceIn(0.08f, 1f)
+    )
+
+    if (entry.isUnderline) {
+        drawLine(
+            color = baseColor.copy(alpha = 0.92f),
+            start = entry.underlineStart,
+            end = entry.underlineEnd,
+            strokeWidth = max(2.4f, entry.baseWidthPx * 0.42f),
+            cap = StrokeCap.Round
+        )
+        return
+    }
+
+    if (entry.isDot) {
+        drawCircle(
+            color = baseColor,
+            radius = entry.dotRadius,
+            center = Offset(entry.dotX, entry.dotY)
+        )
+        return
+    }
+
+    when (annotation.tool) {
+        PdfAnnotationTool.FOUNTAIN_PEN,
+        PdfAnnotationTool.BRUSH_PEN,
+        PdfAnnotationTool.STANDARD_PEN,
+        PdfAnnotationTool.BALLPOINT_PEN,
+        PdfAnnotationTool.TECHNICAL_PEN -> {
+            if (entry.isFill) {
+                drawPath(path = entry.path, color = baseColor, style = Fill)
+            } else {
+                drawPath(
+                    path = entry.path,
+                    color = baseColor,
+                    style = Stroke(width = entry.baseWidthPx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+        }
+        PdfAnnotationTool.PENCIL -> {
+            val tiltShadeWidth = 1f + entry.avgTilt * 1.35f
+            val tiltAlphaScale = 1f - entry.avgTilt * 0.28f
+            drawPath(
+                path = entry.path,
+                color = baseColor.copy(alpha = (annotation.opacity * 0.32f * tiltAlphaScale).coerceIn(0.08f, 0.48f)),
+                style = Stroke(width = entry.baseWidthPx * 1.48f * tiltShadeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            )
+            drawPath(
+                path = entry.path,
+                color = baseColor.copy(alpha = (annotation.opacity * 0.84f * tiltAlphaScale).coerceIn(0.15f, 0.92f)),
+                style = Stroke(
+                    width = entry.baseWidthPx * 0.88f * (1f + entry.avgTilt * 0.45f),
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                    pathEffect = PENCIL_COMPOSE_DASH
+                )
+            )
+        }
+        PdfAnnotationTool.HIGHLIGHTER -> {
+            drawPath(
+                path = entry.path,
+                color = baseColor.copy(alpha = annotation.opacity.coerceIn(0.16f, 0.46f)),
+                blendMode = BlendMode.Darken,
+                style = Stroke(width = max(entry.baseWidthPx, 14f), cap = StrokeCap.Butt, join = StrokeJoin.Bevel)
+            )
+        }
+        PdfAnnotationTool.MARKER -> {
+            drawPath(
+                path = entry.path,
+                color = baseColor.copy(alpha = annotation.opacity.coerceIn(0.45f, 0.88f)),
+                style = Stroke(
+                    width = max(entry.baseWidthPx * (1f + entry.avgTilt * 0.4f), 6f),
+                    cap = StrokeCap.Square,
+                    join = StrokeJoin.Bevel
+                )
+            )
+        }
+        PdfAnnotationTool.SHAPE_TOOL -> {
+            drawPath(
+                path = entry.path,
+                color = baseColor,
+                style = Stroke(width = entry.baseWidthPx, cap = StrokeCap.Round, join = StrokeJoin.Miter)
+            )
+        }
+        else -> Unit
+    }
+}
 
 private fun DrawScope.drawLivePdfAnnotation(
     annotation: PdfPageAnnotation,

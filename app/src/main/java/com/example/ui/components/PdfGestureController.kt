@@ -46,7 +46,8 @@ import kotlin.math.max
  * never cancel active stylus strokes or trigger accidental page jumps.
  */
 object StylusInputPolicy {
-    const val POST_STYLUS_PALM_COOLDOWN_MS = 180L
+    const val POST_STYLUS_PALM_COOLDOWN_MS = 120L
+    const val ACTIVE_STYLUS_HOVER_PALM_WINDOW_MS = 140L
 
     fun isStylusPointer(type: PointerType): Boolean =
         type == PointerType.Stylus || type == PointerType.Eraser
@@ -317,19 +318,26 @@ fun Modifier.pdfViewportZoomPanRouter(
                         break
                     }
 
-                    // Stylus palm rejection: if a stylus/eraser is active, hovering, or within post-stylus cooldown,
-                    // never treat resting palm touches as multi-touch zoom or single-finger pan
+                    // Stylus palm rejection: if a stylus/eraser is actively pressed, hovering in-range (NOT Exit),
+                    // or within post-stylus cooldown, never treat resting palm touches as multi-touch zoom or pan.
+                    // Crucial: on PointerEventType.Exit (pen lifted/removed from tablet), immediately clear
+                    // lastStylusHoverOrContactMs so finger scrolling, pinch-zoom & navigation stay 100% responsive!
                     val nowZoomMs = System.currentTimeMillis()
-                    val hasStylus = event.changes.any {
-                        it.type == PointerType.Stylus || it.type == PointerType.Eraser
+                    val isExitEvent = event.type == PointerEventType.Exit
+                    val hasActiveStylus = !isExitEvent && event.changes.any {
+                        (it.type == PointerType.Stylus || it.type == PointerType.Eraser) &&
+                            (it.pressed || event.type == PointerEventType.Move || event.type == PointerEventType.Enter)
                     }
-                    if (hasStylus) {
+                    if (hasActiveStylus) {
                         gestureState.lastStylusHoverOrContactMs = nowZoomMs
+                    } else if (isExitEvent) {
+                        gestureState.lastStylusHoverOrContactMs = 0L
                     }
-                    val inStylusOrCooldown = hasStylus ||
+                    val withinHoverWindow = gestureState.lastStylusHoverOrContactMs > 0L &&
+                        (nowZoomMs - gestureState.lastStylusHoverOrContactMs) in 0L..StylusInputPolicy.ACTIVE_STYLUS_HOVER_PALM_WINDOW_MS
+                    val inStylusOrCooldown = hasActiveStylus ||
                         gestureState.isStylusWritingActive ||
-                        (gestureState.lastStylusHoverOrContactMs > 0L &&
-                            (nowZoomMs - gestureState.lastStylusHoverOrContactMs) in 0L..600L) ||
+                        (pressed.size < 2 && withinHoverWindow) ||
                         StylusInputPolicy.isWithinPostStylusPalmCooldown(
                             nowMs = nowZoomMs,
                             lastStylusUpMs = gestureState.lastStylusContactUpMs
@@ -939,6 +947,7 @@ fun Modifier.pdfDocumentStylusDispatcher(
             var barrelTriggeredThisGesture = false
             var longPressTriggeredThisGesture = false
             var lastEraserDispatchState = false
+            var lastTelemetryReportMs = 0L
             val ignoredPalmPointerIds = HashSet<PointerId>()
 
             fun resetActiveStrokeState() {
@@ -960,60 +969,84 @@ fun Modifier.pdfDocumentStylusDispatcher(
                 while (true) {
                     val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                     val changes = event.changes
+                    val isExitEvent = event.type == PointerEventType.Exit
                     val rawPressedChanges = changes.filter { it.pressed }
 
-                    // Prune lifted pointers from ignoredPalmPointerIds
+                    // Prune lifted pointers from ignoredPalmPointerIds without allocating temporary HashSets
                     if (ignoredPalmPointerIds.isNotEmpty()) {
                         if (rawPressedChanges.isEmpty()) {
                             ignoredPalmPointerIds.clear()
                         } else {
-                            ignoredPalmPointerIds.retainAll(rawPressedChanges.mapTo(HashSet()) { it.id })
+                            val iter = ignoredPalmPointerIds.iterator()
+                            while (iter.hasNext()) {
+                                val trackedId = iter.next()
+                                var stillPressed = false
+                                for (c in rawPressedChanges) {
+                                    if (c.id == trackedId) {
+                                        stillPressed = true
+                                        break
+                                    }
+                                }
+                                if (!stillPressed) iter.remove()
+                            }
                         }
                     }
 
                     val hoverStylus = changes.firstOrNull {
                         !it.pressed && StylusInputPolicy.isStylusPointer(it.type)
                     }
+                    val activeHoverStylus = if (isExitEvent) null else hoverStylus
                     val pressedStylus = rawPressedChanges.firstOrNull {
                         StylusInputPolicy.isStylusPointer(it.type)
                     }
 
-                    if (hoverStylus != null || pressedStylus != null) {
+                    if (isExitEvent && hoverStylus != null && pressedStylus == null) {
+                        // Pen pulled away or detached from tablet -> immediately release finger scroll & navigation!
+                        gestureState.lastStylusHoverOrContactMs = 0L
+                    } else if (activeHoverStylus != null || pressedStylus != null) {
                         val nowStylusMs = System.currentTimeMillis()
                         gestureState.lastStylusHoverOrContactMs = nowStylusMs
                         gestureState.isMultiTouchActive = false
 
                         // CRITICAL PALM-FIRST PREEMPTION:
-                        // If a resting palm/finger touched the screen BEFORE the M-Pencil hovered or touched down,
-                        // immediately mark all concurrent non-stylus Touch pointers as ignored palm contacts and
-                        // cancel any tentative palm stroke so the M-Pencil is NEVER locked out!
-                        for (c in rawPressedChanges) {
-                            if (!StylusInputPolicy.isStylusPointer(c.type)) {
-                                ignoredPalmPointerIds.add(c.id)
-                                c.consume()
+                        // If a stylus is pressed OR actively hovering over the page (not 2-finger pinch with pen aside),
+                        // reject concurrent non-stylus palm pointers without interrupting M-Pencil strokes.
+                        val shouldPreemptTouch = pressedStylus != null || rawPressedChanges.size == 1
+                        if (shouldPreemptTouch && rawPressedChanges.isNotEmpty()) {
+                            for (c in rawPressedChanges) {
+                                if (!StylusInputPolicy.isStylusPointer(c.type)) {
+                                    ignoredPalmPointerIds.add(c.id)
+                                    c.consume()
+                                }
                             }
-                        }
-                        if (!activePointerWasStylus && (activeStrokeStarted || activeMarkupStarted || activePointerId != null)) {
-                            if (activeStrokeStarted || activeMarkupStarted) {
-                                latestOnStrokeCancel()
+                            if (!activePointerWasStylus && (activeStrokeStarted || activeMarkupStarted || activePointerId != null)) {
+                                if (activeStrokeStarted || activeMarkupStarted) {
+                                    latestOnStrokeCancel()
+                                }
+                                resetActiveStrokeState()
                             }
-                            resetActiveStrokeState()
                         }
                     }
 
                     // Consume any known resting-palm pointers still on the glass
-                    for (c in rawPressedChanges) {
-                        if (c.id in ignoredPalmPointerIds) {
-                            c.consume()
+                    if (ignoredPalmPointerIds.isNotEmpty()) {
+                        for (c in rawPressedChanges) {
+                            if (c.id in ignoredPalmPointerIds) {
+                                c.consume()
+                            }
                         }
                     }
 
-                    val pressedChanges = rawPressedChanges.filterNot { it.id in ignoredPalmPointerIds }
+                    val pressedChanges = if (ignoredPalmPointerIds.isEmpty()) {
+                        rawPressedChanges
+                    } else {
+                        rawPressedChanges.filterNot { it.id in ignoredPalmPointerIds }
+                    }
 
                     // Stylus hover across ALL visible pages
                     if (event.type == PointerEventType.Move ||
                         event.type == PointerEventType.Enter ||
-                        event.type == PointerEventType.Exit
+                        isExitEvent
                     ) {
                         if (hoverStylus != null) {
                             val hoverIsHwEraser = hoverStylus.type == PointerType.Eraser
@@ -1021,7 +1054,7 @@ fun Modifier.pdfDocumentStylusDispatcher(
                                 lastEraserDispatchState = hoverIsHwEraser
                                 latestOnHardwareEraser(hoverIsHwEraser)
                             }
-                            if (event.type == PointerEventType.Exit) {
+                            if (isExitEvent) {
                                 lastHoveredPage?.let { p -> latestOnStylusHover(p, null) }
                                 lastHoveredPage = null
                             } else {
@@ -1052,8 +1085,7 @@ fun Modifier.pdfDocumentStylusDispatcher(
                         }
                     }
 
-                    val hasStylusAlongsidePalm = rawPressedChanges.size >= 2 &&
-                        StylusInputPolicy.shouldTreatMultiPointerAsPalmWithStylus(rawPressedChanges.map { it.type })
+                    val hasStylusAlongsidePalm = rawPressedChanges.size >= 2 && pressedStylus != null
 
                     if (hasStylusAlongsidePalm) {
                         // CRITICAL PALM REJECTION: consume all resting Touch (palm) pointers so
@@ -1177,11 +1209,14 @@ fun Modifier.pdfDocumentStylusDispatcher(
                         strokeCancelledByMultiTouch = false
                     }
 
-                    // Suppress residual palm touch right after stylus hover/lift so resting hand doesn't scroll/jump or draw
+                    // Suppress residual palm touch ONLY during active stylus hover/contact or tight 120ms lift cooldown;
+                    // never lock out finger scrolling/navigation for 600ms after pen leaves or is detached!
                     val nowCheckMs = System.currentTimeMillis()
                     val withinActiveStylusWindow =
-                        (gestureState.lastStylusHoverOrContactMs > 0L &&
-                            (nowCheckMs - gestureState.lastStylusHoverOrContactMs) in 0L..600L) ||
+                        pressedStylus != null ||
+                            activeHoverStylus != null ||
+                            (gestureState.lastStylusHoverOrContactMs > 0L &&
+                                (nowCheckMs - gestureState.lastStylusHoverOrContactMs) in 0L..StylusInputPolicy.ACTIVE_STYLUS_HOVER_PALM_WINDOW_MS) ||
                             StylusInputPolicy.isWithinPostStylusPalmCooldown(
                                 nowMs = nowCheckMs,
                                 lastStylusUpMs = gestureState.lastStylusContactUpMs
@@ -1253,7 +1288,8 @@ fun Modifier.pdfDocumentStylusDispatcher(
                         1.0f
                     }
 
-                    if (isStylus) {
+                    if (isStylus && (!activeStrokeStarted || nowSampleMs - lastTelemetryReportMs >= 32L)) {
+                        lastTelemetryReportMs = nowSampleMs
                         StylusHardwareEventBus.reportStylusSample(
                             pressure = rawPressure,
                             tiltRad = StylusHardwareEventBus.latestHardwareTilt * 1.15f,
