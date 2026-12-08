@@ -1,11 +1,12 @@
 package com.example.data.ai
 
+import android.util.Base64
 import android.util.Log
 import com.example.core.AiFallbackPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -14,155 +15,262 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.IOException
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 
-private const val EXT_AI_TAG = "ExternalAiProviders"
+private const val EXT_AI_TAG = "ExternalAiClient"
+
+private const val OPENAI_BASE_URL = "https://api.openai.com/v1"
 private const val GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 private const val OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
-private const val OPENAI_BASE_URL = "https://api.openai.com/v1"
 private const val DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 private const val ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1"
 private const val ANTHROPIC_API_VERSION = "2023-06-01"
 
 /**
- * Direct REST + SSE streaming client for external AI providers:
- * - Groq Free Tier (llama-3.3-70b-versatile, meta-llama/llama-4-scout-17b-16e-instruct, llama-3.1-8b-instant)
- * - OpenRouter Free Models (openrouter/free, google/gemma-4-31b-it:free, qwen/qwen3.8-27b:free, nvidia/nemotron-3.5-super-vl:free)
- * - ChatGPT (OpenAI: gpt-4o, gpt-4o-mini)
- * - DeepSeek (deepseek-chat, deepseek-reasoner)
- * - Claude (Anthropic: claude-sonnet-4-20250514, claude-3-5-haiku-20241022)
+ * Multi-turn chat message used when building native provider conversation arrays.
+ */
+data class ProviderChatMessage(
+    val role: String, // "user" or "assistant"
+    val content: String
+)
+
+/**
+ * Per-provider schema & capability profile preventing HTTP 400 errors caused by sending
+ * unsupported OpenAI-only parameters (like `stream_options` or `response_format`) to
+ * providers or free-tier routes that reject them.
+ */
+internal data class ProviderCompatibilityProfile(
+    val supportsStreamOptions: Boolean,
+    val supportsJsonObjectFormat: Boolean,
+    val supportsNativePdfDocument: Boolean,
+    val maxTokensCeiling: Int,
+    val defaultSystemPrompt: String? = null
+)
+
+/**
+ * Direct REST client for external AI providers configured by the user in ScholarAI:
+ * - Groq Free Tier (OpenAI-compatible REST + SSE)
+ * - OpenRouter Free Models (OpenAI-compatible REST + SSE)
+ * - OpenAI (ChatGPT — OpenAI REST + SSE)
+ * - DeepSeek (OpenAI-compatible REST + SSE)
+ * - Anthropic (Claude — Messages API REST + SSE)
  *
- * Uses end-user-supplied API keys stored encrypted locally on device (never hardcoded in APK).
- * Normalizes finish reasons and usage statistics to match [RestGenerateResult] / [RestUsage].
+ * All API keys are passed strictly via request headers (`Authorization: Bearer ...` or `x-api-key`)
+ * and NEVER placed in URLs or logged.
  */
 object ExternalAiProvidersClient {
 
-    private const val CONNECT_TIMEOUT_MS = 14_000
-    private const val STREAM_INITIAL_READ_TIMEOUT_MS = 20_000
-    private const val STREAM_ACTIVE_READ_TIMEOUT_MS = 40_000
+    private const val CONNECT_TIMEOUT_MS = 12_000
+    private const val DEFAULT_UNARY_READ_TIMEOUT_MS = 35_000
+    private const val DEFAULT_STREAM_READ_TIMEOUT_MS = 45_000
+    private const val KEY_QUOTA_COOLDOWN_MS = 65_000L
+    private const val KEY_OVERLOAD_COOLDOWN_MS = 25_000L
 
-    private fun encodeBase64NoWrap(bytes: ByteArray): String =
-        runCatching { android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP) }
-            .getOrElse { java.util.Base64.getEncoder().encodeToString(bytes) }
+    private val SUPPORTED_IMAGE_MIME_TYPES = setOf(
+        "image/jpeg",
+        "image/jpg",
+        "image/png",
+        "image/webp",
+        "image/gif"
+    )
+
+    private val keyCooldownUntilByHash = ConcurrentHashMap<Int, Long>()
+
+    /**
+     * Test-only base URL override registry (empty in production).
+     * Allows local mock-server integration tests to exercise the full HTTP & SSE pipeline.
+     */
+    internal val baseUrlOverridesForTesting = ConcurrentHashMap<AiProvider, String>()
+
+    internal fun clearTestingOverrides() {
+        baseUrlOverridesForTesting.clear()
+        keyCooldownUntilByHash.clear()
+    }
+
+    internal fun resolveBaseUrl(provider: AiProvider): String {
+        baseUrlOverridesForTesting[provider]?.trimEnd('/')?.takeIf { it.isNotEmpty() }?.let { return it }
+        return when (provider) {
+            AiProvider.OPENAI -> OPENAI_BASE_URL
+            AiProvider.GROQ -> GROQ_BASE_URL
+            AiProvider.OPENROUTER -> OPENROUTER_BASE_URL
+            AiProvider.DEEPSEEK -> DEEPSEEK_BASE_URL
+            AiProvider.ANTHROPIC -> ANTHROPIC_BASE_URL
+            AiProvider.GEMINI -> error("Gemini uses GeminiDirectRestClient")
+        }
+    }
+
+    internal fun compatibilityProfile(provider: AiProvider, modelId: String): ProviderCompatibilityProfile {
+        val lower = modelId.lowercase()
+        return when (provider) {
+            AiProvider.OPENAI -> ProviderCompatibilityProfile(
+                supportsStreamOptions = true,
+                supportsJsonObjectFormat = true,
+                supportsNativePdfDocument = false,
+                maxTokensCeiling = 16_384
+            )
+            AiProvider.GROQ -> ProviderCompatibilityProfile(
+                // Groq routes intermittently reject `stream_options` with HTTP 400 depending on model
+                supportsStreamOptions = false,
+                supportsJsonObjectFormat = true,
+                supportsNativePdfDocument = false,
+                maxTokensCeiling = 8_192
+            )
+            AiProvider.OPENROUTER -> ProviderCompatibilityProfile(
+                // Free-tier upstream providers behind OpenRouter frequently reject `stream_options`
+                // and strict `response_format` with HTTP 400 — keep streaming & JSON maximally compatible
+                supportsStreamOptions = false,
+                supportsJsonObjectFormat = false,
+                supportsNativePdfDocument = false,
+                maxTokensCeiling = 8_192
+            )
+            AiProvider.DEEPSEEK -> ProviderCompatibilityProfile(
+                supportsStreamOptions = false,
+                supportsJsonObjectFormat = !lower.contains("reasoner"),
+                supportsNativePdfDocument = false,
+                maxTokensCeiling = 8_192
+            )
+            AiProvider.ANTHROPIC -> ProviderCompatibilityProfile(
+                supportsStreamOptions = false,
+                supportsJsonObjectFormat = false,
+                supportsNativePdfDocument = true,
+                maxTokensCeiling = 8_192
+            )
+            AiProvider.GEMINI -> ProviderCompatibilityProfile(
+                supportsStreamOptions = false,
+                supportsJsonObjectFormat = true,
+                supportsNativePdfDocument = true,
+                maxTokensCeiling = 8_192
+            )
+        }
+    }
+
+    fun parseApiKeys(rawInput: String): List<String> =
+        rawInput
+            .split('\n', '\r', ',', ';')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+
+    private fun orderKeysForAttempt(keys: List<String>, nowMs: Long = System.currentTimeMillis()): List<String> {
+        if (keys.size <= 1) return keys
+        val ready = mutableListOf<String>()
+        val cooling = mutableListOf<Pair<String, Long>>()
+        for (key in keys) {
+            val hash = key.hashCode()
+            val until = keyCooldownUntilByHash[hash]
+            if (until == null || nowMs >= until) {
+                if (until != null) keyCooldownUntilByHash.remove(hash, until)
+                ready.add(key)
+            } else {
+                cooling.add(key to until)
+            }
+        }
+        return ready + cooling.sortedBy { it.second }.map { it.first }
+    }
+
+    private fun markKeyCoolingDown(cleanKey: String, cooldownMs: Long) {
+        if (cleanKey.isBlank()) return
+        keyCooldownUntilByHash[cleanKey.hashCode()] = System.currentTimeMillis() + cooldownMs
+    }
+
+    private fun markKeyHealthy(cleanKey: String) {
+        if (cleanKey.isBlank()) return
+        keyCooldownUntilByHash.remove(cleanKey.hashCode())
+    }
 
     fun candidateModelsForProvider(
         provider: AiProvider,
-        preferredModel: GeminiModelOption? = null
+        preferredModel: GeminiModelOption?
     ): List<String> {
-        val base = if (preferredModel != null && preferredModel.provider == provider) {
-            AiFallbackPolicy.buildCandidateModelIds(preferredModel)
+        val providerModels = GeminiModelOption.forProvider(provider).map { it.modelId }
+        val ordered = if (preferredModel != null && preferredModel.provider == provider) {
+            (listOf(preferredModel.modelId) + providerModels).distinct()
         } else {
-            AiFallbackPolicy.buildCandidateModelIds(GeminiModelOption.defaultForProvider(provider))
+            providerModels
         }
-        return base.distinctBy { it.lowercase() }
+        return AiFallbackPolicy.orderByQuotaAvailability(ordered)
     }
 
     /**
-     * Verifies a user-supplied API key for OpenAI, DeepSeek, or Anthropic by calling the provider's
-     * live `/models` endpoint (zero generation token cost).
+     * Verifies a user-supplied API key for Groq, OpenRouter, OpenAI, DeepSeek, or Anthropic.
      */
     suspend fun testProviderApiKey(
         provider: AiProvider,
         rawApiKey: String
     ): Result<List<String>> = withContext(Dispatchers.IO) {
-        if (provider == AiProvider.GEMINI) {
-            return@withContext GeminiDirectRestClient.testApiKey(rawApiKey)
-        }
-        val keys = GeminiDirectRestClient.parseApiKeys(rawApiKey)
+        val keys = parseApiKeys(rawApiKey)
         if (keys.isEmpty()) {
-            return@withContext Result.failure(IllegalArgumentException("API key is empty"))
+            return@withContext Result.failure(
+                IllegalArgumentException("${provider.displayNameEn} API key is empty.")
+            )
         }
-        var lastError: Throwable? = null
-        val collected = linkedSetOf<String>()
-        for (key in keys) {
-            val res = runCatching { fetchLiveModelsSingleKey(provider, key) }
-            if (res.isSuccess) {
-                GeminiDirectRestClient.markKeyHealthy(key)
-                collected.addAll(res.getOrDefault(emptyList()))
-            } else {
-                lastError = res.exceptionOrNull()
-            }
-        }
-        if (collected.isNotEmpty() || lastError == null) {
-            val catalogDefaults = GeminiModelOption.forProvider(provider).map { it.modelId }
-            val resultList = if (collected.isNotEmpty()) collected.toList() else catalogDefaults
-            Result.success(resultList)
-        } else {
-            Result.failure(lastError)
-        }
-    }
-
-    private fun fetchLiveModelsSingleKey(provider: AiProvider, apiKey: String): List<String> {
-        if (provider == AiProvider.OPENROUTER) {
-            // OpenRouter's /models endpoint is public and does not reject invalid keys;
-            // validate the API key against /auth/key first before listing :free models.
-            val authConn = (URL("$OPENROUTER_BASE_URL/auth/key").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 10_000
-                readTimeout = 12_000
-                applyAuthHeaders(provider, apiKey)
-            }
-            try {
-                val authCode = authConn.responseCode
-                val authStream = if (authCode in 200..299) authConn.inputStream else authConn.errorStream
-                val authBody = authStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                if (authCode !in 200..299) {
-                    throw GeminiApiHttpException(authCode, extractProviderErrorMessage(provider, authCode, authBody))
-                }
-            } finally {
-                authConn.disconnect()
-            }
-        }
-        val endpoint = when (provider) {
-            AiProvider.GROQ -> "$GROQ_BASE_URL/models"
-            AiProvider.OPENROUTER -> "$OPENROUTER_BASE_URL/models"
-            AiProvider.OPENAI -> "$OPENAI_BASE_URL/models"
-            AiProvider.DEEPSEEK -> "$DEEPSEEK_BASE_URL/models"
-            AiProvider.ANTHROPIC -> "$ANTHROPIC_BASE_URL/models"
-            AiProvider.GEMINI -> throw IllegalArgumentException("Use GeminiDirectRestClient for Gemini")
-        }
-        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 10_000
-            readTimeout = 12_000
-            applyAuthHeaders(provider, apiKey)
-        }
+        val primaryKey = keys.first()
+        var conn: HttpURLConnection? = null
         try {
+            val baseUrl = resolveBaseUrl(provider)
+            val endpoint = when (provider) {
+                AiProvider.OPENAI, AiProvider.GROQ, AiProvider.OPENROUTER, AiProvider.DEEPSEEK, AiProvider.ANTHROPIC ->
+                    "$baseUrl/models"
+                AiProvider.GEMINI -> return@withContext GeminiDirectRestClient.testApiKey(rawApiKey)
+            }
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = 15_000
+                setRequestProperty("Accept", "application/json")
+                applyAuthHeaders(this, provider, primaryKey)
+            }
             val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) {
-                if (provider == AiProvider.OPENROUTER) {
-                    return GeminiModelOption.forProvider(provider).map { it.modelId }
-                }
-                throw GeminiApiHttpException(code, extractProviderErrorMessage(provider, code, body))
+            val body = readStreamText(if (code in 200..299) conn.inputStream else conn.errorStream)
+            if (code in 200..299) {
+                markKeyHealthy(primaryKey)
+                val discovered = parseModelsList(body)
+                val fallbackList = GeminiModelOption.forProvider(provider).map { it.modelId }
+                return@withContext Result.success(discovered.ifEmpty { fallbackList })
             }
-            val root = JSONObject(body)
-            val data = root.optJSONArray("data") ?: return emptyList()
-            val models = mutableListOf<String>()
-            for (i in 0 until data.length()) {
-                val id = data.optJSONObject(i)?.optString("id")?.trim().orEmpty()
-                if (id.isNotEmpty()) {
-                    if (provider != AiProvider.OPENROUTER || id.endsWith(":free", ignoreCase = true) || id.equals("openrouter/free", ignoreCase = true)) {
-                        models.add(id)
-                    }
+            val errMsg = parseErrorMessage(provider, body, code)
+            if (code == 404 && provider == AiProvider.ANTHROPIC) {
+                val probe = runCatching {
+                    generateContent(
+                        provider = provider,
+                        rawApiKey = primaryKey,
+                        modelCandidates = listOf(GeminiModelOption.CLAUDE_3_5_HAIKU.modelId),
+                        inlineParts = emptyList(),
+                        textPrompt = "Reply with OK.",
+                        expectJson = false,
+                        maxOutputTokens = 32,
+                        readTimeoutMs = 15_000
+                    )
                 }
+                if (probe.isSuccess) {
+                    markKeyHealthy(primaryKey)
+                    return@withContext Result.success(
+                        GeminiModelOption.forProvider(provider).map { it.modelId }
+                    )
+                }
+                return@withContext Result.failure(
+                    probe.exceptionOrNull() ?: GeminiApiHttpException(code, errMsg)
+                )
             }
-            // Prioritize models that match our catalog so the test badge shows familiar model names first
-            val catalogSet = GeminiModelOption.forProvider(provider).map { it.modelId.lowercase() }.toSet()
-            return models.sortedBy { if (it.lowercase() in catalogSet) 0 else 1 }
+            Result.failure(GeminiApiHttpException(code, errMsg))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(EXT_AI_TAG, "Key test failed for ${provider.displayNameEn}: ${AiSecretRedactor.redact(e.message)}")
+            Result.failure(e)
         } finally {
-            conn.disconnect()
+            conn?.disconnect()
         }
     }
 
     /**
-     * Executes a unary text / JSON / multimodal generation request against OpenAI, DeepSeek, or Claude
-     * with intra-provider model failover and multi-key rotation.
+     * Unary text / JSON / multimodal generation for Groq, OpenRouter, OpenAI, DeepSeek, or Anthropic.
      */
     suspend fun generateContent(
         provider: AiProvider,
@@ -172,115 +280,267 @@ object ExternalAiProvidersClient {
         textPrompt: String,
         expectJson: Boolean = false,
         responseSchemaKey: String? = null,
-        readTimeoutMs: Int = 28_000,
+        readTimeoutMs: Int = DEFAULT_UNARY_READ_TIMEOUT_MS,
         maxOutputTokens: Int = 8_192,
+        systemInstruction: String? = null,
+        conversationHistory: List<ProviderChatMessage> = emptyList(),
         onAttemptFailed: ((modelId: String, statusCode: Int?, errorMessage: String) -> Unit)? = null
     ): RestGenerateResult = withContext(Dispatchers.IO) {
-        val parsedKeys = GeminiDirectRestClient.parseApiKeys(rawApiKey)
-        if (parsedKeys.isEmpty()) {
-            throw GeminiApiHttpException(401, "${provider.displayNameEn} API key is not configured.")
+        val orderedKeys = orderKeysForAttempt(parseApiKeys(rawApiKey))
+        if (orderedKeys.isEmpty()) {
+            throw GeminiApiHttpException(
+                401,
+                "${provider.displayNameEn} API key is not configured."
+            )
         }
-        val orderedKeys = GeminiDirectRestClient.orderKeysForAttempt(parsedKeys)
-        val candidates = modelCandidates.distinctBy { it.lowercase() }.ifEmpty {
-            candidateModelsForProvider(provider)
-        }
-        val requestedModelId = candidates.first()
-        val effectivePrompt = if (expectJson && !responseSchemaKey.isNullOrBlank()) {
-            GeminiDirectRestClient.appendJsonContractToPrompt(textPrompt, responseSchemaKey)
-        } else {
-            textPrompt
-        }
-
+        val effectivePrompt = sanitizePrompt(
+            if (expectJson && !responseSchemaKey.isNullOrBlank()) {
+                GeminiDirectRestClient.appendJsonContractToPrompt(textPrompt, responseSchemaKey)
+            } else {
+                textPrompt
+            },
+            hasInlineParts = inlineParts.any { it.bytes.isNotEmpty() }
+        )
+        val candidates = AiFallbackPolicy.orderByQuotaAvailability(
+            modelCandidates.ifEmpty { GeminiModelOption.forProvider(provider).map { it.modelId } }
+        )
+        val primaryRequestedModel = candidates.firstOrNull().orEmpty()
+        val boundedReadTimeout = readTimeoutMs.coerceIn(1_500, 75_000)
         var lastError: Throwable? = null
-        for ((keyIndex, activeKey) in orderedKeys.withIndex()) {
-            var keyHitQuotaOrAuth = false
+
+        for ((keyIndex, cleanKey) in orderedKeys.withIndex()) {
+            currentCoroutineContext().ensureActive()
+            val hasNextKey = keyIndex < orderedKeys.lastIndex
+            var keyInvalid = false
+            var keyHitQuota = false
+            var keyHitOverload = false
+
             for (modelId in candidates) {
                 currentCoroutineContext().ensureActive()
-                val attempt = runCatching {
-                    when (provider) {
-                        AiProvider.GROQ, AiProvider.OPENROUTER, AiProvider.OPENAI, AiProvider.DEEPSEEK -> executeOpenAiCompatibleUnary(
+                val profile = compatibilityProfile(provider, modelId)
+                var useJsonFormat = expectJson && profile.supportsJsonObjectFormat
+                var allowMultimodal = inlineParts.isNotEmpty()
+                var transientRetries = 0
+                var schemaFallbackCount = 0
+
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    var conn: HttpURLConnection? = null
+                    var cancelHandle: kotlinx.coroutines.DisposableHandle? = null
+                    try {
+                        val endpoint = buildGenerationEndpoint(provider)
+                        val payload = buildProviderPayload(
                             provider = provider,
-                            apiKey = activeKey,
                             modelId = modelId,
-                            inlineParts = inlineParts,
-                            prompt = effectivePrompt,
-                            expectJson = expectJson,
-                            readTimeoutMs = readTimeoutMs,
+                            inlineParts = if (allowMultimodal) inlineParts else emptyList(),
+                            textPrompt = effectivePrompt,
+                            systemInstruction = systemInstruction,
+                            conversationHistory = conversationHistory,
+                            stream = false,
+                            includeStreamOptions = false,
+                            useJsonObjectFormat = useJsonFormat,
                             maxOutputTokens = maxOutputTokens
                         )
-                        AiProvider.ANTHROPIC -> executeAnthropicUnary(
-                            apiKey = activeKey,
-                            modelId = modelId,
-                            inlineParts = inlineParts,
-                            prompt = effectivePrompt,
-                            expectJson = expectJson,
-                            readTimeoutMs = readTimeoutMs,
-                            maxOutputTokens = maxOutputTokens
+                        val opened = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            doOutput = true
+                            connectTimeout = CONNECT_TIMEOUT_MS
+                            readTimeout = boundedReadTimeout
+                            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                            setRequestProperty("Accept", "application/json")
+                            applyAuthHeaders(this, provider, cleanKey)
+                        }
+                        conn = opened
+                        cancelHandle = currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion { cause ->
+                            if (cause != null) runCatching { opened.disconnect() }
+                        }
+                        OutputStreamWriter(opened.outputStream, Charsets.UTF_8).use { writer ->
+                            writer.write(payload)
+                            writer.flush()
+                        }
+
+                        val code = opened.responseCode
+                        val body = readStreamText(if (code in 200..299) opened.inputStream else opened.errorStream)
+                        if (code !in 200..299) {
+                            val errMsg = parseErrorMessage(provider, body, code)
+                            val httpEx = GeminiApiHttpException(code, errMsg)
+                            lastError = httpEx
+                            onAttemptFailed?.invoke(modelId, code, errMsg)
+                            Log.w(
+                                EXT_AI_TAG,
+                                "${provider.displayNameEn} ($modelId) HTTP $code: ${AiSecretRedactor.redact(errMsg)}"
+                            )
+
+                            // HTTP 400 compatibility fallbacks BEFORE giving up on the payload
+                            if (code == 400 && schemaFallbackCount < 2) {
+                                if (useJsonFormat) {
+                                    useJsonFormat = false
+                                    schemaFallbackCount++
+                                    continue
+                                }
+                                if (allowMultimodal) {
+                                    allowMultimodal = false
+                                    schemaFallbackCount++
+                                    continue
+                                }
+                            }
+                            if (code == 401 || code == 403) {
+                                keyInvalid = true
+                                if (hasNextKey) break else throw httpEx
+                            }
+                            if (code == 413) {
+                                // Payload too large: permanent client error — never retry identically
+                                throw httpEx
+                            }
+                            if (code == 400) {
+                                // Unrecoverable HTTP 400 after schema/multimodal fallbacks:
+                                // do NOT loop through other keys or retry the same invalid request!
+                                throw httpEx
+                            }
+                            if (code == 429 || code == 404) {
+                                if (code == 429) keyHitQuota = true
+                                if (!hasNextKey || code == 404) {
+                                    AiFallbackPolicy.markModelExhausted(
+                                        modelId = modelId,
+                                        errorMessage = errMsg,
+                                        isDailyOrUnavailable = code == 404,
+                                        isUnavailable404 = code == 404
+                                    )
+                                }
+                                break
+                            }
+                            if (AiRetryPolicy.isTransientServerStatus(code)) {
+                                keyHitOverload = true
+                                if (transientRetries < AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES) {
+                                    val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(transientRetries)
+                                    transientRetries++
+                                    Log.w(
+                                        EXT_AI_TAG,
+                                        "${provider.displayNameEn} ($modelId) transient HTTP $code — backoff ${backoffMs}ms (retry $transientRetries/${AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES})"
+                                    )
+                                    if (backoffMs > 0L) delay(backoffMs)
+                                    continue
+                                }
+                                AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
+                                break
+                            }
+                            throw httpEx
+                        }
+
+                        markKeyHealthy(cleanKey)
+                        val root = try {
+                            JSONObject(body)
+                        } catch (je: Exception) {
+                            throw AiInvalidJsonResponseException(
+                                provider = provider,
+                                modelId = modelId,
+                                detail = "Non-JSON HTTP $code body: ${body.take(180)}",
+                                cause = je
+                            )
+                        }
+                        // Guard against providers returning HTTP 200 with an embedded {"error": ...} payload
+                        parseEmbeddedErrorPayload(provider, root)?.let { embedded ->
+                            lastError = embedded
+                            onAttemptFailed?.invoke(modelId, embedded.statusCode, embedded.message)
+                            if (AiRetryPolicy.isTransientServerStatus(embedded.statusCode) &&
+                                transientRetries < AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES
+                            ) {
+                                val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(transientRetries)
+                                transientRetries++
+                                if (backoffMs > 0L) delay(backoffMs)
+                                continue
+                            }
+                            if (AiRetryPolicy.isPermanentNonRetryableStatus(embedded.statusCode)) {
+                                throw embedded
+                            }
+                            break
+                        }
+
+                        val (rawText, usage, reportedModel) = if (provider == AiProvider.ANTHROPIC) {
+                            parseAnthropicUnaryResponse(root)
+                        } else {
+                            parseOpenAiUnaryResponse(root)
+                        }
+                        val finalText = if (expectJson) extractJsonObject(rawText) else rawText
+                        if (finalText.isBlank()) {
+                            val emptyMsg = "${provider.displayNameEn} returned an empty response for $modelId."
+                            onAttemptFailed?.invoke(modelId, code, emptyMsg)
+                            lastError = IllegalStateException(emptyMsg)
+                            break
+                        }
+
+                        AiFallbackPolicy.markModelHealthy(modelId)
+                        val actualModel = reportedModel.ifBlank { modelId }
+                        val wasFallback = !modelId.equals(primaryRequestedModel, ignoreCase = true)
+                        return@withContext RestGenerateResult(
+                            text = finalText,
+                            modelUsed = actualModel,
+                            usage = usage.copy(
+                                requestedModelId = primaryRequestedModel.ifBlank { modelId },
+                                actualModelVersion = actualModel,
+                                wasFallback = wasFallback
+                            ),
+                            requestedModelId = primaryRequestedModel.ifBlank { modelId },
+                            wasFallback = wasFallback
                         )
-                        AiProvider.GEMINI -> throw IllegalArgumentException("Use GeminiDirectRestClient for Gemini")
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: GeminiApiHttpException) {
+                        lastError = e
+                        if (AiRetryPolicy.isPermanentNonRetryableStatus(e.statusCode)) throw e
+                        break
+                    } catch (e: AiInvalidJsonResponseException) {
+                        lastError = e
+                        onAttemptFailed?.invoke(modelId, null, AiSecretRedactor.redact(e.message))
+                        throw e
+                    } catch (e: SocketTimeoutException) {
+                        lastError = e
+                        keyHitOverload = true
+                        onAttemptFailed?.invoke(modelId, 408, "SocketTimeoutException: ${e.localizedMessage ?: "timed out"}")
+                        if (transientRetries < AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES) {
+                            val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(transientRetries)
+                            transientRetries++
+                            if (backoffMs > 0L) delay(backoffMs)
+                            continue
+                        }
+                        AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
+                        break
+                    } catch (e: Exception) {
+                        lastError = e
+                        onAttemptFailed?.invoke(modelId, null, AiSecretRedactor.redact(e.localizedMessage ?: e.javaClass.simpleName))
+                        val isOfflineOrDns = e is java.net.UnknownHostException || e is java.net.ConnectException
+                        if (isOfflineOrDns) throw e
+                        break
+                    } finally {
+                        cancelHandle?.dispose()
+                        cancelHandle = null
+                        conn?.disconnect()
                     }
                 }
-                if (attempt.isSuccess) {
-                    val res = attempt.getOrThrow()
-                    GeminiDirectRestClient.markKeyHealthy(activeKey)
-                    AiFallbackPolicy.markModelHealthy(modelId)
-                    val resolution = AiFallbackPolicy.resolveExecutionMetadata(
-                        requestedModelId = requestedModelId,
-                        attemptedModelId = modelId,
-                        reportedModelVersion = res.modelUsed
-                    )
-                    return@withContext res.copy(
-                        modelUsed = resolution.actualModelId,
-                        requestedModelId = resolution.requestedModelId,
-                        wasFallback = resolution.wasFallback,
-                        wasRouted = resolution.wasRouted,
-                        routingNote = resolution.routingNote,
-                        usage = res.usage.copy(
-                            requestedModelId = resolution.requestedModelId,
-                            actualModelVersion = resolution.actualModelId,
-                            wasFallback = resolution.wasFallback,
-                            wasRouted = resolution.wasRouted,
-                            routingNote = resolution.routingNote
-                        )
-                    )
-                }
-                val err = attempt.exceptionOrNull()!!
-                if (err is CancellationException) throw err
-                lastError = err
-                val httpErr = err as? GeminiApiHttpException
-                val statusCode = httpErr?.statusCode
-                onAttemptFailed?.invoke(modelId, statusCode, err.message.orEmpty())
-                Log.w(EXT_AI_TAG, "${provider.shortBadge} unary failed on $modelId (http=$statusCode): ${err.message}")
-
-                if (statusCode == 401 || statusCode == 403) {
-                    keyHitQuotaOrAuth = true
-                    if (keyIndex < orderedKeys.lastIndex) break else throw err
-                }
-                if (statusCode == 404) {
-                    AiFallbackPolicy.markModelExhausted(modelId, err.message.orEmpty(), isDailyOrUnavailable = true, isUnavailable404 = true)
-                    continue
-                }
-                if (statusCode == 429 || statusCode == 402) {
-                    AiFallbackPolicy.markModelExhausted(modelId, err.message.orEmpty())
-                    keyHitQuotaOrAuth = true
-                    continue
-                }
-                if (statusCode in listOf(500, 502, 503, 504, 529) || err is SocketTimeoutException) {
-                    AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
-                    continue
-                }
-                // Non-retryable 400 etc. -> try next model in case of model-specific constraint
+                if (keyInvalid) break
             }
-            if (keyHitQuotaOrAuth && orderedKeys.size > 1) {
-                GeminiDirectRestClient.markKeyTemporarilyCoolingDown(activeKey)
+
+            if (hasNextKey) {
+                when {
+                    keyInvalid || keyHitQuota -> markKeyCoolingDown(cleanKey, KEY_QUOTA_COOLDOWN_MS)
+                    keyHitOverload -> markKeyCoolingDown(cleanKey, KEY_OVERLOAD_COOLDOWN_MS)
+                }
             }
         }
-        throw lastError ?: IllegalStateException("${provider.displayNameEn} request failed.")
+        throw lastError ?: IllegalStateException("All ${provider.displayNameEn} model candidates failed.")
     }
 
     /**
-     * Streams a text response via SSE from OpenAI, DeepSeek, or Claude with intra-provider failover,
-     * multi-key rotation, and real token usage reporting via [onCompleted].
+     * Real-time SSE streaming for Groq, OpenRouter, OpenAI, DeepSeek, and Anthropic.
+     * Emits cumulative text snapshots matching [GeminiDirectRestClient.streamGenerateContent].
+     *
+     * Fixes:
+     * - Stateful UTF-8 [SseEventStreamParser] handling split/fragmented JSON & multi-line SSE events
+     * - Immediate termination on `[DONE]` (zero hang) + clean EOF flush without final event
+     * - Upfront read timeout (no post-open mutation bug)
+     * - HTTP 400 compatibility retry (drops `stream_options` / multimodal if rejected)
+     * - Bounded exponential backoff + jitter on transient HTTP 5xx/408 before failing over
+     * - Preserves valid partial text via [AiStreamingInterruptedException] on mid-stream disconnect
      */
     fun streamGenerateContent(
         provider: AiProvider,
@@ -289,382 +549,495 @@ object ExternalAiProvidersClient {
         inlineParts: List<RestInlinePart>,
         textPrompt: String,
         maxOutputTokens: Int = 8_192,
+        readTimeoutMs: Int = DEFAULT_STREAM_READ_TIMEOUT_MS,
+        systemInstruction: String? = null,
+        conversationHistory: List<ProviderChatMessage> = emptyList(),
         onAttemptFailed: ((modelId: String, statusCode: Int?, errorMessage: String) -> Unit)? = null,
-        onCompleted: ((modelUsed: String, usage: RestUsage) -> Unit)? = null
+        onCompleted: (modelUsed: String, usage: RestUsage) -> Unit
     ): Flow<String> = flow {
-        val parsedKeys = GeminiDirectRestClient.parseApiKeys(rawApiKey)
-        if (parsedKeys.isEmpty()) {
+        val orderedKeys = orderKeysForAttempt(parseApiKeys(rawApiKey))
+        if (orderedKeys.isEmpty()) {
             throw GeminiApiHttpException(401, "${provider.displayNameEn} API key is not configured.")
         }
-        val orderedKeys = GeminiDirectRestClient.orderKeysForAttempt(parsedKeys)
-        val candidates = modelCandidates.distinctBy { it.lowercase() }.ifEmpty {
-            candidateModelsForProvider(provider)
-        }
-        val requestedModelId = candidates.first()
+        val effectivePrompt = sanitizePrompt(
+            textPrompt,
+            hasInlineParts = inlineParts.any { it.bytes.isNotEmpty() }
+        )
+        val candidates = AiFallbackPolicy.orderByQuotaAvailability(
+            modelCandidates.ifEmpty { GeminiModelOption.forProvider(provider).map { it.modelId } }
+        )
+        val primaryRequestedModel = candidates.firstOrNull().orEmpty()
+        val boundedReadTimeout = readTimeoutMs.coerceIn(1_500, 90_000)
         var lastError: Throwable? = null
+        var succeeded = false
 
-        for ((keyIndex, activeKey) in orderedKeys.withIndex()) {
-            var keyHitQuotaOrAuth = false
+        for ((keyIndex, cleanKey) in orderedKeys.withIndex()) {
+            currentCoroutineContext().ensureActive()
+            val hasNextKey = keyIndex < orderedKeys.lastIndex
+            var keyInvalid = false
+            var keyHitQuota = false
+            var keyHitOverload = false
+
             for (modelId in candidates) {
                 currentCoroutineContext().ensureActive()
-                val accumulated = StringBuilder()
-                var usage = RestUsage()
-                var reportedModel = modelId
-                var emittedAny = false
-                var succeeded = false
+                val profile = compatibilityProfile(provider, modelId)
+                var includeStreamOptions = profile.supportsStreamOptions
+                var allowMultimodal = inlineParts.isNotEmpty()
+                var transientRetries = 0
+                var schemaFallbackCount = 0
 
-                try {
-                    val endpoint = when (provider) {
-                        AiProvider.GROQ -> "$GROQ_BASE_URL/chat/completions"
-                        AiProvider.OPENROUTER -> "$OPENROUTER_BASE_URL/chat/completions"
-                        AiProvider.OPENAI -> "$OPENAI_BASE_URL/chat/completions"
-                        AiProvider.DEEPSEEK -> "$DEEPSEEK_BASE_URL/chat/completions"
-                        AiProvider.ANTHROPIC -> "$ANTHROPIC_BASE_URL/messages"
-                        AiProvider.GEMINI -> throw IllegalArgumentException("Use GeminiDirectRestClient for Gemini")
-                    }
-                    val payload = when (provider) {
-                        AiProvider.GROQ, AiProvider.OPENROUTER, AiProvider.OPENAI, AiProvider.DEEPSEEK -> buildOpenAiCompatiblePayload(
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    var conn: HttpURLConnection? = null
+                    var cancelHandle: kotlinx.coroutines.DisposableHandle? = null
+                    val accumulated = StringBuilder()
+                    var latestUsage = RestUsage()
+                    var latestFinishReason = ""
+                    var reportedModel = ""
+                    var emittedAny = false
+
+                    try {
+                        val endpoint = buildGenerationEndpoint(provider)
+                        val payload = buildProviderPayload(
                             provider = provider,
                             modelId = modelId,
-                            inlineParts = inlineParts,
-                            prompt = textPrompt,
-                            expectJson = false,
+                            inlineParts = if (allowMultimodal) inlineParts else emptyList(),
+                            textPrompt = effectivePrompt,
+                            systemInstruction = systemInstruction,
+                            conversationHistory = conversationHistory,
                             stream = true,
+                            includeStreamOptions = includeStreamOptions,
+                            useJsonObjectFormat = false,
                             maxOutputTokens = maxOutputTokens
                         )
-                        AiProvider.ANTHROPIC -> buildAnthropicPayload(
-                            modelId = modelId,
-                            inlineParts = inlineParts,
-                            prompt = textPrompt,
-                            expectJson = false,
-                            stream = true,
-                            maxOutputTokens = maxOutputTokens
-                        )
-                        AiProvider.GEMINI -> JSONObject()
-                    }
-
-                    val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        connectTimeout = CONNECT_TIMEOUT_MS
-                        readTimeout = STREAM_INITIAL_READ_TIMEOUT_MS
-                        doOutput = true
-                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                        setRequestProperty("Accept", "text/event-stream")
-                        applyAuthHeaders(provider, activeKey)
-                    }
-                    val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion {
-                        runCatching { conn.disconnect() }
-                    }
-                    try {
-                        OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                            writer.write(payload.toString())
+                        val opened = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            doOutput = true
+                            connectTimeout = CONNECT_TIMEOUT_MS
+                            readTimeout = boundedReadTimeout
+                            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                            setRequestProperty("Accept", "text/event-stream")
+                            applyAuthHeaders(this, provider, cleanKey)
                         }
-                        val code = conn.responseCode
+                        conn = opened
+                        cancelHandle = currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion { cause ->
+                            if (cause != null) runCatching { opened.disconnect() }
+                        }
+                        OutputStreamWriter(opened.outputStream, Charsets.UTF_8).use { writer ->
+                            writer.write(payload)
+                            writer.flush()
+                        }
+
+                        val code = opened.responseCode
                         if (code !in 200..299) {
-                            val errBody = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                            throw GeminiApiHttpException(code, extractProviderErrorMessage(provider, code, errBody))
-                        }
-                        BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { reader ->
-                            var line: String?
-                            while (reader.readLine().also { line = it } != null) {
-                                currentCoroutineContext().ensureActive()
-                                val trimmed = line?.trim().orEmpty()
-                                if (!trimmed.startsWith("data:")) continue
-                                val dataStr = trimmed.removePrefix("data:").trim()
-                                if (dataStr.isEmpty() || dataStr == "[DONE]") continue
+                            val errBody = readStreamText(opened.errorStream)
+                            val errMsg = parseErrorMessage(provider, errBody, code)
+                            val httpEx = GeminiApiHttpException(code, errMsg)
+                            lastError = httpEx
+                            onAttemptFailed?.invoke(modelId, code, errMsg)
+                            Log.w(
+                                EXT_AI_TAG,
+                                "Streaming ${provider.displayNameEn} ($modelId) HTTP $code: ${AiSecretRedactor.redact(errMsg)}"
+                            )
 
-                                val parsedDelta = when (provider) {
-                                    AiProvider.GROQ, AiProvider.OPENROUTER, AiProvider.OPENAI, AiProvider.DEEPSEEK ->
-                                        parseOpenAiSseDelta(dataStr)
-                                    AiProvider.ANTHROPIC -> parseAnthropicSseDelta(dataStr)
-                                    AiProvider.GEMINI -> null
-                                } ?: continue
-
-                                if (parsedDelta.modelVersion.isNotBlank()) {
-                                    reportedModel = parsedDelta.modelVersion
+                            // HTTP 400 streaming compatibility fallbacks
+                            if (code == 400 && schemaFallbackCount < 2) {
+                                if (includeStreamOptions) {
+                                    includeStreamOptions = false
+                                    schemaFallbackCount++
+                                    continue
                                 }
-                                usage = mergeStreamUsage(usage, parsedDelta)
-
-                                if (parsedDelta.textDelta.isNotEmpty()) {
-                                    if (!emittedAny) {
-                                        runCatching { conn.readTimeout = STREAM_ACTIVE_READ_TIMEOUT_MS }
-                                    }
-                                    emittedAny = true
-                                    accumulated.append(parsedDelta.textDelta)
-                                    emit(accumulated.toString())
+                                if (allowMultimodal) {
+                                    allowMultimodal = false
+                                    schemaFallbackCount++
+                                    continue
                                 }
                             }
+                            if (code == 401 || code == 403) {
+                                keyInvalid = true
+                                if (hasNextKey) break else throw httpEx
+                            }
+                            if (code == 413 || code == 400) {
+                                throw httpEx
+                            }
+                            if (code == 429 || code == 404) {
+                                if (code == 429) keyHitQuota = true
+                                if (!hasNextKey || code == 404) {
+                                    AiFallbackPolicy.markModelExhausted(
+                                        modelId = modelId,
+                                        errorMessage = errMsg,
+                                        isDailyOrUnavailable = code == 404,
+                                        isUnavailable404 = code == 404
+                                    )
+                                }
+                                break
+                            }
+                            if (AiRetryPolicy.isTransientServerStatus(code)) {
+                                keyHitOverload = true
+                                if (transientRetries < AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES) {
+                                    val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(transientRetries)
+                                    transientRetries++
+                                    if (backoffMs > 0L) delay(backoffMs)
+                                    continue
+                                }
+                                AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
+                                break
+                            }
+                            throw httpEx
                         }
+
+                        markKeyHealthy(cleanKey)
+                        var streamEmbeddedError: GeminiApiHttpException? = null
+                        SseEventStreamParser.readEvents(opened.inputStream) { sseEvent ->
+                            val jsonStr = sseEvent.data
+                            val obj = runCatching { JSONObject(jsonStr) }.getOrNull() ?: return@readEvents
+
+                            // Check for in-stream JSON error frame (OpenRouter / Groq / Anthropic)
+                            parseEmbeddedErrorPayload(provider, obj)?.let { embedded ->
+                                streamEmbeddedError = embedded
+                                return@readEvents
+                            }
+
+                            val delta = if (provider == AiProvider.ANTHROPIC) {
+                                parseAnthropicSseDelta(obj, sseEvent.eventType)
+                            } else {
+                                parseOpenAiSseDelta(obj)
+                            } ?: return@readEvents
+
+                            if (delta.modelVersion.isNotEmpty()) reportedModel = delta.modelVersion
+                            if (delta.finishReason.isNotEmpty()) latestFinishReason = delta.finishReason
+                            if (delta.usage != null) latestUsage = mergeUsage(latestUsage, delta.usage)
+                            if (delta.textPiece.isNotEmpty()) {
+                                emittedAny = true
+                                accumulated.append(delta.textPiece)
+                                emit(accumulated.toString())
+                            }
+                        }
+
+                        if (streamEmbeddedError != null) {
+                            val embedded = streamEmbeddedError!!
+                            if (emittedAny && accumulated.isNotBlank()) {
+                                throw AiStreamingInterruptedException(
+                                    partialText = accumulated.toString(),
+                                    provider = provider,
+                                    modelId = modelId,
+                                    reason = "HTTP ${embedded.statusCode}",
+                                    cause = embedded
+                                )
+                            }
+                            lastError = embedded
+                            onAttemptFailed?.invoke(modelId, embedded.statusCode, embedded.message)
+                            if (AiRetryPolicy.isTransientServerStatus(embedded.statusCode) &&
+                                transientRetries < AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES
+                            ) {
+                                val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(transientRetries)
+                                transientRetries++
+                                if (backoffMs > 0L) delay(backoffMs)
+                                continue
+                            }
+                            if (AiRetryPolicy.isPermanentNonRetryableStatus(embedded.statusCode)) {
+                                throw embedded
+                            }
+                            break
+                        }
+
+                        if (accumulated.isNotBlank()) {
+                            AiFallbackPolicy.markModelHealthy(modelId)
+                            val actualModel = reportedModel.ifBlank { modelId }
+                            val wasFallback = !modelId.equals(primaryRequestedModel, ignoreCase = true)
+                            val normalizedFinish = normalizeFinishReason(latestFinishReason)
+                            onCompleted(
+                                actualModel,
+                                latestUsage.copy(
+                                    finishReason = normalizedFinish,
+                                    requestedModelId = primaryRequestedModel.ifBlank { modelId },
+                                    actualModelVersion = actualModel,
+                                    wasFallback = wasFallback
+                                )
+                            )
+                            succeeded = true
+                            break
+                        } else {
+                            val emptyMsg = "${provider.displayNameEn} ($modelId) returned an empty stream."
+                            onAttemptFailed?.invoke(modelId, code, emptyMsg)
+                            lastError = IllegalStateException(emptyMsg)
+                            break
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: AiStreamingInterruptedException) {
+                        throw e
+                    } catch (e: GeminiApiHttpException) {
+                        lastError = e
+                        if (emittedAny && accumulated.isNotBlank()) {
+                            throw AiStreamingInterruptedException(
+                                partialText = accumulated.toString(),
+                                provider = provider,
+                                modelId = modelId,
+                                reason = "HTTP ${e.statusCode}",
+                                cause = e
+                            )
+                        }
+                        if (AiRetryPolicy.isPermanentNonRetryableStatus(e.statusCode)) throw e
+                        break
+                    } catch (e: SocketTimeoutException) {
+                        lastError = e
+                        keyHitOverload = true
+                        onAttemptFailed?.invoke(modelId, 408, "SocketTimeoutException: ${e.localizedMessage ?: "timed out"}")
+                        if (emittedAny && accumulated.isNotBlank()) {
+                            throw AiStreamingInterruptedException(
+                                partialText = accumulated.toString(),
+                                provider = provider,
+                                modelId = modelId,
+                                reason = "StreamTimeout",
+                                cause = e
+                            )
+                        }
+                        if (transientRetries < AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES) {
+                            val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(transientRetries)
+                            transientRetries++
+                            if (backoffMs > 0L) delay(backoffMs)
+                            continue
+                        }
+                        AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
+                        break
+                    } catch (e: Exception) {
+                        lastError = e
+                        onAttemptFailed?.invoke(modelId, null, AiSecretRedactor.redact(e.localizedMessage ?: e.javaClass.simpleName))
+                        if (emittedAny && accumulated.isNotBlank()) {
+                            // Mid-stream disconnect: preserve all valid partial text cleanly!
+                            throw AiStreamingInterruptedException(
+                                partialText = accumulated.toString(),
+                                provider = provider,
+                                modelId = modelId,
+                                reason = e.javaClass.simpleName,
+                                cause = e
+                            )
+                        }
+                        val isOfflineOrDns = e is java.net.UnknownHostException || e is java.net.ConnectException
+                        if (isOfflineOrDns) throw e
+                        break
                     } finally {
                         cancelHandle?.dispose()
-                        conn.disconnect()
-                    }
-
-                    if (accumulated.isNotBlank()) {
-                        GeminiDirectRestClient.markKeyHealthy(activeKey)
-                        AiFallbackPolicy.markModelHealthy(modelId)
-                        val resolution = AiFallbackPolicy.resolveExecutionMetadata(
-                            requestedModelId = requestedModelId,
-                            attemptedModelId = modelId,
-                            reportedModelVersion = reportedModel
-                        )
-                        val finalUsage = usage.copy(
-                            totalTokens = if (usage.totalTokens > 0) usage.totalTokens else (usage.promptTokens + usage.outputTokens),
-                            requestedModelId = resolution.requestedModelId,
-                            actualModelVersion = resolution.actualModelId,
-                            wasFallback = resolution.wasFallback,
-                            wasRouted = resolution.wasRouted,
-                            routingNote = resolution.routingNote
-                        )
-                        onCompleted?.invoke(resolution.actualModelId, finalUsage)
-                        succeeded = true
-                    } else {
-                        throw IllegalStateException("${provider.shortBadge} ($modelId) returned an empty stream.")
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (emittedAny && accumulated.isNotBlank()) {
-                        // Partial stream already delivered to caller; surface so StudyAiService can seamlessly continue
-                        throw e
-                    }
-                    lastError = e
-                    val statusCode = (e as? GeminiApiHttpException)?.statusCode
-                    onAttemptFailed?.invoke(modelId, statusCode, e.message.orEmpty())
-                    Log.w(EXT_AI_TAG, "${provider.shortBadge} stream failed on $modelId (http=$statusCode): ${e.message}")
-
-                    if (statusCode == 401 || statusCode == 403) {
-                        keyHitQuotaOrAuth = true
-                        if (keyIndex < orderedKeys.lastIndex) break else throw e
-                    }
-                    if (statusCode == 404) {
-                        AiFallbackPolicy.markModelExhausted(modelId, e.message.orEmpty(), isDailyOrUnavailable = true, isUnavailable404 = true)
-                    } else if (statusCode == 429 || statusCode == 402) {
-                        AiFallbackPolicy.markModelExhausted(modelId, e.message.orEmpty())
-                        keyHitQuotaOrAuth = true
-                    } else if (statusCode in listOf(500, 502, 503, 504, 529) || e is SocketTimeoutException) {
-                        AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
+                        cancelHandle = null
+                        conn?.disconnect()
+                        conn = null
                     }
                 }
-
-                if (succeeded) return@flow
+                if (succeeded || keyInvalid) break
             }
-            if (keyHitQuotaOrAuth && orderedKeys.size > 1) {
-                GeminiDirectRestClient.markKeyTemporarilyCoolingDown(activeKey)
+            if (succeeded) break
+            if (hasNextKey) {
+                when {
+                    keyInvalid || keyHitQuota -> markKeyCoolingDown(cleanKey, KEY_QUOTA_COOLDOWN_MS)
+                    keyHitOverload -> markKeyCoolingDown(cleanKey, KEY_OVERLOAD_COOLDOWN_MS)
+                }
             }
         }
-        throw lastError ?: IllegalStateException("${provider.displayNameEn} streaming request failed.")
+
+        if (!succeeded) {
+            throw lastError ?: IllegalStateException("${provider.displayNameEn} streaming failed.")
+        }
     }.flowOn(Dispatchers.IO)
 
-    // ─────────────────────────────────────────────────────────────────────────────
-    // OpenAI / DeepSeek (Chat Completions) implementation
-    // ─────────────────────────────────────────────────────────────────────────────
+    // ─── Per-Provider Endpoint & Auth Builders ──────────────────────────────────
 
-    private fun executeOpenAiCompatibleUnary(
-        provider: AiProvider,
-        apiKey: String,
-        modelId: String,
-        inlineParts: List<RestInlinePart>,
-        prompt: String,
-        expectJson: Boolean,
-        readTimeoutMs: Int,
-        maxOutputTokens: Int
-    ): RestGenerateResult {
-        val endpoint = when (provider) {
-            AiProvider.GROQ -> "$GROQ_BASE_URL/chat/completions"
-            AiProvider.OPENROUTER -> "$OPENROUTER_BASE_URL/chat/completions"
-            AiProvider.OPENAI -> "$OPENAI_BASE_URL/chat/completions"
-            else -> "$DEEPSEEK_BASE_URL/chat/completions"
+    internal fun buildGenerationEndpoint(provider: AiProvider): String {
+        val baseUrl = resolveBaseUrl(provider)
+        return when (provider) {
+            AiProvider.OPENAI, AiProvider.GROQ, AiProvider.OPENROUTER, AiProvider.DEEPSEEK ->
+                "$baseUrl/chat/completions"
+            AiProvider.ANTHROPIC -> "$baseUrl/messages"
+            AiProvider.GEMINI -> error("Gemini uses GeminiDirectRestClient")
         }
-        val useJsonResponseFormat = expectJson &&
-            !modelId.contains("reasoner", ignoreCase = true) &&
-            !modelId.equals("openrouter/free", ignoreCase = true)
-        val primaryBody = buildOpenAiCompatiblePayload(
-            provider = provider,
-            modelId = modelId,
-            inlineParts = inlineParts,
-            prompt = prompt,
-            expectJson = useJsonResponseFormat,
-            stream = false,
-            maxOutputTokens = maxOutputTokens
-        )
-        return try {
-            val rawResponse = postJson(endpoint, provider, apiKey, primaryBody.toString(), readTimeoutMs)
-            parseOpenAiUnaryResponse(rawResponse, modelId)
-        } catch (httpErr: GeminiApiHttpException) {
-            // If strict JSON response_format caused HTTP 400 on a provider/model variant, retry once without it
-            if (httpErr.statusCode == 400 && useJsonResponseFormat) {
-                val fallbackBody = buildOpenAiCompatiblePayload(
-                    provider = provider,
-                    modelId = modelId,
-                    inlineParts = inlineParts,
-                    prompt = prompt,
-                    expectJson = false,
-                    stream = false,
-                    maxOutputTokens = maxOutputTokens
-                )
-                val rawResponse = postJson(endpoint, provider, apiKey, fallbackBody.toString(), readTimeoutMs)
-                parseOpenAiUnaryResponse(rawResponse, modelId)
-            } else {
-                throw httpErr
+    }
+
+    private fun applyAuthHeaders(conn: HttpURLConnection, provider: AiProvider, cleanKey: String) {
+        when (provider) {
+            AiProvider.OPENAI, AiProvider.GROQ, AiProvider.DEEPSEEK -> {
+                conn.setRequestProperty("Authorization", "Bearer $cleanKey")
+            }
+            AiProvider.OPENROUTER -> {
+                conn.setRequestProperty("Authorization", "Bearer $cleanKey")
+                conn.setRequestProperty("HTTP-Referer", "https://scholarai.app")
+                conn.setRequestProperty("X-Title", "ScholarAI")
+            }
+            AiProvider.ANTHROPIC -> {
+                conn.setRequestProperty("x-api-key", cleanKey)
+                conn.setRequestProperty("anthropic-version", ANTHROPIC_API_VERSION)
+            }
+            AiProvider.GEMINI -> {
+                conn.setRequestProperty("x-goog-api-key", cleanKey)
             }
         }
+    }
+
+    // ─── Per-Provider Request Builders (HTTP 400 Prevention) ──────────────────────
+
+    internal fun buildProviderPayload(
+        provider: AiProvider,
+        modelId: String,
+        inlineParts: List<RestInlinePart>,
+        textPrompt: String,
+        systemInstruction: String? = null,
+        conversationHistory: List<ProviderChatMessage> = emptyList(),
+        stream: Boolean,
+        includeStreamOptions: Boolean,
+        useJsonObjectFormat: Boolean,
+        maxOutputTokens: Int
+    ): String = when (provider) {
+        AiProvider.ANTHROPIC -> buildAnthropicPayload(
+            modelId = modelId,
+            inlineParts = inlineParts,
+            textPrompt = textPrompt,
+            systemInstruction = systemInstruction,
+            conversationHistory = conversationHistory,
+            stream = stream,
+            maxOutputTokens = maxOutputTokens
+        )
+        AiProvider.OPENAI, AiProvider.GROQ, AiProvider.OPENROUTER, AiProvider.DEEPSEEK ->
+            buildOpenAiCompatiblePayload(
+                provider = provider,
+                modelId = modelId,
+                inlineParts = inlineParts,
+                textPrompt = textPrompt,
+                systemInstruction = systemInstruction,
+                conversationHistory = conversationHistory,
+                stream = stream,
+                includeStreamOptions = includeStreamOptions,
+                useJsonObjectFormat = useJsonObjectFormat,
+                maxOutputTokens = maxOutputTokens
+            )
+        AiProvider.GEMINI -> error("Gemini uses GeminiDirectRestClient")
     }
 
     internal fun buildOpenAiCompatiblePayload(
         provider: AiProvider,
         modelId: String,
         inlineParts: List<RestInlinePart>,
-        prompt: String,
-        expectJson: Boolean,
+        textPrompt: String,
+        systemInstruction: String? = null,
+        conversationHistory: List<ProviderChatMessage> = emptyList(),
         stream: Boolean,
+        includeStreamOptions: Boolean = false,
+        useJsonObjectFormat: Boolean = false,
         maxOutputTokens: Int
-    ): JSONObject {
-        val messages = JSONArray()
-        val isReasoner = modelId.contains("reasoner", ignoreCase = true)
-        if (expectJson) {
-            messages.put(
-                JSONObject()
-                    .put("role", "system")
-                    .put("content", "Return ONLY one valid raw JSON object matching the user's schema. Never wrap in markdown code fences or add extra commentary.")
-            )
-        }
-
-        val modelSupportsVision = GeminiModelOption.findExactOrNull(modelId)?.supportsVision
-            ?: (provider == AiProvider.OPENAI || provider == AiProvider.OPENROUTER)
-        val imageParts = if (modelSupportsVision) {
-            inlineParts.filter { it.mimeType.startsWith("image/", ignoreCase = true) && it.bytes.isNotEmpty() }
+    ): String {
+        val modelOption = GeminiModelOption.findExactOrNull(modelId)
+        val profile = compatibilityProfile(provider, modelId)
+        val supportsVision = modelOption?.supportsVision ?: (provider == AiProvider.OPENAI)
+        val imageParts = if (supportsVision) {
+            inlineParts.filter { part ->
+                val mime = normalizeMimeType(part.mimeType)
+                part.bytes.isNotEmpty() && mime in SUPPORTED_IMAGE_MIME_TYPES
+            }
         } else {
-            // Text-only models (e.g. DeepSeek, Groq Llama 3.3/3.1, Qwen text) receive extracted PDF text cleanly
             emptyList()
         }
 
+        val messages = JSONArray()
+        val cleanSystem = systemInstruction?.trim().orEmpty()
+        if (cleanSystem.isNotEmpty()) {
+            messages.put(JSONObject().put("role", "system").put("content", cleanSystem))
+        }
+
+        // Preserve valid non-empty prior conversation turns with normalized roles
+        for (turn in conversationHistory) {
+            val content = turn.content.trim()
+            if (content.isEmpty()) continue
+            val role = when (turn.role.trim().lowercase()) {
+                "assistant", "model", "tutor" -> "assistant"
+                else -> "user"
+            }
+            messages.put(JSONObject().put("role", role).put("content", content))
+        }
+
+        val safePrompt = sanitizePrompt(textPrompt, hasInlineParts = imageParts.isNotEmpty())
         val userMsg = JSONObject().put("role", "user")
-        if (imageParts.isNotEmpty()) {
+        if (imageParts.isEmpty()) {
+            userMsg.put("content", safePrompt)
+        } else {
             val contentArr = JSONArray()
-            for (img in imageParts) {
-                if (!img.label.isNullOrBlank()) {
-                    contentArr.put(JSONObject().put("type", "text").put("text", img.label))
+            for (part in imageParts) {
+                val normalizedMime = normalizeMimeType(part.mimeType)
+                if (!part.label.isNullOrBlank()) {
+                    contentArr.put(JSONObject().put("type", "text").put("text", part.label.trim()))
                 }
-                val dataUrl = "data:${img.mimeType};base64,${encodeBase64NoWrap(img.bytes)}"
+                val b64 = Base64.encodeToString(part.bytes, Base64.NO_WRAP)
                 contentArr.put(
                     JSONObject()
                         .put("type", "image_url")
-                        .put("image_url", JSONObject().put("url", dataUrl))
+                        .put(
+                            "image_url",
+                            JSONObject().put("url", "data:$normalizedMime;base64,$b64")
+                        )
                 )
             }
-            contentArr.put(JSONObject().put("type", "text").put("text", prompt))
+            contentArr.put(JSONObject().put("type", "text").put("text", safePrompt))
             userMsg.put("content", contentArr)
-        } else {
-            userMsg.put("content", prompt)
         }
         messages.put(userMsg)
 
-        return JSONObject().apply {
-            put("model", modelId)
-            put("messages", messages)
-            put("max_tokens", maxOutputTokens.coerceIn(512, 8_192))
-            if (stream) {
-                put("stream", true)
-                put("stream_options", JSONObject().put("include_usage", true))
-            }
-            if (expectJson && !isReasoner) {
-                put("response_format", JSONObject().put("type", "json_object"))
-            }
+        val safeMaxTokens = maxOutputTokens.coerceIn(16, profile.maxTokensCeiling)
+        val root = JSONObject()
+            .put("model", modelId)
+            .put("messages", messages)
+            .put("max_tokens", safeMaxTokens)
+            .put("stream", stream)
+
+        if (stream && includeStreamOptions && profile.supportsStreamOptions) {
+            root.put("stream_options", JSONObject().put("include_usage", true))
         }
-    }
-
-    internal fun parseOpenAiUnaryResponse(rawJson: String, fallbackModelId: String): RestGenerateResult {
-        val root = JSONObject(rawJson)
-        val modelUsed = root.optString("model").trim().ifBlank { fallbackModelId }
-        val choices = root.optJSONArray("choices")
-        val firstChoice = choices?.optJSONObject(0)
-        val message = firstChoice?.optJSONObject("message")
-        val contentText = message?.optString("content")?.trim().orEmpty()
-        if (contentText.isBlank()) {
-            throw IllegalStateException("Model ($modelUsed) returned an empty response.")
+        if (!stream && useJsonObjectFormat && profile.supportsJsonObjectFormat) {
+            root.put("response_format", JSONObject().put("type", "json_object"))
         }
-        val finishReason = normalizeFinishReason(firstChoice?.optString("finish_reason").orEmpty())
-        val usageObj = root.optJSONObject("usage")
-        val promptTokens = usageObj?.optInt("prompt_tokens", 0) ?: 0
-        val completionTokens = usageObj?.optInt("completion_tokens", 0) ?: 0
-        val totalTokens = usageObj?.optInt("total_tokens", 0)?.takeIf { it > 0 } ?: (promptTokens + completionTokens)
-        val reasoningTokens = usageObj?.optJSONObject("completion_tokens_details")?.optInt("reasoning_tokens", 0) ?: 0
-        val cachedTokens = usageObj?.optJSONObject("prompt_tokens_details")?.optInt("cached_tokens", 0)
-            ?: usageObj?.optInt("prompt_cache_hit_tokens", 0)
-            ?: 0
-
-        return RestGenerateResult(
-            text = contentText,
-            modelUsed = modelUsed,
-            usage = RestUsage(
-                promptTokens = promptTokens,
-                outputTokens = completionTokens,
-                totalTokens = totalTokens,
-                usageMetadataAvailable = usageObj != null,
-                finishReason = finishReason,
-                thoughtsTokens = reasoningTokens,
-                cachedContentTokens = cachedTokens
-            )
-        )
-    }
-
-    // ─────────────────────────────────────────────────────────────────────────────
-    // Anthropic Claude (Messages API) implementation
-    // ─────────────────────────────────────────────────────────────────────────────
-
-    private fun executeAnthropicUnary(
-        apiKey: String,
-        modelId: String,
-        inlineParts: List<RestInlinePart>,
-        prompt: String,
-        expectJson: Boolean,
-        readTimeoutMs: Int,
-        maxOutputTokens: Int
-    ): RestGenerateResult {
-        val body = buildAnthropicPayload(
-            modelId = modelId,
-            inlineParts = inlineParts,
-            prompt = prompt,
-            expectJson = expectJson,
-            stream = false,
-            maxOutputTokens = maxOutputTokens
-        )
-        val rawResponse = postJson("$ANTHROPIC_BASE_URL/messages", AiProvider.ANTHROPIC, apiKey, body.toString(), readTimeoutMs)
-        return parseAnthropicUnaryResponse(rawResponse, modelId)
+        return root.toString()
     }
 
     internal fun buildAnthropicPayload(
         modelId: String,
         inlineParts: List<RestInlinePart>,
-        prompt: String,
-        expectJson: Boolean,
+        textPrompt: String,
+        systemInstruction: String? = null,
+        conversationHistory: List<ProviderChatMessage> = emptyList(),
         stream: Boolean,
         maxOutputTokens: Int
-    ): JSONObject {
-        val contentBlocks = JSONArray()
+    ): String {
+        val profile = compatibilityProfile(AiProvider.ANTHROPIC, modelId)
+        val messages = JSONArray()
+
+        // Anthropic requires strict alternating user/assistant messages starting with user
+        val sanitizedTurns = mutableListOf<Pair<String, String>>()
+        for (turn in conversationHistory) {
+            val content = turn.content.trim()
+            if (content.isEmpty()) continue
+            val role = when (turn.role.trim().lowercase()) {
+                "assistant", "model", "tutor" -> "assistant"
+                else -> "user"
+            }
+            if (sanitizedTurns.isEmpty() && role == "assistant") continue
+            if (sanitizedTurns.isNotEmpty() && sanitizedTurns.last().first == role) {
+                val prev = sanitizedTurns.removeAt(sanitizedTurns.lastIndex)
+                sanitizedTurns.add(role to "${prev.second}\n\n$content")
+            } else {
+                sanitizedTurns.add(role to content)
+            }
+        }
+        for ((role, content) in sanitizedTurns) {
+            messages.put(JSONObject().put("role", role).put("content", content))
+        }
+
+        val contentArr = JSONArray()
         for (part in inlineParts) {
             if (part.bytes.isEmpty()) continue
-            val mime = part.mimeType.trim().lowercase()
-            if (!part.label.isNullOrBlank()) {
-                contentBlocks.put(JSONObject().put("type", "text").put("text", part.label))
-            }
+            val mime = normalizeMimeType(part.mimeType)
             when {
-                mime == "image/jpeg" || mime == "image/png" || mime == "image/gif" || mime == "image/webp" -> {
-                    contentBlocks.put(
-                        JSONObject()
-                            .put("type", "image")
-                            .put(
-                                "source",
-                                JSONObject()
-                                    .put("type", "base64")
-                                    .put("media_type", mime)
-                                    .put("data", encodeBase64NoWrap(part.bytes))
-                            )
-                    )
-                }
                 mime == "application/pdf" -> {
-                    contentBlocks.put(
+                    if (!part.label.isNullOrBlank()) {
+                        contentArr.put(JSONObject().put("type", "text").put("text", part.label.trim()))
+                    }
+                    val b64 = Base64.encodeToString(part.bytes, Base64.NO_WRAP)
+                    contentArr.put(
                         JSONObject()
                             .put("type", "document")
                             .put(
@@ -672,239 +1045,283 @@ object ExternalAiProvidersClient {
                                 JSONObject()
                                     .put("type", "base64")
                                     .put("media_type", "application/pdf")
-                                    .put("data", encodeBase64NoWrap(part.bytes))
+                                    .put("data", b64)
+                            )
+                    )
+                }
+                mime in SUPPORTED_IMAGE_MIME_TYPES -> {
+                    if (!part.label.isNullOrBlank()) {
+                        contentArr.put(JSONObject().put("type", "text").put("text", part.label.trim()))
+                    }
+                    val b64 = Base64.encodeToString(part.bytes, Base64.NO_WRAP)
+                    contentArr.put(
+                        JSONObject()
+                            .put("type", "image")
+                            .put(
+                                "source",
+                                JSONObject()
+                                    .put("type", "base64")
+                                    .put("media_type", mime)
+                                    .put("data", b64)
                             )
                     )
                 }
             }
         }
-        contentBlocks.put(JSONObject().put("type", "text").put("text", prompt))
 
-        val messages = JSONArray().put(
-            JSONObject()
-                .put("role", "user")
-                .put("content", contentBlocks)
-        )
+        val safePrompt = sanitizePrompt(textPrompt, hasInlineParts = contentArr.length() > 0)
+        contentArr.put(JSONObject().put("type", "text").put("text", safePrompt))
 
-        return JSONObject().apply {
-            put("model", modelId)
-            put("max_tokens", maxOutputTokens.coerceIn(512, 8_192))
-            if (expectJson) {
-                put("system", "Return ONLY one valid raw JSON object matching the user's schema. Never wrap in markdown code fences or add extra commentary.")
+        // If the last history message was also "user", merge cleanly to satisfy Anthropic alternating roles
+        if (messages.length() > 0 && messages.optJSONObject(messages.length() - 1)?.optString("role") == "user") {
+            val prevText = messages.optJSONObject(messages.length() - 1)?.optString("content").orEmpty()
+            messages.remove(messages.length() - 1)
+            val mergedArr = JSONArray()
+            if (prevText.isNotBlank()) {
+                mergedArr.put(JSONObject().put("type", "text").put("text", prevText))
             }
-            if (stream) {
-                put("stream", true)
+            for (i in 0 until contentArr.length()) {
+                mergedArr.put(contentArr.get(i))
             }
-            put("messages", messages)
+            messages.put(JSONObject().put("role", "user").put("content", mergedArr))
+        } else {
+            messages.put(JSONObject().put("role", "user").put("content", contentArr))
+        }
+
+        val safeMaxTokens = maxOutputTokens.coerceIn(16, profile.maxTokensCeiling)
+        val root = JSONObject()
+            .put("model", modelId)
+            .put("max_tokens", safeMaxTokens)
+            .put("messages", messages)
+            .put("stream", stream)
+
+        val cleanSystem = systemInstruction?.trim().orEmpty()
+        if (cleanSystem.isNotEmpty()) {
+            root.put("system", cleanSystem)
+        }
+        return root.toString()
+    }
+
+    private fun normalizeMimeType(raw: String): String {
+        val lower = raw.trim().lowercase()
+        return if (lower == "image/jpg") "image/jpeg" else lower
+    }
+
+    private fun sanitizePrompt(rawPrompt: String, hasInlineParts: Boolean): String {
+        val trimmed = rawPrompt.trim()
+        if (trimmed.isNotEmpty()) return rawPrompt
+        return if (hasInlineParts) {
+            "Analyze the attached content clearly."
+        } else {
+            "Hello."
         }
     }
 
-    internal fun parseAnthropicUnaryResponse(rawJson: String, fallbackModelId: String): RestGenerateResult {
-        val root = JSONObject(rawJson)
-        val modelUsed = root.optString("model").trim().ifBlank { fallbackModelId }
+    // ─── Response & SSE Delta Parsers ───────────────────────────────────────────
+
+    internal data class ParsedSseDelta(
+        val textPiece: String = "",
+        val finishReason: String = "",
+        val modelVersion: String = "",
+        val usage: RestUsage? = null
+    )
+
+    private fun parseEmbeddedErrorPayload(provider: AiProvider, obj: JSONObject): GeminiApiHttpException? {
+        val errObj = obj.optJSONObject("error") ?: return null
+        val message = errObj.optString("message").ifBlank { errObj.toString() }.trim()
+        val rawCode = errObj.optInt("code", 0).takeIf { it in 400..599 }
+            ?: errObj.optString("status").toIntOrNull()?.takeIf { it in 400..599 }
+            ?: 500
+        return GeminiApiHttpException(
+            rawCode,
+            "HTTP $rawCode (${provider.displayNameEn}): ${AiSecretRedactor.redact(message)}"
+        )
+    }
+
+    internal fun parseOpenAiUnaryResponse(root: JSONObject): Triple<String, RestUsage, String> {
+        val model = root.optString("model", "").trim()
+        val choices = root.optJSONArray("choices")
+        val first = choices?.optJSONObject(0)
+        val finishReason = normalizeFinishReason(first?.optString("finish_reason", "").orEmpty())
+        val msg = first?.optJSONObject("message")
+        val content = extractOpenAiMessageContent(msg)
+        val usageObj = root.optJSONObject("usage")
+        val usage = parseOpenAiUsage(usageObj, finishReason)
+        return Triple(content, usage, model)
+    }
+
+    private fun extractOpenAiMessageContent(msg: JSONObject?): String {
+        if (msg == null) return ""
+        val raw = msg.opt("content")
+        return when (raw) {
+            is String -> raw
+            is JSONArray -> buildString {
+                for (i in 0 until raw.length()) {
+                    val part = raw.optJSONObject(i) ?: continue
+                    val t = part.optString("text", "")
+                    if (t.isNotEmpty()) append(t)
+                }
+            }
+            else -> ""
+        }
+    }
+
+    internal fun parseAnthropicUnaryResponse(root: JSONObject): Triple<String, RestUsage, String> {
+        val model = root.optString("model", "").trim()
+        val stopReason = normalizeFinishReason(root.optString("stop_reason", ""))
         val contentArr = root.optJSONArray("content")
-        val textBuilder = StringBuilder()
+        val sb = StringBuilder()
         if (contentArr != null) {
             for (i in 0 until contentArr.length()) {
                 val block = contentArr.optJSONObject(i) ?: continue
                 if (block.optString("type") == "text") {
-                    textBuilder.append(block.optString("text"))
+                    sb.append(block.optString("text", ""))
                 }
             }
         }
-        val contentText = textBuilder.toString().trim()
-        if (contentText.isBlank()) {
-            throw IllegalStateException("Claude ($modelUsed) returned an empty response.")
-        }
-        val finishReason = normalizeFinishReason(root.optString("stop_reason"))
-        val usageObj = root.optJSONObject("usage")
-        val inputTokens = usageObj?.optInt("input_tokens", 0) ?: 0
-        val outputTokens = usageObj?.optInt("output_tokens", 0) ?: 0
-        val cachedTokens = usageObj?.optInt("cache_read_input_tokens", 0) ?: 0
-
-        return RestGenerateResult(
-            text = contentText,
-            modelUsed = modelUsed,
-            usage = RestUsage(
-                promptTokens = inputTokens,
-                outputTokens = outputTokens,
-                totalTokens = inputTokens + outputTokens,
-                usageMetadataAvailable = usageObj != null,
-                finishReason = finishReason,
-                cachedContentTokens = cachedTokens
-            )
-        )
+        val usage = parseAnthropicUsage(root.optJSONObject("usage"), stopReason)
+        return Triple(sb.toString(), usage, model)
     }
 
-    // ─────────────────────────────────────────────────────────────────────────────
-    // SSE Delta Parsers (tested directly in JVM unit tests)
-    // ─────────────────────────────────────────────────────────────────────────────
-
-    internal data class ParsedSseDelta(
-        val textDelta: String = "",
-        val modelVersion: String = "",
-        val finishReason: String = "",
-        val promptTokens: Int = 0,
-        val outputTokens: Int = 0,
-        val totalTokens: Int = 0,
-        val reasoningTokens: Int = 0,
-        val cachedTokens: Int = 0,
-        val hasUsage: Boolean = false
-    )
-
-    internal fun parseOpenAiSseDelta(jsonPayload: String): ParsedSseDelta? {
-        val obj = runCatching { JSONObject(jsonPayload) }.getOrNull() ?: return null
-        val model = obj.optString("model").trim()
+    internal fun parseOpenAiSseDelta(obj: JSONObject): ParsedSseDelta? {
+        val model = obj.optString("model", "").trim()
         val choices = obj.optJSONArray("choices")
-        val firstChoice = choices?.optJSONObject(0)
-        val delta = firstChoice?.optJSONObject("delta")
-        val text = if (delta != null && !delta.isNull("content")) delta.optString("content", "") else ""
-        val finishReason = if (firstChoice != null && !firstChoice.isNull("finish_reason")) {
-            normalizeFinishReason(firstChoice.optString("finish_reason", ""))
-        } else {
-            ""
+        val first = choices?.optJSONObject(0)
+        val deltaObj = first?.optJSONObject("delta")
+        val piece = when {
+            deltaObj != null && !deltaObj.isNull("content") -> deltaObj.optString("content", "")
+            else -> ""
         }
-        val usageObj = if (!obj.isNull("usage")) obj.optJSONObject("usage") else null
+        val finish = first?.takeIf { !it.isNull("finish_reason") }?.optString("finish_reason", "").orEmpty()
+        val usageObj = obj.optJSONObject("usage")
+        val usage = if (usageObj != null) parseOpenAiUsage(usageObj, finish) else null
+        if (piece.isEmpty() && finish.isEmpty() && usage == null && model.isEmpty()) return null
         return ParsedSseDelta(
-            textDelta = text,
+            textPiece = piece,
+            finishReason = finish,
             modelVersion = model,
-            finishReason = finishReason,
-            promptTokens = usageObj?.optInt("prompt_tokens", 0) ?: 0,
-            outputTokens = usageObj?.optInt("completion_tokens", 0) ?: 0,
-            totalTokens = usageObj?.optInt("total_tokens", 0) ?: 0,
-            reasoningTokens = usageObj?.optJSONObject("completion_tokens_details")?.optInt("reasoning_tokens", 0) ?: 0,
-            cachedTokens = usageObj?.optJSONObject("prompt_tokens_details")?.optInt("cached_tokens", 0)
-                ?: usageObj?.optInt("prompt_cache_hit_tokens", 0)
-                ?: 0,
-            hasUsage = usageObj != null
+            usage = usage
         )
     }
 
-    internal fun parseAnthropicSseDelta(jsonPayload: String): ParsedSseDelta? {
-        val obj = runCatching { JSONObject(jsonPayload) }.getOrNull() ?: return null
-        return when (obj.optString("type")) {
+    internal fun parseAnthropicSseDelta(obj: JSONObject, eventTypeHint: String = ""): ParsedSseDelta? {
+        val type = obj.optString("type", "").ifBlank { eventTypeHint }
+        return when (type) {
             "message_start" -> {
-                val msg = obj.optJSONObject("message")
-                val usage = msg?.optJSONObject("usage")
-                ParsedSseDelta(
-                    modelVersion = msg?.optString("model").orEmpty().trim(),
-                    promptTokens = usage?.optInt("input_tokens", 0) ?: 0,
-                    cachedTokens = usage?.optInt("cache_read_input_tokens", 0) ?: 0,
-                    hasUsage = usage != null
-                )
+                val msg = obj.optJSONObject("message") ?: return null
+                val model = msg.optString("model", "").trim()
+                val usage = parseAnthropicUsage(msg.optJSONObject("usage"), "")
+                ParsedSseDelta(modelVersion = model, usage = usage)
             }
             "content_block_delta" -> {
-                val delta = obj.optJSONObject("delta")
-                val text = if (delta?.optString("type") == "text_delta") delta.optString("text", "") else ""
-                ParsedSseDelta(textDelta = text)
+                val delta = obj.optJSONObject("delta") ?: return null
+                if (delta.optString("type") != "text_delta") return null
+                val text = delta.optString("text", "")
+                if (text.isEmpty()) null else ParsedSseDelta(textPiece = text)
             }
             "message_delta" -> {
                 val delta = obj.optJSONObject("delta")
-                val usage = obj.optJSONObject("usage")
-                ParsedSseDelta(
-                    finishReason = normalizeFinishReason(delta?.optString("stop_reason").orEmpty()),
-                    outputTokens = usage?.optInt("output_tokens", 0) ?: 0,
-                    hasUsage = usage != null
-                )
-            }
-            "error" -> {
-                val errMsg = obj.optJSONObject("error")?.optString("message").orEmpty().ifBlank { "Anthropic stream error" }
-                throw GeminiApiHttpException(500, "Claude stream error: $errMsg")
+                val stopReason = delta?.optString("stop_reason", "").orEmpty()
+                val usage = parseAnthropicUsage(obj.optJSONObject("usage"), stopReason)
+                ParsedSseDelta(finishReason = stopReason, usage = usage)
             }
             else -> null
         }
     }
 
-    private fun mergeStreamUsage(current: RestUsage, delta: ParsedSseDelta): RestUsage {
-        val nextPrompt = if (delta.promptTokens > 0) delta.promptTokens else current.promptTokens
-        val nextOutput = if (delta.outputTokens > 0) delta.outputTokens else current.outputTokens
-        val nextThoughts = if (delta.reasoningTokens > 0) delta.reasoningTokens else current.thoughtsTokens
-        val nextCached = if (delta.cachedTokens > 0) delta.cachedTokens else current.cachedContentTokens
-        val nextTotal = when {
-            delta.totalTokens > 0 -> delta.totalTokens
-            nextPrompt > 0 || nextOutput > 0 -> nextPrompt + nextOutput
-            else -> current.totalTokens
-        }
-        return current.copy(
-            promptTokens = nextPrompt,
-            outputTokens = nextOutput,
-            totalTokens = nextTotal,
-            thoughtsTokens = nextThoughts,
-            cachedContentTokens = nextCached,
-            usageMetadataAvailable = current.usageMetadataAvailable || delta.hasUsage,
-            finishReason = delta.finishReason.ifBlank { current.finishReason }
+    private fun parseOpenAiUsage(meta: JSONObject?, finishReason: String): RestUsage {
+        if (meta == null) return RestUsage(usageMetadataAvailable = false, finishReason = finishReason)
+        val prompt = meta.optInt("prompt_tokens", 0)
+        val output = meta.optInt("completion_tokens", 0)
+        val total = meta.optInt("total_tokens", prompt + output)
+        return RestUsage(
+            promptTokens = prompt,
+            outputTokens = output,
+            totalTokens = total,
+            usageMetadataAvailable = true,
+            finishReason = finishReason
         )
     }
 
-    internal fun normalizeFinishReason(rawReason: String): String = when (rawReason.trim().lowercase()) {
+    private fun parseAnthropicUsage(meta: JSONObject?, finishReason: String): RestUsage {
+        if (meta == null) return RestUsage(usageMetadataAvailable = false, finishReason = finishReason)
+        val prompt = meta.optInt("input_tokens", 0)
+        val output = meta.optInt("output_tokens", 0)
+        return RestUsage(
+            promptTokens = prompt,
+            outputTokens = output,
+            totalTokens = prompt + output,
+            usageMetadataAvailable = prompt > 0 || output > 0,
+            finishReason = finishReason
+        )
+    }
+
+    private fun mergeUsage(base: RestUsage, incoming: RestUsage): RestUsage {
+        val prompt = if (incoming.promptTokens > 0) incoming.promptTokens else base.promptTokens
+        val output = if (incoming.outputTokens > 0) incoming.outputTokens else base.outputTokens
+        val total = if (incoming.totalTokens > 0) incoming.totalTokens else (prompt + output)
+        return base.copy(
+            promptTokens = prompt,
+            outputTokens = output,
+            totalTokens = total,
+            usageMetadataAvailable = base.usageMetadataAvailable || incoming.usageMetadataAvailable,
+            finishReason = incoming.finishReason.ifBlank { base.finishReason }
+        )
+    }
+
+    internal fun normalizeFinishReason(raw: String): String = when (raw.trim().lowercase()) {
         "stop", "end_turn", "stop_sequence" -> "STOP"
         "length", "max_tokens" -> "MAX_TOKENS"
         "content_filter", "refusal" -> "SAFETY"
-        else -> rawReason.trim().uppercase()
+        else -> raw.trim().uppercase()
     }
 
-    // ─────────────────────────────────────────────────────────────────────────────
-    // HTTP Helpers
-    // ─────────────────────────────────────────────────────────────────────────────
+    private fun parseModelsList(body: String): List<String> = runCatching {
+        val root = JSONObject(body)
+        val data = root.optJSONArray("data") ?: return emptyList()
+        buildList {
+            for (i in 0 until data.length()) {
+                val id = data.optJSONObject(i)?.optString("id")?.trim().orEmpty()
+                if (id.isNotEmpty()) add(id)
+            }
+        }
+    }.getOrDefault(emptyList())
 
-    private fun HttpURLConnection.applyAuthHeaders(provider: AiProvider, apiKey: String) {
-        when (provider) {
-            AiProvider.GROQ, AiProvider.OPENAI, AiProvider.DEEPSEEK -> {
-                setRequestProperty("Authorization", "Bearer $apiKey")
-            }
-            AiProvider.OPENROUTER -> {
-                setRequestProperty("Authorization", "Bearer $apiKey")
-                setRequestProperty("HTTP-Referer", "https://scholarai.app")
-                setRequestProperty("X-Title", "ScholarAI")
-            }
-            AiProvider.ANTHROPIC -> {
-                setRequestProperty("x-api-key", apiKey)
-                setRequestProperty("anthropic-version", ANTHROPIC_API_VERSION)
-            }
-            AiProvider.GEMINI -> {
-                setRequestProperty("x-goog-api-key", apiKey)
-            }
+    private fun parseErrorMessage(provider: AiProvider, body: String, statusCode: Int): String {
+        val parsed = runCatching {
+            val root = JSONObject(body)
+            val errObj = root.optJSONObject("error")
+            errObj?.optString("message")?.takeIf { it.isNotBlank() }
+                ?: root.optString("message").takeIf { it.isNotBlank() }
+                ?: ""
+        }.getOrDefault("")
+        val safeParsed = AiSecretRedactor.redact(parsed)
+        return if (safeParsed.isNotBlank()) {
+            "HTTP $statusCode (${provider.displayNameEn}): $safeParsed"
+        } else {
+            "HTTP $statusCode: ${provider.displayNameEn} API error"
         }
     }
 
-    private fun postJson(
-        endpoint: String,
-        provider: AiProvider,
-        apiKey: String,
-        jsonBody: String,
-        readTimeoutMs: Int
-    ): String {
-        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = CONNECT_TIMEOUT_MS
-            readTimeout = readTimeoutMs
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            applyAuthHeaders(provider, apiKey)
-        }
-        try {
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                writer.write(jsonBody)
-            }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val responseBody = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (code !in 200..299) {
-                throw GeminiApiHttpException(code, extractProviderErrorMessage(provider, code, responseBody))
-            }
-            return responseBody
-        } finally {
-            conn.disconnect()
-        }
+    private fun readStreamText(stream: java.io.InputStream?): String {
+        if (stream == null) return ""
+        return BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
     }
 
-    private fun extractProviderErrorMessage(provider: AiProvider, httpCode: Int, rawBody: String): String {
-        val parsedMsg = runCatching {
-            val root = JSONObject(rawBody)
-            root.optJSONObject("error")?.optString("message")?.trim()
-                ?: root.optString("message").trim()
-        }.getOrNull().orEmpty()
-        val detail = parsedMsg.ifBlank { rawBody.take(220).trim() }
-        return "${provider.shortBadge} HTTP $httpCode: ${detail.ifBlank { "Request failed" }}"
+    private fun extractJsonObject(raw: String): String {
+        val trimmed = raw.trim()
+        val unfenced = if (trimmed.startsWith("```")) {
+            trimmed
+                .removePrefix("```json")
+                .removePrefix("```JSON")
+                .removePrefix("```")
+                .removeSuffix("```")
+                .trim()
+        } else {
+            trimmed
+        }
+        val start = unfenced.indexOf('{')
+        val end = unfenced.lastIndexOf('}')
+        return if (start >= 0 && end > start) unfenced.substring(start, end + 1) else unfenced
     }
 }

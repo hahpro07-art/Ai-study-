@@ -711,6 +711,14 @@ object StudyErrorFormatter {
         fallbackEn: String
     ): String {
         val base = if (isArabic) fallbackAr else fallbackEn
+        val diag = com.example.data.ai.AiErrorDiagnostics.classify(error)
+        if (diag.category == com.example.data.ai.AiNetworkErrorCategory.HTTP_413_PAYLOAD_TOO_LARGE ||
+            diag.category == com.example.data.ai.AiNetworkErrorCategory.STREAMING_INTERRUPTED ||
+            diag.category == com.example.data.ai.AiNetworkErrorCategory.INVALID_JSON_RESPONSE
+        ) {
+            val hint = if (isArabic) diag.userMessageAr else diag.userMessageEn
+            return "$base\n$hint"
+        }
         return when (classifyError(error, hasCustomApiKey)) {
             StudyErrorCategory.APP_CHECK_OR_FIREBASE_TOKEN -> {
                 val hint = if (isArabic) {
@@ -767,10 +775,13 @@ object StudyErrorFormatter {
             }
 
             StudyErrorCategory.SERVER_OVERLOAD -> {
-                val hint = if (isArabic) {
-                    "خوادم Gemini تشهد ضغطاً مؤقتاً عالياً (HTTP 503). اضغط «إعادة المحاولة» الآن أو بدّل النموذج إلى «Gemini 3.6 Flash» أو «Gemini 3.5 Flash-Lite»."
+                val diagCode = diag.httpStatusCode
+                val hint = if (diagCode in listOf(500, 502, 504)) {
+                    if (isArabic) diag.userMessageAr else diag.userMessageEn
+                } else if (isArabic) {
+                    "خوادم المزوّد تشهد ضغطاً مؤقتاً عالياً (HTTP 503). اضغط «إعادة المحاولة» الآن أو بدّل النموذج إلى «Gemini 3.6 Flash» أو «Gemini 3.5 Flash-Lite»."
                 } else {
-                    "Gemini servers are experiencing temporary high demand (HTTP 503). Tap \"Retry\" now or switch to Gemini 3.6 Flash or Gemini 3.5 Flash-Lite."
+                    "AI provider servers are experiencing temporary high demand (HTTP 503). Tap \"Retry\" now or switch to Gemini 3.6 Flash or Gemini 3.5 Flash-Lite."
                 }
                 "$base\n$hint"
             }
@@ -825,7 +836,7 @@ object StudyErrorFormatter {
             .replace(whitespaceRegex, " ")
             .trim()
 
-        return cleanedLines.take(200)
+        return com.example.data.ai.AiSecretRedactor.redact(cleanedLines).take(200)
     }
 
     private fun containsAppCheckSignature(combinedLower: String): Boolean =

@@ -4243,8 +4243,9 @@ class StudyAppViewModel(
                 }.trim()
 
                 val requestedModelId = preferences.value.selectedModel.modelId
-                // Accumulate full Gemini reply silently in background so UI displays the formatted answer ONCE!
+                // Stream chunks progressively to the chat UI (throttled ~45ms so rapid token bursts never freeze Compose)
                 var fullReply = ""
+                var lastUiEmitMs = 0L
                 aiService.streamTutorReply(
                     subjectTitle = subject.title,
                     question = cleanQuestion,
@@ -4261,7 +4262,21 @@ class StudyAppViewModel(
                     earlierConversationSummary = if (useSessionContext) contextBundle.earlierConversationSummary else "",
                     customMemoryPromptBlock = customMemoryBlock
                 ).collect { partial ->
-                    fullReply = partial
+                    if (partial.length >= fullReply.length) {
+                        fullReply = partial
+                        val now = System.currentTimeMillis()
+                        if (now - lastUiEmitMs >= 45L || lastUiEmitMs == 0L) {
+                            lastUiEmitMs = now
+                            _workspace.update { state ->
+                                if (state.streamingTutorReply == partial) state
+                                else state.copy(streamingTutorReply = partial)
+                            }
+                        }
+                    }
+                }
+                // Flush final streamed snapshot immediately before finalizing
+                if (fullReply.isNotBlank() && _workspace.value.streamingTutorReply != fullReply) {
+                    _workspace.update { it.copy(streamingTutorReply = fullReply) }
                 }
 
                 val tutorTruncReason = AiCompletenessValidator.detectTruncationReason(
@@ -4317,8 +4332,19 @@ class StudyAppViewModel(
                         isTutorResponding = false,
                         streamingTutorReply = e.partialText.ifBlank { null },
                         tutorError = if (preferences.value.language == AppLanguage.AR)
-                            "انقطع الرد قبل الاكتمال (${e.reason}) ولم يُحفظ كرد نهائي. اضغط «إعادة المحاولة» لإنتاج رد كامل."
-                        else "Tutor reply was interrupted before completion (${e.reason}) and was not saved. Tap Retry for a complete answer."
+                            "انقطع الرد قبل الاكتمال (${e.reason}) وتم الاحتفاظ بالجزء الذي وصل. اضغط «إعادة المحاولة» لإنتاج رد كامل."
+                        else "Tutor reply was interrupted before completion (${e.reason}); partial text was preserved. Tap Retry for a complete answer."
+                    )
+                }
+            } catch (e: com.example.data.ai.AiStreamingInterruptedException) {
+                Log.w(VM_TAG, "AI Tutor transport stream interrupted (${e.reason})", e)
+                _workspace.update {
+                    it.copy(
+                        isTutorResponding = false,
+                        streamingTutorReply = e.partialText.ifBlank { null },
+                        tutorError = if (preferences.value.language == AppLanguage.AR)
+                            "انقطع البث المباشر أثناء التوليد (${e.reason}) وتم الاحتفاظ بالجزء الذي وصل."
+                        else "Live stream interrupted mid-generation (${e.reason}); received partial text was preserved."
                     )
                 }
             } catch (e: TimeoutCancellationException) {
@@ -4326,7 +4352,7 @@ class StudyAppViewModel(
                 _workspace.update {
                     it.copy(
                         isTutorResponding = false,
-                        streamingTutorReply = null,
+                        streamingTutorReply = it.streamingTutorReply?.takeIf { s -> s.isNotBlank() },
                         tutorError = if (preferences.value.language == AppLanguage.AR)
                             "انتهت مهلة رد المدرّس الذكي. يرجى المحاولة مرة أخرى."
                         else "AI Tutor timed out. Please try again."
@@ -4340,15 +4366,18 @@ class StudyAppViewModel(
                 _workspace.update {
                     it.copy(
                         isTutorResponding = false,
-                        streamingTutorReply = null,
+                        streamingTutorReply = it.streamingTutorReply?.takeIf { s -> s.isNotBlank() },
                         tutorError = formatDetailedError(
                             e,
-                            fallbackAr = "تعذّر الحصول على رد من المدرّس الذكي جيميناي.",
-                            fallbackEn = "AI Tutor failed to respond via Gemini."
+                            fallbackAr = "تعذّر الحصول على رد من المدرّس الذكي.",
+                            fallbackEn = "AI Tutor failed to respond."
                         )
                     )
                 }
             } finally {
+                if (_workspace.value.isTutorResponding) {
+                    _workspace.update { it.copy(isTutorResponding = false) }
+                }
                 requestCoordinator.release(reqKey)
             }
         })

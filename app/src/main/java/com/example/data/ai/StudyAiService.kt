@@ -1115,8 +1115,8 @@ class StudyAiService(
             val (primaryJson, primaryErr) = tryExternalUnary(selectedModel.provider, selectedModel, isRescue = false)
             if (primaryJson != null) return@withContext primaryJson
             val httpErr = primaryErr as? GeminiApiHttpException
-            val isBadKey = httpErr != null && (httpErr.statusCode == 401 || httpErr.statusCode == 403)
-            if (isBadKey) throw primaryErr
+            val isPermanentReject = httpErr != null && (httpErr.statusCode == 401 || httpErr.statusCode == 403 || httpErr.statusCode == 413)
+            if (isPermanentReject) throw primaryErr
             customKeyError = primaryErr
             retried = true
             retryReason = httpErr?.let { "HTTP ${it.statusCode}" } ?: "ExternalFallback"
@@ -1703,8 +1703,16 @@ class StudyAiService(
                     accumulatedExt.append(partial)
                     emit(partial)
                 }
+            } catch (e: AiStreamingInterruptedException) {
+                if (e.partialText.length > accumulatedExt.length) {
+                    accumulatedExt.clear()
+                    accumulatedExt.append(e.partialText)
+                    emit(e.partialText)
+                }
+                extFailed = true
+                extError = e
             } catch (e: GeminiApiHttpException) {
-                if (!isRescue && (e.statusCode == 401 || e.statusCode == 403)) throw e
+                if (!isRescue && (e.statusCode == 401 || e.statusCode == 403 || e.statusCode == 413)) throw e
                 extFailed = true
                 extError = e
             } catch (e: TimeoutCancellationException) {
@@ -1923,12 +1931,22 @@ class StudyAiService(
                     accumulatedRest.append(partial)
                     emit(partial)
                 }
+            } catch (e: AiStreamingInterruptedException) {
+                if (e.partialText.length > accumulatedRest.length) {
+                    accumulatedRest.clear()
+                    accumulatedRest.append(e.partialText)
+                    emit(e.partialText)
+                }
+                restFailed = true
+                restError = e
+                retried = true
+                retryReason = e.reason
             } catch (e: GeminiApiHttpException) {
                 val msg = e.message.orEmpty()
-                val isBadKey = e.statusCode == 401 || e.statusCode == 403 ||
+                val isPermanentReject = e.statusCode == 401 || e.statusCode == 403 || e.statusCode == 413 ||
                     msg.contains("API_KEY_INVALID", ignoreCase = true) ||
                     msg.contains("API key not valid", ignoreCase = true)
-                if (isBadKey) throw e
+                if (isPermanentReject) throw e
                 restFailed = true
                 restError = e
                 retried = true
