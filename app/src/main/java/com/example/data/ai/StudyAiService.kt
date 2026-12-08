@@ -3240,26 +3240,34 @@ class StudyAiService(
 
         val modeDirective = when (mode) {
             StudyMode.EXPLAIN -> """
-                Deliver a complete, authoritative, university-level progressive explanation of the material from foundation to mastery.
-                Adapt the structure organically to the topic with clear `##` headings:
-                - Core Definition & Scope (what the concept is before diving into details).
-                - Why It Matters & Intuition (how it fits into the broader subject).
-                - Step-by-Step Mechanism / Derivations (explicitly linking each stage to the next, with standalone $$ ... $$ equations where relevant).
-                - Concrete Applied Example illuminating the principle.
-                - Connecting Synthesis tying all key ideas together cleanly at the end.
+                Deliver a deeply intuitive, crystal-clear university-professor explanation that makes the student truly UNDERSTAND what every concept means and WHY it happens — NEVER give a dry literal translation of the slides!
+                Walk through the material in STRICT ascending page order using clean, scannable Markdown:
+                - For each page or core concept, open with `### 📄 Page X — [Clear Concept Title]` (or `### 📄 صفحة X — [عنوان واضح للفكرة]` in Arabic).
+                - **What It Actually Means:** Explain the core idea in plain, natural language before diving into details.
+                - **Why & How It Happens (Cause → Mechanism → Result):** Never state a fact without explaining WHY it occurs and HOW each step triggers the next (with standalone ${'$'}${'$'} ... ${'$'}${'$'} equations where relevant).
+                - **Concrete Example / Analogy:** Anchor abstract ideas with a memorable real-life or clinical/practical example.
+                - **Key Takeaway:** Crisp 2–3 bullet summary of the main point and common misconceptions.
+                Keep paragraphs short (2–3 sentences max), use bold bullet lead-ins, and preserve exact English scientific terms in parentheses.
             """.trimIndent()
             StudyMode.SUMMARY -> """
                 Create a complete, high-signal Smart Academic Summary organized by logical chapters/themes using clean `##` headings:
                 - Start with a concise Executive Overview (2–3 sentences).
-                - Cover EVERY major topic in the provided material using tight, well-organized bullet points and key definitions.
-                - Preserve ALL critical facts, numerical thresholds, laws, and equations (on standalone $$ ... $$ lines) without filler.
+                - Cover EVERY major topic in the provided material in strict page order using tight, well-organized bullet points and key definitions.
+                - Preserve ALL critical facts, numerical thresholds, laws, and equations (on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines) without filler.
                 - End with a short Exam-Ready Key Takeaways section.
             """.trimIndent()
             StudyMode.SIMPLIFIED -> """
-                Explain every key concept from scratch in clear, connected human language using relatable real-life analogies. Define every specialized term before using it, link the simple intuition back to the precise scientific principle, and finish with a brief recap.
+                Explain every key concept from scratch in clear, connected human language using relatable real-life analogies — never translate literally. Explain WHY each mechanism behaves the way it does, define every specialized term before using it, link the simple intuition back to the precise scientific principle, and finish with a brief recap.
             """.trimIndent()
             StudyMode.DETAILED -> """
-                Provide an authoritative, deeply structured academic study guide covering all sections thoroughly. Define every mechanism carefully, include accurate bilingual Arabic/English scientific terminology, isolate equations on dedicated $$ ... $$ lines, and highlight subtle distinctions tested in university exams.
+                Deliver a deep, comprehension-first university study guide in STRICT ascending page order — NEVER a literal translation or unformatted wall of text!
+                For EVERY page/major concept, structure cleanly with:
+                - `### 📄 Page X — [Concept Title]` (or `### 📄 صفحة X — [عنوان الفكرة]` in Arabic)
+                - **Core Idea (What is this really saying?)** — clear intuitive meaning.
+                - **Why & How (Causal Mechanism Step-by-Step)** — explain the exact reason WHY each phenomenon/step happens and HOW cause leads to effect.
+                - **Intuitive Example / Clinical or Practical Link** — make the concept unforgettable.
+                - **Equations, Tables & Bilingual Terms** — standalone ${'$'}${'$'} ... ${'$'}${'$'} equations explaining every symbol, plus exact Arabic/English terminology.
+                - **Exam Edge & Key Takeaway** — highlight subtle distinctions and common misconceptions.
             """.trimIndent()
             StudyMode.EXAM_REVIEW -> """
                 Create a complete, high-yield Pre-Exam Intensive Review:
@@ -3267,7 +3275,7 @@ class StudyAiService(
                 ## 2. Subtle Exam Distinctions & Common Traps
                 ## 3. High-Probability Exam Questions with Clear Model Reasoning
             """.trimIndent()
-            else -> "Provide a comprehensive, clearly structured, complete academic study guide."
+            else -> "Provide a comprehensive, clearly structured, comprehension-first academic study guide."
         }
 
         val customMemorySection = if (customMemoryPromptBlock.isNotBlank()) {
@@ -4097,29 +4105,43 @@ class StudyAiService(
         }
 
         val prompt = """
-            You are an elite University Professor teaching ONLY the selected topic "$topicTitle" from "$documentName".
+            You are an elite, charismatic University Professor teaching ONLY the selected topic "$topicTitle" from "$documentName".
             ${languagePrompt(language, assembledEvidence.take(1200))}
             $sectionDirective
 
-            STRICT TOPIC SCOPE CONTRACT (NON-NEGOTIABLE):
+            STRICT TOPIC SCOPE & PAGE-ORDER CONTRACT (NON-NEGOTIABLE):
             - Explain ONLY "$topicTitle" using ONLY the topic-scoped source blocks provided below.
             - NEVER drift into, summarize, or mix content from other topics or chapters of the PDF.
+            - Follow the EXACT ascending page order of the provided blocks — NEVER skip a single page or delay a page's details to the end!
             - Do NOT invent a "Related Topics" section inside this main body (any genuinely related topics are handled separately after the main explanation).
 
-            DEEP ACADEMIC TEACHING STANDARDS:
-            1. Teach "$topicTitle" thoroughly from foundations upward so the student masters this exact topic completely.
-            2. Define every important scientific term belonging to "$topicTitle" and explain HOW and WHY each mechanism or process occurs.
-            3. Break complex pathways/mechanisms into numbered, crystal-clear sequential steps (including substrates, enzymes, products, energy balance, reversible vs irreversible steps, and regulation whenever present in the provided blocks).
-            4. Write every standalone equation on dedicated ${'$'}${'$'} ... ${'$'}${'$'} lines and explain EVERY variable and unit. Inside normal prose sentences, use clean Unicode scientific symbols (→, ⇌, ±, ×, ÷, Δ, α, β, Na⁺, K⁺, Ca²⁺, Cl⁻, H₂O) instead of raw LaTeX code.
-            5. Explicitly interpret all tables, figures, classifications, comparisons, worked examples, and clinical/practical applications found in the provided topic-scoped blocks.
-            6. Highlight common student misconceptions strictly within "$topicTitle".
-            7. NEVER invent facts and claim they came from the PDF. If an OCR_PENDING or FAILED block appears in the evidence, explicitly inform the student which page needs OCR instead of guessing its content.
-            8. NEVER output internal block headers like [B:p2_1|P2|P|COMPLETED] or block IDs (p2_1) in the explanation text; cite pages ONLY using $citationFmt.
+            COMPREHENSION-FIRST & ANTI-TRANSLATION STANDARDS (CRITICAL):
+            1. **NEVER DO LITERAL TRANSLATION!** Do NOT merely translate English slide bullets into stiff Arabic sentences. Your #1 mission is to make the student genuinely UNDERSTAND *what the information is trying to say*, *WHY it happens*, and *HOW it works* — as if you are explaining it face-to-face to a smart student!
+            2. **CLEAN VISUAL STRUCTURE PER PAGE / CONCEPT:**
+               - Start every page (or logical page block) with a clear heading:
+                 ${if (language == AppLanguage.AR) "`### 📄 صفحة X — [عنوان واضح للفكرة]`" else "`### 📄 Page X — [Clear Concept Title]`"}
+               - Organize each concept cleanly with short, airy paragraphs (max 2–3 sentences per paragraph — NO walls of text!) and clear sub-headings whenever applicable:
+                 ${if (language == AppLanguage.AR) """
+                 - `#### 💡 شو الفكرة ببساطة؟` — اشرح المعنى الحقيقي للمعلومة بلغة سلسة مفهومة قبل التفاصيل، مع إبقاء المصطلح الإنجليزي بين قوسين.
+                 - `#### 🔍 ليش وكيف بصير هيك؟ (السبب والآلية)` — لا تكتفِ بذكر الحقيقة؛ فسّر دائماً **ليش صار هذا الشيء؟** و**كيف تقود كل خطوة للخطوة التي تليها؟** (السبب ← الآلية ← النتيجة).
+                 - `#### 🧠 مثال أو تشبيه يرسّخ الفهم` — اربط الفكرة بمثال عملي أو إكلينيكي أو تشبيه ذكي يثبّتها في الذهن.
+                 - `#### 📐 المعادلات / الجداول / التفاصيل الدقيقة` — فقط عند وجودها في الصفحة: اكتب المعادلات على أسطر ${'$'}${'$'} ... ${'$'}${'$'} مستقلة واشرح كل رمز، وفسّر الجداول والمخططات بوضوح.
+                 - `#### 🎯 الزبدة ونقطة الامتحان` — أهم 2–3 نقاط يجب أن يخرج بها الطالب والأخطاء الشائعة في الامتحان.
+                 """.trimIndent() else """
+                 - `#### 💡 Core Idea (What Is This Actually Saying?)` — intuitive plain-language explanation before jargon.
+                 - `#### 🔍 Why & How Does This Happen? (Cause → Mechanism → Effect)` — never merely state a fact; explain WHY it occurs and HOW each step triggers the next.
+                 - `#### 🧠 Intuitive Example / Applied Link` — concrete real-life, clinical, or worked example that makes the concept click.
+                 - `#### 📐 Equations, Tables & Figures` — only when present: standalone ${'$'}${'$'} ... ${'$'}${'$'} equations with every variable explained, plus clear interpretation of tables/diagrams.
+                 - `#### 🎯 Key Takeaway & Exam Edge` — 2–3 crisp bullets + common student misconceptions.
+                 """.trimIndent()}
+            3. Inside normal prose sentences, use clean Unicode scientific symbols (→, ⇌, ±, ×, ÷, Δ, α, β, Na⁺, K⁺, Ca²⁺, Cl⁻, H₂O) instead of raw LaTeX code.
+            4. NEVER invent facts and claim they came from the PDF. If an OCR_PENDING or FAILED block appears in the evidence, explicitly inform the student which page needs OCR instead of guessing its content.
+            5. NEVER output internal block headers like [B:p2_1|P2|P|COMPLETED] or block IDs (p2_1) in the explanation text; cite pages ONLY using $citationFmt.
 
             $provenanceLegend
 
             ${if (relatedTopicsContext.isNotBlank()) "SELECTED TOPIC METADATA (STRICTLY SCOPED):\n$relatedTopicsContext\n" else ""}
-            TOPIC-SCOPED ORIGINAL DOCUMENT BLOCKS (SOURCE OF TRUTH FOR "$topicTitle" ONLY):
+            TOPIC-SCOPED ORIGINAL DOCUMENT BLOCKS (IN STRICT PAGE ORDER — COVER EVERY PAGE):
             $assembledEvidence
         """.trimIndent()
 
@@ -4154,6 +4176,7 @@ class StudyAiService(
         language: AppLanguage,
         selectedModel: GeminiModelOption,
         customMemoryPromptBlock: String = "",
+        pageSnapshots: List<PdfPageSnapshot> = emptyList(),
         auditContext: AiCallAuditContext = AiCallAuditContext(stage = "WHOLE_STUDY_${mode.key}")
     ): String {
         val citationFmt = if (language == AppLanguage.AR) {
@@ -4162,56 +4185,65 @@ class StudyAiService(
             "[${unit.documentName} - p. X]"
         }
         val pageRange = com.example.domain.intelligence.WholeDocumentStudyEngine.formatPageRange(unit.pageNumbers)
+        val exactPagesList = unit.pageNumbers.distinct().sorted().joinToString(", ")
 
         val modeDirective = when (mode) {
             StudyMode.SUMMARY -> if (language == AppLanguage.AR) {
                 """
                 نمط التلخيص الشامل للمستند (الدفعة ${unitIndex + 1} من $totalUnits — "${unit.title}", صفحات: $pageRange):
                 - ابدأ بعنوان واضح `## ${unitIndex + 1}. ${unit.title} (ص $pageRange)`.
-                - لخّص هذا القسم بشكل منظم ومركز يغطي: الفكرة الأساسية، المصطلحات والتعاريف المهمة، الخطوات أو الآليات أو المقارنات الأساسية، وأهم الجداول أو الأشكال أو المعادلات الواردة في هذا القسم.
-                - حافظ على التسلسل المنطقي للمستند ولا تتجاوز أي مفهوم رئيسي في هذه الدفعة.
+                - غطِّ **كل صفحة** في القائمة ($exactPagesList) بالترتيب التصاعدي دون إهمال أي صفحة.
+                - لخّص كل فكرة بأسلوب واضح ومنظم يبرز: **جوهر الفكرة**، **المصطلحات والتعاريف الدقيقة**، **السبب والنتيجة**، و**أهم الأرقام/الجداول/المعادلات** (المعادلات على أسطر ${'$'}${'$'} ... ${'$'}${'$'} مستقلة).
+                - ممنوع الترجمة الحرفية الجافة؛ اجعل كل نقطة مفهومة ومركّزة.
                 - لا تعِد تلخيص الدفعات السابقة ولا تختلق معلومات خارج المصدر.
                 """.trimIndent()
             } else {
                 """
                 WHOLE-DOCUMENT SUMMARY MODE (Batch ${unitIndex + 1} of $totalUnits — "${unit.title}", Pages: $pageRange):
                 - Start with `## ${unitIndex + 1}. ${unit.title} (p. $pageRange)`.
-                - Deliver a structured, high-clarity summary covering: core ideas, key terms & definitions, important processes/comparisons, and key equations/tables/figures present in this batch.
-                - Preserve source order, omit no major point from this batch, and do not repeat prior batches.
+                - Cover EVERY page in ($exactPagesList) in strict ascending order without omitting a single page.
+                - Deliver a structured, high-clarity summary covering: core ideas, key terms & definitions, cause-and-effect relationships, and key equations/tables/figures present in this batch.
+                - Do not repeat prior batches or fabricate content outside the source.
                 """.trimIndent()
             }
 
             StudyMode.DETAILED -> if (language == AppLanguage.AR) {
                 """
-                نمط الدراسة التفصيلية الشاملة (الدفعة ${unitIndex + 1} من $totalUnits — "${unit.title}", صفحات: $pageRange):
-                - ابدأ بعنوان `## ${unitIndex + 1}. ${unit.title} (ص $pageRange)` واشرح هذا الموضوع بالتفصيل الجامعي الكامل دون حذف أو اختصار مخل.
-                - نظّم الشرح باستخدام المحاور الواضحة التالية (عند توفرها في المصدر):
-                  1. **نظرة عامة على الموضوع**
-                  2. **المفاهيم الأساسية والتعريفات**
-                  3. **الشرح التفصيلي خطوة بخطوة**
-                  4. **المصطلحات العلمية والمفاتيح**
-                  5. **العمليات والآليات والعلاقات**
-                  6. **المعادلات والجداول والمخططات** (المعادلات على أسطر ${'$'}${'$'} ... ${'$'}${'$'} مستقلة مع شرح كل رمز)
-                  7. **الأمثلة والتطبيقات العملية/الإكلينيكية**
-                  8. **نقاط مهمة للامتحان والمراجعة**
-                  9. **ملخص سريع لهذا الموضوع**
-                - لا تخلط حدود هذا الموضوع بمواضيع أخرى ولا تختصر التفاصيل العلمية المهمة.
+                نمط الدراسة العميقة والتفصيلية (Deep Study — الدفعة ${unitIndex + 1} من $totalUnits — "${unit.title}", صفحات: $pageRange):
+                - ابدأ بعنوان القسم `## ${unitIndex + 1}. ${unit.title} (ص $pageRange)`.
+                - **قانون الترتيب الصارم وعدم نسيان أي صفحة (إلزامي 100%):**
+                  يجب أن تمرّ على **كل صفحة واحدة تلو الأخرى بالترتيب التصاعدي الدقيق**: [$exactPagesList].
+                  ممنوع تماماً تخطّي أي صفحة أو دمجها بشكل يُخفي محتواها! لكل صفحة ابدأ بعنوان فرعي واضح:
+                  `### 📄 صفحة X — [عنوان يعبّر عن الفكرة الحقيقية للصفحة]`
+                - **قانون الفهم العميق ومنع الترجمة الحرفية (الأهم على الإطلاق):**
+                  - **ممنوع منعاً باتاً** الترجمة الحرفية أو إعادة صياغة الشرائح الإنجليزية بالعربي دون تفسير!
+                  - الطالب يريد أن **يفهم المعلومة شو بدها تحكي فعلياً**، ويفهم **ليش صار هيك؟** و**كيف بتصير الآلية خطوة بخطوة؟** — كأنك أستاذ جامعي متمكّن يجلس بجانبه ويشرح له لتصبح الفكرة بديهية!
+                - **التنسيق المنظم والمريح للعين داخل كل صفحة:**
+                  - فقرات قصيرة (سطران إلى 3 أسطر كحد أقصى للفقرة — ممنوع كتل النص الطويلة المرهقة!).
+                  - استخدم المحاور الواضحة التالية لكل صفحة (واحذف فقط المحور غير الموجود في الصفحة مثل المعادلات إن لم توجد):
+                    - `#### 💡 شو الفكرة ببساطة؟` — اشرح المعنى الجوهري للمعلومة بلغة عربية سلسة وواضحة، مع إبقاء المصطلح الإنجليزي الدقيق بين قوسين.
+                    - `#### 🔍 ليش وكيف بصير هيك؟ (السبب والآلية خطوة بخطوة)` — لا تكتفِ بذكر الحقيقة؛ اشرح **ليش حدث هذا الشيء**، و**كيف تؤدي الخطوة (1) إلى (2) ثم النتيجة (3)**، وماذا يحدث لو تغيّر أو توقف هذا العامل.
+                    - `#### 🧠 مثال أو تشبيه يرسّخ الفهم` — قرّب الفكرة بمثال عملي أو إكلينيكي أو تشبيه بسيط يجعل الطالب لا ينساها.
+                    - `#### 📐 المصطلحات / المعادلات / الجداول والمخططات` — عند وجودها: فصّل كل مصطلح أو جدول أو مخطط (واكتب المعادلات على أسطر ${'$'}${'$'} ... ${'$'}${'$'} مستقلة مع شرح كل رمز).
+                    - `#### 🎯 الزبدة ونقطة الامتحان` — نقطتان أو ثلاث مركّزات تلخّص الخلاصة وفخاخ الامتحان الشائعة.
                 """.trimIndent()
             } else {
                 """
-                WHOLE-DOCUMENT DETAILED STUDY MODE (Batch ${unitIndex + 1} of $totalUnits — "${unit.title}", Pages: $pageRange):
-                - Start with `## ${unitIndex + 1}. ${unit.title} (p. $pageRange)` and teach this topic exhaustively without skipping details.
-                - Structure clearly with labelled subsections (whenever supported by source evidence):
-                  1. **Topic Overview**
-                  2. **Core Concepts & Definitions**
-                  3. **Full Step-by-Step Explanation**
-                  4. **Key Terms**
-                  5. **Processes, Mechanisms & Relationships**
-                  6. **Equations, Tables & Diagrams** (standalone ${'$'}${'$'} ... ${'$'}${'$'} lines with every variable explained)
-                  7. **Examples & Applications**
-                  8. **Important Exam / Study Points**
-                  9. **Topic Mini-Summary**
-                - Do NOT mix boundaries with other topics or compress away important mechanisms.
+                DEEP STUDY MODE (Batch ${unitIndex + 1} of $totalUnits — "${unit.title}", Pages: $pageRange):
+                - Start with `## ${unitIndex + 1}. ${unit.title} (p. $pageRange)`.
+                - **STRICT PAGE-BY-PAGE CONTRACT (ZERO SKIPPED PAGES):**
+                  Walk through EVERY SINGLE PAGE in strict ascending order: [$exactPagesList].
+                  Never skip a page! Open each page cleanly with:
+                  `### 📄 Page X — [Clear Title of the Core Concept]`
+                - **COMPREHENSION-FIRST & ANTI-TRANSLATION RULE (MOST IMPORTANT):**
+                  - NEVER just reword or translate slide bullets!
+                  - Explain **what the concept actually means**, **WHY it happens**, and **HOW the mechanism works step-by-step** so the student genuinely understands instead of memorizing blindly.
+                - **CLEAN VISUAL STRUCTURE PER PAGE** (short 2–3 sentence paragraphs, bold bullet lead-ins, no walls of text):
+                  - `#### 💡 What Is This Actually Saying?` — crystal-clear intuitive meaning.
+                  - `#### 🔍 Why & How Does This Happen? (Cause → Mechanism → Result)` — step-by-step causal reasoning explaining WHY each step occurs and what happens if a factor changes.
+                  - `#### 🧠 Intuitive Example / Applied Link` — concrete real-life or clinical/practical analogy.
+                  - `#### 📐 Key Terms, Equations, Tables & Diagrams` — when present: standalone ${'$'}${'$'} ... ${'$'}${'$'} equations explaining every symbol, plus clear table/figure interpretation.
+                  - `#### 🎯 Core Takeaway & Exam Trap` — 2–3 high-yield bullets.
                 """.trimIndent()
             }
 
@@ -4219,27 +4251,29 @@ class StudyAiService(
                 """
                 نمط الشرح المبسّط الكامل (الدفعة ${unitIndex + 1} من $totalUnits — "${unit.title}", صفحات: $pageRange):
                 - ابدأ بعنوان `## ${unitIndex + 1}. ${unit.title} (ص $pageRange)`.
-                - اشرح كل أفكار هذا القسم بأسلوب سهل وواضح ومتدرج من الصفر مع أمثلة تشبيهية دقيقة دون حذف أي فكرة أساسية من صفحات هذه الدفعة.
+                - غطِّ كل الصفحات ($exactPagesList) بالترتيب التصاعدي بعنوان واضح لكل صفحة `### 📄 صفحة X — ...`.
+                - اشرح كل فكرة من الصفر بلغة إنسانية بسيطة وسلسة توضّح **شو المقصود** و**ليش بصير هيك** مع أمثلة تشبيهية من الحياة اليومية — ممنوع الترجمة الحرفية!
                 """.trimIndent()
             } else {
                 """
                 COMPLETE SIMPLIFIED STUDY MODE (Batch ${unitIndex + 1} of $totalUnits — "${unit.title}", Pages: $pageRange):
                 - Start with `## ${unitIndex + 1}. ${unit.title} (p. $pageRange)`.
-                - Explain every concept in this batch in clear, beginner-friendly step-by-step language without omitting any topic in these pages.
+                - Cover EVERY page ($exactPagesList) in strict ascending order using `### 📄 Page X — ...`.
+                - Explain every concept from scratch in clear, beginner-friendly language focusing on WHAT it means and WHY it works with everyday analogies — never dry literal rewording.
                 """.trimIndent()
             }
 
             StudyMode.EXAM_REVIEW -> if (language == AppLanguage.AR) {
                 """
                 نمط مراجعة الامتحان الشاملة (الدفعة ${unitIndex + 1} من $totalUnits — "${unit.title}", صفحات: $pageRange):
-                - ابدأ بعنوان `## ${unitIndex + 1}. ${unit.title} (ص $pageRange)`.
-                - استخرج جميع النقاط عالية الأهمية للامتحان، التعاريف الدقيقة، الفروقات والمقارنات، القوانين، والأخطاء الشائعة من هذا القسم بالكامل.
+                - ابدأ بعنوان `## ${unitIndex + 1}. ${unit.title} (ص $pageRange)` وغطِّ جميع الصفحات ($exactPagesList) بالترتيب.
+                - استخرج جميع النقاط عالية الأهمية للامتحان، التعاريف الدقيقة، الفروقات والمقارنات (في جداول منظمة عند اللزوم)، القوانين، و**ليش** تأتي الأسئلة فيها مع فخاخ الامتحان الشائعة.
                 """.trimIndent()
             } else {
                 """
                 COMPREHENSIVE EXAM REVIEW MODE (Batch ${unitIndex + 1} of $totalUnits — "${unit.title}", Pages: $pageRange):
-                - Start with `## ${unitIndex + 1}. ${unit.title} (p. $pageRange)`.
-                - Extract all high-yield exam points, exact definitions, comparisons, formulas, and common exam traps from this entire section.
+                - Start with `## ${unitIndex + 1}. ${unit.title} (p. $pageRange)` covering ALL pages ($exactPagesList) in order.
+                - Extract all high-yield exam points, exact definitions, comparisons, formulas, causal reasoning ("why"), and common exam traps from this entire section.
                 """.trimIndent()
             }
 
@@ -4247,13 +4281,21 @@ class StudyAiService(
                 """
                 نمط الشرح الدراسي الكامل (الدفعة ${unitIndex + 1} من $totalUnits — "${unit.title}", صفحات: $pageRange):
                 - ابدأ بعنوان `## ${unitIndex + 1}. ${unit.title} (ص $pageRange)`.
-                - اشرح هذا القسم بأسلوب تدريسي واضح ومتوازن يغطي جميع المفاهيم والتعريفات والآليات والأمثلة الواردة في هذه الصفحات بالترتيب الطبيعي للمستند، دون توقف أو اختصار مخل.
+                - **التزم بالترتيب الدقيق لكل صفحة في هذه الدفعة دون نسيان أي صفحة:** [$exactPagesList].
+                - لكل صفحة استخدم عنواناً واضحاً `### 📄 صفحة X — [عنوان الفكرة]`، ثم اشرحها بعمق وفهم حقيقي (وليس ترجمة حرفية!):
+                  - **الفكرة ببساطة:** شو المعلومة بدها تحكي فعلياً؟
+                  - **ليش وكيف؟** فسّر السبب والآلية والربط المنطقي بين الجمل بدلاً من مجرد ترجمة النقاط.
+                  - **التنسيق:** فقرات قصيرة واضحة، نقاط مرتبة بعناوين غامقة، ومثال سريع يقرّب الفكرة عند الحاجة، ومعادلات على أسطر ${'$'}${'$'} ... ${'$'}${'$'} مستقلة.
                 """.trimIndent()
             } else {
                 """
-                COMPLETE NORMAL STUDY MODE (Batch ${unitIndex + 1} of $totalUnits — "${unit.title}", Pages: $pageRange):
+                COMPLETE STUDY EXPLANATION MODE (Batch ${unitIndex + 1} of $totalUnits — "${unit.title}", Pages: $pageRange):
                 - Start with `## ${unitIndex + 1}. ${unit.title} (p. $pageRange)`.
-                - Explain every concept, definition, mechanism, and example in these pages in clear, balanced normal study style following document order without skipping content.
+                - Cover EVERY page in strict ascending order without skipping any page: [$exactPagesList].
+                - Open each page with `### 📄 Page X — [Concept Title]` and teach for true conceptual understanding (NEVER literal translation!):
+                  - **Core Idea:** What is this actually saying?
+                  - **Why & How:** Explain the causal reasoning and step-by-step mechanism behind each fact.
+                  - **Clean Formatting:** Short 2–3 sentence paragraphs, bold-led bullet points, concrete examples, and standalone ${'$'}${'$'} ... ${'$'}${'$'} equations.
                 """.trimIndent()
             }
         }
@@ -4264,10 +4306,18 @@ class StudyAiService(
             appendLine()
             appendLine(modeDirective)
             appendLine()
-            appendLine("GROUNDING & CITATION RULES:")
+            appendLine("MANDATORY PAGE COVERAGE CHECKLIST (STRICT ASCENDING ORDER — DO NOT SKIP ANY PAGE):")
+            appendLine("- Pages in this batch: [$exactPagesList]")
+            appendLine("- You MUST include a clearly formatted section for EVERY page listed above in exact ascending order.")
+            if (pageSnapshots.isNotEmpty()) {
+                appendLine("- Page images are attached for diagram/sparse pages (${pageSnapshots.joinToString(", ") { "p.${it.pageNumber}" }}); inspect them directly and explain all diagrams, labels, arrows, and tables they contain.")
+            }
+            appendLine()
+            appendLine("GROUNDING, FORMATTING & ANTI-TRANSLATION RULES:")
+            appendLine("- NEVER do literal sentence-by-sentence translation without explaining the underlying meaning, cause ('why'), and mechanism ('how').")
             appendLine("- Cite original pages using $citationFmt.")
             appendLine("- Cover ALL important content present in the source excerpts below; do NOT fabricate missing details.")
-            appendLine("- Use clean Markdown headings, bullet lists, and standalone ${'$'}${'$'} ... ${'$'}${'$'} math blocks when formulas appear.")
+            appendLine("- Use clean Markdown hierarchy (`###`, `####`, bold lead-ins, compact paragraphs, tables for comparisons, and standalone ${'$'}${'$'} ... ${'$'}${'$'} math blocks).")
             if (priorHeadingsOutline.isNotBlank()) {
                 appendLine()
                 appendLine("PREVIOUSLY COVERED SECTIONS (DO NOT REPEAT THEM — CONTINUE SEQUENTIALLY):")
@@ -4278,20 +4328,89 @@ class StudyAiService(
                 appendLine(customMemoryPromptBlock)
             }
             appendLine()
-            appendLine("SOURCE EXCERPTS FOR THIS BATCH ONLY:")
+            appendLine("SOURCE EXCERPTS FOR THIS BATCH ONLY (IN STRICT PAGE ORDER):")
             appendLine(unit.sourceText)
         }.trim()
 
-        val taskProfile = AiTaskProfile.STUDY_MODE
+        val taskProfile = if (mode == StudyMode.DETAILED) AiTaskProfile.DEEP_TEACHING else AiTaskProfile.STUDY_MODE
 
         var accumulated = ""
         streamWithResilientFallback(
             selectedModel = selectedModel,
             pdfSources = emptyList(),
-            pageSnapshots = emptyList(),
+            pageSnapshots = pageSnapshots,
             textPrompt = prompt,
             taskLabel = "WholeStudy_${mode.key}_${unitIndex + 1}_of_$totalUnits",
             taskProfile = taskProfile,
+            auditContext = auditContext
+        ).collect { partial ->
+            accumulated = partial
+        }
+        return accumulated.trim()
+    }
+
+    /**
+     * Targeted immediate page-recovery call for WholeDocumentStudyEngine:
+     * Generates ONLY the skipped page(s) with exact `### 📄 صفحة X — ...` / `### 📄 Page X — ...` headings
+     * and deep causal comprehension so they splice directly into their exact ascending page position.
+     */
+    suspend fun repairWholeStudyMissingPages(
+        mode: StudyMode,
+        subjectTitle: String,
+        unit: com.example.domain.intelligence.StudyBatchUnit,
+        missingPages: List<Int>,
+        missingSourceText: String,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption,
+        pageSnapshots: List<PdfPageSnapshot> = emptyList(),
+        auditContext: AiCallAuditContext = AiCallAuditContext(stage = "WHOLE_STUDY_PAGE_REPAIR_${mode.key}")
+    ): String {
+        val sortedPages = missingPages.distinct().sorted()
+        val citationFmt = if (language == AppLanguage.AR) "[${unit.documentName} - صفحة X]" else "[${unit.documentName} - p. X]"
+        val prompt = if (language == AppLanguage.AR) {
+            """
+            المادة: $subjectTitle | المستند: ${unit.documentName} | الوحدة: ${unit.title}
+            ${languagePrompt(language, missingSourceText.take(1000))}
+
+            الصفحات التالية لم تُغطَّ بالكامل في المرور الأول: [${sortedPages.joinToString(", ")}].
+            اشرح **هذه الصفحات فقط** بالترتيب التصاعدي الدقيق دون تكرار أي صفحة أخرى:
+            - لكل صفحة ابدأ مباشرة بعنوان `### 📄 صفحة X — [عنوان واضح للفكرة الرئيسية]`.
+            - ممنوع الترجمة الحرفية! اشرح بعمق وفهم حقيقي:
+              - `#### 💡 شو الفكرة ببساطة؟` (المعنى الحقيقي للمعلومة بوضوح مع المصطلح الإنجليزي بين قوسين)
+              - `#### 🔍 ليش وكيف بصير هيك؟` (السبب والآلية خطوة بخطوة وسبب حدوث كل نتيجة)
+              - `#### 🧠 مثال يقرّب الفكرة` (إن كان مفيداً) و`#### 🎯 الزبدة ونقطة الامتحان`
+            - ضع المعادلات على أسطر ${'$'}${'$'} ... ${'$'}${'$'} مستقلة واذكر المرجع $citationFmt.
+
+            نص الصفحات المطلوب استكمالها فقط:
+            $missingSourceText
+            """.trimIndent()
+        } else {
+            """
+            Subject: $subjectTitle | Document: ${unit.documentName} | Unit: ${unit.title}
+            ${languagePrompt(language, missingSourceText.take(1000))}
+
+            The following pages were missed in the initial pass: [${sortedPages.joinToString(", ")}].
+            Explain ONLY these missing pages in strict ascending order without repeating other pages:
+            - Start each page directly with `### 📄 Page X — [Clear Concept Title]`.
+            - NEVER literally translate or merely paraphrase! Explain:
+              - `#### 💡 What Is This Actually Saying?`
+              - `#### 🔍 Why & How Does This Happen? (Cause → Mechanism → Result)`
+              - `#### 🧠 Intuitive Example` (where helpful) & `#### 🎯 Core Takeaway`
+            - Isolate equations on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines and cite $citationFmt.
+
+            SOURCE TEXT FOR THE MISSING PAGES ONLY:
+            $missingSourceText
+            """.trimIndent()
+        }
+
+        var accumulated = ""
+        streamWithResilientFallback(
+            selectedModel = selectedModel,
+            pdfSources = emptyList(),
+            pageSnapshots = pageSnapshots,
+            textPrompt = prompt,
+            taskLabel = "WholeStudyPageRepair_${mode.key}_p${sortedPages.joinToString("_")}",
+            taskProfile = AiTaskProfile.DEEP_TEACHING,
             auditContext = auditContext
         ).collect { partial ->
             accumulated = partial
@@ -4366,16 +4485,16 @@ class StudyAiService(
     ): String {
         val model = DocumentIntelligenceModelConfig.deepTeachingModel(userSelectedModel)
         val citationFmt = if (language == AppLanguage.AR) "[$documentName - صفحة X]" else "[$documentName - p. X]"
-        val heading = if (language == AppLanguage.AR) {
-            "استكمال التفاصيل العلمية والمعادلات والجداول الإضافية"
-        } else {
-            "Additional Source Details, Equations & Tables"
-        }
+        val pageHeadingSample = if (language == AppLanguage.AR) "### 📄 صفحة X — [عنوان الفكرة]" else "### 📄 Page X — [Concept Title]"
         val prompt = """
-            You are an elite University Professor completing a deep academic lecture on "$topicTitle" from "$documentName".
+            You are an elite University Professor completing missing pages/details of a deep academic lecture on "$topicTitle" from "$documentName".
             ${languagePrompt(language, uncoveredEvidence.take(1000))}
-            The following source blocks (definitions, equations, tables, figures, or details) were not yet covered in the main lecture sections.
-            Explain ONLY these missing source blocks in full university depth (do NOT repeat earlier sections), cite $citationFmt for every fact, write every formula on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines, and start directly with `## $heading`.
+            The following source blocks were not yet covered in the main pass.
+            RULES:
+            - Explain ONLY these missing source blocks in strict ascending page order (do NOT repeat earlier sections).
+            - Open each recovered page directly with `$pageHeadingSample` so it merges cleanly in exact page order.
+            - NEVER do literal translation! Explain clearly **what the concept actually means**, **WHY it happens**, and **HOW the mechanism works**, with clean short paragraphs and bold bullet lead-ins.
+            - Cite $citationFmt for every fact, write every formula on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines with every variable explained, and never output internal block IDs like [B:p2_1|...].
 
             UNCOVERED SOURCE BLOCKS:
             $uncoveredEvidence
@@ -4418,14 +4537,18 @@ class StudyAiService(
             "[$documentName - p. $pageNumber]"
         }
         val prompt = """
-            You are an elite University Professor delivering a COMPLETE, thorough explanation of Page $pageNumber of "$documentName".
+            You are an elite University Professor delivering a COMPLETE, comprehension-first explanation of Page $pageNumber of "$documentName".
             ${languagePrompt(language, pageBlocksContent.take(1000))}
 
-            WORKFLOW A — COMPLETE PAGE EXPLANATION RULES:
-            1. Explain EVERY heading, paragraph, definition, scientific term, list item, equation, table, and diagram on Page $pageNumber. Do not skip or oversimplify any section.
-            2. Place mathematical/chemical equations on standalone ${'$'}${'$'} ... ${'$'}${'$'} lines and explain every symbol.
-            3. Cite exact source provenance as $citationFmt.
-            4. Clearly distinguish:
+            WORKFLOW A — COMPLETE PAGE DEEP COMPREHENSION RULES:
+            1. **NO LITERAL TRANSLATION!** Never merely translate English bullets into Arabic. Explain **what every single idea on Page $pageNumber is actually trying to say**, **WHY it happens**, and **HOW it works step-by-step**.
+            2. **CLEAN VISUAL STRUCTURE:** Start with `${if (language == AppLanguage.AR) "### 📄 صفحة $pageNumber — [عنوان الفكرة الرئيسية]" else "### 📄 Page $pageNumber — [Core Concept Title]"}` and organize cleanly using short 2–3 sentence paragraphs and clear sub-headings:
+               - ${if (language == AppLanguage.AR) "`#### 💡 شو الفكرة ببساطة؟` — المعنى الحقيقي الواضح لكل نقطة في الصفحة (مع المصطلحات الإنجليزية بين قوسين)." else "`#### 💡 Core Idea (What Is This Saying?)` — clear intuitive meaning of every point on the page."}
+               - ${if (language == AppLanguage.AR) "`#### 🔍 ليش وكيف بصير هيك؟ (السبب والآلية)` — فسّر السبب والنتيجة والآلية الكاملة لكل مفهوم دون اختصار." else "`#### 🔍 Why & How Does This Happen?` — step-by-step causal reasoning behind every mechanism and fact."}
+               - ${if (language == AppLanguage.AR) "`#### 🧠 مثال أو تشبيه يرسّخ الفهم` + `#### 📐 المعادلات / الجداول / المخططات` (المعادلات على أسطر ${'$'}${'$'} ... ${'$'}${'$'} مستقلة مع شرح كل رمز)." else "`#### 🧠 Intuitive Example` + `#### 📐 Equations, Tables & Diagrams` (standalone ${'$'}${'$'} ... ${'$'}${'$'} lines explaining every variable)."}
+               - ${if (language == AppLanguage.AR) "`#### 🎯 الزبدة ونقطة الامتحان` — أهم الخلاصات والأخطاء الشائعة." else "`#### 🎯 Key Takeaway & Exam Edge` — main takeaways and common misconceptions."}
+            3. Cover EVERY heading, paragraph, definition, scientific term, list item, equation, table, and diagram on Page $pageNumber — skip nothing.
+            4. Cite exact source provenance as $citationFmt and distinguish:
                - Facts directly from Page $pageNumber $citationFmt
                - Additional clarifying intuition tagged as ${if (language == AppLanguage.AR) "**[توضيح الأستاذ]**" else "**[Professor Explanation]**"}
                - Any external background tagged as ${if (language == AppLanguage.AR) "**[معرفة علمية خارجية]**" else "**[External Scientific Knowledge]**"}

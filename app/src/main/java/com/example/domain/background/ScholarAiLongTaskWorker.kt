@@ -949,6 +949,21 @@ class ScholarAiLongTaskWorker(
                     }
                 },
                 executeBatch = { unit, unitIndex, totalUnits, priorOutline ->
+                    val batchDoc = allFiles.firstOrNull { it.id == unit.documentId }
+                    val batchSnapshots = if (batchDoc != null && selectedModel.supportsVision) {
+                        val visualPages = unit.pageNumbers.filter { pNum ->
+                            val pageRow = allPages.firstOrNull { it.pdfFileId == unit.documentId && it.pageNumber == pNum }
+                            pageRow != null && (
+                                (pageRow.hasDiagramOrImage && !pageRow.ocrProcessed) ||
+                                    pageRow.extractedText.trim().length < 160
+                                )
+                        }.take(2)
+                        visualPages.mapNotNull { pNum ->
+                            runCatching { renderSinglePageSnapshot(runtime, batchDoc, pNum) }.getOrNull()
+                        }
+                    } else {
+                        emptyList()
+                    }
                     runtime.aiService.generateWholeStudyBatch(
                         mode = mode,
                         subjectTitle = subjectTitle,
@@ -960,9 +975,10 @@ class ScholarAiLongTaskWorker(
                         language = language,
                         selectedModel = selectedModel,
                         customMemoryPromptBlock = customMemoryPromptBlock,
+                        pageSnapshots = batchSnapshots,
                         auditContext = AiCallAuditContext(
                             documentId = unit.documentId,
-                            documentFingerprint = allFiles.firstOrNull { it.id == unit.documentId }?.contentHash.orEmpty(),
+                            documentFingerprint = batchDoc?.contentHash.orEmpty(),
                             stage = "WHOLE_STUDY_${mode.key}",
                             pageNumbersCsv = unit.pageNumbers.joinToString(","),
                             batchIndex = unitIndex
@@ -979,6 +995,32 @@ class ScholarAiLongTaskWorker(
                         auditContext = AiCallAuditContext(
                             documentId = scopeId.orEmpty(),
                             stage = "WHOLE_STUDY_RECAP_${mode.key}"
+                        )
+                    )
+                },
+                repairMissingPages = { unit, missingPages, missingSourceText, _ ->
+                    val batchDoc = allFiles.firstOrNull { it.id == unit.documentId }
+                    val repairSnapshots = if (batchDoc != null && selectedModel.supportsVision) {
+                        missingPages.take(2).mapNotNull { pNum ->
+                            runCatching { renderSinglePageSnapshot(runtime, batchDoc, pNum) }.getOrNull()
+                        }
+                    } else {
+                        emptyList()
+                    }
+                    runtime.aiService.repairWholeStudyMissingPages(
+                        mode = mode,
+                        subjectTitle = subjectTitle,
+                        unit = unit,
+                        missingPages = missingPages,
+                        missingSourceText = missingSourceText,
+                        language = language,
+                        selectedModel = selectedModel,
+                        pageSnapshots = repairSnapshots,
+                        auditContext = AiCallAuditContext(
+                            documentId = unit.documentId,
+                            documentFingerprint = batchDoc?.contentHash.orEmpty(),
+                            stage = "WHOLE_STUDY_PAGE_REPAIR_${mode.key}",
+                            pageNumbersCsv = missingPages.joinToString(",")
                         )
                     )
                 }

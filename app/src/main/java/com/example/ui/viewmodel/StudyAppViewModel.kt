@@ -2840,6 +2840,23 @@ class StudyAppViewModel(
                                             stage = "WHOLE_STUDY_RECAP_${mode.key}"
                                         )
                                     )
+                                },
+                                repairMissingPages = { unit, missingPages, missingSourceText, _ ->
+                                    aiService.repairWholeStudyMissingPages(
+                                        mode = mode,
+                                        subjectTitle = subject.title,
+                                        unit = unit,
+                                        missingPages = missingPages,
+                                        missingSourceText = missingSourceText,
+                                        language = lang,
+                                        selectedModel = activeModel,
+                                        auditContext = com.example.domain.ai.AiCallAuditContext(
+                                            documentId = unit.documentId,
+                                            documentFingerprint = allFiles.firstOrNull { it.id == unit.documentId }?.contentHash.orEmpty(),
+                                            stage = "WHOLE_STUDY_PAGE_REPAIR_${mode.key}",
+                                            pageNumbersCsv = missingPages.joinToString(",")
+                                        )
+                                    )
                                 }
                             )
 

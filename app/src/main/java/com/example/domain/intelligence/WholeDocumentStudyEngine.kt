@@ -292,7 +292,8 @@ object WholeDocumentStudyEngine {
         pages: List<PdfPageEntity>,
         chunks: List<PdfChunkEntity>,
         knowledgeTopics: List<KnowledgeTopicEntity>,
-        maxCharsPerBatch: Int = defaultMaxCharsPerBatch(mode)
+        maxCharsPerBatch: Int = defaultMaxCharsPerBatch(mode),
+        maxPagesPerBatch: Int = defaultMaxPagesPerBatch(mode)
     ): DocumentStudyCoverageLedger {
         val scopedFiles = when (scope) {
             is DocumentStudyScope.EntireSubject -> files.sortedWith(compareBy({ it.sortOrder }, { it.addedAtMillis }))
@@ -336,7 +337,8 @@ object WholeDocumentStudyEngine {
                     fileChunks = fileChunks,
                     fileTopics = fileTopics,
                     selectedTopicIds = listOf(scope.topicId),
-                    maxCharsPerBatch = maxCharsPerBatch
+                    maxCharsPerBatch = maxCharsPerBatch,
+                    maxPagesPerBatch = maxPagesPerBatch
                 )
                 is DocumentStudyScope.SelectedTopics -> buildScopedTopicUnits(
                     file = file,
@@ -344,7 +346,8 @@ object WholeDocumentStudyEngine {
                     fileChunks = fileChunks,
                     fileTopics = fileTopics,
                     selectedTopicIds = scope.topicIds,
-                    maxCharsPerBatch = maxCharsPerBatch
+                    maxCharsPerBatch = maxCharsPerBatch,
+                    maxPagesPerBatch = maxPagesPerBatch
                 )
                 is DocumentStudyScope.EntireDocument,
                 is DocumentStudyScope.EntireSubject -> buildWholeFileOrderedUnits(
@@ -353,6 +356,7 @@ object WholeDocumentStudyEngine {
                     fileChunks = fileChunks,
                     fileTopics = fileTopics,
                     maxCharsPerBatch = maxCharsPerBatch,
+                    maxPagesPerBatch = maxPagesPerBatch,
                     language = language
                 )
             }
@@ -464,7 +468,8 @@ object WholeDocumentStudyEngine {
         onPersistLedger: suspend (DocumentStudyCoverageLedger) -> Unit,
         onProgress: (WholeStudyProgressUpdate) -> Unit,
         executeBatch: suspend (unit: StudyBatchUnit, unitIndex: Int, totalUnits: Int, priorHeadingsOutline: String) -> String,
-        synthesizeIntegratedReview: (suspend (ledger: DocumentStudyCoverageLedger, orderedOutline: String) -> String)? = null
+        synthesizeIntegratedReview: (suspend (ledger: DocumentStudyCoverageLedger, orderedOutline: String) -> String)? = null,
+        repairMissingPages: (suspend (unit: StudyBatchUnit, missingPages: List<Int>, missingSourceText: String, existingMarkdown: String) -> String)? = null
     ): DocumentStudyCoverageLedger {
         if (initialLedger.units.isEmpty()) {
             val failed = initialLedger.copy(
@@ -516,7 +521,7 @@ object WholeDocumentStudyEngine {
 
             val batchStartNs = System.nanoTime()
             try {
-                val output = executeBatch(unit, index, workingUnits.size, priorOutline).trim()
+                var output = executeBatch(unit, index, workingUnits.size, priorOutline).trim()
                 PerformanceMonitor.recordCategoryMs(
                     category = "study_batch_${mode.key}",
                     durationMs = (System.nanoTime() - batchStartNs) / 1_000_000L,
@@ -525,6 +530,40 @@ object WholeDocumentStudyEngine {
                 if (output.isBlank()) {
                     throw IllegalStateException("Empty batch output for unit ${unit.unitId}")
                 }
+
+                // Immediate per-batch page-coverage verification: if the AI silently skipped any page inside
+                // this batch, recover ONLY those missing pages right now and splice them in strict page order!
+                if (repairMissingPages != null && unit.pageNumbers.size >= 2) {
+                    val missingPages = detectMissingPagesInBatchOutput(unit, output)
+                    if (missingPages.isNotEmpty()) {
+                        val missingSource = extractSourceTextForPages(unit, missingPages)
+                        if (missingSource.isNotBlank()) {
+                            onProgress(
+                                WholeStudyProgressUpdate(
+                                    completedUnits = completedSoFar,
+                                    totalUnits = workingUnits.size,
+                                    currentUnitTitle = unit.title,
+                                    statusMessage = if (language == AppLanguage.AR) {
+                                        "استكمال فوري للصفحات المفقودة (${formatPageRange(missingPages)}) في ترتيبها الدقيق..."
+                                    } else {
+                                        "Recovering skipped pages (${formatPageRange(missingPages)}) in exact page order..."
+                                    }
+                                )
+                            )
+                            val repaired = runCatching {
+                                repairMissingPages(unit, missingPages, missingSource, output).trim()
+                            }.getOrDefault("")
+                            if (repaired.isNotBlank()) {
+                                output = mergeRepairedPagesInOrder(
+                                    existingMarkdown = output,
+                                    repairedMarkdown = repaired,
+                                    orderedUnitPages = unit.pageNumbers
+                                )
+                            }
+                        }
+                    }
+                }
+
                 workingUnits[index] = unit.copy(
                     status = StudyBatchStatus.COMPLETED,
                     generatedMarkdown = output,
@@ -723,6 +762,7 @@ object WholeDocumentStudyEngine {
         fileChunks: List<PdfChunkEntity>,
         fileTopics: List<KnowledgeTopicEntity>,
         maxCharsPerBatch: Int,
+        maxPagesPerBatch: Int,
         language: AppLanguage
     ): List<StudyBatchUnit> {
         val mainTopics = fileTopics
@@ -748,20 +788,37 @@ object WholeDocumentStudyEngine {
                     chunk.id.toString() in topicChunkIdsFromMap || chunk.pageNumber in topicPages
                 }.sortedWith(compareBy({ it.pageNumber }, { it.chunkIndex }))
 
-                val matchedPageNums = (topicPages + matchedChunks.map { it.pageNumber }).distinct().sorted()
-                if (matchedPageNums.isEmpty() && matchedChunks.isEmpty()) continue
-                assignedPages.addAll(matchedPageNums)
+                // Deduplicate against already-claimed pages so NO page is duplicated or pulled out of sequence
+                val unclaimedPageNums = (topicPages + matchedChunks.map { it.pageNumber })
+                    .distinct()
+                    .sorted()
+                    .filter { it !in assignedPages }
+                if (unclaimedPageNums.isEmpty()) continue
+                assignedPages.addAll(unclaimedPageNums)
 
-                val sourceEntries = buildSourceEntriesForPages(file, matchedPageNums, filePages, matchedChunks)
-                units.addAll(
-                    splitEntriesIntoBoundedUnits(
-                        baseTitle = topic.title,
-                        file = file,
-                        topicIds = subtreeIds,
-                        entries = sourceEntries,
-                        maxCharsPerBatch = maxCharsPerBatch
+                // Split non-contiguous jumps (e.g., [1, 2, 16] caused by Knowledge Map cross-references)
+                // into strictly monotonic contiguous spans so Page 16 stays at position 16 instead of jumping ahead!
+                val contiguousRuns = groupContiguousPages(unclaimedPageNums)
+                contiguousRuns.forEachIndexed { runIdx, runPages ->
+                    val runChunks = matchedChunks.filter { it.pageNumber in runPages }
+                    val sourceEntries = buildSourceEntriesForPages(file, runPages, filePages, runChunks)
+                    val runTitle = if (contiguousRuns.size > 1 && runIdx > 0) {
+                        if (language == AppLanguage.AR) "${topic.title} — استكمال (ص ${formatPageRange(runPages)})"
+                        else "${topic.title} — Continued (p. ${formatPageRange(runPages)})"
+                    } else {
+                        topic.title
+                    }
+                    units.addAll(
+                        splitEntriesIntoBoundedUnits(
+                            baseTitle = runTitle,
+                            file = file,
+                            topicIds = subtreeIds,
+                            entries = sourceEntries,
+                            maxCharsPerBatch = maxCharsPerBatch,
+                            maxPagesPerBatch = maxPagesPerBatch
+                        )
                     )
-                )
+                }
             }
 
             // Guarantee ZERO pages are dropped: capture any extracted pages not claimed by any Knowledge Map topic!
@@ -771,26 +828,32 @@ object WholeDocumentStudyEngine {
             if (uncoveredPages.isNotEmpty()) {
                 for (contiguousGroup in groupContiguousPages(uncoveredPages)) {
                     val rangeLabel = formatPageRange(contiguousGroup)
-                    val title = if (language == AppLanguage.AR) {
-                        "محتوى إضافي من المستند (صفحات $rangeLabel)"
-                    } else {
-                        "Additional Document Section (Pages $rangeLabel)"
-                    }
                     val groupChunks = fileChunks.filter { it.pageNumber in contiguousGroup }
                     val entries = buildSourceEntriesForPages(file, contiguousGroup, filePages, groupChunks)
+                    val detectedTitle = entries.firstOrNull()?.let { detectLeadingHeading(it.text) }
+                    val title = detectedTitle ?: if (language == AppLanguage.AR) {
+                        "شرح الصفحات ($rangeLabel)"
+                    } else {
+                        "Pages $rangeLabel"
+                    }
                     units.addAll(
                         splitEntriesIntoBoundedUnits(
                             baseTitle = title,
                             file = file,
                             topicIds = emptyList(),
                             entries = entries,
-                            maxCharsPerBatch = maxCharsPerBatch
+                            maxCharsPerBatch = maxCharsPerBatch,
+                            maxPagesPerBatch = maxPagesPerBatch
                         )
                     )
                 }
             }
 
-            return units.sortedBy { it.pageNumbers.minOrNull() ?: Int.MAX_VALUE }
+            // Strictly ascending document page order — pages NEVER appear late or out of sequence!
+            return units.sortedWith(
+                compareBy<StudyBatchUnit> { it.pageNumbers.minOrNull() ?: Int.MAX_VALUE }
+                    .thenBy { it.pageNumbers.maxOrNull() ?: Int.MAX_VALUE }
+            )
         }
 
         // Fallback when Knowledge Map has not been built yet: deterministic structural segmentation across ALL pages!
@@ -802,11 +865,15 @@ object WholeDocumentStudyEngine {
                     file = file,
                     topicIds = emptyList(),
                     entries = sec.entries,
-                    maxCharsPerBatch = maxCharsPerBatch
+                    maxCharsPerBatch = maxCharsPerBatch,
+                    maxPagesPerBatch = maxPagesPerBatch
                 )
             )
         }
-        return units
+        return units.sortedWith(
+            compareBy<StudyBatchUnit> { it.pageNumbers.minOrNull() ?: Int.MAX_VALUE }
+                .thenBy { it.pageNumbers.maxOrNull() ?: Int.MAX_VALUE }
+        )
     }
 
     private fun buildScopedTopicUnits(
@@ -815,7 +882,8 @@ object WholeDocumentStudyEngine {
         fileChunks: List<PdfChunkEntity>,
         fileTopics: List<KnowledgeTopicEntity>,
         selectedTopicIds: List<String>,
-        maxCharsPerBatch: Int
+        maxCharsPerBatch: Int,
+        maxPagesPerBatch: Int
     ): List<StudyBatchUnit> {
         val selectedSet = selectedTopicIds.toSet()
         val topicsById = fileTopics.associateBy { it.topicId }
@@ -848,7 +916,8 @@ object WholeDocumentStudyEngine {
                     file = file,
                     topicIds = subtreeIds,
                     entries = entries,
-                    maxCharsPerBatch = maxCharsPerBatch
+                    maxCharsPerBatch = maxCharsPerBatch,
+                    maxPagesPerBatch = maxPagesPerBatch
                 )
             )
         }
@@ -954,17 +1023,21 @@ object WholeDocumentStudyEngine {
         file: PdfFileEntity,
         topicIds: List<String>,
         entries: List<PageTextEntry>,
-        maxCharsPerBatch: Int
+        maxCharsPerBatch: Int,
+        maxPagesPerBatch: Int = 4
     ): List<StudyBatchUnit> {
         if (entries.isEmpty()) return emptyList()
         val safeBudget = maxCharsPerBatch.coerceIn(2_500, 14_000)
+        val safePageCap = maxPagesPerBatch.coerceIn(1, 12)
 
         val buckets = mutableListOf<List<PageTextEntry>>()
         var currentBucket = mutableListOf<PageTextEntry>()
         var currentChars = 0
 
         for (entry in entries) {
-            if (currentBucket.isNotEmpty() && currentChars + entry.text.length > safeBudget) {
+            val wouldExceedChars = currentChars + entry.text.length > safeBudget
+            val wouldExceedPages = currentBucket.size >= safePageCap
+            if (currentBucket.isNotEmpty() && (wouldExceedChars || wouldExceedPages)) {
                 buckets.add(currentBucket.toList())
                 currentBucket = mutableListOf(entry)
                 currentChars = entry.text.length
@@ -1064,11 +1137,237 @@ object WholeDocumentStudyEngine {
     }
 
     fun defaultMaxCharsPerBatch(mode: StudyMode): Int = when (mode) {
-        StudyMode.DETAILED -> 7_500
-        StudyMode.SUMMARY -> 9_500
-        StudyMode.EXPLAIN, StudyMode.SIMPLIFIED, StudyMode.EXAM_REVIEW -> 8_500
-        else -> 8_500
+        StudyMode.DETAILED -> 4_800
+        StudyMode.EXPLAIN -> 6_000
+        StudyMode.SIMPLIFIED, StudyMode.EXAM_REVIEW -> 6_500
+        StudyMode.SUMMARY -> 9_000
+        else -> 6_500
     }
+
+    fun defaultMaxPagesPerBatch(mode: StudyMode): Int = when (mode) {
+        StudyMode.DETAILED -> 3
+        StudyMode.EXPLAIN, StudyMode.SIMPLIFIED, StudyMode.EXAM_REVIEW -> 4
+        StudyMode.SUMMARY -> 6
+        else -> 4
+    }
+
+    /**
+     * Parses a batch unit's `sourceText` into a map of `pageNumber -> bodyText`.
+     */
+    fun parseSourceBlocksByPage(sourceText: String): Map<Int, String> {
+        if (sourceText.isBlank()) return emptyMap()
+        val headerRegex = Regex("""\[SOURCE:[^\]]*?\|\s*PAGE:\s*(\d+)\]""", RegexOption.IGNORE_CASE)
+        val matches = headerRegex.findAll(sourceText).toList()
+        if (matches.isEmpty()) return emptyMap()
+        val result = linkedMapOf<Int, String>()
+        for (i in matches.indices) {
+            val pageNum = matches[i].groupValues[1].toIntOrNull() ?: continue
+            val contentStart = matches[i].range.last + 1
+            val contentEnd = if (i + 1 < matches.size) matches[i + 1].range.first else sourceText.length
+            val body = sourceText.substring(contentStart, contentEnd).trim().trim('-').trim()
+            if (body.isNotBlank()) {
+                result[pageNum] = if (result.containsKey(pageNum)) "${result[pageNum]}\n\n$body" else body
+            }
+        }
+        return result
+    }
+
+    /**
+     * Extracts ONLY the `[SOURCE: ... | PAGE: N]` blocks for [targetPages] in strict ascending page order.
+     */
+    fun extractSourceTextForPages(unit: StudyBatchUnit, targetPages: List<Int>): String {
+        val byPage = parseSourceBlocksByPage(unit.sourceText)
+        return targetPages.distinct().sorted().mapNotNull { pageNum ->
+            val body = byPage[pageNum]?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            "[SOURCE: ${unit.documentName} | PAGE: $pageNum]\n$body"
+        }.joinToString("\n\n---\n\n")
+    }
+
+    /**
+     * Detects which pages inside [unit] were silently skipped by the LLM in [output].
+     * A page is flagged ONLY when:
+     * 1. Its extracted source text is substantive (>= 35 chars), AND
+     * 2. [output] contains NO explicit page reference covering that page number (e.g., `صفحة 5`, `ص 5`, `p. 5`, `page 5`, or a range `4–6`), AND
+     * 3. Fewer than 25% (and fewer than 2) of that page's distinctive keywords appear in [output].
+     */
+    fun detectMissingPagesInBatchOutput(unit: StudyBatchUnit, output: String): List<Int> {
+        if (unit.pageNumbers.size < 2 || output.isBlank()) return emptyList()
+        val sourceByPage = parseSourceBlocksByPage(unit.sourceText)
+        if (sourceByPage.isEmpty()) return emptyList()
+
+        // Strip the top-level batch header line (e.g. "## 1. Topic Title (ص 1–3)") so a page range
+        // echoed in the batch heading NEVER masks a page that the AI actually skipped in the body!
+        val bodyLines = output.lines().dropWhile { it.isBlank() }
+        val bodyWithoutBatchHeader = if (bodyLines.firstOrNull()?.trim()?.startsWith("## ") == true) {
+            bodyLines.drop(1).joinToString("\n")
+        } else {
+            output
+        }
+
+        val mentionedPages = extractMentionedPagesFromMarkdown(bodyWithoutBatchHeader)
+        val normalizedOutput = normalizePlainForMatch(bodyWithoutBatchHeader)
+
+        val missing = mutableListOf<Int>()
+        for (pageNum in unit.pageNumbers.distinct().sorted()) {
+            val pageText = sourceByPage[pageNum].orEmpty()
+            if (pageText.length < 35) continue
+            if (pageNum in mentionedPages) continue
+
+            // Secondary lexical check: if the model explained the page's core concepts without writing the page tag
+            val distinctiveTokens = extractDistinctiveKeywords(pageText)
+            if (distinctiveTokens.isEmpty()) continue
+            val hitCount = distinctiveTokens.count { tok -> normalizedOutput.contains(tok) }
+            val hitRatio = hitCount.toFloat() / distinctiveTokens.size.toFloat()
+            if (hitCount < 2 && hitRatio < 0.25f) {
+                missing += pageNum
+            }
+        }
+        return missing
+    }
+
+    /**
+     * Splices [repairedMarkdown] for missed pages into [existingMarkdown] in strict ascending page order
+     * so recovered pages appear in their exact natural spot (e.g., Page 5 between Page 4 and Page 6)
+     * rather than showing up randomly later at the end of the document.
+     */
+    fun mergeRepairedPagesInOrder(
+        existingMarkdown: String,
+        repairedMarkdown: String,
+        orderedUnitPages: List<Int>
+    ): String {
+        val cleanExisting = existingMarkdown.trim()
+        val cleanRepaired = repairedMarkdown.trim()
+        if (cleanRepaired.isBlank()) return cleanExisting
+        if (cleanExisting.isBlank()) return cleanRepaired
+
+        val existingSegments = splitMarkdownIntoPageSegments(cleanExisting)
+        val repairedSegments = splitMarkdownIntoPageSegments(cleanRepaired)
+
+        // If either side has identifiable per-page headings, merge and sort strictly by page number
+        val hasPageAnchoredExisting = existingSegments.any { it.anchorPage != null }
+        val hasPageAnchoredRepaired = repairedSegments.any { it.anchorPage != null }
+        if (hasPageAnchoredExisting && hasPageAnchoredRepaired) {
+            val preamble = existingSegments.takeWhile { it.anchorPage == null }
+            val existingBody = existingSegments.drop(preamble.size)
+            val repairedBody = repairedSegments.filter { it.anchorPage != null }
+            val unanchoredRepair = repairedSegments.filter { it.anchorPage == null && it.text.isNotBlank() }
+
+            val combined = (existingBody + repairedBody).sortedWith(
+                compareBy<PageAnchoredSegment> { it.anchorPage ?: (orderedUnitPages.maxOrNull() ?: Int.MAX_VALUE) + 1 }
+                    .thenBy { it.originalIndex }
+            )
+            return buildString {
+                if (preamble.isNotEmpty()) {
+                    append(preamble.joinToString("\n\n") { it.text }.trim())
+                    append("\n\n")
+                }
+                append(combined.joinToString("\n\n---\n\n") { it.text.trim() })
+                if (unanchoredRepair.isNotEmpty()) {
+                    append("\n\n---\n\n")
+                    append(unanchoredRepair.joinToString("\n\n") { it.text.trim() })
+                }
+            }.trim()
+        }
+
+        // Clean fallback: attach right inside this batch (still in strict batch order before later units)
+        return "$cleanExisting\n\n---\n\n$cleanRepaired"
+    }
+
+    private data class PageAnchoredSegment(
+        val anchorPage: Int?,
+        val originalIndex: Int,
+        val text: String
+    )
+
+    private fun splitMarkdownIntoPageSegments(markdown: String): List<PageAnchoredSegment> {
+        val lines = markdown.lines()
+        val segments = mutableListOf<PageAnchoredSegment>()
+        var currentAnchor: Int? = null
+        val buffer = mutableListOf<String>()
+
+        fun flush() {
+            val content = buffer.joinToString("\n").trim().trim('-').trim()
+            if (content.isNotBlank()) {
+                segments += PageAnchoredSegment(
+                    anchorPage = currentAnchor,
+                    originalIndex = segments.size,
+                    text = content
+                )
+            }
+            buffer.clear()
+        }
+
+        val pageHeadingRegex = Regex(
+            """^#{2,4}\s+.*?(?:صفحة|الصفحة|ص\.?|page|pp?\.?)\s*(\d+)""",
+            RegexOption.IGNORE_CASE
+        )
+        val rangeInBatchHeaderRegex = Regex(
+            """^##\s+.*?(?:صفحات|ص\.?|pages?|pp?\.?)\s*\d+\s*[–—\-]\s*\d+""",
+            RegexOption.IGNORE_CASE
+        )
+
+        for (line in lines) {
+            val trimmed = line.trim()
+            val isTopRangeBatchHeader = segments.isEmpty() && currentAnchor == null && rangeInBatchHeaderRegex.containsMatchIn(trimmed)
+            val headingMatch = if (isTopRangeBatchHeader) null else pageHeadingRegex.find(trimmed)
+            if (headingMatch != null) {
+                val pageNum = headingMatch.groupValues[1].toIntOrNull()
+                if (pageNum != null && pageNum > 0) {
+                    if (buffer.isNotEmpty()) flush()
+                    currentAnchor = pageNum
+                }
+            }
+            buffer += line
+        }
+        if (buffer.isNotEmpty()) flush()
+        return segments
+    }
+
+    internal fun extractMentionedPagesFromMarkdown(text: String): Set<Int> {
+        val out = hashSetOf<Int>()
+        // Match explicit page ranges like "صفحات 3–5", "ص 3-5", "pp. 3–5", "pages 3-5"
+        val rangeRegex = Regex(
+            """(?:صفحات|صفحة|الصفحة|ص\.?|pages?|pp?\.?)\s*(\d+)\s*[–—\-]\s*(\d+)""",
+            RegexOption.IGNORE_CASE
+        )
+        rangeRegex.findAll(text).forEach { m ->
+            val start = m.groupValues[1].toIntOrNull() ?: return@forEach
+            val end = m.groupValues[2].toIntOrNull() ?: return@forEach
+            if (start in 1..2000 && end in start..(start + 30)) {
+                for (p in start..end) out += p
+            }
+        }
+        // Match single page mentions like "صفحة 5", "ص 5", "ص.5", "p. 5", "Page 5", "pages [3, 4]"
+        val singleRegex = Regex(
+            """(?:صفحة|الصفحة|صفحات|ص\.?|pages?|pp?\.?)\s*\[?\s*(\d+(?:\s*[,،]\s*\d+)*)""",
+            RegexOption.IGNORE_CASE
+        )
+        singleRegex.findAll(text).forEach { m ->
+            Regex("\\d+").findAll(m.groupValues[1]).forEach { num ->
+                num.value.toIntOrNull()?.takeIf { it in 1..2000 }?.let { out += it }
+            }
+        }
+        return out
+    }
+
+    private fun extractDistinctiveKeywords(text: String): List<String> {
+        val stopWords = setOf(
+            "the", "and", "for", "with", "that", "this", "from", "into", "which", "their", "these", "those",
+            "about", "where", "when", "what", "there", "have", "been", "being", "also", "such", "more", "than",
+            "page", "source", "figure", "table", "slide", "chapter", "section", "lecture",
+            "التي", "الذي", "الذين", "يمكن", "خلال", "عندما", "حيث", "بشكل", "على", "إلى", "هناك", "أيضاً", "وكذلك"
+        )
+        return normalizePlainForMatch(text)
+            .split(' ')
+            .filter { it.length >= 5 && it !in stopWords && !it.all { ch -> ch.isDigit() } }
+            .distinct()
+            .take(10)
+    }
+
+    private fun normalizePlainForMatch(raw: String): String =
+        raw.lowercase()
+            .replace(Regex("[^\\p{L}\\p{Nd}]+"), " ")
+            .trim()
 
     private fun parseIntListJson(raw: String): List<Int> {
         if (raw.isBlank() || raw == "[]") return emptyList()

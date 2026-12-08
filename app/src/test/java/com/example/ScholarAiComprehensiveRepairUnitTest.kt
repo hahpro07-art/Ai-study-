@@ -575,6 +575,173 @@ class ScholarAiComprehensiveRepairUnitTest {
     }
 
     // =========================================================================
+    // I. DEEP STUDY ZERO-SKIPPAGE, STRICT PAGE ORDER & IN-PLACE PAGE RECOVERY
+    // =========================================================================
+
+    @Test
+    fun wholeDocumentStudy_nonContiguousTopicAndMissingPage_neverJumpsOrDelaysPages() = runBlocking {
+        val doc = PdfFileEntity(
+            id = "doc_order",
+            subjectId = "subj_order",
+            displayName = "Neuro_Lecture.pdf",
+            localPath = "/tmp/neuro.pdf",
+            pageCount = 6,
+            fileSizeBytes = 64_000L,
+            sortOrder = 0
+        )
+        val pages = (1..6).map { p ->
+            PdfPageEntity(
+                id = p.toLong(),
+                subjectId = doc.subjectId,
+                pdfFileId = doc.id,
+                fileName = doc.displayName,
+                pageNumber = p,
+                extractedText = "Unique physiological concept number $p explaining ion channels and membrane potential step $p."
+            )
+        }
+        val chunks = (1..6).map { p ->
+            val txt = "Unique physiological concept number $p explaining ion channels and membrane potential step $p."
+            PdfChunkEntity(
+                id = p.toLong(),
+                subjectId = doc.subjectId,
+                pdfFileId = doc.id,
+                fileName = doc.displayName,
+                pageNumber = p,
+                chunkIndex = 0,
+                text = txt,
+                normalizedText = txt.lowercase()
+            )
+        }
+        // Topic 1 has a non-contiguous cross-reference jump to page 6, and page 5 is unclaimed by any topic!
+        val topics = listOf(
+            topicNode("t1", doc.id, 0, "Resting Potential", "[1,2,6]", "[]"),
+            topicNode("t2", doc.id, 1, "Action Potential", "[3,4]", "[]")
+        )
+
+        val plan = WholeDocumentStudyEngine.buildStudyPlan(
+            subjectId = doc.subjectId,
+            mode = StudyMode.DETAILED,
+            scope = DocumentStudyScope.EntireDocument(doc.id, doc.displayName),
+            materialHash = "hash_order",
+            language = AppLanguage.AR,
+            files = listOf(doc),
+            pages = pages,
+            chunks = chunks,
+            knowledgeTopics = topics
+        )
+
+        // All 6 pages must appear in strictly ascending order with ZERO duplicates and ZERO early jump of page 6
+        val flattenedPages = plan.units.flatMap { it.pageNumbers }
+        assertEquals(listOf(1, 2, 3, 4, 5, 6), flattenedPages)
+        assertTrue(
+            "Detailed study batches must respect tight page cap (<= 3 pages/batch)",
+            plan.units.all { it.pageNumbers.size <= WholeDocumentStudyEngine.defaultMaxPagesPerBatch(StudyMode.DETAILED) }
+        )
+    }
+
+    @Test
+    fun wholeDocumentStudy_skippedPageInsideBatch_isDetectedAndSplicedInExactPageOrder() = runBlocking {
+        val doc = PdfFileEntity(
+            id = "doc_repair",
+            subjectId = "subj_repair",
+            displayName = "Renal_Physiology.pdf",
+            localPath = "/tmp/renal.pdf",
+            pageCount = 3,
+            fileSizeBytes = 32_000L,
+            sortOrder = 0
+        )
+        val pages = listOf(
+            PdfPageEntity(1, doc.subjectId, doc.id, doc.displayName, 1, "Glomerular filtration pressure forces plasma across Bowman capsule capillaries."),
+            PdfPageEntity(2, doc.subjectId, doc.id, doc.displayName, 2, "Countercurrent multiplier in Loop of Henle establishes medullary osmotic gradient."),
+            PdfPageEntity(3, doc.subjectId, doc.id, doc.displayName, 3, "Antidiuretic hormone inserts aquaporin channels into collecting duct cells.")
+        )
+        val chunks = pages.map { p ->
+            PdfChunkEntity(p.id, doc.subjectId, doc.id, doc.displayName, p.pageNumber, 0, p.extractedText, p.extractedText.lowercase())
+        }
+        val topics = listOf(
+            topicNode("t1", doc.id, 0, "Nephron Function", "[1,2,3]", "[]")
+        )
+
+        val plan = WholeDocumentStudyEngine.buildStudyPlan(
+            subjectId = doc.subjectId,
+            mode = StudyMode.DETAILED,
+            scope = DocumentStudyScope.EntireDocument(doc.id, doc.displayName),
+            materialHash = "hash_repair",
+            language = AppLanguage.AR,
+            files = listOf(doc),
+            pages = pages,
+            chunks = chunks,
+            knowledgeTopics = topics
+        )
+        assertEquals(1, plan.units.size)
+
+        val repairedPageRequests = mutableListOf<List<Int>>()
+        val completed = WholeDocumentStudyEngine.executeOrResume(
+            initialLedger = plan,
+            mode = StudyMode.DETAILED,
+            language = AppLanguage.AR,
+            onPersistLedger = {},
+            onProgress = {},
+            executeBatch = { _, _, _, _ ->
+                // Simulate an LLM that explains Page 1 and Page 3 but silently skips Page 2!
+                """
+                ## 1. Nephron Function (ص 1–3)
+
+                ### 📄 صفحة 1 — الترشيح الكبيبي
+                ضغط الترشيح يدفع البلازما عبر الشعيرات الكبيبية.
+
+                ---
+
+                ### 📄 صفحة 3 — هرمون ADH
+                يقوم الهرمون المضاد لإدرار البول بإدخال قنوات الأكوابورين.
+                """.trimIndent()
+            },
+            repairMissingPages = { _, missingPages, _, _ ->
+                repairedPageRequests += missingPages
+                """
+                ### 📄 صفحة 2 — آلية المضاعف المعاكس في التواء هنلي
+                تنشئ هذه الآلية تدرجاً أسموزياً في لب الكلية لتمكين تركيز البول.
+                """.trimIndent()
+            }
+        )
+
+        assertEquals(listOf(listOf(2)), repairedPageRequests)
+        val md = completed.mergedMarkdown
+        val pos1 = md.indexOf("صفحة 1")
+        val pos2 = md.indexOf("صفحة 2")
+        val pos3 = md.indexOf("صفحة 3")
+        assertTrue("All 3 pages must be present in final output", pos1 >= 0 && pos2 >= 0 && pos3 >= 0)
+        assertTrue("Recovered page 2 MUST be spliced between page 1 and page 3, not appended late at the end", pos1 < pos2 && pos2 < pos3)
+    }
+
+    @Test
+    fun deepTopicTeaching_assembleFromMemory_preservesStrictPageOrderAcrossEquationsAndParagraphs() {
+        val docId = "pdf_seq"
+        val topics = listOf(
+            topicNode("t1", docId, 0, "Nernst Equilibrium", "[1,2,3]", "[\"b1\",\"b2\",\"b3\"]")
+        )
+        val blocks = listOf(
+            block("b1", docId, 1, 1, "Page 1 introduces ion gradients.", DocumentBlockType.PARAGRAPH),
+            block("b2", docId, 2, 1, "E = (RT/zF) ln([ion]_out/[ion]_in)", DocumentBlockType.EQUATION),
+            block("b3", docId, 3, 1, "Page 3 discusses Goldman equation.", DocumentBlockType.PARAGRAPH)
+        )
+
+        val pkg = DeepTopicTeachingEngine.assembleFromMemory(
+            topicQuery = "Nernst Equilibrium",
+            topicId = "t1",
+            allTopics = topics,
+            allBlocks = blocks,
+            allChunks = emptyList()
+        )
+
+        assertEquals(
+            "Page 2 equation must stay at page 2 — never delayed after page 3 paragraph",
+            listOf(1, 2, 3),
+            pkg.orderedBlocks.map { it.pageNumber }
+        )
+    }
+
+    // =========================================================================
     // HELPERS
     // =========================================================================
 

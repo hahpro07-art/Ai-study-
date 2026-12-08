@@ -334,7 +334,7 @@ class DeepTopicTeachingEngine(
                 "[B:$compactId|P${b.pageNumber}|${DocumentStructureExtractor.shortTypeCode(b.blockType)}|${b.extractionStatus}]\n${b.content}"
             }
 
-            val sectionMarkdown = aiService.generateDeepTopicTeachingSection(
+            var sectionMarkdown = aiService.generateDeepTopicTeachingSection(
                 documentName = pdfFile.displayName,
                 topicTitle = pkg.resolvedTitle,
                 sectionTitle = secTitle,
@@ -362,6 +362,43 @@ class DeepTopicTeachingEngine(
                 )
             }
 
+            // Immediate per-section missing-page check: recover any skipped page right now and splice it in page order
+            val missedSectionPages = findUncoveredPagesInSection(partBlocks, sectionMarkdown)
+            if (missedSectionPages.isNotEmpty()) {
+                val missedBlocks = partBlocks.filter {
+                    it.pageNumber in missedSectionPages && it.extractionStatus == BlockExtractionStatus.COMPLETED
+                }
+                val missedEvidence = missedBlocks.joinToString("\n\n") { b ->
+                    val compactId = DocumentStructureExtractor.formatCompactBlockId(b.pageNumber, b.readingOrder)
+                    "[B:$compactId|P${b.pageNumber}|${DocumentStructureExtractor.shortTypeCode(b.blockType)}]\n${b.content}"
+                }
+                if (missedEvidence.isNotBlank() && missedEvidence.length <= 6_500) {
+                    runCatching {
+                        val recovered = aiService.generateDeepTopicGapFill(
+                            documentName = pdfFile.displayName,
+                            topicTitle = pkg.resolvedTitle,
+                            uncoveredEvidence = missedEvidence,
+                            language = language,
+                            userSelectedModel = userSelectedModel,
+                            auditContext = AiCallAuditContext(
+                                documentId = pdfFile.id,
+                                documentFingerprint = pdfFile.contentHash.ifBlank { pdfFile.id },
+                                stage = "DEEP_TEACHING_PAGE_REPAIR",
+                                pageNumbersCsv = missedSectionPages.joinToString(","),
+                                batchIndex = idx
+                            )
+                        )
+                        if (recovered.isNotBlank()) {
+                            sectionMarkdown = WholeDocumentStudyEngine.mergeRepairedPagesInOrder(
+                                existingMarkdown = sectionMarkdown,
+                                repairedMarkdown = recovered,
+                                orderedUnitPages = partPages
+                            )
+                        }
+                    }
+                }
+            }
+
             val completedInPart = partBlocks
                 .filter { it.extractionStatus == BlockExtractionStatus.COMPLETED }
                 .map { it.blockId }
@@ -385,7 +422,8 @@ class DeepTopicTeachingEngine(
         }
 
         // Post-generation coverage verification: if >= 2 critical source blocks (equations, tables, definitions, figures)
-        // were omitted from the generated lecture, run ONE targeted gap-fill sending ONLY those uncovered blocks!
+        // were omitted from the generated lecture, run ONE targeted gap-fill sending ONLY those uncovered blocks
+        // and splice them in page order rather than dumping pages late at the end!
         val missedCriticalBlocks = findUncoveredCriticalBlocks(pkg.orderedBlocks, unifiedMarkdown)
         if (missedCriticalBlocks.size >= 2) {
             val gapFillSlice = missedCriticalBlocks.take(8)
@@ -409,7 +447,11 @@ class DeepTopicTeachingEngine(
                         )
                     )
                     if (gapMarkdown.isNotBlank()) {
-                        unifiedMarkdown = "$unifiedMarkdown\n\n---\n\n$gapMarkdown"
+                        unifiedMarkdown = WholeDocumentStudyEngine.mergeRepairedPagesInOrder(
+                            existingMarkdown = unifiedMarkdown,
+                            repairedMarkdown = gapMarkdown,
+                            orderedUnitPages = pkg.sourcePages
+                        )
                         generatedSections += DeepTeachingSection(
                             sectionIndex = generatedSections.size,
                             title = if (language == AppLanguage.AR) "استكمال المعادلات والجداول والتفاصيل" else "Additional Equations, Tables & Details",
@@ -838,7 +880,8 @@ class DeepTopicTeachingEngine(
                 }
             }
 
-            // Step 4: Materialize ONLY strictly in-scope blocks & sort pedagogically
+            // Step 4: Materialize ONLY strictly in-scope blocks & preserve strict document page reading order
+            // so equations/diagrams from Page 2 are NEVER delayed after paragraphs from Page 8!
             val assembledBlocks = candidateBlockIds
                 .mapNotNull { blocksById[it] }
                 .distinctBy { it.blockId }
@@ -848,7 +891,7 @@ class DeepTopicTeachingEngine(
                         b.documentId == primaryTopic.documentId
                 }
                 .sortedWith(
-                    compareBy<DocumentBlockEntity> { blockPedagogicalPhase(it) }
+                    compareBy<DocumentBlockEntity> { if (it.extractionStatus == BlockExtractionStatus.COMPLETED) 0 else 1 }
                         .thenBy { it.pageNumber }
                         .thenBy { it.readingOrder }
                 )
@@ -1149,6 +1192,41 @@ class DeepTopicTeachingEngine(
                     matched < minNeeded
                 }
             }
+        }
+
+        /**
+         * Verifies that EVERY substantive page inside a Deep Topic Teaching section was covered
+         * in [generatedMarkdown] — returns strictly ascending page numbers that were skipped.
+         */
+        internal fun findUncoveredPagesInSection(
+            partBlocks: List<DocumentBlockEntity>,
+            generatedMarkdown: String
+        ): List<Int> {
+            val completedByPage = partBlocks
+                .filter { it.extractionStatus == BlockExtractionStatus.COMPLETED && it.content.trim().length >= 25 }
+                .groupBy { it.pageNumber }
+            if (completedByPage.size < 2 || generatedMarkdown.isBlank()) return emptyList()
+
+            val mentionedPages = WholeDocumentStudyEngine.extractMentionedPagesFromMarkdown(generatedMarkdown)
+            val normOut = RagRetriever.normalizeForSearch(generatedMarkdown)
+            val missed = mutableListOf<Int>()
+
+            for ((pageNum, pageBlocks) in completedByPage.entries.sortedBy { it.key }) {
+                if (pageNum in mentionedPages) continue
+                val combined = pageBlocks.joinToString(" ") { it.content }
+                if (combined.length < 40) continue
+                val tokens = RagRetriever.normalizeForSearch(combined)
+                    .split(' ')
+                    .filter { it.length >= 5 }
+                    .distinct()
+                    .take(10)
+                if (tokens.isEmpty()) continue
+                val hits = tokens.count { normOut.contains(it) }
+                if (hits < 2 && hits.toFloat() / tokens.size.toFloat() < 0.25f) {
+                    missed += pageNum
+                }
+            }
+            return missed
         }
     }
 }

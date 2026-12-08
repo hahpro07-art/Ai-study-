@@ -17,7 +17,7 @@ object DocumentIntelligenceModelConfig {
     const val BATCH_MAX_CHUNKS: Int = 20
 
     /** Maximum characters per assembled teaching section before splitting into multi-section teaching. */
-    const val TEACHING_SECTION_MAX_SOURCE_CHARS: Int = 8_500
+    const val TEACHING_SECTION_MAX_SOURCE_CHARS: Int = 5_500
 
     /** Maximum retries for transient network / rate-limit errors per batch before checkpointing failure. */
     const val MAX_BATCH_RETRIES: Int = 1
