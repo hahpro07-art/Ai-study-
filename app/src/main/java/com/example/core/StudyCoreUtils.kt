@@ -231,6 +231,7 @@ object AiFallbackPolicy {
     }
 
     fun clearExhaustedModels() {
+        lastWorkingModelId = ""
         temporarilyOverloadedModels.clear()
         if (exhaustedModels.isNotEmpty()) {
             exhaustedModels.clear()
@@ -373,6 +374,20 @@ object AiFallbackPolicy {
             } else {
                 if (overloadUntil != null) temporarilyOverloadedModels.remove(key, overloadUntil)
                 available.add(id)
+            }
+        }
+
+        // If the primary preferred model is currently bypassed (overloaded or quota-exhausted)
+        // and we have a proven healthy lastWorkingModelId among available candidates, promote it first
+        // so consecutive sections (e.g. DeepTopicTeach 2..5) stop hitting overloaded models repeatedly.
+        val primaryKey = distinct.first().lowercase()
+        val primaryBypassed = available.none { it.equals(primaryKey, ignoreCase = true) }
+        val stickyModel = lastWorkingModelId.trim()
+        if (primaryBypassed && stickyModel.isNotEmpty()) {
+            val stickyIdx = available.indexOfFirst { it.equals(stickyModel, ignoreCase = true) }
+            if (stickyIdx > 0) {
+                val promoted = available.removeAt(stickyIdx)
+                available.add(0, promoted)
             }
         }
 

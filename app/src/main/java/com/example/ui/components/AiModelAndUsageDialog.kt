@@ -356,13 +356,18 @@ fun AiModelAndUsageDialog(
                                         color = MaterialTheme.colorScheme.onSecondaryContainer
                                     )
                                 }
-                                Text(
-                                    text = activeCascadeOrder.joinToString(" → ") { id ->
-                                        GeminiModelOption.entries.firstOrNull { it.modelId == id }?.shortLabel ?: id
-                                    },
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                                androidx.compose.runtime.CompositionLocalProvider(
+                                    androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
+                                ) {
+                                    Text(
+                                        text = activeCascadeOrder.joinToString(" → ") { id ->
+                                            GeminiModelOption.entries.firstOrNull { it.modelId == id }?.shortLabel ?: id
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                                 Text(
                                     text = if (isAr) {
                                         "يبدأ من النسخة المختارة، وعند انتهاء حصة التوكنز ينتقل تلقائياً للنسخة التالية حتى آخر نسخة Gemini مدعومة."

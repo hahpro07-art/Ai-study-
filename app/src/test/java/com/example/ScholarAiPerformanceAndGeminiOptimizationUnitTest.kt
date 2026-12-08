@@ -283,4 +283,90 @@ class ScholarAiPerformanceAndGeminiOptimizationUnitTest {
 
         GeminiDirectRestClient.clearKeyCooldowns()
     }
+
+    // =========================================================================
+    // 5. STREAM CONTINUATION GROUNDING, CLOSED-BOLD VALIDATION & STICKY FAILOVER
+    // =========================================================================
+
+    @Test
+    fun completenessValidator_acceptsClosedBoldTakeawayWhileStillCatchingUnclosedBold() {
+        val validClosedBold = """
+            ## الخلاصة النهائية
+            يعتمد جهد الفعل العصبي على فتح قنوات الصوديوم (Na⁺) ثم قنوات البوتاسيوم (K⁺) بانتظام دقيق.
+            **الخلاصة: هذه الآلية تضمن انتقال السيال العصبي بسرعة وثبات [Anatomy.pdf - صفحة 16].**
+        """.trimIndent()
+
+        assertEquals(
+            null,
+            com.example.data.ai.AiCompletenessValidator.detectTruncationReason(
+                text = validClosedBold,
+                finishReason = "STOP",
+                isStream = true
+            )
+        )
+        assertFalse(
+            com.example.data.ai.AiCompletenessValidator.isStreamOutputIncomplete(
+                text = validClosedBold,
+                finishReason = "STOP"
+            )
+        )
+
+        val unclosedBold = "الآلية الأساسية تعتمد على **"
+        assertEquals(
+            "UnclosedMarkdown",
+            com.example.data.ai.AiCompletenessValidator.detectTruncationReason(
+                text = unclosedBold,
+                finishReason = "STOP",
+                isStream = true
+            )
+        )
+    }
+
+    @Test
+    fun seamlessContinuationPrompt_preservesSourceBlocksFromOriginalPrompt() {
+        val service = com.example.data.ai.StudyAiService()
+        val original = """
+            You are an elite University Professor teaching ONLY "Action Potential" from "Anatomy.pdf".
+            ${"Long pedagogical instructions filler. ".repeat(40)}
+
+            TOPIC-SCOPED ORIGINAL DOCUMENT BLOCKS (SOURCE OF TRUTH FOR "Action Potential" ONLY):
+            [B:p16_1|P16|P|COMPLETED]
+            Resting membrane potential is -70 mV maintained by Na+/K+ ATPase pump.
+        """.trimIndent()
+
+        val contPrompt = service.buildSeamlessContinuationPrompt(
+            alreadyGenerated = "## جهد الفعل\nيبدأ جهد الراحة عند",
+            originalPrompt = original
+        )
+
+        assertTrue(contPrompt.contains("ORIGINAL TASK & SOURCE GROUNDING"))
+        assertTrue(contPrompt.contains("Resting membrane potential is -70 mV"))
+        assertTrue(contPrompt.contains("Na+/K+ ATPase pump"))
+        assertTrue(contPrompt.contains("TAIL OF ALREADY WRITTEN TEXT:"))
+    }
+
+    @Test
+    fun stickyWorkingModel_isPromotedDuringFailoverButNeverOverridesHealthyPrimary() {
+        com.example.core.AiFallbackPolicy.clearExhaustedModels()
+        val now = 1_765_000_000_000L
+        val candidates = listOf(
+            "gemini-3.5-flash-lite",
+            "gemini-3.6-flash",
+            "gemini-3.8-flash",
+            "gemini-3-flash-preview"
+        )
+
+        com.example.core.AiFallbackPolicy.markModelHealthy("gemini-3-flash-preview")
+
+        // When primary is healthy, primary MUST remain #1
+        val whenPrimaryHealthy = com.example.core.AiFallbackPolicy.orderByQuotaAvailability(candidates, nowMs = now)
+        assertEquals("gemini-3.5-flash-lite", whenPrimaryHealthy.first())
+
+        // When primary is overloaded (HTTP 503), the proven working model is promoted immediately to #1
+        com.example.core.AiFallbackPolicy.markModelTemporarilyOverloaded("gemini-3.5-flash-lite", cooldownMs = 45_000L, nowMs = now)
+        val whenPrimaryOverloaded = com.example.core.AiFallbackPolicy.orderByQuotaAvailability(candidates, nowMs = now + 2_000L)
+        assertEquals("gemini-3-flash-preview", whenPrimaryOverloaded.first())
+
+        com.example.core.AiFallbackPolicy.clearExhaustedModels()
+    }
 }

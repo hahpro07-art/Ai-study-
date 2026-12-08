@@ -145,24 +145,34 @@ object AiCompletenessValidator {
             return "UnclosedParenthesis"
         }
 
-        if (trimmed.endsWith("**") || trimmed.endsWith("*") || trimmed.endsWith("_") ||
+        // Note: unclosed bold (**) and code fences (```) are already caught above.
+        // Only treat trailing asterisks/underscores as dangling if they are orphaned openers (e.g. " **" or empty "****"),
+        // never when they cleanly close a completed **bold sentence.** or *italic term*.
+        val hasDanglingTrailingMarker = trimmed.endsWith(" **") || trimmed.endsWith("\n**") ||
+            trimmed.endsWith(" *") || trimmed.endsWith("\n*") ||
+            trimmed.endsWith(" _") || trimmed.endsWith("\n_") ||
+            trimmed.endsWith("****") ||
             trimmed.endsWith("#") || trimmed.endsWith(":") || trimmed.endsWith("،") ||
             trimmed.endsWith(",") || trimmed.endsWith("؛") || trimmed.endsWith(";") ||
             trimmed.endsWith("-") || trimmed.endsWith("—") || trimmed.endsWith("(") ||
             trimmed.endsWith("[") || trimmed.endsWith("{") || trimmed.endsWith("«")
-        ) {
+        if (hasDanglingTrailingMarker) {
             return "DanglingPunctuation"
         }
 
-        val lastChar = trimmed.last()
+        // Unwrap balanced closing emphasis markers (** / * / _ / `) before checking sentence-ending punctuation
+        // so valid completed endings like "**الخلاصة: انتهى الشرح.**" are not misclassified as truncated.
+        val semanticEnd = trimmed.trimEnd('*', '_', '`').ifEmpty { trimmed }
+        val semanticLastLine = semanticEnd.lines().lastOrNull { it.isNotBlank() }?.trim().orEmpty()
+        val lastChar = semanticEnd.last()
         val hasCleanSentenceEnding = lastChar in charArrayOf('.', '!', '?', '؟', '۔', '…') ||
             trimmed.endsWith("$$") ||
             (lastLine.startsWith("|") && lastLine.endsWith("|")) ||
             (lastChar in charArrayOf(')', ']', '»', '"', '”', '’') &&
-                isCompleteStructuredLastLine(lastLine))
+                isCompleteStructuredLastLine(semanticLastLine))
 
-        val lastToken = trimmed.takeLastWhile { !it.isWhitespace() }
-            .trimEnd('.', '!', '?', '؟', '۔', '…', ')', ']', '"', '”', '’', '»', '*', '`')
+        val lastToken = semanticEnd.takeLastWhile { !it.isWhitespace() }
+            .trimEnd('.', '!', '?', '؟', '۔', '…', ')', ']', '"', '”', '’', '»', '*', '`', '_')
             .lowercase()
 
         val hasDanglingTrailingWord = !hasCleanSentenceEnding && (
@@ -1648,11 +1658,14 @@ class StudyAiService(
             ) {
                 restContPass++
                 val basePrefix = accumulatedRest.toString()
-                val continuationPrompt = buildSeamlessContinuationPrompt(basePrefix)
+                val continuationPrompt = buildSeamlessContinuationPrompt(
+                    alreadyGenerated = basePrefix,
+                    originalPrompt = textPrompt
+                )
                 var contFinishReason = ""
                 var contMadeProgress = false
                 try {
-                    val orderedModels = candidates
+                    val orderedModels = GeminiDirectRestClient.candidateRestModels(selectedModel)
                     val contCandidates = if (restContPass == 1 && restModelUsed.isNotBlank()) {
                         listOf(restModelUsed) + orderedModels.filterNot { it == restModelUsed }
                     } else {
@@ -1666,7 +1679,7 @@ class StudyAiService(
                             textPrompt = continuationPrompt,
                             maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
                             thinkingBudget = GeminiThinkingConfigResolver.resolve(contCandidates.first(), AiTaskProfile.STREAM_CONTINUATION).thinkingBudget,
-                            maxCascadeModels = 2,
+                            maxCascadeModels = 4,
                             onCompleted = { usedModel, usage ->
                                 restModelUsed = usedModel
                                 contFinishReason = usage.finishReason
@@ -1974,7 +1987,10 @@ class StudyAiService(
         ) {
             continuationPass++
             val basePrefix = accumulated.toString()
-            val continuationPrompt = buildSeamlessContinuationPrompt(basePrefix)
+            val continuationPrompt = buildSeamlessContinuationPrompt(
+                alreadyGenerated = basePrefix,
+                originalPrompt = textPrompt
+            )
             val passModelId = if (continuationPass == 1) {
                 actualModelId
             } else {
@@ -2110,18 +2126,67 @@ class StudyAiService(
             upper.contains("BLOCKLIST")
     }
 
-    private fun buildSeamlessContinuationPrompt(alreadyGenerated: String): String {
+    internal fun buildSeamlessContinuationPrompt(
+        alreadyGenerated: String,
+        originalPrompt: String = ""
+    ): String {
         val tail = alreadyGenerated.takeLast(1_400)
-        return """
-            Continue the academic response below seamlessly from the exact character/word where it stopped.
-            CRITICAL RULES:
-            - Do NOT repeat, paraphrase, or re-introduce any earlier part.
-            - Maintain the exact same language, tone, markdown headings, and $$ ... $$ equation formatting.
-            - Complete all remaining concepts and finish with a clear closing takeaway.
+        val groundingContext = extractCompactContinuationGrounding(originalPrompt)
+        return buildString {
+            appendLine("Continue the academic response below seamlessly from the exact character/word where it stopped.")
+            appendLine("CRITICAL RULES:")
+            appendLine("- Do NOT repeat, paraphrase, or re-introduce any earlier part.")
+            appendLine("- Stay strictly grounded in the source material below; never invent facts outside the provided document.")
+            appendLine("- Maintain the exact same language, tone, markdown headings, page citations, and $$ ... $$ equation formatting.")
+            appendLine("- Complete all remaining concepts from the source material and finish with a clear closing takeaway.")
+            if (groundingContext.isNotBlank()) {
+                appendLine()
+                appendLine("ORIGINAL TASK & SOURCE GROUNDING (STAY STRICTLY FAITHFUL TO THIS):")
+                appendLine(groundingContext)
+            }
+            appendLine()
+            appendLine("TAIL OF ALREADY WRITTEN TEXT:")
+            append(tail)
+        }.trim()
+    }
 
-            TAIL OF ALREADY WRITTEN TEXT:
-            $tail
-        """.trimIndent()
+    /**
+     * Extracts a bounded, token-efficient grounding slice (task header + source evidence blocks)
+     * from [originalPrompt] so mid-stream continuations stay anchored to the exact PDF page/topic
+     * without re-sending verbose boilerplate instructions.
+     */
+    private fun extractCompactContinuationGrounding(
+        originalPrompt: String,
+        maxChars: Int = 6_000
+    ): String {
+        val cleaned = originalPrompt.trim()
+        if (cleaned.isEmpty()) return ""
+        if (cleaned.length <= maxChars) return cleaned
+
+        val header = cleaned.take(450).trimEnd()
+        val sourceMarkers = listOf(
+            "TOPIC-SCOPED ORIGINAL DOCUMENT BLOCKS",
+            "COMPLETE EXTRACTED BLOCKS OF PAGE",
+            "SOURCE EXCERPTS FOR THIS BATCH ONLY",
+            "UNCOVERED SOURCE BLOCKS",
+            "SUBJECT PDF FILES",
+            "SOURCE MATERIAL"
+        )
+        val markerIdx = sourceMarkers
+            .map { cleaned.indexOf(it, ignoreCase = true) }
+            .filter { it >= 0 }
+            .minOrNull()
+
+        return if (markerIdx != null && markerIdx > 450) {
+            val remainingBudget = (maxChars - header.length - 40).coerceAtLeast(1_200)
+            val evidenceSlice = cleaned.substring(markerIdx).take(remainingBudget).trimEnd()
+            "$header\n...\n$evidenceSlice"
+        } else {
+            val headPart = cleaned.take(1_200).trimEnd()
+            val tailBudget = (maxChars - headPart.length - 20).coerceAtLeast(1_000)
+            val tailPart = cleaned.takeLast(tailBudget).trimStart()
+            "$headPart\n...\n$tailPart"
+        }
     }
 
     private fun mergeContinuationText(prefix: String, continuationCumulative: String): String {
