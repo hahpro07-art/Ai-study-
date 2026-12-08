@@ -257,6 +257,9 @@ data class PdfPageSnapshot(
 
 class StudyAiService(
     private val customApiKeyProvider: suspend () -> String = { "" },
+    private val providerApiKeysProvider: suspend () -> ProviderApiKeys = {
+        ProviderApiKeys(geminiKey = customApiKeyProvider())
+    },
     private val isOnlineProvider: () -> Boolean = { true },
     private val onUsageRecorded: (AiUsageEvent) -> Unit = {}
 ) {
@@ -265,12 +268,26 @@ class StudyAiService(
 
     val autonomousTutorClient: AutonomousTutorAiClient = AutonomousTutorAiClient(
         customApiKeyProvider = customApiKeyProvider,
+        providerApiKeysProvider = providerApiKeysProvider,
         isOnlineProvider = isOnlineProvider,
         onUsageRecorded = onUsageRecorded
     )
 
     suspend fun testCustomApiKey(apiKey: String): Result<List<String>> =
         GeminiDirectRestClient.testApiKey(apiKey)
+
+    suspend fun testProviderApiKey(provider: AiProvider, apiKey: String): Result<List<String>> =
+        ExternalAiProvidersClient.testProviderApiKey(provider, apiKey)
+
+    private suspend fun resolveProviderApiKeys(): ProviderApiKeys {
+        val keys = runCatching { providerApiKeysProvider() }.getOrElse { ProviderApiKeys() }
+        return if (keys.geminiKey.isBlank()) {
+            val legacy = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
+            if (legacy.isNotEmpty()) keys.copy(geminiKey = legacy) else keys
+        } else {
+            keys
+        }
+    }
 
     private fun emitUsageValues(
         modelId: String,
@@ -985,13 +1002,137 @@ class StudyAiService(
         val estimatedInputTokens = TokenEstimator.estimateTextTokens(textPrompt) +
             pageSnapshots.size * 516 +
             pdfSources.size * 1_200
-        val primaryThinking = GeminiThinkingConfigResolver.resolve(selectedModel.modelId, taskProfile)
-        val customApiKey = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
+        val providerKeys = resolveProviderApiKeys()
+        val customApiKey = providerKeys.geminiKey.trim()
+        val effectiveGeminiModel = if (selectedModel.provider == AiProvider.GEMINI) {
+            selectedModel
+        } else {
+            GeminiModelOption.GEMINI_3_8_FLASH
+        }
+        val primaryThinking = GeminiThinkingConfigResolver.resolve(effectiveGeminiModel.modelId, taskProfile)
         var customKeyError: Throwable? = null
+
+        suspend fun tryExternalUnary(
+            provider: AiProvider,
+            preferred: GeminiModelOption?,
+            isRescue: Boolean
+        ): Pair<String?, Throwable?> {
+            val apiKey = providerKeys.keyFor(provider)
+            if (apiKey.isEmpty()) return null to null
+            val extParts = if (provider == AiProvider.ANTHROPIC) {
+                buildPrimaryRestParts(pdfSources, pageSnapshots)
+            } else {
+                buildCompactRestParts(pageSnapshots)
+            }
+            val candidates = ExternalAiProvidersClient.candidateModelsForProvider(provider, preferred)
+            var extAttempts = 0
+            return try {
+                val res = withTimeout(REST_CASCADE_TIMEOUT_MS) {
+                    ExternalAiProvidersClient.generateContent(
+                        provider = provider,
+                        rawApiKey = apiKey,
+                        modelCandidates = candidates,
+                        inlineParts = extParts,
+                        textPrompt = textPrompt,
+                        expectJson = true,
+                        responseSchemaKey = schemaKey,
+                        readTimeoutMs = 28_000,
+                        maxOutputTokens = maxOutputTokensLimit,
+                        onAttemptFailed = { failedModel, statusCode, errMsg ->
+                            extAttempts++
+                            emitUsageValues(
+                                modelId = failedModel,
+                                taskLabel = taskLabel,
+                                prompt = 0,
+                                output = 0,
+                                total = 0,
+                                usageMetadataAvailable = false,
+                                durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                                retried = isRescue || extAttempts > 1,
+                                retryReason = statusCode?.let { "HTTP $it" } ?: "ProviderError",
+                                estimatedInputTokens = estimatedInputTokens,
+                                status = "FAILED",
+                                errorMessage = errMsg,
+                                thinkingConfigLabel = "DEFAULT",
+                                transport = provider.transportTag,
+                                retryAttempt = extAttempts,
+                                payloadHash = payloadHash,
+                                auditContext = auditContext
+                            )
+                        }
+                    )
+                }
+                val isTruncated = isTokenLimitFinishReason(res.usage.finishReason)
+                emitUsageValues(
+                    modelId = res.modelUsed,
+                    taskLabel = taskLabel,
+                    prompt = res.usage.promptTokens,
+                    output = res.usage.outputTokens,
+                    total = res.usage.totalTokens,
+                    usageMetadataAvailable = res.usage.usageMetadataAvailable,
+                    durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                    retried = isRescue || retried || extAttempts > 0,
+                    retryReason = if (isRescue) "CrossProviderRescue:${provider.shortBadge}" else retryReason,
+                    thoughtsTokens = res.usage.thoughtsTokens,
+                    cachedContentTokens = res.usage.cachedContentTokens,
+                    estimatedInputTokens = estimatedInputTokens,
+                    finishReason = res.usage.finishReason,
+                    status = if (isTruncated) "TRUNCATED" else "SUCCESS",
+                    thinkingConfigLabel = "DEFAULT",
+                    transport = provider.transportTag,
+                    retryAttempt = extAttempts,
+                    payloadHash = payloadHash,
+                    auditContext = auditContext,
+                    requestedModelId = res.requestedModelId,
+                    wasFallback = isRescue || res.wasFallback,
+                    wasRouted = res.wasRouted,
+                    routingNote = res.routingNote
+                )
+                if (isTruncated && propagateMaxTokens) {
+                    throw MaxTokensTruncatedException(res.modelUsed, res.text.trim())
+                }
+                extractJsonObject(res.text.trim()) to null
+            } catch (e: MaxTokensTruncatedException) {
+                throw e
+            } catch (e: CancellationException) {
+                if (e !is TimeoutCancellationException) throw e
+                null to e
+            } catch (e: Exception) {
+                if (e is java.net.UnknownHostException || e is java.net.ConnectException || !isOnlineProvider()) {
+                    throw e
+                }
+                null to e
+            }
+        }
+
+        if (selectedModel.provider != AiProvider.GEMINI) {
+            if (!providerKeys.hasKeyFor(selectedModel.provider)) {
+                throw GeminiApiHttpException(
+                    401,
+                    "مفتاح ${selectedModel.provider.displayNameAr} غير مضاف. أضفه من إعدادات محرك الذكاء الاصطناعي أو اختر Gemini المجاني. (${selectedModel.provider.displayNameEn} API key is not configured.)"
+                )
+            }
+            val (primaryJson, primaryErr) = tryExternalUnary(selectedModel.provider, selectedModel, isRescue = false)
+            if (primaryJson != null) return@withContext primaryJson
+            val httpErr = primaryErr as? GeminiApiHttpException
+            val isBadKey = httpErr != null && (httpErr.statusCode == 401 || httpErr.statusCode == 403)
+            if (isBadKey) throw primaryErr
+            customKeyError = primaryErr
+            retried = true
+            retryReason = httpErr?.let { "HTTP ${it.statusCode}" } ?: "ExternalFallback"
+            // Try any other configured external provider before falling back to free Gemini
+            for (altProvider in providerKeys.configuredExternalProviders(excluding = selectedModel.provider)) {
+                val (altJson, _) = tryExternalUnary(altProvider, null, isRescue = true)
+                if (altJson != null) return@withContext altJson
+            }
+            if (customApiKey.isEmpty() && !com.example.core.isFirebaseAppCheckReadyForFallback()) {
+                throw primaryErr ?: IllegalStateException("${selectedModel.provider.displayNameEn} request failed for $taskLabel.")
+            }
+        }
 
         if (customApiKey.isNotEmpty()) {
             val primaryParts = buildPrimaryRestParts(pdfSources, pageSnapshots)
-            val candidates = GeminiDirectRestClient.candidateRestModels(selectedModel)
+            val candidates = GeminiDirectRestClient.candidateRestModels(effectiveGeminiModel)
             var restAttemptCount = 0
             try {
                 val res = withTimeout(REST_CASCADE_TIMEOUT_MS) {
@@ -1113,7 +1254,7 @@ class StudyAiService(
             if (canTryCompactRest) {
                 val compactRes = runCatching {
                     val compact = buildCompactRestParts(pageSnapshots)
-                    val refreshedCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel)
+                    val refreshedCandidates = GeminiDirectRestClient.candidateRestModels(effectiveGeminiModel)
                     withTimeout(65_000L) {
                         GeminiDirectRestClient.generateContent(
                             apiKey = customApiKey,
@@ -1159,8 +1300,14 @@ class StudyAiService(
             }
 
             // Never fall through to Firebase AI Logic on sideloaded APKs where App Check is unregistered —
-            // that only produces misleading "Firebase App Check token is invalid" errors.
+            // try any configured external provider (ChatGPT / DeepSeek / Claude) first before surfacing the error.
             if (!com.example.core.isFirebaseAppCheckReadyForFallback()) {
+                if (selectedModel.provider == AiProvider.GEMINI) {
+                    for (altProvider in providerKeys.configuredExternalProviders()) {
+                        val (altJson, _) = tryExternalUnary(altProvider, null, isRescue = true)
+                        if (altJson != null) return@withContext altJson
+                    }
+                }
                 throw customKeyError ?: IllegalStateException("Gemini API request failed for $taskLabel.")
             }
         }
@@ -1169,7 +1316,7 @@ class StudyAiService(
             throw customKeyError ?: java.io.IOException("Device is offline — internet connection is required.")
         }
 
-        val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel).take(MAX_CASCADE_CANDIDATES)
+        val candidateIds = AiFallbackPolicy.buildCandidateModelIds(effectiveGeminiModel).take(MAX_CASCADE_CANDIDATES)
         val primaryInput = buildPrimaryContent(pdfSources, pageSnapshots, textPrompt)
         val compactInput by lazy { buildCompactFallbackContent(pageSnapshots, textPrompt) }
         val contractPrompt by lazy { GeminiDirectRestClient.appendJsonContractToPrompt(textPrompt, schemaKey) }
@@ -1408,13 +1555,20 @@ class StudyAiService(
             }
         }
 
+        if (selectedModel.provider == AiProvider.GEMINI) {
+            for (altProvider in providerKeys.configuredExternalProviders()) {
+                val (altJson, _) = tryExternalUnary(altProvider, null, isRescue = true)
+                if (altJson != null) return@withContext altJson
+            }
+        }
+
         val capturedLastError = lastError
         val finalError = if (customKeyError != null && capturedLastError != null && StudyErrorFormatter.isAppCheckError(capturedLastError)) {
             customKeyError
         } else {
             capturedLastError
         }
-        throw finalError ?: IllegalStateException("Gemini AI request failed ($taskLabel).")
+        throw finalError ?: IllegalStateException("AI request failed ($taskLabel).")
     }
 
     /**
@@ -1443,7 +1597,14 @@ class StudyAiService(
         val estimatedInputTokens = TokenEstimator.estimateTextTokens(textPrompt) +
             pageSnapshots.size * 516 +
             pdfSources.size * 1_200
-        val primaryThinking = GeminiThinkingConfigResolver.resolve(selectedModel.modelId, taskProfile)
+        val providerKeys = resolveProviderApiKeys()
+        val customApiKey = providerKeys.geminiKey.trim()
+        val effectiveGeminiModel = if (selectedModel.provider == AiProvider.GEMINI) {
+            selectedModel
+        } else {
+            GeminiModelOption.GEMINI_3_8_FLASH
+        }
+        val primaryThinking = GeminiThinkingConfigResolver.resolve(effectiveGeminiModel.modelId, taskProfile)
         var resolvedFallbackSnapshots: List<PdfPageSnapshot>? = null
         suspend fun resolveCompactSnapshots(): List<PdfPageSnapshot> {
             if (pageSnapshots.isNotEmpty()) return pageSnapshots
@@ -1453,10 +1614,238 @@ class StudyAiService(
             return loaded
         }
 
-        val customApiKey = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
+        suspend fun kotlinx.coroutines.flow.FlowCollector<String>.streamExternalProvider(
+            provider: AiProvider,
+            preferred: GeminiModelOption?,
+            isRescue: Boolean
+        ): Pair<Boolean, Throwable?> {
+            val apiKey = providerKeys.keyFor(provider)
+            if (apiKey.isEmpty()) return false to null
+            val extParts = if (provider == AiProvider.ANTHROPIC) {
+                buildPrimaryRestParts(pdfSources, pageSnapshots)
+            } else {
+                buildCompactRestParts(pageSnapshots)
+            }
+            val candidates = ExternalAiProvidersClient.candidateModelsForProvider(provider, preferred)
+            val accumulatedExt = StringBuilder()
+            var extFailed = false
+            var extError: Throwable? = null
+            var extFinishReason = ""
+            var extModelUsed = candidates.firstOrNull().orEmpty()
+            var extAttemptCount = 0
+
+            try {
+                collectWithStallTimeout(
+                    source = ExternalAiProvidersClient.streamGenerateContent(
+                        provider = provider,
+                        rawApiKey = apiKey,
+                        modelCandidates = candidates,
+                        inlineParts = extParts,
+                        textPrompt = textPrompt,
+                        maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
+                        onAttemptFailed = { failedModel, statusCode, errMsg ->
+                            extAttemptCount++
+                            emitUsageValues(
+                                modelId = failedModel,
+                                taskLabel = taskLabel,
+                                prompt = 0,
+                                output = 0,
+                                total = 0,
+                                usageMetadataAvailable = false,
+                                durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                                retried = isRescue || extAttemptCount > 1,
+                                retryReason = statusCode?.let { "HTTP $it" } ?: "StreamError",
+                                estimatedInputTokens = estimatedInputTokens,
+                                status = "FAILED",
+                                errorMessage = errMsg,
+                                thinkingConfigLabel = "DEFAULT",
+                                transport = provider.transportTag,
+                                retryAttempt = extAttemptCount,
+                                payloadHash = payloadHash,
+                                auditContext = auditContext
+                            )
+                        },
+                        onCompleted = { usedModel, usage ->
+                            extModelUsed = usedModel
+                            extFinishReason = usage.finishReason
+                            emitUsageValues(
+                                modelId = usedModel,
+                                taskLabel = taskLabel,
+                                prompt = usage.promptTokens,
+                                output = usage.outputTokens,
+                                total = usage.totalTokens,
+                                usageMetadataAvailable = usage.usageMetadataAvailable,
+                                durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                                retried = isRescue || retried || extAttemptCount > 0,
+                                retryReason = if (isRescue) "CrossProviderRescue:${provider.shortBadge}" else retryReason,
+                                thoughtsTokens = usage.thoughtsTokens,
+                                cachedContentTokens = usage.cachedContentTokens,
+                                estimatedInputTokens = estimatedInputTokens,
+                                finishReason = usage.finishReason,
+                                status = if (isTokenLimitFinishReason(usage.finishReason)) "TRUNCATED" else "SUCCESS",
+                                thinkingConfigLabel = "DEFAULT",
+                                transport = provider.transportTag,
+                                retryAttempt = extAttemptCount,
+                                payloadHash = payloadHash,
+                                auditContext = auditContext,
+                                requestedModelId = usage.requestedModelId.ifBlank { preferred?.modelId ?: usedModel },
+                                wasFallback = isRescue || usage.wasFallback,
+                                wasRouted = usage.wasRouted,
+                                routingNote = usage.routingNote
+                            )
+                        }
+                    ),
+                    firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS,
+                    idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
+                    maxTotalDurationMs = STREAM_MAX_TOTAL_DURATION_MS
+                ) { partial ->
+                    accumulatedExt.clear()
+                    accumulatedExt.append(partial)
+                    emit(partial)
+                }
+            } catch (e: GeminiApiHttpException) {
+                if (!isRescue && (e.statusCode == 401 || e.statusCode == 403)) throw e
+                extFailed = true
+                extError = e
+            } catch (e: TimeoutCancellationException) {
+                extFailed = true
+                extError = e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is java.net.UnknownHostException || e is java.net.ConnectException || !isOnlineProvider()) {
+                    if (accumulatedExt.isNotBlank()) {
+                        throw IncompleteStreamException(accumulatedExt.toString(), "Network", e)
+                    }
+                    throw e
+                }
+                extFailed = true
+                extError = e
+            }
+
+            if (accumulatedExt.isBlank()) {
+                return false to extError
+            }
+
+            // Auto-continue up to 2 passes if external stream stopped on MAX_TOKENS or mid-sentence
+            var contPass = 0
+            while (
+                contPass < 2 &&
+                isOnlineProvider() &&
+                accumulatedExt.length >= 24 &&
+                !isBlockedFinishReason(extFinishReason) &&
+                (extFailed || AiCompletenessValidator.isStreamOutputIncomplete(accumulatedExt.toString(), extFinishReason))
+            ) {
+                contPass++
+                val basePrefix = accumulatedExt.toString()
+                val continuationPrompt = buildSeamlessContinuationPrompt(
+                    alreadyGenerated = basePrefix,
+                    originalPrompt = textPrompt
+                )
+                var contFinish = ""
+                var contProgress = false
+                try {
+                    val ordered = ExternalAiProvidersClient.candidateModelsForProvider(provider, preferred)
+                    val contCandidates = if (extModelUsed.isNotBlank()) {
+                        listOf(extModelUsed) + ordered.filterNot { it == extModelUsed }
+                    } else ordered
+                    collectWithStallTimeout(
+                        source = ExternalAiProvidersClient.streamGenerateContent(
+                            provider = provider,
+                            rawApiKey = apiKey,
+                            modelCandidates = contCandidates,
+                            inlineParts = emptyList(),
+                            textPrompt = continuationPrompt,
+                            maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
+                            onCompleted = { usedModel, usage ->
+                                extModelUsed = usedModel
+                                contFinish = usage.finishReason
+                                emitUsageValues(
+                                    modelId = usedModel,
+                                    taskLabel = "$taskLabel:Continue#$contPass",
+                                    prompt = usage.promptTokens,
+                                    output = usage.outputTokens,
+                                    total = usage.totalTokens,
+                                    usageMetadataAvailable = usage.usageMetadataAvailable,
+                                    durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                                    retried = true,
+                                    retryReason = if (isTokenLimitFinishReason(extFinishReason)) "MaxTokensContinue" else "StreamContinue",
+                                    estimatedInputTokens = TokenEstimator.estimateTextTokens(continuationPrompt),
+                                    finishReason = usage.finishReason,
+                                    status = "SUCCESS",
+                                    thinkingConfigLabel = "DEFAULT",
+                                    transport = provider.transportTag,
+                                    retryAttempt = contPass,
+                                    payloadHash = TokenEstimator.shortSha256(continuationPrompt),
+                                    auditContext = auditContext
+                                )
+                            }
+                        ),
+                        firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS,
+                        idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
+                        maxTotalDurationMs = 90_000L
+                    ) { contPartial ->
+                        if (contPartial.isNotBlank()) {
+                            contProgress = true
+                            val merged = mergeContinuationText(basePrefix, contPartial)
+                            accumulatedExt.clear()
+                            accumulatedExt.append(merged)
+                            emit(merged)
+                        }
+                    }
+                    extFinishReason = contFinish
+                    if (isBlockedFinishReason(contFinish)) break
+                    if (contProgress && !AiCompletenessValidator.isStreamOutputIncomplete(accumulatedExt.toString(), contFinish)) {
+                        extFailed = false
+                        break
+                    }
+                    if (!contProgress) break
+                } catch (ce: CancellationException) {
+                    if (ce !is TimeoutCancellationException) throw ce
+                    break
+                } catch (_: Exception) {
+                    break
+                }
+            }
+
+            val finalExtTrunc = AiCompletenessValidator.detectTruncationReason(
+                text = accumulatedExt.toString(),
+                finishReason = extFinishReason,
+                isStream = true
+            )
+            if (isBlockedFinishReason(extFinishReason) || extFailed || finalExtTrunc != null) {
+                throw IncompleteStreamException(
+                    partialText = accumulatedExt.toString(),
+                    reason = finalExtTrunc ?: extFinishReason.ifBlank { "StreamInterrupted" },
+                    cause = extError
+                )
+            }
+            return true to null
+        }
+
+        if (selectedModel.provider != AiProvider.GEMINI) {
+            if (!providerKeys.hasKeyFor(selectedModel.provider)) {
+                throw GeminiApiHttpException(
+                    401,
+                    "مفتاح ${selectedModel.provider.displayNameAr} غير مضاف. أضفه من إعدادات محرك الذكاء الاصطناعي أو اختر Gemini المجاني. (${selectedModel.provider.displayNameEn} API key is not configured.)"
+                )
+            }
+            val (ok, primaryExtErr) = streamExternalProvider(selectedModel.provider, selectedModel, isRescue = false)
+            if (ok) return@flow
+            retried = true
+            retryReason = "ExternalFallback"
+            for (altProvider in providerKeys.configuredExternalProviders(excluding = selectedModel.provider)) {
+                val (altOk, _) = streamExternalProvider(altProvider, null, isRescue = true)
+                if (altOk) return@flow
+            }
+            if (customApiKey.isEmpty() && !com.example.core.isFirebaseAppCheckReadyForFallback()) {
+                throw primaryExtErr ?: IllegalStateException("${selectedModel.provider.displayNameEn} streaming failed.")
+            }
+        }
+
         if (customApiKey.isNotEmpty()) {
             val primaryParts = buildPrimaryRestParts(pdfSources, pageSnapshots)
-            val candidates = GeminiDirectRestClient.candidateRestModels(selectedModel)
+            val candidates = GeminiDirectRestClient.candidateRestModels(effectiveGeminiModel)
             val accumulatedRest = StringBuilder()
             var restFailed = false
             var restError: Throwable? = null
@@ -1582,7 +1971,7 @@ class StudyAiService(
                     throw restError ?: java.io.IOException("Device is offline.")
                 }
                 val compact = buildCompactRestParts(resolveCompactSnapshots())
-                val nextCandidates = GeminiDirectRestClient.candidateRestModels(selectedModel)
+                val nextCandidates = GeminiDirectRestClient.candidateRestModels(effectiveGeminiModel)
                 accumulatedRest.clear()
                 restFailed = false
                 restError = null
@@ -1620,7 +2009,7 @@ class StudyAiService(
                                     retryAttempt = restRetryAttempt + 1,
                                     payloadHash = payloadHash,
                                     auditContext = auditContext,
-                                    requestedModelId = usage.requestedModelId.ifBlank { selectedModel.modelId },
+                                    requestedModelId = usage.requestedModelId.ifBlank { effectiveGeminiModel.modelId },
                                     wasFallback = usage.wasFallback,
                                     wasRouted = usage.wasRouted,
                                     routingNote = usage.routingNote
@@ -1639,6 +2028,12 @@ class StudyAiService(
                     if (fbErr is CancellationException && fbErr !is TimeoutCancellationException) throw fbErr
                     if (accumulatedRest.isNotBlank()) {
                         throw IncompleteStreamException(accumulatedRest.toString(), "FallbackInterrupted", fbErr)
+                    }
+                    if (selectedModel.provider == AiProvider.GEMINI) {
+                        for (altProvider in providerKeys.configuredExternalProviders()) {
+                            val (altOk, _) = streamExternalProvider(altProvider, null, isRescue = true)
+                            if (altOk) return@flow
+                        }
                     }
                     throw IllegalStateException(
                         fbErr.localizedMessage ?: restError?.localizedMessage ?: "Gemini API request failed.",
@@ -1665,7 +2060,7 @@ class StudyAiService(
                 var contFinishReason = ""
                 var contMadeProgress = false
                 try {
-                    val orderedModels = GeminiDirectRestClient.candidateRestModels(selectedModel)
+                    val orderedModels = GeminiDirectRestClient.candidateRestModels(effectiveGeminiModel)
                     val contCandidates = if (restContPass == 1 && restModelUsed.isNotBlank()) {
                         listOf(restModelUsed) + orderedModels.filterNot { it == restModelUsed }
                     } else {
@@ -1734,6 +2129,12 @@ class StudyAiService(
             }
 
             if (accumulatedRest.isBlank()) {
+                if (selectedModel.provider == AiProvider.GEMINI) {
+                    for (altProvider in providerKeys.configuredExternalProviders()) {
+                        val (altOk, _) = streamExternalProvider(altProvider, null, isRescue = true)
+                        if (altOk) return@flow
+                    }
+                }
                 throw restError ?: IllegalStateException("Gemini API returned an empty response.")
             }
             val finalRestTrunc = AiCompletenessValidator.detectTruncationReason(
@@ -1752,7 +2153,7 @@ class StudyAiService(
         }
 
         // Firebase AI Logic SDK streaming path with StreamingUsageAccumulator across ALL passes!
-        val candidateIds = AiFallbackPolicy.buildCandidateModelIds(selectedModel).take(MAX_CASCADE_CANDIDATES)
+        val candidateIds = AiFallbackPolicy.buildCandidateModelIds(effectiveGeminiModel).take(MAX_CASCADE_CANDIDATES)
         val primaryInput = buildPrimaryContent(pdfSources, pageSnapshots, textPrompt)
         val accumulated = StringBuilder()
         val usageAccumulator = StreamingUsageAccumulator()
@@ -2280,9 +2681,75 @@ class StudyAiService(
             return formatted to hasDiagram
         }
 
-        val customApiKey = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
-        val ocrCandidates = GeminiThinkingConfigResolver.buildOcrCandidateModelIds(effectiveOcrModel, selectedModel)
+        val providerKeys = resolveProviderApiKeys()
+        val customApiKey = providerKeys.geminiKey.trim()
+        val effectiveGeminiOcrModel = if (effectiveOcrModel.provider == AiProvider.GEMINI) {
+            effectiveOcrModel
+        } else {
+            GeminiModelOption.GEMINI_3_8_FLASH
+        }
+        val effectiveGeminiSelectedModel = if (selectedModel.provider == AiProvider.GEMINI) {
+            selectedModel
+        } else {
+            GeminiModelOption.GEMINI_3_8_FLASH
+        }
+        val ocrCandidates = GeminiThinkingConfigResolver.buildOcrCandidateModelIds(
+            effectiveGeminiOcrModel,
+            effectiveGeminiSelectedModel
+        )
         var customKeyPrimaryError: Throwable? = null
+
+        if (effectiveOcrModel.provider != AiProvider.GEMINI && providerKeys.hasKeyFor(effectiveOcrModel.provider)) {
+            val extOcrCandidates = GeminiThinkingConfigResolver.buildOcrCandidateModelIds(effectiveOcrModel, selectedModel)
+            val extRes = runCatching {
+                withTimeout((effectiveTimeoutMs * 2L).coerceIn(58_000L, 95_000L)) {
+                    ExternalAiProvidersClient.generateContent(
+                        provider = effectiveOcrModel.provider,
+                        rawApiKey = providerKeys.keyFor(effectiveOcrModel.provider),
+                        modelCandidates = extOcrCandidates,
+                        inlineParts = listOf(primaryInlinePart),
+                        textPrompt = prompt,
+                        expectJson = false,
+                        readTimeoutMs = 24_000,
+                        maxOutputTokens = 4096
+                    )
+                }
+            }
+            if (extRes.isSuccess) {
+                val res = extRes.getOrThrow()
+                val parsed = parseOcrOutcome(res.text, res.modelUsed)
+                emitUsageValues(
+                    modelId = res.modelUsed,
+                    taskLabel = ocrTaskLabel,
+                    prompt = res.usage.promptTokens,
+                    output = res.usage.outputTokens,
+                    total = res.usage.totalTokens,
+                    usageMetadataAvailable = res.usage.usageMetadataAvailable,
+                    durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                    estimatedInputTokens = estInputTokens,
+                    finishReason = res.usage.finishReason,
+                    status = "SUCCESS",
+                    thinkingConfigLabel = "DEFAULT",
+                    transport = effectiveOcrModel.provider.transportTag,
+                    payloadHash = payloadHash,
+                    auditContext = auditContext,
+                    requestedModelId = res.requestedModelId,
+                    wasFallback = res.wasFallback,
+                    wasRouted = res.wasRouted,
+                    routingNote = res.routingNote
+                )
+                return@withContext parsed
+            } else {
+                val err = extRes.exceptionOrNull()!!
+                if (err is CancellationException && err !is TimeoutCancellationException) throw err
+                customKeyPrimaryError = err
+                Log.w(AI_TAG, "${effectiveOcrModel.provider.shortBadge} Vision OCR failed for $fileName p.$pageNumber; checking Gemini Vision fallback", err)
+                if (customApiKey.isEmpty() && !com.example.core.isFirebaseAppCheckReadyForFallback()) {
+                    throw err
+                }
+            }
+        }
+
         if (customApiKey.isNotEmpty()) {
             val perRequestReadTimeout = 19_000
             val ocrCascadeTimeoutMs = (effectiveTimeoutMs * 2L).coerceIn(58_000L, 95_000L)

@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,12 +86,15 @@ import com.example.core.StudyErrorFormatter
 import com.example.core.StudyStrings
 import com.example.core.checkLiveAppCheckToken
 import com.example.core.inspectAppCheckState
+import com.example.data.ai.AiProvider
 import com.example.data.ai.AiUsageStats
+import com.example.data.ai.ExternalAiProvidersClient
 import com.example.data.ai.GeminiBillingTier
 import com.example.data.ai.GeminiDirectRestClient
 import com.example.data.ai.GeminiModelOption
 import com.example.data.ai.ModelAvailabilityState
 import com.example.data.ai.ModelQuotaStatus
+import com.example.data.ai.ProviderApiKeys
 import com.example.data.local.AiUsageLogEntity
 import com.example.domain.ai.TokenDiagnosticsAggregator
 import com.example.ui.theme.MidnightNavy
@@ -164,13 +168,22 @@ fun AiModelAndUsageDialog(
     usageStats: AiUsageStats,
     usageLogs: List<AiUsageLogEntity> = emptyList(),
     customApiKey: String = "",
+    providerApiKeys: ProviderApiKeys = ProviderApiKeys(geminiKey = customApiKey),
     onSaveApiKey: (String) -> Unit = {},
     onTestApiKey: suspend (String) -> Result<List<String>> = { Result.failure(IllegalStateException("Unavailable")) },
+    onSaveProviderApiKey: (AiProvider, String) -> Unit = { provider, key ->
+        if (provider == AiProvider.GEMINI) onSaveApiKey(key)
+    },
+    onTestProviderApiKey: suspend (AiProvider, String) -> Result<List<String>> = { provider, key ->
+        if (provider == AiProvider.GEMINI) onTestApiKey(key)
+        else ExternalAiProvidersClient.testProviderApiKey(provider, key)
+    },
     onSelectModel: (GeminiModelOption) -> Unit,
     onResetUsage: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val isAr = language == AppLanguage.AR
+    var selectedProviderTab by remember(selectedModel) { mutableStateOf(selectedModel.provider) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -262,30 +275,114 @@ fun AiModelAndUsageDialog(
                         logs = usageLogs
                     )
 
-                    // Section 1.5: Live Firebase App Check & Token Diagnostics
-                    AppCheckDiagnosticsCard(
+                    // Section 1.5: Provider Selector (Google Gemini Free / ChatGPT / DeepSeek / Claude)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = if (isAr) "مزود الذكاء الاصطناعي" else "AI Provider",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            AiProvider.entries.forEach { provider ->
+                                val isTabSelected = selectedProviderTab == provider
+                                val isOwningActiveModel = selectedModel.provider == provider
+                                val hasKey = providerApiKeys.hasKeyFor(provider)
+                                Surface(
+                                    onClick = { selectedProviderTab = provider },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = when {
+                                        isTabSelected -> MaterialTheme.colorScheme.primaryContainer
+                                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                    },
+                                    border = BorderStroke(
+                                        width = if (isTabSelected) 1.5.dp else 1.dp,
+                                        color = when {
+                                            isTabSelected -> MaterialTheme.colorScheme.primary
+                                            isOwningActiveModel -> SuccessGreen.copy(alpha = 0.55f)
+                                            else -> MaterialTheme.colorScheme.outlineVariant
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("select_provider_${provider.name.lowercase()}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (provider == AiProvider.GEMINI) {
+                                                if (isAr) "Gemini مجاني" else "Gemini Free"
+                                            } else {
+                                                provider.shortBadge
+                                            },
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (isTabSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                            color = if (isTabSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (hasKey) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CheckCircle,
+                                                contentDescription = null,
+                                                tint = SuccessGreen,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        } else if (isOwningActiveModel) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primary)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Section 1.6: Live Firebase App Check Diagnostics (relevant to Gemini only)
+                    if (selectedProviderTab == AiProvider.GEMINI) {
+                        AppCheckDiagnosticsCard(
+                            isArabic = isAr,
+                            hasCustomApiKey = providerApiKeys.hasKeyFor(AiProvider.GEMINI)
+                        )
+                    }
+
+                    // Section 2: Per-Provider API Key Configuration (Gemini / ChatGPT / DeepSeek / Claude)
+                    ProviderApiKeyConfigCard(
+                        provider = selectedProviderTab,
                         isArabic = isAr,
-                        hasCustomApiKey = customApiKey.isNotBlank()
+                        savedApiKey = providerApiKeys.keyFor(selectedProviderTab),
+                        onSaveApiKey = { newKey -> onSaveProviderApiKey(selectedProviderTab, newKey) },
+                        onTestApiKey = { testKey -> onTestProviderApiKey(selectedProviderTab, testKey) }
                     )
 
-                    // Section 2: In-App Gemini API Key Settings
-                    GeminiApiKeyConfigCard(
-                        isArabic = isAr,
-                        savedApiKey = customApiKey,
-                        onSaveApiKey = onSaveApiKey,
-                        onTestApiKey = onTestApiKey
-                    )
-
-                    // Section 3: Gemini Model Switcher & Full Quota Auto-Cascade
+                    // Section 3: Provider Model Switcher & Full Quota Auto-Cascade
                     val quotaVersion by AiFallbackPolicy.quotaVersion.collectAsState()
-                    val liveDiscoveredModels = remember(customApiKey, quotaVersion) {
-                        if (customApiKey.isNotBlank()) GeminiDirectRestClient.getCachedLiveModels(customApiKey) else emptyList()
+                    val geminiSavedKey = providerApiKeys.geminiKey
+                    val liveDiscoveredModels = remember(geminiSavedKey, quotaVersion) {
+                        if (geminiSavedKey.isNotBlank()) GeminiDirectRestClient.getCachedLiveModels(geminiSavedKey) else emptyList()
                     }
                     val quotaStatusMap = remember(quotaVersion, liveDiscoveredModels) {
                         AiFallbackPolicy.getQuotaStatusMap(liveDiscoveredModels = liveDiscoveredModels)
                     }
-                    val activeCascadeOrder = remember(selectedModel, quotaVersion) {
-                        AiFallbackPolicy.buildCandidateModelIds(selectedModel)
+                    val tabModels = remember(selectedProviderTab) {
+                        GeminiModelOption.forProvider(selectedProviderTab)
+                    }
+                    val tabPreviewModel = remember(selectedModel, selectedProviderTab) {
+                        if (selectedModel.provider == selectedProviderTab) selectedModel
+                        else GeminiModelOption.defaultForProvider(selectedProviderTab)
+                    }
+                    val activeCascadeOrder = remember(tabPreviewModel, quotaVersion) {
+                        AiFallbackPolicy.buildCandidateModelIds(tabPreviewModel)
                     }
                     val exhaustedCount = remember(quotaStatusMap) {
                         quotaStatusMap.values.count { it.isExhausted }
@@ -308,7 +405,7 @@ fun AiModelAndUsageDialog(
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Text(
-                                    text = strings.aiSwitchModelTitle,
+                                    text = if (isAr) "نماذج ${selectedProviderTab.displayNameAr}" else "${selectedProviderTab.displayNameEn} Models",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -349,8 +446,8 @@ fun AiModelAndUsageDialog(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
-                                        text = if (isAr) "التنقل التلقائي الكامل عند نفاد التوكنز (جميع النسخ المدعومة)"
-                                        else "Full Automatic Quota Failover (All Supported Versions)",
+                                        text = if (isAr) "التنقل التلقائي عند الضغط أو نفاد الحصة"
+                                        else "Automatic Failover & Cross-Provider Rescue",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -370,9 +467,17 @@ fun AiModelAndUsageDialog(
                                 }
                                 Text(
                                     text = if (isAr) {
-                                        "يبدأ من النسخة المختارة، وعند انتهاء حصة التوكنز ينتقل تلقائياً للنسخة التالية حتى آخر نسخة Gemini مدعومة."
+                                        if (providerApiKeys.configuredCount() > 1) {
+                                            "يتنقل تلقائياً داخل ${selectedProviderTab.shortBadge}، وإذا تعطل بالكامل ينتقل احتياطياً لأي مزود آخر أضفت مفتاحه."
+                                        } else {
+                                            "يبدأ من النموذج المختار ويتنقل تلقائياً لبقية نماذج ${selectedProviderTab.shortBadge} عند حدوث ضغط 503 أو انتهاء الحصة 429."
+                                        }
                                     } else {
-                                        "Starts with your selected version and automatically steps through every remaining Gemini model as tokens exhaust."
+                                        if (providerApiKeys.configuredCount() > 1) {
+                                            "Steps through ${selectedProviderTab.shortBadge} models automatically, with automatic rescue across your other configured providers."
+                                        } else {
+                                            "Starts with your selected model and automatically steps through remaining ${selectedProviderTab.shortBadge} models on 429/503."
+                                        }
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -380,7 +485,7 @@ fun AiModelAndUsageDialog(
                             }
                         }
 
-                        GeminiModelOption.entries.forEach { option ->
+                        tabModels.forEach { option ->
                             val isSelected = option == selectedModel
                             val modelTokens = usageStats.perModelTokens[option.modelId] ?: 0L
                             val modelReqs = usageStats.perModelRequests[option.modelId] ?: 0L
@@ -394,6 +499,7 @@ fun AiModelAndUsageDialog(
                                 modelTokensFormatted = usageStats.formatCompactTokens(modelTokens),
                                 quotaStatus = quotaStatus,
                                 isLastWorking = usageStats.lastModelId.equals(option.modelId, ignoreCase = true),
+                                hasProviderKey = providerApiKeys.hasKeyFor(option.provider),
                                 onSelect = { onSelectModel(option) }
                             )
                         }
@@ -452,31 +558,70 @@ fun AiModelAndUsageDialog(
 }
 
 @Composable
-private fun GeminiApiKeyConfigCard(
+private fun ProviderApiKeyConfigCard(
+    provider: AiProvider,
     isArabic: Boolean,
     savedApiKey: String,
     onSaveApiKey: (String) -> Unit,
     onTestApiKey: suspend (String) -> Result<List<String>>
 ) {
     val scope = rememberCoroutineScope()
-    var keyInput by remember(savedApiKey) { mutableStateOf(savedApiKey) }
-    var showKey by remember { mutableStateOf(false) }
-    var isTesting by remember { mutableStateOf(false) }
-    var statusMessage by remember { mutableStateOf<String?>(null) }
-    var statusIsError by remember { mutableStateOf(false) }
+    var keyInput by remember(provider, savedApiKey) { mutableStateOf(savedApiKey) }
+    var showKey by remember(provider) { mutableStateOf(false) }
+    var isTesting by remember(provider) { mutableStateOf(false) }
+    var statusMessage by remember(provider) { mutableStateOf<String?>(null) }
+    var statusIsError by remember(provider) { mutableStateOf(false) }
 
     val hasSavedKey = savedApiKey.isNotBlank()
     val savedKeyCount = remember(savedApiKey) {
-        com.example.data.ai.GeminiDirectRestClient.parseApiKeys(savedApiKey).size
+        GeminiDirectRestClient.parseApiKeys(savedApiKey).size
     }
     val inputKeyCount = remember(keyInput) {
-        com.example.data.ai.GeminiDirectRestClient.parseApiKeys(keyInput).size
+        GeminiDirectRestClient.parseApiKeys(keyInput).size
     }
     val trimmedInput = keyInput.trim()
-    val activeEndpointMode = com.example.data.ai.GeminiDirectRestClient.getResolvedEndpointMode(
-        trimmedInput.ifBlank { savedApiKey }
-    )
-    val isVertexMode = activeEndpointMode == com.example.data.ai.GeminiDirectRestClient.ApiEndpointMode.VERTEX_EXPRESS
+    val isVertexMode = provider == AiProvider.GEMINI &&
+        GeminiDirectRestClient.getResolvedEndpointMode(trimmedInput.ifBlank { savedApiKey }) ==
+        GeminiDirectRestClient.ApiEndpointMode.VERTEX_EXPRESS
+
+    val cardTitle = when (provider) {
+        AiProvider.GEMINI -> if (isArabic) "مفاتيح Google AI Studio (مجاني)" else "Google AI Studio / Gemini Keys (Free)"
+        AiProvider.OPENAI -> if (isArabic) "مفتاح ChatGPT (OpenAI API)" else "ChatGPT (OpenAI API Key)"
+        AiProvider.DEEPSEEK -> if (isArabic) "مفتاح DeepSeek API" else "DeepSeek API Key"
+        AiProvider.ANTHROPIC -> if (isArabic) "مفتاح Claude (Anthropic API)" else "Claude (Anthropic API Key)"
+    }
+    val cardDescription = when (provider) {
+        AiProvider.GEMINI -> if (isArabic) {
+            "الصق مفتاح Google AI Studio المجاني (AIza...) للعمل المباشر بدون App Check. يمكنك إضافة أكثر من مفتاح احتياطي (افصل بسطر جديد أو فاصلة) للتدوير التلقائي عند 429/503."
+        } else {
+            "Paste a free Google AI Studio key (AIza...) for direct access without App Check. Paste multiple backup keys (newline or comma separated) for auto-rotation on 429/503."
+        }
+        AiProvider.OPENAI -> if (isArabic) {
+            "أدخل مفتاح OpenAI من platform.openai.com لتشغيل GPT-4o و GPT-4o Mini (يدعم النص وقراءة صور الصفحات). يُحفظ مشفّراً محلياً على جهازك فقط."
+        } else {
+            "Enter your OpenAI key from platform.openai.com to use GPT-4o & GPT-4o Mini (text + page vision). Stored encrypted locally on device only."
+        }
+        AiProvider.DEEPSEEK -> if (isArabic) {
+            "أدخل مفتاح DeepSeek من platform.deepseek.com لتشغيل DeepSeek V3 و DeepSeek R1 (اقتصادي وقوي في الشرح والرياضيات؛ قراءة الصور تتم تلقائياً عبر Gemini)."
+        } else {
+            "Enter your DeepSeek key from platform.deepseek.com for DeepSeek V3 & R1 (fast & cost-effective reasoning; image OCR falls back to Gemini automatically)."
+        }
+        AiProvider.ANTHROPIC -> if (isArabic) {
+            "أدخل مفتاح Anthropic من console.anthropic.com لتشغيل Claude Sonnet 4 و Claude 3.5 Haiku (يدعم PDF والصور والنص). يُحفظ مشفّراً محلياً فقط."
+        } else {
+            "Enter your Anthropic key from console.anthropic.com for Claude Sonnet 4 & 3.5 Haiku (native PDF, vision & text). Stored encrypted locally only."
+        }
+    }
+    val placeholderText = when (provider) {
+        AiProvider.GEMINI -> "AIzaSy... , AIzaSy... (backup)"
+        AiProvider.OPENAI -> "sk-proj-..."
+        AiProvider.DEEPSEEK -> "sk-..."
+        AiProvider.ANTHROPIC -> "sk-ant-api03-..."
+    }
+    val inputTag = if (provider == AiProvider.GEMINI) "gemini_api_key_input" else "${provider.name.lowercase()}_api_key_input"
+    val saveTag = if (provider == AiProvider.GEMINI) "save_gemini_api_key_button" else "save_${provider.name.lowercase()}_api_key_button"
+    val testTag = if (provider == AiProvider.GEMINI) "test_gemini_api_key_button" else "test_${provider.name.lowercase()}_api_key_button"
+    val clearTag = if (provider == AiProvider.GEMINI) "clear_gemini_api_key_button" else "clear_${provider.name.lowercase()}_api_key_button"
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -503,7 +648,7 @@ private fun GeminiApiKeyConfigCard(
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
-                    text = if (isArabic) "مفاتيح Google AI Studio / Gemini API" else "Google AI Studio / Gemini API Keys",
+                    text = cardTitle,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
@@ -514,10 +659,11 @@ private fun GeminiApiKeyConfigCard(
                 ) {
                     Text(
                         text = when {
-                            hasSavedKey && savedKeyCount > 1 -> if (isArabic) "$savedKeyCount مفاتيح (تدوير تلقائي)" else "$savedKeyCount Keys (Auto-Rotate)"
+                            hasSavedKey && savedKeyCount > 1 -> if (isArabic) "$savedKeyCount مفاتيح (تدوير)" else "$savedKeyCount Keys"
                             hasSavedKey && isVertexMode -> "Vertex Express"
-                            hasSavedKey -> if (isArabic) "AI Studio مفعّل" else "AI Studio Active"
-                            else -> if (isArabic) "Firebase الافتراضي" else "Firebase Default"
+                            hasSavedKey -> if (isArabic) "مفعّل ✓" else "Active ✓"
+                            provider == AiProvider.GEMINI -> if (isArabic) "Firebase الافتراضي" else "Firebase Default"
+                            else -> if (isArabic) "غير مضاف" else "Not Set"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
@@ -528,11 +674,7 @@ private fun GeminiApiKeyConfigCard(
             }
 
             Text(
-                text = if (isArabic) {
-                    "الأفضل: الصق مفتاح Google AI Studio المجاني (AIza...) ليعمل مباشرة بدون App Check. يمكنك إضافة أكثر من مفتاح احتياطي (افصل بينها بسطر جديد أو فاصلة) ليتنقل التطبيق بينها تلقائياً عند حدوث ضغط 503 أو انتهاء الحصة 429."
-                } else {
-                    "Recommended: Paste a free Google AI Studio key (AIza...) for direct access without App Check. You can also paste multiple backup keys (separated by new lines or commas) for automatic rotation on 429/503."
-                },
+                text = cardDescription,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -545,10 +687,10 @@ private fun GeminiApiKeyConfigCard(
                 },
                 label = {
                     Text(
-                        if (isArabic) "مفتاح API (أو عدة مفاتيح احتياطية)" else "API Key (or multiple backup keys)"
+                        if (isArabic) "مفتاح ${provider.shortBadge} API" else "${provider.shortBadge} API Key"
                     )
                 },
-                placeholder = { Text("AIzaSy... , AIzaSy... (backup)", fontFamily = MonoFontFamily) },
+                placeholder = { Text(placeholderText, fontFamily = MonoFontFamily) },
                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
                 singleLine = !showKey,
                 maxLines = if (showKey) 4 else 1,
@@ -567,7 +709,7 @@ private fun GeminiApiKeyConfigCard(
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("gemini_api_key_input")
+                    .testTag(inputTag)
             )
 
             if (!statusMessage.isNullOrBlank()) {
@@ -593,24 +735,29 @@ private fun GeminiApiKeyConfigCard(
                 Button(
                     onClick = {
                         val cleaned = keyInput.trim()
-                        val parsedCount = com.example.data.ai.GeminiDirectRestClient.parseApiKeys(cleaned).size
+                        val parsedCount = GeminiDirectRestClient.parseApiKeys(cleaned).size
                         onSaveApiKey(cleaned)
                         statusIsError = false
                         statusMessage = when {
                             parsedCount > 1 -> if (isArabic) {
-                                "تم حفظ $parsedCount مفاتيح Gemini API وتفعيل التدوير التلقائي بنجاح."
+                                "تم حفظ $parsedCount مفاتيح ${provider.shortBadge} وتفعيل التدوير التلقائي بنجاح."
                             } else {
-                                "Saved $parsedCount Gemini API keys with automatic rotation."
+                                "Saved $parsedCount ${provider.shortBadge} API keys with automatic rotation."
                             }
                             parsedCount == 1 -> if (isArabic) {
-                                "تم حفظ مفتاح Gemini API وتفعيله بنجاح."
+                                "تم حفظ مفتاح ${provider.shortBadge} وتفعيله بنجاح."
                             } else {
-                                "Gemini API key saved and activated."
+                                "${provider.shortBadge} API key saved and activated."
                             }
-                            else -> if (isArabic) {
+                            provider == AiProvider.GEMINI -> if (isArabic) {
                                 "تم الرجوع إلى اتصال Firebase AI الافتراضي."
                             } else {
                                 "Switched back to default Firebase AI."
+                            }
+                            else -> if (isArabic) {
+                                "تم مسح مفتاح ${provider.shortBadge}."
+                            } else {
+                                "${provider.shortBadge} API key removed."
                             }
                         }
                     },
@@ -619,7 +766,7 @@ private fun GeminiApiKeyConfigCard(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
-                        .testTag("save_gemini_api_key_button")
+                        .testTag(saveTag)
                 ) {
                     Text(
                         if (inputKeyCount > 1) {
@@ -645,19 +792,19 @@ private fun GeminiApiKeyConfigCard(
                             isTesting = false
                             res.onSuccess { models ->
                                 onSaveApiKey(cleaned)
-                                val testedCount = com.example.data.ai.GeminiDirectRestClient.parseApiKeys(cleaned).size
+                                val testedCount = GeminiDirectRestClient.parseApiKeys(cleaned).size
                                 statusIsError = false
                                 statusMessage = if (isArabic) {
                                     if (testedCount > 1) {
-                                        "تم التحقق وحفظ $testedCount مفاتيح بنجاح! النماذج المتاحة: ${models.size} نموذج Gemini."
+                                        "تم التحقق وحفظ $testedCount مفاتيح ${provider.shortBadge} بنجاح! (${models.size} نموذج متاح)"
                                     } else {
-                                        "تم التحقق بنجاح وحفظ المفتاح! النماذج المتاحة: ${models.size} نموذج Gemini."
+                                        "تم التحقق وحفظ مفتاح ${provider.shortBadge} بنجاح! (${models.size} نموذج متاح)"
                                     }
                                 } else {
                                     if (testedCount > 1) {
-                                        "Verified & saved $testedCount keys! ${models.size} Gemini models available."
+                                        "Verified & saved $testedCount ${provider.shortBadge} keys! (${models.size} models available)"
                                     } else {
-                                        "Key verified & saved! ${models.size} Gemini models available."
+                                        "${provider.shortBadge} key verified & saved! (${models.size} models available)"
                                     }
                                 }
                             }.onFailure { err ->
@@ -666,8 +813,8 @@ private fun GeminiApiKeyConfigCard(
                                     error = err,
                                     isArabic = isArabic,
                                     hasCustomApiKey = true,
-                                    fallbackAr = "فشل التحقق من المفتاح.",
-                                    fallbackEn = "Verification failed."
+                                    fallbackAr = "فشل التحقق من مفتاح ${provider.shortBadge}.",
+                                    fallbackEn = "${provider.shortBadge} verification failed."
                                 )
                             }
                         }
@@ -676,7 +823,7 @@ private fun GeminiApiKeyConfigCard(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
-                        .testTag("test_gemini_api_key_button")
+                        .testTag(testTag)
                 ) {
                     if (isTesting) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -693,12 +840,16 @@ private fun GeminiApiKeyConfigCard(
                             keyInput = ""
                             onSaveApiKey("")
                             statusIsError = false
-                            statusMessage = if (isArabic) "تم مسح المفتاح والعودة إلى Firebase AI." else "Key cleared; reverted to Firebase AI."
+                            statusMessage = if (provider == AiProvider.GEMINI) {
+                                if (isArabic) "تم مسح المفتاح والعودة إلى Firebase AI." else "Key cleared; reverted to Firebase AI."
+                            } else {
+                                if (isArabic) "تم مسح مفتاح ${provider.shortBadge}." else "${provider.shortBadge} key cleared."
+                            }
                         },
                         enabled = !isTesting,
                         modifier = Modifier
                             .size(48.dp)
-                            .testTag("clear_gemini_api_key_button")
+                            .testTag(clearTag)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.DeleteOutline,
@@ -1401,17 +1552,21 @@ private fun GeminiModelOptionCard(
     modelTokensFormatted: String,
     quotaStatus: ModelQuotaStatus? = null,
     isLastWorking: Boolean = false,
+    hasProviderKey: Boolean = true,
     onSelect: () -> Unit
 ) {
     val icon = when (option) {
-        GeminiModelOption.GEMINI_4_CARBON -> Icons.Rounded.Memory
-        GeminiModelOption.GEMINI_4_ARGON -> Icons.Rounded.Psychology
-        GeminiModelOption.GEMINI_4_NEON -> Icons.Rounded.FlashOn
         GeminiModelOption.GEMINI_4_HYDROGEN -> Icons.Rounded.Hub
         GeminiModelOption.GEMINI_3_8_FLASH -> Icons.Rounded.AutoAwesome
         GeminiModelOption.GEMINI_3_6_FLASH -> Icons.Rounded.FlashOn
         GeminiModelOption.GEMINI_3_5_FLASH -> Icons.Rounded.SwapHoriz
         GeminiModelOption.GEMINI_3_5_FLASH_LITE -> Icons.Rounded.Bolt
+        GeminiModelOption.OPENAI_GPT_4O -> Icons.Rounded.Psychology
+        GeminiModelOption.OPENAI_GPT_4O_MINI -> Icons.Rounded.Bolt
+        GeminiModelOption.DEEPSEEK_CHAT -> Icons.Rounded.Memory
+        GeminiModelOption.DEEPSEEK_REASONER -> Icons.Rounded.Psychology
+        GeminiModelOption.CLAUDE_SONNET_4 -> Icons.Rounded.AutoAwesome
+        GeminiModelOption.CLAUDE_3_5_HAIKU -> Icons.Rounded.FlashOn
     }
     val tierColor = if (option.billingTier == GeminiBillingTier.FREE_TIER) {
         SuccessGreen
@@ -1499,6 +1654,36 @@ private fun GeminiModelOptionCard(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                if (option.provider != AiProvider.GEMINI && !hasProviderKey) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = if (isArabic) "يتطلب إضافة مفتاح ${option.provider.shortBadge} API في الخانة أعلاه"
+                            else "Requires adding a ${option.provider.shortBadge} API key above",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                if (!option.supportsVision) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = if (isArabic) "نصي فقط — قراءة صور الصفحات تتم تلقائياً عبر Gemini Vision"
+                            else "Text-only — page image OCR routes automatically via Gemini Vision",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
 
                 if (isExhausted) {
                     val mins = ((quotaStatus?.cooldownRemainingSeconds ?: 60L) / 60L)

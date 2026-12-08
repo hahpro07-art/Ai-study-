@@ -70,6 +70,9 @@ data class AppPreferences(
     val theme: ThemePreference = ThemePreference.SYSTEM,
     val selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
     val customGeminiApiKey: String = "",
+    val openAiApiKey: String = "",
+    val deepSeekApiKey: String = "",
+    val anthropicApiKey: String = "",
     val keepScreenOn: Boolean = false,
     val handwritingSettings: com.example.domain.pdf.HandwritingToolSettings =
         com.example.domain.pdf.HandwritingToolSettings(),
@@ -84,6 +87,14 @@ data class AppPreferences(
     val accountIdentity: AccountIdentityPreferences = AccountIdentityPreferences(),
     val cloudBackup: CloudBackupPreferences = CloudBackupPreferences()
 ) {
+    val providerApiKeys: com.example.data.ai.ProviderApiKeys
+        get() = com.example.data.ai.ProviderApiKeys(
+            geminiKey = customGeminiApiKey,
+            openAiKey = openAiApiKey,
+            deepSeekKey = deepSeekApiKey,
+            anthropicKey = anthropicApiKey
+        )
+
     companion object {
         val DEFAULT_FAVORITE_PEN_COLORS: List<Long> = listOf(
             0xFF0F172AL,
@@ -102,6 +113,9 @@ class PreferencesRepository(private val context: Context) {
         val THEME = stringPreferencesKey("theme_preference")
         val SELECTED_MODEL = stringPreferencesKey("selected_gemini_model")
         val CUSTOM_GEMINI_API_KEY = stringPreferencesKey("custom_gemini_api_key")
+        val CUSTOM_OPENAI_API_KEY = stringPreferencesKey("custom_openai_api_key")
+        val CUSTOM_DEEPSEEK_API_KEY = stringPreferencesKey("custom_deepseek_api_key")
+        val CUSTOM_ANTHROPIC_API_KEY = stringPreferencesKey("custom_anthropic_api_key")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
 
         val PEN_SENSITIVITY = androidx.datastore.preferences.core.floatPreferencesKey("hw_pen_sensitivity")
@@ -212,6 +226,9 @@ class PreferencesRepository(private val context: Context) {
             ?: ThemePreference.SYSTEM
         val model = GeminiModelOption.fromModelId(prefs[Keys.SELECTED_MODEL])
         val customKey = SecureLocalKeyCipher.decryptOrPlaintext(prefs[Keys.CUSTOM_GEMINI_API_KEY].orEmpty())
+        val openAiKey = SecureLocalKeyCipher.decryptOrPlaintext(prefs[Keys.CUSTOM_OPENAI_API_KEY].orEmpty())
+        val deepSeekKey = SecureLocalKeyCipher.decryptOrPlaintext(prefs[Keys.CUSTOM_DEEPSEEK_API_KEY].orEmpty())
+        val anthropicKey = SecureLocalKeyCipher.decryptOrPlaintext(prefs[Keys.CUSTOM_ANTHROPIC_API_KEY].orEmpty())
         val keepOn = prefs[Keys.KEEP_SCREEN_ON] ?: false
         val hwSettings = com.example.domain.pdf.HandwritingToolSettings(
             penSensitivity = (prefs[Keys.PEN_SENSITIVITY] ?: 1.0f).coerceIn(
@@ -322,6 +339,9 @@ class PreferencesRepository(private val context: Context) {
             theme = theme,
             selectedModel = model,
             customGeminiApiKey = customKey,
+            openAiApiKey = openAiKey,
+            deepSeekApiKey = deepSeekKey,
+            anthropicApiKey = anthropicKey,
             keepScreenOn = keepOn,
             handwritingSettings = hwSettings,
             globalAiMemory = globalMem,
@@ -463,12 +483,22 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setCustomGeminiApiKey(apiKey: String) {
+        setProviderApiKey(com.example.data.ai.AiProvider.GEMINI, apiKey)
+    }
+
+    suspend fun setProviderApiKey(provider: com.example.data.ai.AiProvider, apiKey: String) {
         val trimmed = apiKey.trim()
+        val keyPref = when (provider) {
+            com.example.data.ai.AiProvider.GEMINI -> Keys.CUSTOM_GEMINI_API_KEY
+            com.example.data.ai.AiProvider.OPENAI -> Keys.CUSTOM_OPENAI_API_KEY
+            com.example.data.ai.AiProvider.DEEPSEEK -> Keys.CUSTOM_DEEPSEEK_API_KEY
+            com.example.data.ai.AiProvider.ANTHROPIC -> Keys.CUSTOM_ANTHROPIC_API_KEY
+        }
         context.studyPrefsDataStore.edit { prefs ->
             if (trimmed.isEmpty()) {
-                prefs.remove(Keys.CUSTOM_GEMINI_API_KEY)
+                prefs.remove(keyPref)
             } else {
-                prefs[Keys.CUSTOM_GEMINI_API_KEY] = SecureLocalKeyCipher.encrypt(trimmed)
+                prefs[keyPref] = SecureLocalKeyCipher.encrypt(trimmed)
             }
         }
     }
@@ -482,6 +512,21 @@ class PreferencesRepository(private val context: Context) {
             runCatching { setCustomGeminiApiKey(decrypted) }
         }
         return decrypted
+    }
+
+    suspend fun getProviderApiKeysNow(): com.example.data.ai.ProviderApiKeys {
+        val prefs = context.studyPrefsDataStore.data.first()
+        val rawGemini = prefs[Keys.CUSTOM_GEMINI_API_KEY].orEmpty().trim()
+        val gemini = SecureLocalKeyCipher.decryptOrPlaintext(rawGemini)
+        if (gemini.isNotEmpty() && !SecureLocalKeyCipher.isEncrypted(rawGemini)) {
+            runCatching { setProviderApiKey(com.example.data.ai.AiProvider.GEMINI, gemini) }
+        }
+        return com.example.data.ai.ProviderApiKeys(
+            geminiKey = gemini,
+            openAiKey = SecureLocalKeyCipher.decryptOrPlaintext(prefs[Keys.CUSTOM_OPENAI_API_KEY].orEmpty().trim()),
+            deepSeekKey = SecureLocalKeyCipher.decryptOrPlaintext(prefs[Keys.CUSTOM_DEEPSEEK_API_KEY].orEmpty().trim()),
+            anthropicKey = SecureLocalKeyCipher.decryptOrPlaintext(prefs[Keys.CUSTOM_ANTHROPIC_API_KEY].orEmpty().trim())
+        )
     }
 
     suspend fun getExhaustedModelsNow(nowMs: Long = System.currentTimeMillis()): Map<String, Pair<Long, String>> {
@@ -938,7 +983,7 @@ object SafePreferencesBackupCodec {
             ?.takeIf { it.isNotEmpty() }
             ?: current.favoritePenColors
 
-        // Preserve local customGeminiApiKey, accountIdentity, and cloudBackup untouched!
+        // Preserve all local provider API keys (Gemini/OpenAI/DeepSeek/Anthropic), accountIdentity, and cloudBackup untouched!
         return current.copy(
             language = lang,
             theme = theme,

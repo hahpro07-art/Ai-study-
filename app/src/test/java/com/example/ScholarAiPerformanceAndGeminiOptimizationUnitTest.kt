@@ -369,4 +369,122 @@ class ScholarAiPerformanceAndGeminiOptimizationUnitTest {
 
         com.example.core.AiFallbackPolicy.clearExhaustedModels()
     }
+
+    @Test
+    fun externalAiProvidersClient_normalizesFinishReasonsRoutesModelsAndTracksProviderKeys() {
+        // Finish reason normalization across OpenAI, DeepSeek, and Anthropic
+        assertEquals("STOP", com.example.data.ai.ExternalAiProvidersClient.normalizeFinishReason("stop"))
+        assertEquals("STOP", com.example.data.ai.ExternalAiProvidersClient.normalizeFinishReason("end_turn"))
+        assertEquals("MAX_TOKENS", com.example.data.ai.ExternalAiProvidersClient.normalizeFinishReason("length"))
+        assertEquals("MAX_TOKENS", com.example.data.ai.ExternalAiProvidersClient.normalizeFinishReason("max_tokens"))
+        assertEquals("SAFETY", com.example.data.ai.ExternalAiProvidersClient.normalizeFinishReason("content_filter"))
+
+        // Intra-provider candidate ordering
+        com.example.core.AiFallbackPolicy.clearExhaustedModels()
+        assertEquals(
+            listOf("gpt-4o-mini", "gpt-4o"),
+            com.example.data.ai.ExternalAiProvidersClient.candidateModelsForProvider(
+                com.example.data.ai.AiProvider.OPENAI,
+                com.example.data.ai.GeminiModelOption.OPENAI_GPT_4O_MINI
+            )
+        )
+        assertEquals(
+            listOf("deepseek-reasoner", "deepseek-chat"),
+            com.example.data.ai.ExternalAiProvidersClient.candidateModelsForProvider(
+                com.example.data.ai.AiProvider.DEEPSEEK,
+                com.example.data.ai.GeminiModelOption.DEEPSEEK_REASONER
+            )
+        )
+        assertEquals(
+            listOf("claude-3-5-haiku-20241022", "claude-sonnet-4-20250514"),
+            com.example.data.ai.ExternalAiProvidersClient.candidateModelsForProvider(
+                com.example.data.ai.AiProvider.ANTHROPIC,
+                com.example.data.ai.GeminiModelOption.CLAUDE_3_5_HAIKU
+            )
+        )
+
+        // DocumentIntelligenceModelConfig routes batch indexing to each provider's fast model
+        assertEquals(
+            com.example.data.ai.GeminiModelOption.OPENAI_GPT_4O_MINI,
+            com.example.data.ai.DocumentIntelligenceModelConfig.batchIndexingModel(com.example.data.ai.GeminiModelOption.OPENAI_GPT_4O)
+        )
+        assertEquals(
+            com.example.data.ai.GeminiModelOption.DEEPSEEK_CHAT,
+            com.example.data.ai.DocumentIntelligenceModelConfig.batchIndexingModel(com.example.data.ai.GeminiModelOption.DEEPSEEK_REASONER)
+        )
+        assertEquals(
+            com.example.data.ai.GeminiModelOption.CLAUDE_3_5_HAIKU,
+            com.example.data.ai.DocumentIntelligenceModelConfig.batchIndexingModel(com.example.data.ai.GeminiModelOption.CLAUDE_SONNET_4)
+        )
+
+        // ProviderApiKeys exclusion & presence checks
+        val keys = com.example.data.ai.ProviderApiKeys(
+            geminiKey = "AIzaSy-test",
+            openAiKey = "sk-proj-test",
+            deepSeekKey = "",
+            anthropicKey = "sk-ant-test"
+        )
+        assertTrue(keys.hasAnyKey())
+        assertEquals(3, keys.configuredCount())
+        assertTrue(keys.hasKeyFor(com.example.data.ai.AiProvider.OPENAI))
+        assertFalse(keys.hasKeyFor(com.example.data.ai.AiProvider.DEEPSEEK))
+        assertEquals(
+            listOf(com.example.data.ai.AiProvider.ANTHROPIC),
+            keys.configuredExternalProviders(excluding = com.example.data.ai.AiProvider.OPENAI)
+        )
+    }
+
+    @Test
+    fun multiProviderCascadeAndBackupSecurity_isolateProvidersAndNeverExportAnyProviderApiKey() {
+        com.example.core.AiFallbackPolicy.clearExhaustedModels()
+
+        // Each external provider cascades strictly within its own provider models
+        val openAiCascade = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
+            com.example.data.ai.GeminiModelOption.OPENAI_GPT_4O
+        )
+        assertEquals(listOf("gpt-4o", "gpt-4o-mini"), openAiCascade)
+
+        val deepSeekCascade = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
+            com.example.data.ai.GeminiModelOption.DEEPSEEK_CHAT
+        )
+        assertEquals(listOf("deepseek-chat", "deepseek-reasoner"), deepSeekCascade)
+
+        val claudeCascade = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
+            com.example.data.ai.GeminiModelOption.CLAUDE_SONNET_4
+        )
+        assertEquals(listOf("claude-sonnet-4-20250514", "claude-3-5-haiku-20241022"), claudeCascade)
+
+        // DeepSeek OCR routes automatically to Gemini Vision (since DeepSeek is text-only)
+        val deepSeekOcr = com.example.domain.ai.GeminiThinkingConfigResolver.routeOcrModel(
+            userSelected = com.example.data.ai.GeminiModelOption.DEEPSEEK_CHAT,
+            isEscalationPass = false
+        )
+        assertEquals(com.example.data.ai.AiProvider.GEMINI, deepSeekOcr.provider)
+
+        // Backup export MUST exclude all 4 provider API keys, and restore MUST preserve local keys untouched
+        val localPrefs = com.example.core.AppPreferences(
+            selectedModel = com.example.data.ai.GeminiModelOption.CLAUDE_SONNET_4,
+            customGeminiApiKey = "AIzaSy_SECRET_GEMINI",
+            openAiApiKey = "sk-proj-SECRET_OPENAI",
+            deepSeekApiKey = "sk-SECRET_DEEPSEEK",
+            anthropicApiKey = "sk-ant-SECRET_CLAUDE"
+        )
+        assertEquals(4, localPrefs.providerApiKeys.configuredCount())
+        val exported = com.example.core.SafePreferencesBackupCodec.toSafeExportMap(localPrefs)
+        val serializedExport = exported.entries.joinToString("\n") { "${it.key}=${it.value}" }
+        assertFalse(serializedExport.contains("SECRET_GEMINI"))
+        assertFalse(serializedExport.contains("SECRET_OPENAI"))
+        assertFalse(serializedExport.contains("SECRET_DEEPSEEK"))
+        assertFalse(serializedExport.contains("SECRET_CLAUDE"))
+
+        val restored = com.example.core.SafePreferencesBackupCodec.applySafeExportMap(
+            current = localPrefs,
+            rawMap = exported + mapOf("selected_model" to "gpt-4o")
+        )
+        assertEquals(com.example.data.ai.GeminiModelOption.OPENAI_GPT_4O, restored.selectedModel)
+        assertEquals("AIzaSy_SECRET_GEMINI", restored.customGeminiApiKey)
+        assertEquals("sk-proj-SECRET_OPENAI", restored.openAiApiKey)
+        assertEquals("sk-SECRET_DEEPSEEK", restored.deepSeekApiKey)
+        assertEquals("sk-ant-SECRET_CLAUDE", restored.anthropicApiKey)
+    }
 }

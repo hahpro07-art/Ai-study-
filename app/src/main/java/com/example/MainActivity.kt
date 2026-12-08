@@ -842,6 +842,7 @@ private fun StudyAppShell(
                 }
                 val aiService = StudyAiService(
                     customApiKeyProvider = { prefsRepo.getCustomGeminiApiKeyNow() },
+                    providerApiKeysProvider = { prefsRepo.getProviderApiKeysNow() },
                     isOnlineProvider = { networkMonitor.isCurrentlyOnline() },
                     onUsageRecorded = { event ->
                         telemetryScope.launch {
@@ -1700,7 +1701,7 @@ private fun StudyAppShell(
                                     isSignedIn = currentUser != null,
                                     userEmail = currentUser?.email ?: currentUser?.displayName,
                                     selectedModel = prefs.selectedModel,
-                                    hasCustomApiKey = prefs.customGeminiApiKey.isNotBlank(),
+                                    hasCustomApiKey = prefs.providerApiKeys.hasAnyKey(),
                                     aiUsageStats = aiUsageStats,
                                     subjectCount = subjects.size,
                                     dueFlashcardsCount = dueFlashcardsCount,
@@ -1779,8 +1780,11 @@ private fun StudyAppShell(
             usageStats = aiUsageStats,
             usageLogs = aiUsageLogs,
             customApiKey = prefs.customGeminiApiKey,
+            providerApiKeys = prefs.providerApiKeys,
             onSaveApiKey = { viewModel.saveCustomGeminiApiKey(it) },
             onTestApiKey = { viewModel.testCustomGeminiApiKey(it) },
+            onSaveProviderApiKey = { provider, key -> viewModel.saveProviderApiKey(provider, key) },
+            onTestProviderApiKey = { provider, key -> viewModel.testProviderApiKey(provider, key) },
             onSelectModel = { viewModel.selectGeminiModel(it) },
             onResetUsage = { viewModel.resetAiUsageStats() },
             onDismiss = { showAiEngineDialog = false }

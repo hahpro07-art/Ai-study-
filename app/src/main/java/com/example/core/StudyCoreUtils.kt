@@ -42,14 +42,12 @@ object AiFallbackPolicy {
     internal const val DAILY_OR_UNAVAILABLE_COOLDOWN_MS = 24L * 60L * 60_000L
 
     /**
-     * Canonical full priority cascade across all active Gemini generations.
+     * Canonical full priority cascade across all free-tier active Gemini generations
+     * (paid Blaze-plan Gemini models are intentionally excluded).
      * `gemini-3.5-flash-lite` sits at the very end as the final ultra-light fallback so
-     * higher-capability models are always utilized before falling back to Lite.
+     * higher-capability free models are always utilized before falling back to Lite.
      */
     val FULL_CASCADE_ORDER: List<String> = listOf(
-        GeminiModelOption.GEMINI_4_CARBON.modelId,
-        GeminiModelOption.GEMINI_4_ARGON.modelId,
-        GeminiModelOption.GEMINI_4_NEON.modelId,
         GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
         GeminiModelOption.GEMINI_3_8_FLASH.modelId,
         GeminiModelOption.GEMINI_3_6_FLASH.modelId,
@@ -126,6 +124,12 @@ object AiFallbackPolicy {
             !lower.contains("live") &&
             !lower.contains("transcribe") &&
             !lower.contains("thinking") &&
+            // Exclude paid Blaze-plan Gemini models (Carbon / Argon / Neon / Pro / Ultra)
+            !lower.contains("carbon") &&
+            !lower.contains("argon") &&
+            !lower.contains("neon") &&
+            !lower.contains("-pro") &&
+            !lower.contains("ultra") &&
             !lower.startsWith("gemini-1.") &&
             !lower.startsWith("gemini-2.") &&
             !lower.startsWith("gemini-3.1-")
@@ -285,7 +289,8 @@ object AiFallbackPolicy {
         liveDiscoveredModels: Collection<String> = emptyList()
     ): Map<String, ModelQuotaStatus> {
         val liveLowerSet = liveDiscoveredModels.map { it.removePrefix("models/").trim().lowercase() }.toSet()
-        return FULL_CASCADE_ORDER.associateWith { id ->
+        val allTrackedIds = GeminiModelOption.entries.map { it.modelId }
+        return allTrackedIds.associateWith { id ->
             val key = id.lowercase()
             val option = GeminiModelOption.findExactOrNull(id)
             val entry = exhaustedModels[key]
@@ -336,10 +341,14 @@ object AiFallbackPolicy {
         nowMs: Long = System.currentTimeMillis()
     ): List<String> {
         val fullBaseOrder = buildFullStaticOrder(selectedModel)
-        val filteredDiscovered = extraDiscoveredModels
-            .map { it.trim() }
-            .filter { isSupportedActiveTextModel(it) }
-            .sortedBy { capabilityRank(it) }
+        val filteredDiscovered = if (selectedModel.provider == com.example.data.ai.AiProvider.GEMINI) {
+            extraDiscoveredModels
+                .map { it.trim() }
+                .filter { isSupportedActiveTextModel(it) }
+                .sortedBy { capabilityRank(it) }
+        } else {
+            emptyList()
+        }
 
         val combined = (fullBaseOrder + filteredDiscovered)
             .distinctBy { it.lowercase() }
@@ -398,22 +407,26 @@ object AiFallbackPolicy {
     }
 
     private fun buildFullStaticOrder(selectedModel: GeminiModelOption): List<String> {
-        val startId = selectedModel.modelId
-        val startIndex = FULL_CASCADE_ORDER.indexOf(startId)
-        if (startIndex < 0) {
-            return (listOf(startId) + FULL_CASCADE_ORDER).distinct()
+        // Non-Gemini providers cascade strictly within their own provider family
+        if (selectedModel.provider != com.example.data.ai.AiProvider.GEMINI) {
+            val siblings = GeminiModelOption.forProvider(selectedModel.provider).map { it.modelId }
+            return (listOf(selectedModel.modelId) + siblings).distinct()
         }
-        // Start with the user's chosen version, cascade through every remaining supported version
-        // (preserving 3.8 -> 3.6 -> 3.5 compatibility -> Gen 4 -> 3.5-flash-lite as final fallback).
+        // Start with the user's chosen free Gemini version, cascade through every remaining
+        // supported free Gemini version (preserving 3.5-flash-lite as final fallback).
         return when (selectedModel) {
+            GeminiModelOption.GEMINI_4_HYDROGEN -> listOf(
+                GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
+                GeminiModelOption.GEMINI_3_8_FLASH.modelId,
+                GeminiModelOption.GEMINI_3_6_FLASH.modelId,
+                GeminiModelOption.GEMINI_3_5_FLASH.modelId,
+                GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
+            )
             GeminiModelOption.GEMINI_3_8_FLASH -> listOf(
                 GeminiModelOption.GEMINI_3_8_FLASH.modelId,
                 GeminiModelOption.GEMINI_3_6_FLASH.modelId,
                 GeminiModelOption.GEMINI_3_5_FLASH.modelId,
                 GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
-                GeminiModelOption.GEMINI_4_NEON.modelId,
-                GeminiModelOption.GEMINI_4_ARGON.modelId,
-                GeminiModelOption.GEMINI_4_CARBON.modelId,
                 GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
             )
             GeminiModelOption.GEMINI_3_6_FLASH -> listOf(
@@ -421,9 +434,6 @@ object AiFallbackPolicy {
                 GeminiModelOption.GEMINI_3_8_FLASH.modelId,
                 GeminiModelOption.GEMINI_3_5_FLASH.modelId,
                 GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
-                GeminiModelOption.GEMINI_4_NEON.modelId,
-                GeminiModelOption.GEMINI_4_ARGON.modelId,
-                GeminiModelOption.GEMINI_4_CARBON.modelId,
                 GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
             )
             GeminiModelOption.GEMINI_3_5_FLASH -> listOf(
@@ -431,9 +441,6 @@ object AiFallbackPolicy {
                 GeminiModelOption.GEMINI_3_6_FLASH.modelId,
                 GeminiModelOption.GEMINI_3_8_FLASH.modelId,
                 GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
-                GeminiModelOption.GEMINI_4_NEON.modelId,
-                GeminiModelOption.GEMINI_4_ARGON.modelId,
-                GeminiModelOption.GEMINI_4_CARBON.modelId,
                 GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId
             )
             GeminiModelOption.GEMINI_3_5_FLASH_LITE -> listOf(
@@ -441,20 +448,9 @@ object AiFallbackPolicy {
                 GeminiModelOption.GEMINI_3_6_FLASH.modelId,
                 GeminiModelOption.GEMINI_3_8_FLASH.modelId,
                 GeminiModelOption.GEMINI_3_5_FLASH.modelId,
-                GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
-                GeminiModelOption.GEMINI_4_NEON.modelId,
-                GeminiModelOption.GEMINI_4_ARGON.modelId,
-                GeminiModelOption.GEMINI_4_CARBON.modelId
+                GeminiModelOption.GEMINI_4_HYDROGEN.modelId
             )
-            else -> {
-                // For any Gemini 4 starting model: selected -> remaining downward through Gen 4, 3.8, 3.6, 3.5 -> earlier Gen 4 -> 3.5-flash-lite last
-                val afterSelectedNonLite = FULL_CASCADE_ORDER
-                    .drop(startIndex + 1)
-                    .filterNot { it == GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId }
-                val beforeSelected = FULL_CASCADE_ORDER.take(startIndex)
-                (listOf(startId) + afterSelectedNonLite + beforeSelected + listOf(GeminiModelOption.GEMINI_3_5_FLASH_LITE.modelId))
-                    .distinct()
-            }
+            else -> FULL_CASCADE_ORDER
         }
     }
 

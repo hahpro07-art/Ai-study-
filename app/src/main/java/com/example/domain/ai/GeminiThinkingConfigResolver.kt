@@ -170,34 +170,45 @@ object GeminiThinkingConfigResolver {
      * - Deep Teaching respects the user's flagship model (never downgrading deep academic reasoning).
      */
     fun routeOcrModel(userSelected: GeminiModelOption, isEscalationPass: Boolean): GeminiModelOption {
-        return if (isEscalationPass) {
-            if (userSelected == GeminiModelOption.GEMINI_3_5_FLASH_LITE) {
-                GeminiModelOption.GEMINI_3_8_FLASH
-            } else {
-                GeminiModelOption.GEMINI_3_8_FLASH
-            }
-        } else {
-            GeminiModelOption.GEMINI_3_5_FLASH_LITE
+        return when (userSelected.provider) {
+            com.example.data.ai.AiProvider.OPENAI ->
+                if (isEscalationPass) GeminiModelOption.OPENAI_GPT_4O else GeminiModelOption.OPENAI_GPT_4O_MINI
+            com.example.data.ai.AiProvider.ANTHROPIC ->
+                if (isEscalationPass) GeminiModelOption.CLAUDE_SONNET_4 else GeminiModelOption.CLAUDE_3_5_HAIKU
+            com.example.data.ai.AiProvider.DEEPSEEK ->
+                // DeepSeek endpoints are text-only; use free Gemini Vision for image OCR
+                if (isEscalationPass) GeminiModelOption.GEMINI_3_8_FLASH else GeminiModelOption.GEMINI_3_5_FLASH_LITE
+            com.example.data.ai.AiProvider.GEMINI ->
+                if (isEscalationPass) GeminiModelOption.GEMINI_3_8_FLASH else GeminiModelOption.GEMINI_3_5_FLASH_LITE
         }
     }
 
     /**
      * Builds an ordered OCR candidate cascade prioritizing fast, cost-efficient multimodal models
-     * first (`effectiveOcrModel` -> `3.8-flash` -> `4-hydrogen` -> `userSelected`), followed by the
-     * full remaining catalog so OCR never gets stuck if a single model ID is unavailable.
+     * within the active vision provider.
      */
     fun buildOcrCandidateModelIds(
         effectiveOcrModel: GeminiModelOption,
         userSelected: GeminiModelOption
     ): List<String> {
+        if (effectiveOcrModel.provider != com.example.data.ai.AiProvider.GEMINI) {
+            val siblings = GeminiModelOption.forProvider(effectiveOcrModel.provider)
+                .filter { it.supportsVision }
+                .map { it.modelId }
+            return com.example.core.AiFallbackPolicy.orderByQuotaAvailability(
+                (listOf(effectiveOcrModel.modelId) + siblings).distinct()
+            )
+        }
         val preferred = listOf(
             effectiveOcrModel.modelId,
             GeminiModelOption.GEMINI_3_8_FLASH.modelId,
             GeminiModelOption.GEMINI_3_6_FLASH.modelId,
             GeminiModelOption.GEMINI_4_HYDROGEN.modelId,
-            userSelected.modelId
+            if (userSelected.provider == com.example.data.ai.AiProvider.GEMINI) userSelected.modelId else GeminiModelOption.GEMINI_3_8_FLASH.modelId
         )
-        val full = com.example.core.AiFallbackPolicy.buildCandidateModelIds(userSelected)
+        val full = com.example.core.AiFallbackPolicy.buildCandidateModelIds(
+            if (userSelected.provider == com.example.data.ai.AiProvider.GEMINI) userSelected else GeminiModelOption.GEMINI_3_8_FLASH
+        )
         return com.example.core.AiFallbackPolicy.orderByQuotaAvailability((preferred + full).distinct())
     }
 }

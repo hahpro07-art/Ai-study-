@@ -822,15 +822,24 @@ class StudyAppViewModel(
     }
 
     fun saveCustomGeminiApiKey(apiKey: String) {
+        saveProviderApiKey(com.example.data.ai.AiProvider.GEMINI, apiKey)
+    }
+
+    fun saveProviderApiKey(provider: com.example.data.ai.AiProvider, apiKey: String) {
         com.example.core.AiFallbackPolicy.clearExhaustedModels()
         viewModelScope.launch {
-            prefsRepo.setCustomGeminiApiKey(apiKey)
+            prefsRepo.setProviderApiKey(provider, apiKey)
         }
     }
 
     suspend fun testCustomGeminiApiKey(apiKey: String): Result<List<String>> {
         com.example.core.AiFallbackPolicy.clearExhaustedModels()
         return aiService.testCustomApiKey(apiKey)
+    }
+
+    suspend fun testProviderApiKey(provider: com.example.data.ai.AiProvider, apiKey: String): Result<List<String>> {
+        com.example.core.AiFallbackPolicy.clearExhaustedModels()
+        return aiService.testProviderApiKey(provider, apiKey)
     }
 
     fun resetAiUsageStats() {
@@ -4572,7 +4581,7 @@ class StudyAppViewModel(
         StudyErrorFormatter.formatDetailedError(
             error = e,
             isArabic = preferences.value.language == AppLanguage.AR,
-            hasCustomApiKey = preferences.value.customGeminiApiKey.isNotBlank(),
+            hasCustomApiKey = preferences.value.providerApiKeys.hasAnyKey(),
             fallbackAr = fallbackAr,
             fallbackEn = fallbackEn
         )

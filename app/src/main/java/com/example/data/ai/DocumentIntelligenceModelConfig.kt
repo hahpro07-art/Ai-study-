@@ -31,14 +31,19 @@ object DocumentIntelligenceModelConfig {
      * explicitly chooses a higher tier for dense STEM reasoning, while still keeping batch throughput fast.
      */
     fun batchIndexingModel(userSelected: GeminiModelOption, denseBatch: Boolean = false): GeminiModelOption {
-        return when {
-            denseBatch && userSelected == GeminiModelOption.GEMINI_3_6_FLASH ->
-                GeminiModelOption.GEMINI_3_6_FLASH
-            denseBatch && userSelected != GeminiModelOption.GEMINI_3_5_FLASH_LITE ->
-                GeminiModelOption.GEMINI_3_8_FLASH
-            userSelected == GeminiModelOption.GEMINI_3_5_FLASH_LITE ->
-                GeminiModelOption.GEMINI_3_5_FLASH_LITE
-            else -> GeminiModelOption.GEMINI_3_5_FLASH_LITE
+        return when (userSelected.provider) {
+            AiProvider.OPENAI -> if (denseBatch) userSelected else GeminiModelOption.OPENAI_GPT_4O_MINI
+            AiProvider.DEEPSEEK -> GeminiModelOption.DEEPSEEK_CHAT
+            AiProvider.ANTHROPIC -> if (denseBatch) userSelected else GeminiModelOption.CLAUDE_3_5_HAIKU
+            AiProvider.GEMINI -> when {
+                denseBatch && userSelected == GeminiModelOption.GEMINI_3_6_FLASH ->
+                    GeminiModelOption.GEMINI_3_6_FLASH
+                denseBatch && userSelected != GeminiModelOption.GEMINI_3_5_FLASH_LITE ->
+                    GeminiModelOption.GEMINI_3_8_FLASH
+                userSelected == GeminiModelOption.GEMINI_3_5_FLASH_LITE ->
+                    GeminiModelOption.GEMINI_3_5_FLASH_LITE
+                else -> GeminiModelOption.GEMINI_3_5_FLASH_LITE
+            }
         }
     }
 

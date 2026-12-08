@@ -252,7 +252,7 @@ class ScholarAiLongTaskWorker(
             }
 
             val hasCustomKey = runCatching {
-                runtime.prefsRepo.getCustomGeminiApiKeyNow().isNotBlank()
+                runtime.prefsRepo.getProviderApiKeysNow().hasAnyKey()
             }.getOrDefault(false)
             val rawMessage = StudyErrorFormatter.formatDetailedError(
                 error = e,
