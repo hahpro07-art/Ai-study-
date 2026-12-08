@@ -32,6 +32,8 @@ object DocumentIntelligenceModelConfig {
      */
     fun batchIndexingModel(userSelected: GeminiModelOption, denseBatch: Boolean = false): GeminiModelOption {
         return when (userSelected.provider) {
+            AiProvider.GROQ -> if (denseBatch) GeminiModelOption.GROQ_LLAMA_3_3_70B else GeminiModelOption.GROQ_LLAMA_3_1_8B
+            AiProvider.OPENROUTER -> GeminiModelOption.OPENROUTER_FREE_AUTO
             AiProvider.OPENAI -> if (denseBatch) userSelected else GeminiModelOption.OPENAI_GPT_4O_MINI
             AiProvider.DEEPSEEK -> GeminiModelOption.DEEPSEEK_CHAT
             AiProvider.ANTHROPIC -> if (denseBatch) userSelected else GeminiModelOption.CLAUDE_3_5_HAIKU

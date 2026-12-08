@@ -21,6 +21,8 @@ import java.net.SocketTimeoutException
 import java.net.URL
 
 private const val EXT_AI_TAG = "ExternalAiProviders"
+private const val GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+private const val OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 private const val OPENAI_BASE_URL = "https://api.openai.com/v1"
 private const val DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 private const val ANTHROPIC_BASE_URL = "https://api.anthropic.com/v1"
@@ -28,6 +30,8 @@ private const val ANTHROPIC_API_VERSION = "2023-06-01"
 
 /**
  * Direct REST + SSE streaming client for external AI providers:
+ * - Groq Free Tier (llama-3.3-70b-versatile, meta-llama/llama-4-scout-17b-16e-instruct, llama-3.1-8b-instant)
+ * - OpenRouter Free Models (openrouter/free, google/gemma-4-31b-it:free, qwen/qwen3.8-27b:free, nvidia/nemotron-3.5-super-vl:free)
  * - ChatGPT (OpenAI: gpt-4o, gpt-4o-mini)
  * - DeepSeek (deepseek-chat, deepseek-reasoner)
  * - Claude (Anthropic: claude-sonnet-4-20250514, claude-3-5-haiku-20241022)
@@ -93,7 +97,29 @@ object ExternalAiProvidersClient {
     }
 
     private fun fetchLiveModelsSingleKey(provider: AiProvider, apiKey: String): List<String> {
+        if (provider == AiProvider.OPENROUTER) {
+            // OpenRouter's /models endpoint is public and does not reject invalid keys;
+            // validate the API key against /auth/key first before listing :free models.
+            val authConn = (URL("$OPENROUTER_BASE_URL/auth/key").openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 12_000
+                applyAuthHeaders(provider, apiKey)
+            }
+            try {
+                val authCode = authConn.responseCode
+                val authStream = if (authCode in 200..299) authConn.inputStream else authConn.errorStream
+                val authBody = authStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (authCode !in 200..299) {
+                    throw GeminiApiHttpException(authCode, extractProviderErrorMessage(provider, authCode, authBody))
+                }
+            } finally {
+                authConn.disconnect()
+            }
+        }
         val endpoint = when (provider) {
+            AiProvider.GROQ -> "$GROQ_BASE_URL/models"
+            AiProvider.OPENROUTER -> "$OPENROUTER_BASE_URL/models"
             AiProvider.OPENAI -> "$OPENAI_BASE_URL/models"
             AiProvider.DEEPSEEK -> "$DEEPSEEK_BASE_URL/models"
             AiProvider.ANTHROPIC -> "$ANTHROPIC_BASE_URL/models"
@@ -110,6 +136,9 @@ object ExternalAiProvidersClient {
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
+                if (provider == AiProvider.OPENROUTER) {
+                    return GeminiModelOption.forProvider(provider).map { it.modelId }
+                }
                 throw GeminiApiHttpException(code, extractProviderErrorMessage(provider, code, body))
             }
             val root = JSONObject(body)
@@ -117,7 +146,11 @@ object ExternalAiProvidersClient {
             val models = mutableListOf<String>()
             for (i in 0 until data.length()) {
                 val id = data.optJSONObject(i)?.optString("id")?.trim().orEmpty()
-                if (id.isNotEmpty()) models.add(id)
+                if (id.isNotEmpty()) {
+                    if (provider != AiProvider.OPENROUTER || id.endsWith(":free", ignoreCase = true) || id.equals("openrouter/free", ignoreCase = true)) {
+                        models.add(id)
+                    }
+                }
             }
             // Prioritize models that match our catalog so the test badge shows familiar model names first
             val catalogSet = GeminiModelOption.forProvider(provider).map { it.modelId.lowercase() }.toSet()
@@ -165,7 +198,7 @@ object ExternalAiProvidersClient {
                 currentCoroutineContext().ensureActive()
                 val attempt = runCatching {
                     when (provider) {
-                        AiProvider.OPENAI, AiProvider.DEEPSEEK -> executeOpenAiCompatibleUnary(
+                        AiProvider.GROQ, AiProvider.OPENROUTER, AiProvider.OPENAI, AiProvider.DEEPSEEK -> executeOpenAiCompatibleUnary(
                             provider = provider,
                             apiKey = activeKey,
                             modelId = modelId,
@@ -282,13 +315,15 @@ object ExternalAiProvidersClient {
 
                 try {
                     val endpoint = when (provider) {
+                        AiProvider.GROQ -> "$GROQ_BASE_URL/chat/completions"
+                        AiProvider.OPENROUTER -> "$OPENROUTER_BASE_URL/chat/completions"
                         AiProvider.OPENAI -> "$OPENAI_BASE_URL/chat/completions"
                         AiProvider.DEEPSEEK -> "$DEEPSEEK_BASE_URL/chat/completions"
                         AiProvider.ANTHROPIC -> "$ANTHROPIC_BASE_URL/messages"
                         AiProvider.GEMINI -> throw IllegalArgumentException("Use GeminiDirectRestClient for Gemini")
                     }
                     val payload = when (provider) {
-                        AiProvider.OPENAI, AiProvider.DEEPSEEK -> buildOpenAiCompatiblePayload(
+                        AiProvider.GROQ, AiProvider.OPENROUTER, AiProvider.OPENAI, AiProvider.DEEPSEEK -> buildOpenAiCompatiblePayload(
                             provider = provider,
                             modelId = modelId,
                             inlineParts = inlineParts,
@@ -339,7 +374,8 @@ object ExternalAiProvidersClient {
                                 if (dataStr.isEmpty() || dataStr == "[DONE]") continue
 
                                 val parsedDelta = when (provider) {
-                                    AiProvider.OPENAI, AiProvider.DEEPSEEK -> parseOpenAiSseDelta(dataStr)
+                                    AiProvider.GROQ, AiProvider.OPENROUTER, AiProvider.OPENAI, AiProvider.DEEPSEEK ->
+                                        parseOpenAiSseDelta(dataStr)
                                     AiProvider.ANTHROPIC -> parseAnthropicSseDelta(dataStr)
                                     AiProvider.GEMINI -> null
                                 } ?: continue
@@ -434,12 +470,15 @@ object ExternalAiProvidersClient {
         readTimeoutMs: Int,
         maxOutputTokens: Int
     ): RestGenerateResult {
-        val endpoint = if (provider == AiProvider.OPENAI) {
-            "$OPENAI_BASE_URL/chat/completions"
-        } else {
-            "$DEEPSEEK_BASE_URL/chat/completions"
+        val endpoint = when (provider) {
+            AiProvider.GROQ -> "$GROQ_BASE_URL/chat/completions"
+            AiProvider.OPENROUTER -> "$OPENROUTER_BASE_URL/chat/completions"
+            AiProvider.OPENAI -> "$OPENAI_BASE_URL/chat/completions"
+            else -> "$DEEPSEEK_BASE_URL/chat/completions"
         }
-        val useJsonResponseFormat = expectJson && !modelId.contains("reasoner", ignoreCase = true)
+        val useJsonResponseFormat = expectJson &&
+            !modelId.contains("reasoner", ignoreCase = true) &&
+            !modelId.equals("openrouter/free", ignoreCase = true)
         val primaryBody = buildOpenAiCompatiblePayload(
             provider = provider,
             modelId = modelId,
@@ -491,10 +530,12 @@ object ExternalAiProvidersClient {
             )
         }
 
-        val imageParts = if (provider == AiProvider.OPENAI) {
+        val modelSupportsVision = GeminiModelOption.findExactOrNull(modelId)?.supportsVision
+            ?: (provider == AiProvider.OPENAI || provider == AiProvider.OPENROUTER)
+        val imageParts = if (modelSupportsVision) {
             inlineParts.filter { it.mimeType.startsWith("image/", ignoreCase = true) && it.bytes.isNotEmpty() }
         } else {
-            // DeepSeek Chat Completions API is text-only; prompt already carries full extracted PDF text
+            // Text-only models (e.g. DeepSeek, Groq Llama 3.3/3.1, Qwen text) receive extracted PDF text cleanly
             emptyList()
         }
 
@@ -808,8 +849,13 @@ object ExternalAiProvidersClient {
 
     private fun HttpURLConnection.applyAuthHeaders(provider: AiProvider, apiKey: String) {
         when (provider) {
-            AiProvider.OPENAI, AiProvider.DEEPSEEK -> {
+            AiProvider.GROQ, AiProvider.OPENAI, AiProvider.DEEPSEEK -> {
                 setRequestProperty("Authorization", "Bearer $apiKey")
+            }
+            AiProvider.OPENROUTER -> {
+                setRequestProperty("Authorization", "Bearer $apiKey")
+                setRequestProperty("HTTP-Referer", "https://scholarai.app")
+                setRequestProperty("X-Title", "ScholarAI")
             }
             AiProvider.ANTHROPIC -> {
                 setRequestProperty("x-api-key", apiKey)

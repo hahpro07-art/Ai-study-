@@ -14,6 +14,18 @@ enum class AiProvider(
         shortBadge = "Gemini",
         transportTag = "DIRECT_REST"
     ),
+    GROQ(
+        displayNameAr = "Groq (مجاني فائق السرعة)",
+        displayNameEn = "Groq (Free Ultra-Fast)",
+        shortBadge = "Groq",
+        transportTag = "GROQ_REST"
+    ),
+    OPENROUTER(
+        displayNameAr = "OpenRouter (نماذج مجانية)",
+        displayNameEn = "OpenRouter (Free Models)",
+        shortBadge = "OpenRouter",
+        transportTag = "OPENROUTER_REST"
+    ),
     OPENAI(
         displayNameAr = "ChatGPT (OpenAI)",
         displayNameEn = "ChatGPT (OpenAI)",
@@ -37,12 +49,16 @@ enum class AiProvider(
 @Immutable
 data class ProviderApiKeys(
     val geminiKey: String = "",
+    val groqKey: String = "",
+    val openRouterKey: String = "",
     val openAiKey: String = "",
     val deepSeekKey: String = "",
     val anthropicKey: String = ""
 ) {
     fun keyFor(provider: AiProvider): String = when (provider) {
         AiProvider.GEMINI -> geminiKey.trim()
+        AiProvider.GROQ -> groqKey.trim()
+        AiProvider.OPENROUTER -> openRouterKey.trim()
         AiProvider.OPENAI -> openAiKey.trim()
         AiProvider.DEEPSEEK -> deepSeekKey.trim()
         AiProvider.ANTHROPIC -> anthropicKey.trim()
@@ -51,13 +67,30 @@ data class ProviderApiKeys(
     fun hasKeyFor(provider: AiProvider): Boolean = keyFor(provider).isNotEmpty()
 
     fun hasAnyKey(): Boolean =
-        geminiKey.isNotBlank() || openAiKey.isNotBlank() || deepSeekKey.isNotBlank() || anthropicKey.isNotBlank()
+        geminiKey.isNotBlank() ||
+            groqKey.isNotBlank() ||
+            openRouterKey.isNotBlank() ||
+            openAiKey.isNotBlank() ||
+            deepSeekKey.isNotBlank() ||
+            anthropicKey.isNotBlank()
 
     fun configuredExternalProviders(excluding: AiProvider? = null): List<AiProvider> =
-        listOf(AiProvider.OPENAI, AiProvider.DEEPSEEK, AiProvider.ANTHROPIC)
-            .filter { it != excluding && hasKeyFor(it) }
+        listOf(
+            AiProvider.GROQ,
+            AiProvider.OPENROUTER,
+            AiProvider.OPENAI,
+            AiProvider.DEEPSEEK,
+            AiProvider.ANTHROPIC
+        ).filter { it != excluding && hasKeyFor(it) }
 
-    fun configuredCount(): Int = listOf(geminiKey, openAiKey, deepSeekKey, anthropicKey).count { it.isNotBlank() }
+    fun configuredCount(): Int = listOf(
+        geminiKey,
+        groqKey,
+        openRouterKey,
+        openAiKey,
+        deepSeekKey,
+        anthropicKey
+    ).count { it.isNotBlank() }
 }
 
 enum class GeminiBillingTier {
@@ -144,6 +177,94 @@ enum class GeminiModelOption(
         descriptionAr = "استجابة فورية واستهلاك خفيف جداً — يعمل كاحتياطي مجاني أخير عند ضغط النسخ الأعلى.",
         descriptionEn = "Ultra-low latency lightweight free workhorse — serves as the final free fallback when higher-tier quotas exhaust.",
         provider = AiProvider.GEMINI,
+        supportsVision = true
+    ),
+
+    // ── Groq API (Free Tier — Ultra-Fast LPU Inference) ──
+    GROQ_LLAMA_3_3_70B(
+        modelId = "llama-3.3-70b-versatile",
+        displayName = "Groq Llama 3.3 70B",
+        shortLabel = "Llama 3.3 70B",
+        billingTier = GeminiBillingTier.FREE_TIER,
+        taglineAr = "Groq مجاني • قوي جداً وفائق السرعة (128K)",
+        taglineEn = "Groq Free • Flagship & Ultra-Fast (128K)",
+        descriptionAr = "أقوى نموذج مجاني على Groq بسياق 128K وسرعة توليد فائقة للشرح الأكاديمي، التلخيص، والاختبارات بدون ضغط 503.",
+        descriptionEn = "Groq's flagship free-tier production model with 128K context and ultra-fast LPU generation for tutoring, summaries, and quizzes.",
+        provider = AiProvider.GROQ,
+        supportsVision = false
+    ),
+    GROQ_LLAMA_4_SCOUT(
+        modelId = "meta-llama/llama-4-scout-17b-16e-instruct",
+        displayName = "Groq Llama 4 Scout Vision",
+        shortLabel = "Llama 4 Scout",
+        billingTier = GeminiBillingTier.FREE_TIER,
+        taglineAr = "Groq مجاني • يدعم قراءة الصور والنص (131K)",
+        taglineEn = "Groq Free • Multimodal Vision + Text (131K)",
+        descriptionAr = "نموذج Llama 4 متعدد الوسائط على Groq لقراءة صور الصفحات، المخططات، والشرح السريع مجاناً مع دعم OCR.",
+        descriptionEn = "Multimodal Llama 4 Scout model on Groq supporting page image reading, diagrams, OCR, and fast explanations on the free tier.",
+        provider = AiProvider.GROQ,
+        supportsVision = true
+    ),
+    GROQ_LLAMA_3_1_8B(
+        modelId = "llama-3.1-8b-instant",
+        displayName = "Groq Llama 3.1 8B Instant",
+        shortLabel = "Llama 3.1 8B",
+        billingTier = GeminiBillingTier.FREE_TIER,
+        taglineAr = "Groq مجاني • استجابة فورية واحتياطي سريع",
+        taglineEn = "Groq Free • Instant Fallback & Indexing",
+        descriptionAr = "نموذج خفيف وفوري الاستجابة على Groq للفهرسة السريعة، البطاقات التعليمية، والعمل كاحتياطي مجاني عند نفاد حصة 70B.",
+        descriptionEn = "Instant-response lightweight Groq free model for rapid Knowledge Map indexing, flashcards, and high-throughput fallback.",
+        provider = AiProvider.GROQ,
+        supportsVision = false
+    ),
+
+    // ── OpenRouter (Free Models — $0/token) ──
+    OPENROUTER_FREE_AUTO(
+        modelId = "openrouter/free",
+        displayName = "OpenRouter Auto Free",
+        shortLabel = "OR Auto Free",
+        billingTier = GeminiBillingTier.FREE_TIER,
+        taglineAr = "OpenRouter مجاني • يختار تلقائياً أفضل نموذج متاح",
+        taglineEn = "OpenRouter Free • Smart Auto Free Router",
+        descriptionAr = "الموجّه المجاني الذكي من OpenRouter ($0)؛ يختار تلقائياً نموذجاً مجانياً متاحاً يدعم النص أو الصور أو JSON دون توقف.",
+        descriptionEn = "OpenRouter's official $0 auto-router that dynamically selects a healthy free model matching your text, vision, or JSON request.",
+        provider = AiProvider.OPENROUTER,
+        supportsVision = true
+    ),
+    OPENROUTER_GEMMA_4_31B_FREE(
+        modelId = "google/gemma-4-31b-it:free",
+        displayName = "Gemma 4 31B (Free)",
+        shortLabel = "Gemma 4 Free",
+        billingTier = GeminiBillingTier.FREE_TIER,
+        taglineAr = "OpenRouter مجاني • متعدد الوسائط وممتاز للعربية",
+        taglineEn = "OpenRouter Free • Multimodal & Strong Arabic",
+        descriptionAr = "نموذج Google Gemma 4 31B المجاني عبر OpenRouter للشرح العلمي العميق وقراءة صور الصفحات باللغتين العربية والإنجليزية.",
+        descriptionEn = "Free Google Gemma 4 31B model on OpenRouter for clear academic explanations and multimodal page vision in Arabic & English.",
+        provider = AiProvider.OPENROUTER,
+        supportsVision = true
+    ),
+    OPENROUTER_QWEN_3_8_27B_FREE(
+        modelId = "qwen/qwen3.8-27b:free",
+        displayName = "Qwen 3.8 27B (Free)",
+        shortLabel = "Qwen 3.8 Free",
+        billingTier = GeminiBillingTier.FREE_TIER,
+        taglineAr = "OpenRouter مجاني • قوي في العلوم والبرمجة والعربية",
+        taglineEn = "OpenRouter Free • STEM, Coding & Multilingual",
+        descriptionAr = "نموذج Qwen 3.8 27B المجاني عبر OpenRouter المتفوق في الرياضيات، البرمجة، واللغات المتعددة.",
+        descriptionEn = "Free Qwen 3.8 27B model on OpenRouter excelling at multilingual Arabic/English study, mathematics, and STEM reasoning.",
+        provider = AiProvider.OPENROUTER,
+        supportsVision = false
+    ),
+    OPENROUTER_NEMOTRON_SUPER_VL_FREE(
+        modelId = "nvidia/nemotron-3.5-super-vl:free",
+        displayName = "Nemotron 3.5 Super VL (Free)",
+        shortLabel = "Nemotron Free",
+        billingTier = GeminiBillingTier.FREE_TIER,
+        taglineAr = "OpenRouter مجاني • سياق ضخم + رؤية بصرية",
+        taglineEn = "OpenRouter Free • Huge Context + Vision",
+        descriptionAr = "نموذج NVIDIA Nemotron المجاني عبر OpenRouter بسياق طويل جداً وقدرات استدلال وقراءة صور للمحاضرات الطويلة.",
+        descriptionEn = "Free NVIDIA Nemotron 3.5 Super VL model on OpenRouter featuring a huge context window, strong reasoning, and vision.",
+        provider = AiProvider.OPENROUTER,
         supportsVision = true
     ),
 
@@ -242,6 +363,8 @@ enum class GeminiModelOption(
 
         fun defaultForProvider(provider: AiProvider): GeminiModelOption = when (provider) {
             AiProvider.GEMINI -> GEMINI_3_8_FLASH
+            AiProvider.GROQ -> GROQ_LLAMA_3_3_70B
+            AiProvider.OPENROUTER -> OPENROUTER_FREE_AUTO
             AiProvider.OPENAI -> OPENAI_GPT_4O
             AiProvider.DEEPSEEK -> DEEPSEEK_CHAT
             AiProvider.ANTHROPIC -> CLAUDE_SONNET_4
@@ -249,6 +372,8 @@ enum class GeminiModelOption(
 
         fun fastForProvider(provider: AiProvider): GeminiModelOption = when (provider) {
             AiProvider.GEMINI -> GEMINI_3_5_FLASH_LITE
+            AiProvider.GROQ -> GROQ_LLAMA_3_1_8B
+            AiProvider.OPENROUTER -> OPENROUTER_FREE_AUTO
             AiProvider.OPENAI -> OPENAI_GPT_4O_MINI
             AiProvider.DEEPSEEK -> DEEPSEEK_CHAT
             AiProvider.ANTHROPIC -> CLAUDE_3_5_HAIKU

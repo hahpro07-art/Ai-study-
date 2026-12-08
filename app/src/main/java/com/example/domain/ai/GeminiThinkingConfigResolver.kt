@@ -171,6 +171,10 @@ object GeminiThinkingConfigResolver {
      */
     fun routeOcrModel(userSelected: GeminiModelOption, isEscalationPass: Boolean): GeminiModelOption {
         return when (userSelected.provider) {
+            com.example.data.ai.AiProvider.GROQ ->
+                GeminiModelOption.GROQ_LLAMA_4_SCOUT
+            com.example.data.ai.AiProvider.OPENROUTER ->
+                if (isEscalationPass) GeminiModelOption.OPENROUTER_GEMMA_4_31B_FREE else GeminiModelOption.OPENROUTER_FREE_AUTO
             com.example.data.ai.AiProvider.OPENAI ->
                 if (isEscalationPass) GeminiModelOption.OPENAI_GPT_4O else GeminiModelOption.OPENAI_GPT_4O_MINI
             com.example.data.ai.AiProvider.ANTHROPIC ->

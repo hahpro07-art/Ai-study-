@@ -317,10 +317,11 @@ fun AiModelAndUsageDialog(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Text(
-                                            text = if (provider == AiProvider.GEMINI) {
-                                                if (isAr) "Gemini مجاني" else "Gemini Free"
-                                            } else {
-                                                provider.shortBadge
+                                            text = when (provider) {
+                                                AiProvider.GEMINI -> if (isAr) "Gemini مجاني" else "Gemini Free"
+                                                AiProvider.GROQ -> if (isAr) "Groq مجاني" else "Groq Free"
+                                                AiProvider.OPENROUTER -> if (isAr) "OpenRouter مجاني" else "OpenRouter Free"
+                                                else -> provider.shortBadge
                                             },
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = if (isTabSelected) FontWeight.Bold else FontWeight.SemiBold,
@@ -586,6 +587,8 @@ private fun ProviderApiKeyConfigCard(
 
     val cardTitle = when (provider) {
         AiProvider.GEMINI -> if (isArabic) "مفاتيح Google AI Studio (مجاني)" else "Google AI Studio / Gemini Keys (Free)"
+        AiProvider.GROQ -> if (isArabic) "مفتاح Groq API (مجاني وسريع)" else "Groq API Key (Free & Ultra-Fast)"
+        AiProvider.OPENROUTER -> if (isArabic) "مفتاح OpenRouter API (نماذج مجانية)" else "OpenRouter API Key (Free Models)"
         AiProvider.OPENAI -> if (isArabic) "مفتاح ChatGPT (OpenAI API)" else "ChatGPT (OpenAI API Key)"
         AiProvider.DEEPSEEK -> if (isArabic) "مفتاح DeepSeek API" else "DeepSeek API Key"
         AiProvider.ANTHROPIC -> if (isArabic) "مفتاح Claude (Anthropic API)" else "Claude (Anthropic API Key)"
@@ -595,6 +598,16 @@ private fun ProviderApiKeyConfigCard(
             "الصق مفتاح Google AI Studio المجاني (AIza...) للعمل المباشر بدون App Check. يمكنك إضافة أكثر من مفتاح احتياطي (افصل بسطر جديد أو فاصلة) للتدوير التلقائي عند 429/503."
         } else {
             "Paste a free Google AI Studio key (AIza...) for direct access without App Check. Paste multiple backup keys (newline or comma separated) for auto-rotation on 429/503."
+        }
+        AiProvider.GROQ -> if (isArabic) {
+            "احصل على مفتاح مجاني من console.groq.com لتشغيل Llama 3.3 70B و Llama 4 Scout Vision بسرعة فائقة وبدون بطاقة بنكية. يدعم إضافة عدة مفاتيح احتياطية ويُحفظ مشفّراً محلياً فقط."
+        } else {
+            "Get a free API key from console.groq.com for ultra-fast Llama 3.3 70B & Llama 4 Scout Vision (no card required). Supports backup key rotation and is stored encrypted locally only."
+        }
+        AiProvider.OPENROUTER -> if (isArabic) {
+            "احصل على مفتاح مجاني من openrouter.ai/keys لتشغيل النماذج المجانية ($0) مثل Auto Free و Gemma 4 و Qwen 3.8 و Nemotron. يدعم التدوير بين عدة مفاتيح ويُحفظ مشفّراً محلياً فقط."
+        } else {
+            "Get a free API key from openrouter.ai/keys to use $0 free models (Auto Free, Gemma 4, Qwen 3.8, Nemotron). Supports backup key rotation and is stored encrypted locally only."
         }
         AiProvider.OPENAI -> if (isArabic) {
             "أدخل مفتاح OpenAI من platform.openai.com لتشغيل GPT-4o و GPT-4o Mini (يدعم النص وقراءة صور الصفحات). يُحفظ مشفّراً محلياً على جهازك فقط."
@@ -614,6 +627,8 @@ private fun ProviderApiKeyConfigCard(
     }
     val placeholderText = when (provider) {
         AiProvider.GEMINI -> "AIzaSy... , AIzaSy... (backup)"
+        AiProvider.GROQ -> "gsk_..."
+        AiProvider.OPENROUTER -> "sk-or-v1-..."
         AiProvider.OPENAI -> "sk-proj-..."
         AiProvider.DEEPSEEK -> "sk-..."
         AiProvider.ANTHROPIC -> "sk-ant-api03-..."
@@ -1561,6 +1576,13 @@ private fun GeminiModelOptionCard(
         GeminiModelOption.GEMINI_3_6_FLASH -> Icons.Rounded.FlashOn
         GeminiModelOption.GEMINI_3_5_FLASH -> Icons.Rounded.SwapHoriz
         GeminiModelOption.GEMINI_3_5_FLASH_LITE -> Icons.Rounded.Bolt
+        GeminiModelOption.GROQ_LLAMA_3_3_70B -> Icons.Rounded.FlashOn
+        GeminiModelOption.GROQ_LLAMA_4_SCOUT -> Icons.Rounded.AutoAwesome
+        GeminiModelOption.GROQ_LLAMA_3_1_8B -> Icons.Rounded.Bolt
+        GeminiModelOption.OPENROUTER_FREE_AUTO -> Icons.Rounded.Hub
+        GeminiModelOption.OPENROUTER_GEMMA_4_31B_FREE -> Icons.Rounded.AutoAwesome
+        GeminiModelOption.OPENROUTER_QWEN_3_8_27B_FREE -> Icons.Rounded.Psychology
+        GeminiModelOption.OPENROUTER_NEMOTRON_SUPER_VL_FREE -> Icons.Rounded.Memory
         GeminiModelOption.OPENAI_GPT_4O -> Icons.Rounded.Psychology
         GeminiModelOption.OPENAI_GPT_4O_MINI -> Icons.Rounded.Bolt
         GeminiModelOption.DEEPSEEK_CHAT -> Icons.Rounded.Memory
@@ -1676,8 +1698,23 @@ private fun GeminiModelOptionCard(
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(
-                            text = if (isArabic) "نصي فقط — قراءة صور الصفحات تتم تلقائياً عبر Gemini Vision"
-                            else "Text-only — page image OCR routes automatically via Gemini Vision",
+                            text = when (option.provider) {
+                                AiProvider.GROQ -> if (isArabic) {
+                                    "نصي فقط — قراءة صور الصفحات تتم تلقائياً عبر Groq Llama 4 Scout Vision"
+                                } else {
+                                    "Text-only — page image OCR routes automatically via Groq Llama 4 Scout Vision"
+                                }
+                                AiProvider.OPENROUTER -> if (isArabic) {
+                                    "نصي فقط — قراءة صور الصفحات تتم تلقائياً عبر OpenRouter Vision المجاني"
+                                } else {
+                                    "Text-only — page image OCR routes automatically via OpenRouter Free Vision"
+                                }
+                                else -> if (isArabic) {
+                                    "نصي فقط — قراءة صور الصفحات تتم تلقائياً عبر Gemini Vision"
+                                } else {
+                                    "Text-only — page image OCR routes automatically via Gemini Vision"
+                                }
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)

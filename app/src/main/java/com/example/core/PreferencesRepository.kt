@@ -70,6 +70,8 @@ data class AppPreferences(
     val theme: ThemePreference = ThemePreference.SYSTEM,
     val selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
     val customGeminiApiKey: String = "",
+    val groqApiKey: String = "",
+    val openRouterApiKey: String = "",
     val openAiApiKey: String = "",
     val deepSeekApiKey: String = "",
     val anthropicApiKey: String = "",
@@ -90,6 +92,8 @@ data class AppPreferences(
     val providerApiKeys: com.example.data.ai.ProviderApiKeys
         get() = com.example.data.ai.ProviderApiKeys(
             geminiKey = customGeminiApiKey,
+            groqKey = groqApiKey,
+            openRouterKey = openRouterApiKey,
             openAiKey = openAiApiKey,
             deepSeekKey = deepSeekApiKey,
             anthropicKey = anthropicApiKey
@@ -113,6 +117,8 @@ class PreferencesRepository(private val context: Context) {
         val THEME = stringPreferencesKey("theme_preference")
         val SELECTED_MODEL = stringPreferencesKey("selected_gemini_model")
         val CUSTOM_GEMINI_API_KEY = stringPreferencesKey("custom_gemini_api_key")
+        val CUSTOM_GROQ_API_KEY = stringPreferencesKey("custom_groq_api_key")
+        val CUSTOM_OPENROUTER_API_KEY = stringPreferencesKey("custom_openrouter_api_key")
         val CUSTOM_OPENAI_API_KEY = stringPreferencesKey("custom_openai_api_key")
         val CUSTOM_DEEPSEEK_API_KEY = stringPreferencesKey("custom_deepseek_api_key")
         val CUSTOM_ANTHROPIC_API_KEY = stringPreferencesKey("custom_anthropic_api_key")
@@ -226,6 +232,8 @@ class PreferencesRepository(private val context: Context) {
             ?: ThemePreference.SYSTEM
         val model = GeminiModelOption.fromModelId(prefs[Keys.SELECTED_MODEL])
         val customKey = SecureLocalKeyCipher.decryptOrPlaintext(prefs[Keys.CUSTOM_GEMINI_API_KEY].orEmpty())
+        val groqKey = SecureLocalKeyCipher.decryptOrPlaintext(prefs[Keys.CUSTOM_GROQ_API_KEY].orEmpty())
+        val openRouterKey = SecureLocalKeyCipher.decryptOrPlaintext(prefs[Keys.CUSTOM_OPENROUTER_API_KEY].orEmpty())
         val openAiKey = SecureLocalKeyCipher.decryptOrPlaintext(prefs[Keys.CUSTOM_OPENAI_API_KEY].orEmpty())
         val deepSeekKey = SecureLocalKeyCipher.decryptOrPlaintext(prefs[Keys.CUSTOM_DEEPSEEK_API_KEY].orEmpty())
         val anthropicKey = SecureLocalKeyCipher.decryptOrPlaintext(prefs[Keys.CUSTOM_ANTHROPIC_API_KEY].orEmpty())
@@ -339,6 +347,8 @@ class PreferencesRepository(private val context: Context) {
             theme = theme,
             selectedModel = model,
             customGeminiApiKey = customKey,
+            groqApiKey = groqKey,
+            openRouterApiKey = openRouterKey,
             openAiApiKey = openAiKey,
             deepSeekApiKey = deepSeekKey,
             anthropicApiKey = anthropicKey,
@@ -490,6 +500,8 @@ class PreferencesRepository(private val context: Context) {
         val trimmed = apiKey.trim()
         val keyPref = when (provider) {
             com.example.data.ai.AiProvider.GEMINI -> Keys.CUSTOM_GEMINI_API_KEY
+            com.example.data.ai.AiProvider.GROQ -> Keys.CUSTOM_GROQ_API_KEY
+            com.example.data.ai.AiProvider.OPENROUTER -> Keys.CUSTOM_OPENROUTER_API_KEY
             com.example.data.ai.AiProvider.OPENAI -> Keys.CUSTOM_OPENAI_API_KEY
             com.example.data.ai.AiProvider.DEEPSEEK -> Keys.CUSTOM_DEEPSEEK_API_KEY
             com.example.data.ai.AiProvider.ANTHROPIC -> Keys.CUSTOM_ANTHROPIC_API_KEY
@@ -523,6 +535,8 @@ class PreferencesRepository(private val context: Context) {
         }
         return com.example.data.ai.ProviderApiKeys(
             geminiKey = gemini,
+            groqKey = SecureLocalKeyCipher.decryptOrPlaintext(prefs[Keys.CUSTOM_GROQ_API_KEY].orEmpty().trim()),
+            openRouterKey = SecureLocalKeyCipher.decryptOrPlaintext(prefs[Keys.CUSTOM_OPENROUTER_API_KEY].orEmpty().trim()),
             openAiKey = SecureLocalKeyCipher.decryptOrPlaintext(prefs[Keys.CUSTOM_OPENAI_API_KEY].orEmpty().trim()),
             deepSeekKey = SecureLocalKeyCipher.decryptOrPlaintext(prefs[Keys.CUSTOM_DEEPSEEK_API_KEY].orEmpty().trim()),
             anthropicKey = SecureLocalKeyCipher.decryptOrPlaintext(prefs[Keys.CUSTOM_ANTHROPIC_API_KEY].orEmpty().trim())
