@@ -36,7 +36,32 @@ data class AppCheckDiagnosticReport(
 private var lastIntentHadDebugToken: Boolean = false
 
 @Volatile
+private var lastStoredDebugTokenPresent: Boolean = false
+
+@Volatile
 private var lastMissingRecaptchaInRelease: Boolean = false
+
+@Volatile
+private var appCheckRejectedAtRuntime: Boolean = false
+
+/**
+ * Returns true only when Firebase App Check has a valid provider configured (debug token in DEBUG
+ * or reCAPTCHA key in RELEASE) and has not already been rejected at runtime.
+ * Used to avoid falling back from a user's Direct Gemini API Key to Firebase AI Logic on sideloaded
+ * APKs (e.g. Huawei devices), where Firebase SDK would immediately fail with "App Check token is invalid".
+ */
+fun isFirebaseAppCheckReadyForFallback(): Boolean {
+    if (appCheckRejectedAtRuntime) return false
+    return if (BuildConfig.DEBUG) {
+        lastIntentHadDebugToken || lastStoredDebugTokenPresent
+    } else {
+        !lastMissingRecaptchaInRelease
+    }
+}
+
+fun markAppCheckFallbackRejected() {
+    appCheckRejectedAtRuntime = true
+}
 
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
@@ -47,17 +72,19 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         if (BuildConfig.DEBUG) {
             val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
             lastIntentHadDebugToken = !debugToken.isNullOrEmpty()
+            val persistenceKey = FirebaseApp.getInstance().persistenceKey
+            val prefs = context.getSharedPreferences(
+                "$DEBUG_STORE_PREFIX$persistenceKey",
+                Context.MODE_PRIVATE
+            )
             if (!debugToken.isNullOrEmpty()) {
-                val persistenceKey = FirebaseApp.getInstance().persistenceKey
-                val prefs = context.getSharedPreferences(
-                    "$DEBUG_STORE_PREFIX$persistenceKey",
-                    Context.MODE_PRIVATE
-                )
                 prefs.edit()
                     .putString(DEBUG_SECRET_KEY, debugToken)
                     .commit()
+                lastStoredDebugTokenPresent = true
                 Log.d(TAG, "App Check debug secret configured successfully.")
             } else {
+                lastStoredDebugTokenPresent = !prefs.getString(DEBUG_SECRET_KEY, null).isNullOrBlank()
                 Log.w(TAG, "No debug token found in Intent extra.")
             }
 

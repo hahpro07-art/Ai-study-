@@ -461,6 +461,12 @@ private fun GeminiApiKeyConfigCard(
     var statusIsError by remember { mutableStateOf(false) }
 
     val hasSavedKey = savedApiKey.isNotBlank()
+    val savedKeyCount = remember(savedApiKey) {
+        com.example.data.ai.GeminiDirectRestClient.parseApiKeys(savedApiKey).size
+    }
+    val inputKeyCount = remember(keyInput) {
+        com.example.data.ai.GeminiDirectRestClient.parseApiKeys(keyInput).size
+    }
     val trimmedInput = keyInput.trim()
     val activeEndpointMode = com.example.data.ai.GeminiDirectRestClient.getResolvedEndpointMode(
         trimmedInput.ifBlank { savedApiKey }
@@ -492,7 +498,7 @@ private fun GeminiApiKeyConfigCard(
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
-                    text = if (isArabic) "مفتاح Google AI Studio / Gemini API" else "Google AI Studio / Gemini API Key",
+                    text = if (isArabic) "مفاتيح Google AI Studio / Gemini API" else "Google AI Studio / Gemini API Keys",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
@@ -503,6 +509,7 @@ private fun GeminiApiKeyConfigCard(
                 ) {
                     Text(
                         text = when {
+                            hasSavedKey && savedKeyCount > 1 -> if (isArabic) "$savedKeyCount مفاتيح (تدوير تلقائي)" else "$savedKeyCount Keys (Auto-Rotate)"
                             hasSavedKey && isVertexMode -> "Vertex Express"
                             hasSavedKey -> if (isArabic) "AI Studio مفعّل" else "AI Studio Active"
                             else -> if (isArabic) "Firebase الافتراضي" else "Firebase Default"
@@ -517,9 +524,9 @@ private fun GeminiApiKeyConfigCard(
 
             Text(
                 text = if (isArabic) {
-                    "الأفضل: الصق مفتاح Google AI Studio المجاني (يبدأ بـ AIza...) ليعمل فوراً بدون أي إعدادات سحابية أو App Check. يدعم التطبيق أيضاً مفاتيح Vertex Express (AQ....) بشرط تفعيل Agent Platform / Vertex AI API في Google Cloud."
+                    "الأفضل: الصق مفتاح Google AI Studio المجاني (AIza...) ليعمل مباشرة بدون App Check. يمكنك إضافة أكثر من مفتاح احتياطي (افصل بينها بسطر جديد أو فاصلة) ليتنقل التطبيق بينها تلقائياً عند حدوث ضغط 503 أو انتهاء الحصة 429."
                 } else {
-                    "Recommended: Paste a free Google AI Studio key (starts with AIza...) for instant zero-setup access without App Check. Vertex Express keys (AQ....) are also supported if Vertex AI / Agent Platform API is enabled in Google Cloud."
+                    "Recommended: Paste a free Google AI Studio key (AIza...) for direct access without App Check. You can also paste multiple backup keys (separated by new lines or commas) for automatic rotation on 429/503."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -531,10 +538,15 @@ private fun GeminiApiKeyConfigCard(
                     keyInput = it
                     statusMessage = null
                 },
-                label = { Text(if (isArabic) "مفتاح Google AI Studio API" else "Google AI Studio API Key") },
-                placeholder = { Text("AIzaSy... (Recommended) / AQ.Ab8...", fontFamily = MonoFontFamily) },
+                label = {
+                    Text(
+                        if (isArabic) "مفتاح API (أو عدة مفاتيح احتياطية)" else "API Key (or multiple backup keys)"
+                    )
+                },
+                placeholder = { Text("AIzaSy... , AIzaSy... (backup)", fontFamily = MonoFontFamily) },
                 textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
-                singleLine = true,
+                singleLine = !showKey,
+                maxLines = if (showKey) 4 else 1,
                 visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
                     IconButton(
@@ -576,12 +588,25 @@ private fun GeminiApiKeyConfigCard(
                 Button(
                     onClick = {
                         val cleaned = keyInput.trim()
+                        val parsedCount = com.example.data.ai.GeminiDirectRestClient.parseApiKeys(cleaned).size
                         onSaveApiKey(cleaned)
                         statusIsError = false
-                        statusMessage = if (cleaned.isNotEmpty()) {
-                            if (isArabic) "تم حفظ مفتاح Gemini API وتفعيله بنجاح." else "Gemini API key saved and activated."
-                        } else {
-                            if (isArabic) "تم الرجوع إلى اتصال Firebase AI الافتراضي." else "Switched back to default Firebase AI."
+                        statusMessage = when {
+                            parsedCount > 1 -> if (isArabic) {
+                                "تم حفظ $parsedCount مفاتيح Gemini API وتفعيل التدوير التلقائي بنجاح."
+                            } else {
+                                "Saved $parsedCount Gemini API keys with automatic rotation."
+                            }
+                            parsedCount == 1 -> if (isArabic) {
+                                "تم حفظ مفتاح Gemini API وتفعيله بنجاح."
+                            } else {
+                                "Gemini API key saved and activated."
+                            }
+                            else -> if (isArabic) {
+                                "تم الرجوع إلى اتصال Firebase AI الافتراضي."
+                            } else {
+                                "Switched back to default Firebase AI."
+                            }
                         }
                     },
                     enabled = !isTesting,
@@ -591,7 +616,13 @@ private fun GeminiApiKeyConfigCard(
                         .heightIn(min = 48.dp)
                         .testTag("save_gemini_api_key_button")
                 ) {
-                    Text(if (isArabic) "حفظ المفتاح" else "Save Key")
+                    Text(
+                        if (inputKeyCount > 1) {
+                            if (isArabic) "حفظ المفاتيح ($inputKeyCount)" else "Save Keys ($inputKeyCount)"
+                        } else {
+                            if (isArabic) "حفظ المفتاح" else "Save Key"
+                        }
+                    )
                 }
 
                 OutlinedButton(
@@ -609,11 +640,20 @@ private fun GeminiApiKeyConfigCard(
                             isTesting = false
                             res.onSuccess { models ->
                                 onSaveApiKey(cleaned)
+                                val testedCount = com.example.data.ai.GeminiDirectRestClient.parseApiKeys(cleaned).size
                                 statusIsError = false
                                 statusMessage = if (isArabic) {
-                                    "تم التحقق بنجاح وحفظ المفتاح! النماذج المتاحة: ${models.size} نموذج Gemini."
+                                    if (testedCount > 1) {
+                                        "تم التحقق وحفظ $testedCount مفاتيح بنجاح! النماذج المتاحة: ${models.size} نموذج Gemini."
+                                    } else {
+                                        "تم التحقق بنجاح وحفظ المفتاح! النماذج المتاحة: ${models.size} نموذج Gemini."
+                                    }
                                 } else {
-                                    "Key verified & saved! ${models.size} Gemini models available."
+                                    if (testedCount > 1) {
+                                        "Verified & saved $testedCount keys! ${models.size} Gemini models available."
+                                    } else {
+                                        "Key verified & saved! ${models.size} Gemini models available."
+                                    }
                                 }
                             }.onFailure { err ->
                                 statusIsError = true

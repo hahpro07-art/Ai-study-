@@ -259,4 +259,28 @@ class ScholarAiPerformanceAndGeminiOptimizationUnitTest {
         assertEquals(0L, cache.currentUsageBytes())
         assertEquals(0, cache.cachedEntryCount())
     }
+
+    // =========================================================================
+    // 4. MULTI-KEY API POOL PARSING & AUTOMATIC COOLDOWN ROTATION
+    // =========================================================================
+
+    @Test
+    fun geminiApiKeyPool_parsesSeparatorsDeduplicatesAndRotatesAroundRateLimitedKey() {
+        GeminiDirectRestClient.clearKeyCooldowns()
+        val parsed = GeminiDirectRestClient.parseApiKeys(
+            " AIzaKeyOne ,\nAIzaKeyTwo;\r\nAIzaKeyOne ,  AIzaKeyThree  "
+        )
+        assertEquals(listOf("AIzaKeyOne", "AIzaKeyTwo", "AIzaKeyThree"), parsed)
+
+        val now = 1_760_000_000_000L
+        GeminiDirectRestClient.markKeyTemporarilyCoolingDown("AIzaKeyOne", cooldownMs = 60_000L, nowMs = now)
+        val rotated = GeminiDirectRestClient.orderKeysForAttempt(parsed, nowMs = now + 5_000L)
+        assertEquals(listOf("AIzaKeyTwo", "AIzaKeyThree", "AIzaKeyOne"), rotated)
+
+        // Once cooldown expires, AIzaKeyOne returns to primary position
+        val restored = GeminiDirectRestClient.orderKeysForAttempt(parsed, nowMs = now + 65_000L)
+        assertEquals(listOf("AIzaKeyOne", "AIzaKeyTwo", "AIzaKeyThree"), restored)
+
+        GeminiDirectRestClient.clearKeyCooldowns()
+    }
 }

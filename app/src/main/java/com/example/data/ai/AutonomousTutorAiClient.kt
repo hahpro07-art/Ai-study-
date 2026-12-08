@@ -1274,15 +1274,17 @@ class AutonomousTutorAiClient(
                     val restModels = GeminiDirectRestClient.candidateRestModels(selectedModel).let { list ->
                         if (attempt > 0 && list.size > 1) list.drop(1) + list.first() else list
                     }
-                    val res = withTimeout(boundedTimeoutMs + 4_000L) {
+                    val perModelReadMs = boundedTimeoutMs.toInt().coerceIn(14_000, 24_000)
+                    val cascadeBudgetMs = (boundedTimeoutMs * 2L).coerceIn(60_000L, 95_000L)
+                    val res = withTimeout(cascadeBudgetMs) {
                         GeminiDirectRestClient.generateContent(
                             apiKey = customKey,
                             modelCandidates = restModels,
                             inlineParts = emptyList(),
                             textPrompt = prompt,
                             responseSchemaKey = null,
-                            readTimeoutMs = boundedTimeoutMs.toInt(),
-                            maxCascadeModels = if (attempt == 0) 3 else 2
+                            readTimeoutMs = perModelReadMs,
+                            maxCascadeModels = if (attempt == 0) 6 else 4
                         )
                     }
                     val extracted = extractJsonObject(res.text)
@@ -1308,18 +1310,21 @@ class AutonomousTutorAiClient(
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
                 customKeyError = e
-                Log.w(AUTO_AI_TAG, "$taskLabel timed out on custom API key; falling back to Firebase AI Logic...", e)
+                Log.w(AUTO_AI_TAG, "$taskLabel timed out on custom API key", e)
             } catch (e: GeminiApiHttpException) {
                 if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 403) throw e
                 customKeyError = e
-                Log.w(AUTO_AI_TAG, "$taskLabel hit HTTP ${e.statusCode} on custom key; falling back to Firebase AI Logic...", e)
+                Log.w(AUTO_AI_TAG, "$taskLabel hit HTTP ${e.statusCode} on custom key", e)
             } catch (e: Exception) {
                 val cat = AiRequestRetryPolicy.classifyError(e)
                 if (cat == AiErrorCategory.NETWORK_ERROR || cat == AiErrorCategory.INVALID_REQUEST || !isOnlineProvider()) {
                     throw e
                 }
                 customKeyError = e
-                Log.w(AUTO_AI_TAG, "$taskLabel failed on custom key (${e.message}); falling back to Firebase AI Logic...", e)
+                Log.w(AUTO_AI_TAG, "$taskLabel failed on custom key (${e.message})", e)
+            }
+            if (!com.example.core.isFirebaseAppCheckReadyForFallback()) {
+                throw customKeyError ?: IllegalStateException("$taskLabel failed across all Gemini REST models.")
             }
         }
 
