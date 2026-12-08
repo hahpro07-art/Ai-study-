@@ -63,7 +63,7 @@ data class HandwritingToolSettings(
     val customDoubleTapKeyCode: Int = 0,
     val smoothingLevel: InkSmoothingLevel = InkSmoothingLevel.MEDIUM,
     val beautification: HandwritingBeautificationSettings = HandwritingBeautificationSettings(),
-    val pressureEraserEnabled: Boolean = true,
+    val pressureEraserEnabled: Boolean = false,
     val pressureEraserThreshold: Float = DEFAULT_PRESSURE_ERASER_THRESHOLD,
     val pressureEraserReturnToPen: Boolean = true
 ) {
@@ -117,9 +117,9 @@ data class HandwritingToolSettings(
         const val MAX_PEN_SENSITIVITY = 2.0f
         const val MIN_ERASER_SENSITIVITY = 0.4f
         const val MAX_ERASER_SENSITIVITY = 2.2f
-        const val MIN_PRESSURE_ERASER_THRESHOLD = 0.50f
+        const val MIN_PRESSURE_ERASER_THRESHOLD = 0.65f
         const val MAX_PRESSURE_ERASER_THRESHOLD = 0.98f
-        const val DEFAULT_PRESSURE_ERASER_THRESHOLD = 0.76f
+        const val DEFAULT_PRESSURE_ERASER_THRESHOLD = 0.88f
     }
 }
 

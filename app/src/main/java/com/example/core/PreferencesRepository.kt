@@ -115,8 +115,8 @@ class PreferencesRepository(private val context: Context) {
         val PALM_REJECTION_STYLUS_ONLY = booleanPreferencesKey("hw_palm_rejection_stylus_only")
         val STYLUS_CUSTOM_DOUBLE_TAP_KEYCODE = intPreferencesKey("hw_stylus_custom_double_tap_keycode")
         val INK_SMOOTHING_LEVEL = stringPreferencesKey("hw_ink_smoothing_level")
-        val PRESSURE_ERASER_ENABLED = booleanPreferencesKey("hw_pressure_eraser_enabled")
-        val PRESSURE_ERASER_THRESHOLD = androidx.datastore.preferences.core.floatPreferencesKey("hw_pressure_eraser_threshold")
+        val PRESSURE_ERASER_ENABLED = booleanPreferencesKey("hw_pressure_eraser_opt_in_v2")
+        val PRESSURE_ERASER_THRESHOLD = androidx.datastore.preferences.core.floatPreferencesKey("hw_pressure_eraser_threshold_v2")
         val PRESSURE_ERASER_RETURN_TO_PEN = booleanPreferencesKey("hw_pressure_eraser_return_to_pen")
 
         val WORKSPACE_SPLIT_MODE = stringPreferencesKey("workspace_split_display_mode")
@@ -258,7 +258,7 @@ class PreferencesRepository(private val context: Context) {
                     com.example.domain.pdf.HandwritingBeautificationSettings.MAX_SNAPPING
                 )
             ),
-            pressureEraserEnabled = prefs[Keys.PRESSURE_ERASER_ENABLED] ?: true,
+            pressureEraserEnabled = prefs[Keys.PRESSURE_ERASER_ENABLED] ?: false,
             pressureEraserThreshold = (prefs[Keys.PRESSURE_ERASER_THRESHOLD]
                 ?: com.example.domain.pdf.HandwritingToolSettings.DEFAULT_PRESSURE_ERASER_THRESHOLD).coerceIn(
                 com.example.domain.pdf.HandwritingToolSettings.MIN_PRESSURE_ERASER_THRESHOLD,

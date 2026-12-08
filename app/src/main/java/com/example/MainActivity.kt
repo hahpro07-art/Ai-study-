@@ -228,7 +228,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        registerOemStylusBroadcastReceiver()
+        registerOemStylusBroadcastReceiver(forceRebind = false)
         scanConnectedStylusDevices()
     }
 
@@ -240,7 +240,10 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            registerOemStylusBroadcastReceiver()
+            // Huawei Pencil Engine SDK requirement: HwStylusService routes BUTTON_DOUBLE_PRESSED to the
+            // most recently registered focused window. Re-bind whenever window focus returns after a
+            // Compose Dialog or DropdownMenu popup closes!
+            registerOemStylusBroadcastReceiver(forceRebind = true)
             scanConnectedStylusDevices()
         }
     }
@@ -257,7 +260,10 @@ class MainActivity : ComponentActivity() {
      * double-tap system broadcast listeners using `RECEIVER_EXPORTED` so HarmonyOS / EMUI / MagicOS
      * system stylus events reach our active study canvas immediately!
      */
-    private fun registerOemStylusBroadcastReceiver() {
+    private fun registerOemStylusBroadcastReceiver(forceRebind: Boolean = false) {
+        if (forceRebind && oemStylusBroadcastReceiver != null) {
+            unregisterOemStylusBroadcastReceiver()
+        }
         val alreadyRegistered = oemStylusBroadcastReceiver != null
         if (!alreadyRegistered) {
             val receiver = object : BroadcastReceiver() {
@@ -273,6 +279,8 @@ class MainActivity : ComponentActivity() {
                 addAction("com.huawei.stylus.action.BUTTON_DOUBLE_PRESSED")
                 addAction("com.huawei.stylus.action.DOUBLE_CLICK")
                 addAction("com.huawei.android.stylus.action.DOUBLE_CLICK")
+                addAction("huawei.intent.action.STYLUS_DOUBLE_CLICK")
+                addAction("com.huawei.stylus.penengine.ACTION_BUTTON_DOUBLE_PRESSED")
                 addAction("com.hihonor.stylus.action.BUTTON_DOUBLE_PRESSED")
                 addAction("com.hihonor.stylus.action.DOUBLE_CLICK")
                 addAction("com.oppo.stylus.action.DOUBLE_CLICK")
@@ -280,12 +288,16 @@ class MainActivity : ComponentActivity() {
                 addAction("com.samsung.android.sdk.pen.action.PEN_BUTTON_DOUBLE_CLICK")
             }
             runCatching {
-                ContextCompat.registerReceiver(
-                    this,
-                    receiver,
-                    filter,
-                    ContextCompat.RECEIVER_EXPORTED
-                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+                } else {
+                    ContextCompat.registerReceiver(
+                        this,
+                        receiver,
+                        filter,
+                        ContextCompat.RECEIVER_EXPORTED
+                    )
+                }
                 oemStylusBroadcastReceiver = receiver
             }
         }
@@ -323,6 +335,7 @@ class MainActivity : ComponentActivity() {
                     val looksLikePen = name.contains("pencil", ignoreCase = true) ||
                         name.contains("stylus", ignoreCase = true) ||
                         name.contains("m-pen", ignoreCase = true) ||
+                        name.contains("mpencil", ignoreCase = true) ||
                         name.contains("s-pen", ignoreCase = true) ||
                         name.contains("spen", ignoreCase = true)
                     if (isStylusSource || looksLikePen) name.ifBlank { "Stylus #$id" } else null
@@ -334,14 +347,17 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val code = event.keyCode
+        val isSystemNavOrVolumeKey = code == KeyEvent.KEYCODE_BACK ||
+            code == KeyEvent.KEYCODE_HOME ||
+            code == KeyEvent.KEYCODE_VOLUME_UP ||
+            code == KeyEvent.KEYCODE_VOLUME_DOWN ||
+            code == KeyEvent.KEYCODE_POWER ||
+            code == KeyEvent.KEYCODE_APP_SWITCH
+
         // Live Stylus Auto-Bind Capture Mode (learns ANY hardware stylus button keyCode emitted by tablet!)
         if (com.example.domain.pdf.StylusHardwareEventBus.isCapturingCustomBinding &&
             event.action == KeyEvent.ACTION_UP &&
-            code != KeyEvent.KEYCODE_BACK &&
-            code != KeyEvent.KEYCODE_HOME &&
-            code != KeyEvent.KEYCODE_VOLUME_UP &&
-            code != KeyEvent.KEYCODE_VOLUME_DOWN &&
-            code != KeyEvent.KEYCODE_POWER
+            !isSystemNavOrVolumeKey
         ) {
             val label = "KeyEvent: ${KeyEvent.keyCodeToString(code)} (code=$code, scan=${event.scanCode})"
             com.example.domain.pdf.StylusHardwareEventBus.reportRawHardwareSignal(label, keyCode = code)
@@ -388,12 +404,42 @@ class MainActivity : ComponentActivity() {
             }
             KeyEvent.KEYCODE_STYLUS_BUTTON_TERTIARY,
             KeyEvent.KEYCODE_STYLUS_BUTTON_TAIL,
+            KeyEvent.KEYCODE_F24,
+            KeyEvent.KEYCODE_F23,
+            KeyEvent.KEYCODE_F22,
+            KeyEvent.KEYCODE_F21,
             KeyEvent.KEYCODE_F20,
             KeyEvent.KEYCODE_F19 -> {
                 com.example.domain.pdf.StylusHardwareEventBus.reportHardwareButtonEvent(KeyEvent.keyCodeToString(code))
-                if (event.action == KeyEvent.ACTION_UP) {
+                if (event.action == KeyEvent.ACTION_UP && stylusDoubleTapEnabled) {
                     stylusButtonController.onDirectBarrelDoubleTap(event.eventTime)
                     return true
+                }
+            }
+            else -> {
+                // Automatic Huawei M-Pencil / NearLink / Bluetooth Stylus HID KeyEvent detection:
+                // Any non-system KeyEvent emitted directly by a stylus InputDevice is a barrel button/double-tap!
+                if (!isSystemNavOrVolumeKey) {
+                    val src = event.source
+                    val isStylusSource = (src and InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS ||
+                        (src and InputDevice.SOURCE_BLUETOOTH_STYLUS) == InputDevice.SOURCE_BLUETOOTH_STYLUS
+                    val devName = runCatching { event.device?.name.orEmpty() }.getOrDefault("")
+                    val isStylusDevice = isStylusSource ||
+                        devName.contains("pencil", ignoreCase = true) ||
+                        devName.contains("stylus", ignoreCase = true) ||
+                        devName.contains("m-pen", ignoreCase = true) ||
+                        devName.contains("mpencil", ignoreCase = true) ||
+                        devName.contains("s-pen", ignoreCase = true) ||
+                        devName.contains("spen", ignoreCase = true)
+                    if (isStylusDevice) {
+                        com.example.domain.pdf.StylusHardwareEventBus.reportHardwareButtonEvent(
+                            "StylusDevice($devName): ${KeyEvent.keyCodeToString(code)} (code=$code, scan=${event.scanCode})"
+                        )
+                        if (event.action == KeyEvent.ACTION_UP && stylusDoubleTapEnabled) {
+                            stylusButtonController.onDirectBarrelDoubleTap(event.eventTime)
+                        }
+                        return true
+                    }
                 }
             }
         }
@@ -407,16 +453,7 @@ class MainActivity : ComponentActivity() {
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         val actionMasked = ev.actionMasked
-        if ((actionMasked == MotionEvent.ACTION_DOWN || actionMasked == MotionEvent.ACTION_POINTER_DOWN) && ev.pointerCount > 0) {
-            val hasStylusPointer = (0 until ev.pointerCount).any { idx ->
-                val tt = ev.getToolType(idx)
-                tt == MotionEvent.TOOL_TYPE_STYLUS || tt == MotionEvent.TOOL_TYPE_ERASER
-            }
-            if (hasStylusPointer) {
-                // Official Android low-latency stylus pattern: bypass VSync input batching for immediate pen response
-                runCatching { window?.decorView?.requestUnbufferedDispatch(ev) }
-            }
-        } else if (actionMasked == MotionEvent.ACTION_CANCEL) {
+        if (actionMasked == MotionEvent.ACTION_CANCEL) {
             // Official Android palm rejection: OS canceled the gesture — abort tentative strokes instead of committing
             com.example.domain.pdf.StylusHardwareEventBus.reportTouchCanceled(isFullCancel = true)
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

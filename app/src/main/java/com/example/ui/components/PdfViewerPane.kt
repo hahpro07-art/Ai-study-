@@ -378,21 +378,36 @@ fun PdfViewerPane(
                     stylusToastMessage = if (isAr) "إعادة (Redo)" else "Redo"
                 }
                 StylusShortcutAction.TOGGLE_ERASER -> {
-                    gestureState.interactionMode = PdfInteractionMode.PEN
-                    if (activeTool == PdfAnnotationTool.ERASER) {
+                    if (gestureState.interactionMode != PdfInteractionMode.PEN) {
+                        gestureState.interactionMode = PdfInteractionMode.PEN
+                        showPenStripExpanded = true
+                    }
+                    liveDrawingState.cancelAllActive()
+                    val currentlyErasing = hardwareEraserOverride ||
+                        syncHardwareEraserOverride.get() ||
+                        activeTool == PdfAnnotationTool.ERASER
+                    syncHardwareEraserOverride.set(false)
+                    hardwareEraserOverride = false
+                    if (currentlyErasing) {
                         val restore = previousTool.takeIf { it != PdfAnnotationTool.ERASER }
-                            ?: PdfAnnotationTool.STANDARD_PEN
+                            ?: PdfAnnotationTool.FOUNTAIN_PEN
                         activeTool = restore
+                        liveDrawingState.hoverIsEraser = false
+                        liveDrawingState.invalidatePage(liveDrawingState.hoverPageNumber)
                         stylusToastMessage = if (isAr) "القلم: ${restore.titleAr}" else restore.titleEn
                     } else {
                         previousTool = activeTool
                         activeTool = PdfAnnotationTool.ERASER
                         lassoSelection = null
+                        liveDrawingState.hoverIsEraser = true
+                        liveDrawingState.invalidatePage(liveDrawingState.hoverPageNumber)
                         stylusToastMessage = if (isAr) "الممحاة (Eraser)" else "Eraser"
                     }
                 }
                 StylusShortcutAction.SWITCH_HIGHLIGHTER -> {
                     gestureState.interactionMode = PdfInteractionMode.PEN
+                    syncHardwareEraserOverride.set(false)
+                    hardwareEraserOverride = false
                     if (activeTool != PdfAnnotationTool.HIGHLIGHTER) previousTool = activeTool
                     activeTool = PdfAnnotationTool.HIGHLIGHTER
                     lassoSelection = null
@@ -400,12 +415,16 @@ fun PdfViewerPane(
                 }
                 StylusShortcutAction.SWITCH_LASSO -> {
                     gestureState.interactionMode = PdfInteractionMode.PEN
+                    syncHardwareEraserOverride.set(false)
+                    hardwareEraserOverride = false
                     if (activeTool != PdfAnnotationTool.LASSO) previousTool = activeTool
                     activeTool = PdfAnnotationTool.LASSO
                     stylusToastMessage = if (isAr) "التحديد الحر (Lasso)" else "Lasso"
                 }
                 StylusShortcutAction.SWITCH_LASER -> {
                     gestureState.interactionMode = PdfInteractionMode.PEN
+                    syncHardwareEraserOverride.set(false)
+                    hardwareEraserOverride = false
                     if (activeTool != PdfAnnotationTool.LASER_POINTER) previousTool = activeTool
                     activeTool = PdfAnnotationTool.LASER_POINTER
                     lassoSelection = null
@@ -426,6 +445,8 @@ fun PdfViewerPane(
                 }
                 StylusShortcutAction.PREVIOUS_TOOL -> {
                     gestureState.interactionMode = PdfInteractionMode.PEN
+                    syncHardwareEraserOverride.set(false)
+                    hardwareEraserOverride = false
                     val prev = previousTool
                     previousTool = activeTool
                     activeTool = prev
@@ -1299,20 +1320,35 @@ fun PdfViewerPane(
                                     handwritingSettings = handwritingSettings,
                                     allowCrossPageContinuation = allowCrossPageForTool,
                                     getVisiblePageRects = {
-                                        // CRITICAL 0px ALIGNMENT FIX:
-                                        // Child page surfaces record their raw positionInRoot() in visiblePageRectsSnapshot.
-                                        // Subtract documentSurfaceOriginInRoot.value dynamically here at pointer-event
-                                        // read time so parent/child onGloballyPositioned ordering never shifts stylus coordinates!
-                                        val origin = documentSurfaceOriginInRoot.value
-                                        val rawList = visiblePageRectsSnapshot.get()
-                                        if (origin.x == 0f && origin.y == 0f) {
-                                            rawList
-                                        } else {
-                                            rawList.map { raw ->
-                                                raw.copy(
-                                                    leftPx = raw.leftPx - origin.x,
-                                                    topPx = raw.topPx - origin.y
+                                        // CRITICAL 0px SYNCHRONOUS ALIGNMENT:
+                                        // Derive visible page bounds directly from LazyColumn's live visibleItemsInfo
+                                        // in this Box's exact local coordinate space (0, 0), eliminating any
+                                        // parent/child onGloballyPositioned race or stale offscreen page rects!
+                                        val visibleItems = listState.layoutInfo.visibleItemsInfo
+                                        if (visibleItems.isNotEmpty()) {
+                                            val pageW = (basePageWidthPx * gestureState.zoomScale).coerceAtLeast(1f)
+                                            val pageLeft = (viewportWidthPx - pageW) * 0.5f + gestureState.panOffsetX
+                                            visibleItems.map { item ->
+                                                PageViewportRect(
+                                                    pageNumber = item.index + 1,
+                                                    leftPx = pageLeft,
+                                                    topPx = item.offset.toFloat(),
+                                                    widthPx = pageW,
+                                                    heightPx = item.size.toFloat().coerceAtLeast(1f)
                                                 )
+                                            }
+                                        } else {
+                                            val origin = documentSurfaceOriginInRoot.value
+                                            val rawList = visiblePageRectsSnapshot.get()
+                                            if (origin.x == 0f && origin.y == 0f) {
+                                                rawList
+                                            } else {
+                                                rawList.map { raw ->
+                                                    raw.copy(
+                                                        leftPx = raw.leftPx - origin.x,
+                                                        topPx = raw.topPx - origin.y
+                                                    )
+                                                }
                                             }
                                         }
                                     },
