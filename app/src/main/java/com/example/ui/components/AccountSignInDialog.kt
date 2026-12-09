@@ -40,10 +40,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.heightIn
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.remote.InteractiveAuthUiState
 import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.ScholarSizes
+import com.example.ui.theme.ScholarSpacing
+import com.example.ui.theme.studioHairlineBorder
 import com.google.firebase.auth.FirebaseUser
 
 @Composable
@@ -69,13 +74,23 @@ fun AccountSignInDialog(
                 onDismiss()
             }
         },
+        shape = RoundedCornerShape(ScholarRadius.xl),
+        containerColor = MaterialTheme.colorScheme.surface,
         icon = {
-            Icon(
-                imageVector = if (currentUser != null) Icons.Rounded.CloudDone else Icons.Rounded.AccountCircle,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(32.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(ScholarRadius.md))
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (currentUser != null) Icons.Rounded.CloudDone else Icons.Rounded.AccountCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
         },
         title = {
             Text(
@@ -89,7 +104,7 @@ fun AccountSignInDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
             ) {
                 if (currentUser != null) {
                     val displayName = currentUser.displayName?.takeIf { it.isNotBlank() }
@@ -98,8 +113,9 @@ fun AccountSignInDialog(
                     val initial = displayName.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "G"
 
                     Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f),
+                        shape = RoundedCornerShape(ScholarRadius.md),
+                        border = studioHairlineBorder(0.7f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -197,8 +213,9 @@ fun AccountSignInDialog(
                     }
                 } else {
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(ScholarRadius.md),
+                        border = studioHairlineBorder(0.75f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -366,7 +383,9 @@ fun AccountSignInDialog(
                     onDismiss()
                 },
                 enabled = !isLoading,
-                modifier = Modifier.testTag("account_dialog_close_button")
+                modifier = Modifier
+                    .heightIn(min = ScholarSizes.minTouchTarget)
+                    .testTag("account_dialog_close_button")
             ) {
                 Text(
                     if (currentUser == null) {

@@ -2,11 +2,16 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,22 +43,22 @@ import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,19 +66,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import androidx.compose.foundation.Image
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material3.ButtonDefaults
+import com.example.R
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.ai.HomeworkSolutionData
@@ -84,9 +88,19 @@ import com.example.ui.components.AiActionableErrorCard
 import com.example.ui.components.BilingualEducationalText
 import com.example.ui.components.MathExpressionParser
 import com.example.ui.components.MathExpressionText
+import com.example.ui.components.ScholarArchitecturalMasthead
+import com.example.ui.components.ScholarBadgeTone
+import com.example.ui.components.ScholarEmptyState
+import com.example.ui.components.ScholarHairlineDivider
+import com.example.ui.components.ScholarLoadingState
+import com.example.ui.components.ScholarSectionHeader
+import com.example.ui.components.ScholarStatusBadge
 import com.example.ui.components.WhiteboardVectorCanvas
 import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.ScholarSizes
+import com.example.ui.theme.ScholarSpacing
+import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.HomeworkSolverUiState
 import kotlinx.coroutines.Dispatchers
@@ -159,116 +173,74 @@ fun HomeworkSolverScreen(
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md),
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 760.dp)
+                .widthIn(max = ScholarSizes.maxReadableWidth)
         ) {
-            // Header
+            // Unified Problem Composer & Optical Capture Card (No separate banner + separate input card!)
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = strings.solverTitle,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Text(
-                        text = strings.solverSubtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            // Problem Input & Camera/Photo Capture Card
-            item {
-                Card(
-                    shape = RoundedCornerShape(20.dp),
-                    border = studioHairlineBorder(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                val semantic = MaterialTheme.scholarColors
+                val isAr = language == AppLanguage.AR
+                Surface(
+                    shape = RoundedCornerShape(ScholarRadius.lg),
+                    border = studioHairlineBorder(0.85f),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 1.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier.padding(ScholarSpacing.md),
+                        verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
                     ) {
+                        // Compact Header + Subject Classification Chips in One Place
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = strings.solverTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = strings.solverSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
                         // Subject selector chips
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             HomeworkSubjectTag.entries.forEach { tag ->
+                                val selected = selectedSubject == tag
                                 FilterChip(
-                                    selected = selectedSubject == tag,
+                                    selected = selected,
                                     onClick = { selectedSubject = tag },
+                                    shape = RoundedCornerShape(ScholarRadius.xs),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
                                     label = {
                                         Text(
-                                            text = if (language == AppLanguage.AR) tag.arLabel else tag.enLabel,
-                                            style = MaterialTheme.typography.labelMedium
+                                            text = if (isAr) tag.arLabel else tag.enLabel,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                         )
                                     },
                                     modifier = Modifier.testTag("solver_subject_${tag.name.lowercase()}")
                                 )
-                            }
-                        }
-
-                        // Camera & Photo Picker buttons
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            FilledTonalButton(
-                                onClick = {
-                                    val granted = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.CAMERA
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (granted) {
-                                        launchCameraCapture()
-                                    } else {
-                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                                    }
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("solver_camera_button")
-                            ) {
-                                Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(strings.solverTakePhoto, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    photoPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("solver_gallery_button")
-                            ) {
-                                Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(strings.solverPickGallery, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
 
@@ -280,7 +252,7 @@ fun HomeworkSolverScreen(
                             )
                         }
 
-                        // Attached Photo Preview (decoded natively via BitmapFactory — zero extra deps)
+                        // Attached Photo Preview
                         val currentAttachedUri = attachedImageUri
                         if (currentAttachedUri != null) {
                             var previewBitmap by remember(currentAttachedUri) { mutableStateOf<Bitmap?>(null) }
@@ -297,80 +269,165 @@ fun HomeworkSolverScreen(
                             val previewImageBitmap = remember(previewBitmap) {
                                 previewBitmap?.takeIf { !it.isRecycled }?.asImageBitmap()
                             }
-                            Box(
+                            Surface(
+                                shape = RoundedCornerShape(ScholarRadius.md),
+                                border = studioHairlineBorder(0.75f),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(170.dp)
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .height(176.dp)
                             ) {
-                                if (previewImageBitmap != null) {
-                                    Image(
-                                        bitmap = previewImageBitmap,
-                                        contentDescription = "Homework problem image",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else {
-                                    Box(
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    if (previewImageBitmap != null) {
+                                        Image(
+                                            bitmap = previewImageBitmap,
+                                            contentDescription = "Homework problem image",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                                        }
                                     }
-                                }
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(8.dp)
-                                ) {
-                                    IconButton(
-                                        onClick = { attachedImageUri = null },
-                                        modifier = Modifier.size(48.dp)
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                                        shape = CircleShape,
+                                        border = studioHairlineBorder(0.6f),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(8.dp)
                                     ) {
-                                        Icon(Icons.Rounded.Close, contentDescription = strings.solverClearPhoto, modifier = Modifier.size(18.dp))
+                                        IconButton(
+                                            onClick = { attachedImageUri = null },
+                                            modifier = Modifier.size(ScholarSizes.minTouchTarget)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Close,
+                                                contentDescription = strings.solverClearPhoto,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
 
+                        // Problem Text Field
                         OutlinedTextField(
                             value = problemText,
                             onValueChange = { problemText = it },
-                            placeholder = { Text(strings.solverProblemHint) },
+                            placeholder = { Text(strings.solverProblemHint, style = MaterialTheme.typography.bodyMedium) },
                             minLines = 2,
                             maxLines = 5,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(ScholarRadius.sm),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("solver_problem_input")
                         )
 
-                        Button(
-                            onClick = { onSolveProblem(problemText, attachedImageUri, selectedSubject) },
-                            enabled = !solverState.isSolving && (problemText.isNotBlank() || attachedImageUri != null),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("solver_submit_button")
+                        // Unified Ergonomic Bottom Action Dock: Camera + Gallery + Solve in One Cohesive Row/Dock
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (solverState.isSolving) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(20.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
+                            FilledTonalButton(
+                                onClick = {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.CAMERA
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        launchCameraCapture()
+                                    } else {
+                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                    }
+                                },
+                                shape = RoundedCornerShape(ScholarRadius.sm),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("solver_camera_button")
+                            ) {
+                                Icon(Icons.Rounded.CameraAlt, contentDescription = strings.solverTakePhoto, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = strings.solverTakePhoto,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
                                 )
-                                Spacer(Modifier.width(10.dp))
-                                Text(strings.solverSolving, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            } else {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text(strings.solverSolveButton, fontWeight = FontWeight.Bold)
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                shape = RoundedCornerShape(ScholarRadius.sm),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("solver_gallery_button")
+                            ) {
+                                Icon(Icons.Rounded.PhotoLibrary, contentDescription = strings.solverPickGallery, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = strings.solverPickGallery,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1
+                                )
+                            }
+
+                            Button(
+                                onClick = { onSolveProblem(problemText, attachedImageUri, selectedSubject) },
+                                enabled = !solverState.isSolving && (problemText.isNotBlank() || attachedImageUri != null),
+                                shape = RoundedCornerShape(ScholarRadius.sm),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = semantic.brassAccent,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("solver_submit_button")
+                            ) {
+                                if (solverState.isSolving) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.solverSolving, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                } else {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = strings.solverSolveButton,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
+                }
+            }
+
+            if (solverState.isSolving && solverState.activeSolution == null) {
+                item {
+                    ScholarLoadingState(label = strings.solverSolving)
                 }
             }
 
@@ -388,7 +445,7 @@ fun HomeworkSolverScreen(
                 }
             }
 
-                // Active Step-by-Step Solution View
+            // Active Step-by-Step Solution View
             solverState.activeSolution?.let { solution ->
                 item {
                     HomeworkSolutionCard(
@@ -405,84 +462,74 @@ fun HomeworkSolverScreen(
 
                 // Follow-Up Q&A Thread
                 item {
-                    Card(
-                        shape = RoundedCornerShape(18.dp),
-                        border = studioHairlineBorder(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    Surface(
+                        shape = RoundedCornerShape(ScholarRadius.md),
+                        border = studioHairlineBorder(0.72f),
+                        color = MaterialTheme.colorScheme.surface,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            modifier = Modifier.padding(ScholarSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
                         ) {
                             solverState.followUpTurns.forEach { turn ->
                                 Surface(
-                                    color = if (turn.isUser) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (turn.isUser) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
+                                    border = if (turn.isUser) null else studioHairlineBorder(0.55f),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     if (turn.isUser) {
                                         Text(
                                             text = turn.text,
                                             style = MaterialTheme.typography.bodyMedium,
-                                            modifier = Modifier.padding(12.dp)
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(ScholarSpacing.sm)
                                         )
                                     } else {
                                         BilingualEducationalText(
                                             rawText = turn.text,
                                             language = language,
-                                            modifier = Modifier.padding(12.dp)
+                                            modifier = Modifier.padding(ScholarSpacing.sm)
                                         )
                                     }
                                 }
                             }
                             if (solverState.isFollowUpResponding) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                        Text(
-                                            text = if (language == AppLanguage.AR)
-                                                "جيميناي يجهّز الرد الكامل..."
-                                            else
-                                                "Preparing complete answer...",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
+                                ScholarLoadingState(
+                                    label = if (language == AppLanguage.AR) "جاري تجهيز الشرح التفصيلي..."
+                                    else "Preparing detailed follow-up...",
+                                    showSkeletonLines = false
+                                )
                             } else if (!solverState.streamingFollowUp.isNullOrBlank()) {
                                 Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
+                                    border = studioHairlineBorder(0.55f),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     BilingualEducationalText(
                                         rawText = solverState.streamingFollowUp,
                                         language = language,
-                                        modifier = Modifier.padding(12.dp)
+                                        modifier = Modifier.padding(ScholarSpacing.sm)
                                     )
                                 }
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
                             ) {
                                 OutlinedTextField(
                                     value = followUpInput,
                                     onValueChange = { followUpInput = it },
                                     placeholder = { Text(strings.solverFollowUpHint, style = MaterialTheme.typography.bodySmall) },
                                     maxLines = 2,
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("solver_followup_input")
@@ -497,7 +544,7 @@ fun HomeworkSolverScreen(
                                     },
                                     enabled = followUpInput.isNotBlank() && !solverState.isFollowUpResponding,
                                     modifier = Modifier
-                                        .size(48.dp)
+                                        .size(ScholarSizes.minTouchTarget)
                                         .testTag("solver_followup_send")
                                 ) {
                                     Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = strings.send)
@@ -508,72 +555,115 @@ fun HomeworkSolverScreen(
                 }
             }
 
-            // Recent Solved Problems History
+            // Collapsible Solved Problems Archive (Auto-collapses when an active solution is open!)
             item {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(top = 6.dp)
+                var historyExpanded by remember(solverState.activeSolution != null) {
+                    mutableStateOf(solverState.activeSolution == null)
+                }
+                Surface(
+                    shape = RoundedCornerShape(ScholarRadius.md),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = studioHairlineBorder(0.7f),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Rounded.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text(
-                        text = strings.solverHistoryTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            if (history.isEmpty()) {
-                item {
-                    Text(
-                        text = strings.solverNoHistory,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            } else {
-                items(history, key = { it.id }) { item ->
-                    Surface(
-                        onClick = { onLoadHistoryItem(item) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = studioHairlineBorder(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("solver_history_${item.id}")
-                    ) {
+                    Column {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { historyExpanded = !historyExpanded }
+                                .padding(horizontal = ScholarSpacing.md, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.problemText,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = item.subjectTag,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            IconButton(
-                                onClick = { onDeleteHistoryItem(item.id) },
-                                modifier = Modifier.size(48.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Rounded.DeleteOutline, contentDescription = strings.delete)
+                                Icon(
+                                    imageVector = Icons.Rounded.History,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = strings.solverHistoryTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (history.isNotEmpty()) {
+                                    ScholarStatusBadge(
+                                        label = "${history.size}",
+                                        tone = ScholarBadgeTone.NEUTRAL
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (historyExpanded) "▲" else "▼",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        if (historyExpanded) {
+                            ScholarHairlineDivider()
+                            if (history.isEmpty()) {
+                                Text(
+                                    text = strings.solverNoHistory,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(ScholarSpacing.md)
+                                )
+                            } else {
+                                history.forEachIndexed { idx, item ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onLoadHistoryItem(item) }
+                                            .padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.sm)
+                                            .testTag("solver_history_${item.id}"),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = item.problemText,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            ScholarStatusBadge(
+                                                label = item.subjectTag,
+                                                tone = ScholarBadgeTone.PRIMARY
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onDeleteHistoryItem(item.id) },
+                                            modifier = Modifier.size(ScholarSizes.minTouchTarget)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.DeleteOutline,
+                                                contentDescription = strings.delete,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    if (idx < history.lastIndex) {
+                                        ScholarHairlineDivider(horizontalInset = ScholarSpacing.md)
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
 
-            item { Spacer(Modifier.height(20.dp)) }
+            item { Spacer(Modifier.height(ScholarSpacing.lg)) }
         }
     }
 }
@@ -585,33 +675,33 @@ private fun HomeworkSolutionCard(
     language: AppLanguage,
     onNewProblem: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val semantic = MaterialTheme.scholarColors
+    Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)) {
         // Recognized Problem & Concept Card
-        Card(
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+        Surface(
+            shape = RoundedCornerShape(ScholarRadius.md),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.padding(ScholarSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = strings.solverRecognizedLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
+                    ScholarStatusBadge(
+                        label = strings.solverRecognizedLabel,
+                        tone = ScholarBadgeTone.PRIMARY,
+                        icon = Icons.Rounded.AutoAwesome
                     )
                     TextButton(onClick = onNewProblem) {
                         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(strings.solverNewProblem)
+                        Text(strings.solverNewProblem, style = MaterialTheme.typography.labelLarge)
                     }
                 }
                 if (MathExpressionParser.containsStructuredMath(solution.recognizedProblem)) {
@@ -632,18 +722,23 @@ private fun HomeworkSolutionCard(
                 if (solution.conceptSummary.isNotBlank() || solution.keyFormula.isNotBlank()) {
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(ScholarRadius.sm),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.padding(ScholarSpacing.sm),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(Icons.Rounded.Functions, contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
+                                Icon(
+                                    Icons.Rounded.Functions,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                                 Text(
                                     text = strings.solverFormulaLabel,
                                     style = MaterialTheme.typography.labelMedium,
@@ -682,97 +777,123 @@ private fun HomeworkSolutionCard(
             }
         }
 
-        // Step-by-Step Cards
+        // Step-by-Step Academic Solution Ledger
         if (solution.steps.isNotEmpty()) {
-            Text(
-                text = strings.solverStepsLabel,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
+            ScholarSectionHeader(title = strings.solverStepsLabel)
             solution.steps.forEach { step ->
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    border = studioHairlineBorder(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                Surface(
+                    shape = RoundedCornerShape(ScholarRadius.md),
+                    border = studioHairlineBorder(0.85f),
+                    color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Box(
+                            modifier = Modifier
+                                .width(4.dp)
+                                .fillMaxHeight()
+                                .background(MaterialTheme.colorScheme.primary)
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(ScholarSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
                         ) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primary,
-                                shape = CircleShape,
-                                modifier = Modifier.size(26.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = "${step.stepNumber}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        fontWeight = FontWeight.Bold
+                                Surface(
+                                    shape = RoundedCornerShape(ScholarRadius.xs),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "%02d".format(step.stepNumber),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = step.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            if (step.equation.isNotBlank()) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    shape = RoundedCornerShape(ScholarRadius.xs),
+                                    border = studioHairlineBorder(0.65f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    MathExpressionText(
+                                        expression = step.equation,
+                                        textColor = MaterialTheme.colorScheme.primary,
+                                        fontSize = MaterialTheme.typography.bodyLarge.fontSize,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = ScholarSpacing.sm, vertical = 10.dp)
                                     )
                                 }
                             }
-                            Text(
-                                text = step.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        if (step.equation.isNotBlank()) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                MathExpressionText(
-                                    expression = step.equation,
-                                    textColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    fontSize = MaterialTheme.typography.bodyLarge.fontSize,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            if (step.reasoning.isNotBlank()) {
+                                BilingualEducationalText(
+                                    rawText = step.reasoning,
+                                    language = language
                                 )
                             }
-                        }
-                        if (step.reasoning.isNotBlank()) {
-                            BilingualEducationalText(
-                                rawText = step.reasoning,
-                                language = language
-                            )
                         }
                     }
                 }
             }
         }
 
-        // Final Answer Banner
+        // Final Answer Architectural Obsidian & Brass Callout
         Surface(
-            color = SuccessGreen.copy(alpha = 0.16f),
-            shape = RoundedCornerShape(16.dp),
-            border = BorderStroke(1.5.dp, SuccessGreen),
+            color = semantic.obsidianSurface,
+            shape = RoundedCornerShape(ScholarRadius.md),
+            border = BorderStroke(1.5.dp, semantic.brassOnDark.copy(alpha = 0.72f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.padding(ScholarSpacing.md),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
             ) {
-                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(26.dp))
+                Surface(
+                    shape = RoundedCornerShape(ScholarRadius.xs),
+                    color = semantic.brassOnDark.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, semantic.brassOnDark.copy(alpha = 0.45f)),
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = semantic.brassOnDark,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = strings.solverFinalAnswerLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = SuccessGreen,
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
+                        color = semantic.brassOnDark,
                         fontWeight = FontWeight.Bold
                     )
                     MathExpressionText(
                         expression = solution.finalAnswer,
-                        textColor = MaterialTheme.colorScheme.onSurface,
+                        textColor = semantic.onObsidian,
                         fontSize = MaterialTheme.typography.titleMedium.fontSize,
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -784,19 +905,25 @@ private fun HomeworkSolutionCard(
         if (solution.alternativeMethod.isNotBlank()) {
             Surface(
                 color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(ScholarRadius.md),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(14.dp),
+                    modifier = Modifier.padding(ScholarSpacing.md),
                     verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
                 ) {
-                    Icon(Icons.Rounded.Lightbulb, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
+                    Icon(
+                        Icons.Rounded.Lightbulb,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(20.dp)
+                    )
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = strings.solverAltMethodLabel,
                             style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
                             fontWeight = FontWeight.Bold
                         )
                         BilingualEducationalText(
@@ -807,6 +934,6 @@ private fun HomeworkSolutionCard(
                 }
             }
         }
-        HorizontalDivider()
+        ScholarHairlineDivider()
     }
 }

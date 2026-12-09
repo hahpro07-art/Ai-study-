@@ -2,61 +2,100 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Premium Academic Tablet Studio Palette — Deep Midnight Navy + Academic Teal + Soft Paper Neutral
-val MidnightNavy = Color(0xFF0A111D)
-val DeepSlate = Color(0xFF101929)
-val SlateSurfaceLow = Color(0xFF131F32)
-val SlateSurface = Color(0xFF17253B)
-val ElevatedSlate = Color(0xFF1E2F4A)
-val HighestSlate = Color(0xFF263B5C)
+// ============================================================================
+// ScholarAI Atelier — Serious Editorial & Architectural Identity
+// Obsidian Ink + Oxford Royal Cobalt + Burnished Academic Brass + Archival Stone
+// ============================================================================
 
-// Calm Warm-Neutral Light Paper Surfaces (reduces eye fatigue during long tablet reading sessions)
-val WarmIvory = Color(0xFFF5F6F3)
-val PaperWhite = Color(0xFFFFFFFF)
-val SoftPaperLow = Color(0xFFF0F2EE)
-val SoftStone = Color(0xFFE9ECE7)
-val SoftPaperHigh = Color(0xFFE2E6E0)
-val SoftPaperHighest = Color(0xFFD9DFD7)
+// Signature Architectural Dark Surfaces ("Obsidian Observatory")
+val ObsidianInk = Color(0xFF0C1220)
+val ObsidianElevated = Color(0xFF152038)
+val ObsidianBorder = Color(0xFF283856)
 
-val SubtleBorderLight = Color(0xFFDDE2DC)
-val SubtleBorderDark = Color(0xFF283D5C)
+val MidnightNavy = Color(0xFF090D16)
+val DeepSlate = Color(0xFF101624)
+val SlateSurfaceLow = Color(0xFF151D2F)
+val SlateSurface = Color(0xFF1B253B)
+val ElevatedSlate = Color(0xFF23304A)
+val HighestSlate = Color(0xFF2C3B59)
 
-// Deep Academic Teal Primary Accent
-val AcademicTeal = Color(0xFF0F766E)
-val AcademicTealDeep = Color(0xFF0B4F4A)
-val AcademicTealLight = Color(0xFF2DD4BF)
-val AcademicTealContainer = Color(0xFFD6F4EE)
-val AcademicTealContainerDark = Color(0xFF114440)
+// Archival Editorial Light Surfaces ("Limestone & Gallery Ivory")
+val WarmIvory = Color(0xFFF3EFE8)
+val PaperWhite = Color(0xFFFDFCFA)
+val SoftPaperLow = Color(0xFFEBE6DC)
+val SoftStone = Color(0xFFE4DFD4)
+val SoftPaperHigh = Color(0xFFDCD6C9)
+val SoftPaperHighest = Color(0xFFD1CABE)
 
-// Warm Scholarly Amber Secondary Accent
-val ScholarAmber = Color(0xFFB45309)
-val ScholarAmberLight = Color(0xFFFBBF24)
-val ScholarAmberContainer = Color(0xFFFEF3C7)
-val ScholarAmberContainerDark = Color(0xFF451A03)
+val SubtleBorderLight = Color(0xFFD8D1C4)
+val SubtleBorderDark = Color(0xFF26344E)
 
-// Academic Indigo Tertiary Accent
-val ScholarIndigo = Color(0xFF3730A3)
-val ScholarIndigoLight = Color(0xFF818CF8)
-val ScholarIndigoContainer = Color(0xFFE0E7FF)
-val ScholarIndigoContainerDark = Color(0xFF1E1B4B)
+// Primary Brand Color — Oxford Royal Cobalt (authoritative, serious, zero teal)
+// Legacy exported val names retained for full source compatibility across all modules
+val OxfordCobalt = Color(0xFF1B3B8C)
+val OxfordCobaltDeep = Color(0xFF11265C)
+val OxfordCobaltLight = Color(0xFF7AA2FF)
+val OxfordCobaltContainer = Color(0xFFE1E9FA)
+val OxfordCobaltContainerDark = Color(0xFF192B57)
 
-val InkPrimary = Color(0xFF0F172A)
-val InkSecondary = Color(0xFF475569)
-val DarkTextPrimary = Color(0xFFF8FAFC)
-val DarkTextSecondary = Color(0xFF94A3B8)
+val AcademicTeal = OxfordCobalt
+val AcademicTealDeep = OxfordCobaltDeep
+val AcademicTealLight = OxfordCobaltLight
+val AcademicTealContainer = OxfordCobaltContainer
+val AcademicTealContainerDark = OxfordCobaltContainerDark
 
-val SuccessGreen = Color(0xFF059669)
-val SuccessGreenContainer = Color(0xFFD1FAE5)
-val ErrorCoral = Color(0xFFDC2626)
-val ErrorCoralContainer = Color(0xFFFEE2E2)
+// Secondary Signature Accent — Burnished Academic Brass / Gold
+val BurnishedBrass = Color(0xFFA6661C)
+val ChampagneGold = Color(0xFFE5B15B)
+val ScholarAmber = BurnishedBrass
+val ScholarAmberLight = ChampagneGold
+val ScholarAmberContainer = Color(0xFFF8ECD6)
+val ScholarAmberContainerDark = Color(0xFF3E290D)
 
+// Tertiary Editorial Accent — Oxblood Burgundy
+val EditorialBurgundy = Color(0xFF6B2444)
+val ScholarIndigo = EditorialBurgundy
+val ScholarIndigoLight = Color(0xFFE08CB0)
+val ScholarIndigoContainer = Color(0xFFF6E2EB)
+val ScholarIndigoContainerDark = Color(0xFF3F172A)
+
+// Crisp Ink Hierarchy
+val InkPrimary = Color(0xFF12151E)
+val InkSecondary = Color(0xFF4F5869)
+val InkMutedLight = Color(0xFF788090)
+val DarkTextPrimary = Color(0xFFF4F6FA)
+val DarkTextSecondary = Color(0xFFA3B0C6)
+val DarkTextMuted = Color(0xFF6D7B94)
+
+// Semantic Status Colors (Light & Dark calibrated)
+val SuccessGreen = Color(0xFF176B4B)
+val SuccessGreenContainer = Color(0xFFD9F0E6)
+val SuccessGreenDark = Color(0xFF4ADE9E)
+val SuccessGreenContainerDark = Color(0xFF0E3426)
+
+val WarningAmber = Color(0xFFA6661C)
+val WarningAmberContainer = Color(0xFFF8ECD6)
+val WarningAmberDark = Color(0xFFE5B15B)
+val WarningAmberContainerDark = Color(0xFF3B260B)
+
+val InfoBlue = Color(0xFF1B3B8C)
+val InfoBlueContainer = Color(0xFFE1E9FA)
+val InfoBlueDark = Color(0xFF7AA2FF)
+val InfoBlueContainerDark = Color(0xFF17274D)
+
+val ErrorCoral = Color(0xFFB3261E)
+val ErrorCoralContainer = Color(0xFFFBE4E2)
+val ErrorCoralDark = Color(0xFFF28B82)
+val ErrorCoralContainerDark = Color(0xFF4B1815)
+
+// Archival Bookbinding Subject Spine Palette (serious, classical, never neon)
 val SubjectAccentColors = listOf(
-    Color(0xFF0F766E), // Academic Teal
-    Color(0xFF1D4ED8), // Cobalt Blue
-    Color(0xFFB45309), // Scholarly Amber
-    Color(0xFF6D28D9), // Editorial Violet
-    Color(0xFFBE123C), // Crimson Ink
-    Color(0xFF047857), // Emerald Forest
-    Color(0xFF0369A1), // Aegean Slate
-    Color(0xFF9A3412)  // Burnt Terracotta
+    Color(0xFF1B3B8C), // Oxford Royal Cobalt
+    Color(0xFFA6661C), // Burnished Brass
+    Color(0xFF6B2444), // Oxblood Burgundy
+    Color(0xFF1E5641), // Forest Archival Green
+    Color(0xFF3A357A), // Deep Prussian Indigo
+    Color(0xFF8C3B2B), // Sienna Terracotta
+    Color(0xFF274C6B), // Maritime Slate
+    Color(0xFF5A4632)  // Espresso Leather
 )

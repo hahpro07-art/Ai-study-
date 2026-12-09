@@ -45,6 +45,21 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import com.example.ui.components.ScholarAtelierMonogram
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.OxfordCobalt
+import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.ScholarSpacing
+import com.example.ui.theme.scholarColors
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -52,12 +67,16 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -1391,108 +1410,187 @@ private fun StudyAppShell(
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useNavRail = maxWidth >= 840.dp
+            val semantic = MaterialTheme.scholarColors
+            val isArShell = prefs.language == com.example.core.AppLanguage.AR
 
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
                 topBar = {
                     Column {
                         TopAppBar(
-                        title = {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(MaterialTheme.colorScheme.primaryContainer),
-                                    contentAlignment = Alignment.Center
+                            title = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.School,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    ScholarAtelierMonogram(size = 38.dp)
+                                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = strings.appTitle,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(ScholarRadius.xs),
+                                                color = semantic.obsidianSurface,
+                                                border = BorderStroke(1.dp, semantic.brassOnDark.copy(alpha = 0.4f))
+                                            ) {
+                                                Text(
+                                                    text = if (isArShell) "استوديو" else "ATELIER",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = semantic.brassOnDark,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (isOnline) semantic.success
+                                                        else MaterialTheme.colorScheme.outline
+                                                    )
+                                            )
+                                            Text(
+                                                text = strings.appSubtitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
                                 }
-                                Column {
-                                    Text(
-                                        text = strings.appTitle,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = strings.appSubtitle,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        },
-                        actions = {
-                            com.example.ui.components.ActiveBackgroundTasksPill(
-                                tasks = backgroundTasks,
-                                language = prefs.language,
-                                onClick = { showTaskCenterDialog = true },
-                                modifier = Modifier.padding(end = 6.dp)
-                            )
-                            GeminiModelUsageChip(
-                                selectedModel = prefs.selectedModel,
-                                usageStats = aiUsageStats,
-                                onClick = { showAiEngineDialog = true },
-                                modifier = Modifier.padding(end = 4.dp)
-                            )
-                            IconButton(
-                                onClick = { onSetShowAccountDialog(true) },
-                                modifier = Modifier.testTag("shell_account_button")
-                            ) {
-                                Icon(
-                                    imageVector = if (currentUser != null) Icons.Rounded.CloudDone else Icons.Rounded.AccountCircle,
-                                    contentDescription = if (currentUser != null) strings.signOut else strings.signInWithGoogle,
-                                    tint = if (currentUser != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            actions = {
+                                com.example.ui.components.ActiveBackgroundTasksPill(
+                                    tasks = backgroundTasks,
+                                    language = prefs.language,
+                                    onClick = { showTaskCenterDialog = true },
+                                    modifier = Modifier.padding(end = 6.dp)
                                 )
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.surface
-                        )
+                                GeminiModelUsageChip(
+                                    selectedModel = prefs.selectedModel,
+                                    usageStats = aiUsageStats,
+                                    onClick = { showAiEngineDialog = true },
+                                    modifier = Modifier.padding(end = 4.dp)
+                                )
+                                IconButton(
+                                    onClick = { onSetShowAccountDialog(true) },
+                                    modifier = Modifier.testTag("shell_account_button")
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(ScholarRadius.sm),
+                                        color = if (currentUser != null) {
+                                            semantic.obsidianSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                        },
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (currentUser != null) {
+                                                semantic.brassOnDark.copy(alpha = 0.55f)
+                                            } else {
+                                                MaterialTheme.colorScheme.outlineVariant
+                                            }
+                                        ),
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (currentUser != null) Icons.Rounded.CloudDone else Icons.Rounded.AccountCircle,
+                                                contentDescription = if (currentUser != null) strings.signOut else strings.signInWithGoogle,
+                                                tint = if (currentUser != null) semantic.brassOnDark else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(19.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            )
                         )
                         HorizontalDivider(
                             thickness = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.78f)
                         )
                     }
                 },
                 bottomBar = {
                     if (!useNavRail) {
-                        Column {
-                            HorizontalDivider(
-                                thickness = 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                            )
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                windowInsets = WindowInsets.navigationBars
+                        // Signature Floating Obsidian Architectural Dock (with full system navigationBars insets safety)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.background)
+                                .windowInsetsPadding(WindowInsets.navigationBars)
+                                .padding(horizontal = ScholarSpacing.sm, vertical = ScholarSpacing.xs)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(ScholarRadius.lg),
+                                color = semantic.obsidianSurface,
+                                border = BorderStroke(1.dp, semantic.obsidianBorder),
+                                shadowElevation = 8.dp,
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                navItems.forEach { (tab, label, icon) ->
-                                    NavigationBarItem(
-                                        selected = activeNavTab == tab,
-                                        onClick = { activeNavTab = tab },
-                                        icon = { Icon(icon, contentDescription = label) },
-                                        label = {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceEvenly,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    navItems.forEach { (tab, label, icon) ->
+                                        val isSelected = activeNavTab == tab
+                                        val itemBg = if (isSelected) {
+                                            OxfordCobalt.copy(alpha = 0.92f)
+                                        } else {
+                                            androidx.compose.ui.graphics.Color.Transparent
+                                        }
+                                        val iconTint = if (isSelected) semantic.brassOnDark else semantic.onObsidianMuted
+                                        val textTint = if (isSelected) semantic.onObsidian else semantic.onObsidianMuted
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 50.dp)
+                                                .clip(RoundedCornerShape(ScholarRadius.md))
+                                                .background(itemBg)
+                                                .clickable { activeNavTab = tab }
+                                                .padding(vertical = 6.dp, horizontal = 2.dp)
+                                                .testTag("nav_tab_${tab.name.lowercase()}"),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = label,
+                                                tint = iconTint,
+                                                modifier = Modifier.size(20.dp)
+                                            )
                                             Text(
                                                 text = label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                color = textTint,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                        },
-                                        modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-                                    )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1505,20 +1603,55 @@ private fun StudyAppShell(
                         .padding(innerPadding)
                 ) {
                     if (useNavRail) {
+                        val railColors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = semantic.brassOnDark,
+                            selectedTextColor = semantic.onObsidian,
+                            indicatorColor = OxfordCobalt,
+                            unselectedIconColor = semantic.onObsidianMuted,
+                            unselectedTextColor = semantic.onObsidianMuted
+                        )
                         NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surface,
+                            containerColor = semantic.obsidianSurface,
                             modifier = Modifier.fillMaxHeight()
                         ) {
+                            Spacer(Modifier.height(14.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(24.dp)
+                                    .height(2.5.dp)
+                                    .clip(RoundedCornerShape(ScholarRadius.pill))
+                                    .background(semantic.brassOnDark)
+                            )
+                            Spacer(Modifier.height(14.dp))
                             navItems.forEach { (tab, label, icon) ->
+                                val isSelected = activeNavTab == tab
                                 NavigationRailItem(
-                                    selected = activeNavTab == tab,
+                                    selected = isSelected,
                                     onClick = { activeNavTab = tab },
-                                    icon = { Icon(icon, contentDescription = label) },
-                                    label = { Text(label, maxLines = 1) },
+                                    colors = railColors,
+                                    icon = {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = label,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                    },
                                     modifier = Modifier.testTag("nav_rail_${tab.name.lowercase()}")
                                 )
                             }
                         }
+                        VerticalDivider(
+                            thickness = 1.dp,
+                            color = semantic.obsidianBorder
+                        )
                     }
 
                     Box(

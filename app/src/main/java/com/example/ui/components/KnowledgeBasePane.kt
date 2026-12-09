@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -12,12 +13,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
@@ -422,263 +425,129 @@ fun KnowledgeBasePane(
                 modifier = Modifier.weight(1f)
             )
 
-            KnowledgeSubTab.SUMMARY -> LazyColumn(
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.weight(1f).fillMaxWidth()
-            ) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = strings.knowledgeBase,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Button(
-                            onClick = { onBuildClick(knowledgeBase != null) },
-                            enabled = !isBuilding && hasFiles,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("build_knowledge_base_button")
-                        ) {
-                            if (isBuilding) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    strokeWidth = 2.dp
+            KnowledgeSubTab.SUMMARY -> {
+                var selectedSummaryFilter by remember { mutableStateOf("ALL") }
+                LazyColumn(
+                    contentPadding = PaddingValues(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                ) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = strings.knowledgeBase,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
                                 )
-                            } else {
-                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Button(
+                                    onClick = { onBuildClick(knowledgeBase != null) },
+                                    enabled = !isBuilding && hasFiles,
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .testTag("build_knowledge_base_button")
+                                ) {
+                                    if (isBuilding) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (knowledgeBase == null) strings.buildKnowledgeBase
+                                        else strings.rebuildKnowledgeBase,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                if (knowledgeBase == null) strings.buildKnowledgeBase
-                                else strings.rebuildKnowledgeBase
+
+                            // 1-Tap Category Filter Strip for Organized Idea Presentation
+                            if (knowledgeBase != null) {
+                                val filterItems = buildList {
+                                    add("ALL" to (if (isAr) "الكل" else "All"))
+                                    if (knowledgeBase.overview.isNotBlank()) {
+                                        add("OVERVIEW" to (if (isAr) "نظرة عامة" else "Overview"))
+                                    }
+                                    if (knowledgeBase.units.isNotEmpty()) {
+                                        add("UNITS" to "${strings.unitsAndChapters} (${knowledgeBase.units.size})")
+                                    }
+                                    if (knowledgeBase.concepts.isNotEmpty()) {
+                                        add("CONCEPTS" to "${strings.keyConcepts} (${knowledgeBase.concepts.size})")
+                                    }
+                                    if (knowledgeBase.glossary.isNotEmpty()) {
+                                        add("GLOSSARY" to "${strings.scientificGlossary} (${knowledgeBase.glossary.size})")
+                                    }
+                                    if (knowledgeBase.conflictsAndDuplicates.isNotEmpty()) {
+                                        add("CONFLICTS" to "${strings.duplicatesAndConflicts} (${knowledgeBase.conflictsAndDuplicates.size})")
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    filterItems.forEach { (key, label) ->
+                                        val isSelected = selectedSummaryFilter == key
+                                        Surface(
+                                            onClick = { selectedSummaryFilter = key },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (isSelected) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!errorMessage.isNullOrBlank()) {
+                        item {
+                            AiActionableErrorCard(
+                                message = errorMessage,
+                                language = language,
+                                onOpenAiEngineClick = onOpenAiEngineClick,
+                                onRetry = if (hasFiles && !isBuilding) { { onBuildClick(false) } } else null
                             )
                         }
                     }
-                }
 
-                if (!errorMessage.isNullOrBlank()) {
-                    item {
-                        AiActionableErrorCard(
-                            message = errorMessage,
-                            language = language,
-                            onOpenAiEngineClick = onOpenAiEngineClick,
-                            onRetry = if (hasFiles && !isBuilding) { { onBuildClick(false) } } else null
-                        )
-                    }
-                }
-
-                if (isBuilding) {
-                    item {
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(18.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                                Text(
-                                    text = strings.generatingWithAi,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (knowledgeBase == null && !isBuilding) {
-                    item {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(18.dp),
-                            border = studioHairlineBorder(),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.AccountTree,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(44.dp)
-                                )
-                                Text(
-                                    text = strings.knowledgeBaseEmptyHint,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                } else if (knowledgeBase != null) {
-                    // Overview
-                    if (knowledgeBase.overview.isNotBlank()) {
+                    if (isBuilding) {
                         item {
-                            Card(
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
-                                shape = RoundedCornerShape(16.dp)
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                Row(
+                                    modifier = Modifier.padding(18.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
                                     Text(
-                                        text = strings.savedOfflineBadge,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    BilingualEducationalText(
-                                        rawText = knowledgeBase.overview,
-                                        language = language,
-                                        bodyStyle = MaterialTheme.typography.bodyLarge,
-                                        pdfFiles = pdfFiles,
-                                        pdfPages = pdfPages,
-                                        pdfChunks = pdfChunks,
-                                        onNavigateToSourceAnchor = effectiveNavigateToAnchor
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Units & Chapters
-                    if (knowledgeBase.units.isNotEmpty()) {
-                        item { SectionHeader(Icons.Rounded.MenuBook, strings.unitsAndChapters) }
-                        items(knowledgeBase.units) { unit ->
-                            val anchor = remember(unit, pdfFiles, pdfPages, pdfChunks) {
-                                if (unit.fileName.isBlank()) null
-                                else PdfSourceNavigator.resolveAnchorAgainstMaterial(
-                                    anchor = PdfSourceAnchor(
-                                        documentName = unit.fileName,
-                                        pageNumber = unit.pageNumber,
-                                        exactQuote = unit.unitTitle,
-                                        extractedText = unit.summary
-                                    ),
-                                    files = pdfFiles,
-                                    pages = pdfPages,
-                                    chunks = pdfChunks
-                                )
-                            }
-                            Card(
-                                shape = RoundedCornerShape(16.dp),
-                                border = studioHairlineBorder(),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        BilingualInlineText(
-                                            rawText = unit.unitTitle,
-                                            language = language,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        if (anchor != null) {
-                                            AiSourceDot(
-                                                anchor = anchor,
-                                                onNavigateToSource = effectiveNavigateToAnchor
-                                            )
-                                        }
-                                    }
-                                    BilingualInlineText(
-                                        rawText = unit.summary,
-                                        language = language,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        unit.topics.forEach { topic ->
-                                            Surface(
-                                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                                shape = RoundedCornerShape(8.dp)
-                                            ) {
-                                                BilingualInlineText(
-                                                    rawText = topic,
-                                                    language = language,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Key Concepts & Definitions
-                    if (knowledgeBase.concepts.isNotEmpty()) {
-                        item { SectionHeader(Icons.Rounded.Bookmark, strings.keyConcepts) }
-                        items(knowledgeBase.concepts) { concept ->
-                            val anchor = remember(concept, pdfFiles, pdfPages, pdfChunks) {
-                                if (concept.fileName.isBlank()) null
-                                else PdfSourceNavigator.resolveAnchorAgainstMaterial(
-                                    anchor = PdfSourceAnchor(
-                                        documentName = concept.fileName,
-                                        pageNumber = concept.pageNumber,
-                                        exactQuote = concept.term,
-                                        extractedText = concept.definition
-                                    ),
-                                    files = pdfFiles,
-                                    pages = pdfPages,
-                                    chunks = pdfChunks
-                                )
-                            }
-                            Card(
-                                shape = RoundedCornerShape(16.dp),
-                                border = studioHairlineBorder(),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        BilingualInlineText(
-                                            rawText = concept.term,
-                                            language = language,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        if (anchor != null) {
-                                            AiSourceDot(
-                                                anchor = anchor,
-                                                onNavigateToSource = effectiveNavigateToAnchor
-                                            )
-                                        }
-                                    }
-                                    BilingualInlineText(
-                                        rawText = concept.definition,
-                                        language = language,
+                                        text = strings.generatingWithAi,
                                         style = MaterialTheme.typography.bodyMedium
                                     )
                                 }
@@ -686,82 +555,107 @@ fun KnowledgeBasePane(
                         }
                     }
 
-                    // NOTE: Cross-File Relations are intentionally NOT duplicated here;
-                    // they live EXCLUSIVELY inside the dedicated "Connected Ideas" tab (KnowledgeSubTab.CONNECTED_IDEAS).
-
-                    // Duplicates & Conflicts
-                    if (knowledgeBase.conflictsAndDuplicates.isNotEmpty()) {
-                        item { SectionHeader(Icons.Rounded.WarningAmber, strings.duplicatesAndConflicts) }
-                        items(knowledgeBase.conflictsAndDuplicates) { item ->
-                            val isConflict = item.kind.equals("CONFLICT", ignoreCase = true)
+                    if (knowledgeBase == null && !isBuilding) {
+                        item {
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (isConflict) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
-                                else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(18.dp),
+                                border = studioHairlineBorder(),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    modifier = Modifier.padding(24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    BilingualInlineText(
-                                        rawText = "${item.kind} • ${item.topic}",
-                                        language = language,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
+                                    Icon(
+                                        Icons.Rounded.AccountTree,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(44.dp)
                                     )
-                                    BilingualInlineText(
-                                        rawText = item.details,
-                                        language = language,
-                                        style = MaterialTheme.typography.bodyMedium
+                                    Text(
+                                        text = strings.knowledgeBaseEmptyHint,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
                         }
-                    }
-
-                    // Scientific Glossary
-                    if (knowledgeBase.glossary.isNotEmpty()) {
-                        item { SectionHeader(Icons.Rounded.Translate, strings.scientificGlossary) }
-                        items(knowledgeBase.glossary) { term ->
-                            val anchor = remember(term, pdfFiles, pdfPages, pdfChunks) {
-                                if (term.fileName.isBlank()) null
-                                else PdfSourceNavigator.resolveAnchorAgainstMaterial(
-                                    anchor = PdfSourceAnchor(
-                                        documentName = term.fileName,
-                                        pageNumber = term.pageNumber,
-                                        exactQuote = term.termEnglish.ifBlank { term.termArabic },
-                                        extractedText = term.meaning
-                                    ),
-                                    files = pdfFiles,
-                                    pages = pdfPages,
-                                    chunks = pdfChunks
-                                )
-                            }
-                            Card(
-                                shape = RoundedCornerShape(16.dp),
-                                border = studioHairlineBorder(),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    } else if (knowledgeBase != null) {
+                        // Overview
+                        if (knowledgeBase.overview.isNotBlank() &&
+                            (selectedSummaryFilter == "ALL" || selectedSummaryFilter == "OVERVIEW")
+                        ) {
+                            item {
+                                Card(
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
+                                    shape = RoundedCornerShape(16.dp)
                                 ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    Column(
+                                        modifier = Modifier.padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = strings.savedOfflineBadge,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        BilingualEducationalText(
+                                            rawText = knowledgeBase.overview,
+                                            language = language,
+                                            bodyStyle = MaterialTheme.typography.bodyLarge,
+                                            pdfFiles = pdfFiles,
+                                            pdfPages = pdfPages,
+                                            pdfChunks = pdfChunks,
+                                            onNavigateToSourceAnchor = effectiveNavigateToAnchor
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Units & Chapters
+                        if (knowledgeBase.units.isNotEmpty() &&
+                            (selectedSummaryFilter == "ALL" || selectedSummaryFilter == "UNITS")
+                        ) {
+                            item { SectionHeader(Icons.Rounded.MenuBook, "${strings.unitsAndChapters} (${knowledgeBase.units.size})") }
+                            items(knowledgeBase.units) { unit ->
+                                val anchor = remember(unit, pdfFiles, pdfPages, pdfChunks) {
+                                    if (unit.fileName.isBlank()) null
+                                    else PdfSourceNavigator.resolveAnchorAgainstMaterial(
+                                        anchor = PdfSourceAnchor(
+                                            documentName = unit.fileName,
+                                            pageNumber = unit.pageNumber,
+                                            exactQuote = unit.unitTitle,
+                                            extractedText = unit.summary
+                                        ),
+                                        files = pdfFiles,
+                                        pages = pdfPages,
+                                        chunks = pdfChunks
+                                    )
+                                }
+                                Card(
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = studioHairlineBorder(),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Row(
+                                            modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            modifier = Modifier.weight(1f)
+                                            horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
                                             BilingualInlineText(
-                                                rawText = term.termArabic,
+                                                rawText = unit.unitTitle,
                                                 language = language,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.weight(1f)
                                             )
                                             if (anchor != null) {
                                                 AiSourceDot(
@@ -771,17 +665,191 @@ fun KnowledgeBasePane(
                                             }
                                         }
                                         BilingualInlineText(
-                                            rawText = term.termEnglish,
+                                            rawText = unit.summary,
                                             language = language,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            unit.topics.forEach { topic ->
+                                                Surface(
+                                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                                    shape = RoundedCornerShape(8.dp)
+                                                ) {
+                                                    BilingualInlineText(
+                                                        rawText = topic,
+                                                        language = language,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Key Concepts & Definitions
+                        if (knowledgeBase.concepts.isNotEmpty() &&
+                            (selectedSummaryFilter == "ALL" || selectedSummaryFilter == "CONCEPTS")
+                        ) {
+                            item { SectionHeader(Icons.Rounded.Bookmark, "${strings.keyConcepts} (${knowledgeBase.concepts.size})") }
+                            items(knowledgeBase.concepts) { concept ->
+                                val anchor = remember(concept, pdfFiles, pdfPages, pdfChunks) {
+                                    if (concept.fileName.isBlank()) null
+                                    else PdfSourceNavigator.resolveAnchorAgainstMaterial(
+                                        anchor = PdfSourceAnchor(
+                                            documentName = concept.fileName,
+                                            pageNumber = concept.pageNumber,
+                                            exactQuote = concept.term,
+                                            extractedText = concept.definition
+                                        ),
+                                        files = pdfFiles,
+                                        pages = pdfPages,
+                                        chunks = pdfChunks
+                                    )
+                                }
+                                Card(
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = studioHairlineBorder(),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            BilingualInlineText(
+                                                rawText = concept.term,
+                                                language = language,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (anchor != null) {
+                                                AiSourceDot(
+                                                    anchor = anchor,
+                                                    onNavigateToSource = effectiveNavigateToAnchor
+                                                )
+                                            }
+                                        }
+                                        BilingualInlineText(
+                                            rawText = concept.definition,
+                                            language = language,
+                                            style = MaterialTheme.typography.bodyMedium
                                         )
                                     }
-                                    BilingualInlineText(
-                                        rawText = term.meaning,
-                                        language = language,
-                                        style = MaterialTheme.typography.bodyMedium
+                                }
+                            }
+                        }
+
+                        // Duplicates & Conflicts
+                        if (knowledgeBase.conflictsAndDuplicates.isNotEmpty() &&
+                            (selectedSummaryFilter == "ALL" || selectedSummaryFilter == "CONFLICTS")
+                        ) {
+                            item { SectionHeader(Icons.Rounded.WarningAmber, "${strings.duplicatesAndConflicts} (${knowledgeBase.conflictsAndDuplicates.size})") }
+                            items(knowledgeBase.conflictsAndDuplicates) { item ->
+                                val isConflict = item.kind.equals("CONFLICT", ignoreCase = true)
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isConflict) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
+                                    else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        BilingualInlineText(
+                                            rawText = "${item.kind} • ${item.topic}",
+                                            language = language,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        BilingualInlineText(
+                                            rawText = item.details,
+                                            language = language,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Scientific Glossary
+                        if (knowledgeBase.glossary.isNotEmpty() &&
+                            (selectedSummaryFilter == "ALL" || selectedSummaryFilter == "GLOSSARY")
+                        ) {
+                            item { SectionHeader(Icons.Rounded.Translate, "${strings.scientificGlossary} (${knowledgeBase.glossary.size})") }
+                            items(knowledgeBase.glossary) { term ->
+                                val anchor = remember(term, pdfFiles, pdfPages, pdfChunks) {
+                                    if (term.fileName.isBlank()) null
+                                    else PdfSourceNavigator.resolveAnchorAgainstMaterial(
+                                        anchor = PdfSourceAnchor(
+                                            documentName = term.fileName,
+                                            pageNumber = term.pageNumber,
+                                            exactQuote = term.termEnglish.ifBlank { term.termArabic },
+                                            extractedText = term.meaning
+                                        ),
+                                        files = pdfFiles,
+                                        pages = pdfPages,
+                                        chunks = pdfChunks
                                     )
+                                }
+                                Card(
+                                    shape = RoundedCornerShape(16.dp),
+                                    border = studioHairlineBorder(),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                BilingualInlineText(
+                                                    rawText = term.termArabic,
+                                                    language = language,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                if (anchor != null) {
+                                                    AiSourceDot(
+                                                        anchor = anchor,
+                                                        onNavigateToSource = effectiveNavigateToAnchor
+                                                    )
+                                                }
+                                            }
+                                            BilingualInlineText(
+                                                rawText = term.termEnglish,
+                                                language = language,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        BilingualInlineText(
+                                            rawText = term.meaning,
+                                            language = language,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    }
                                 }
                             }
                         }

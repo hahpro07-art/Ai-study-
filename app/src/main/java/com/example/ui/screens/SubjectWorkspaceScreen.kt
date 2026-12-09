@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -58,8 +59,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -129,7 +133,9 @@ import com.example.ui.components.PdfViewerPane
 import com.example.ui.components.RenamePdfDialog
 import com.example.ui.components.StudyModesPane
 import com.example.ui.components.WorkspaceSplitDisplayMode
+import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.SubjectAccentColors
+import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.AutonomousTutorUiState
 import com.example.ui.viewmodel.DocumentIntelligenceUiState
@@ -444,6 +450,8 @@ fun SubjectWorkspaceScreen(
         )
     }
 
+    var isPhoneSingleTabMode by remember { mutableStateOf(false) }
+
     val aiPanelComposable: @Composable (Modifier) -> Unit = { panelModifier ->
         Surface(
             color = MaterialTheme.colorScheme.background,
@@ -452,58 +460,61 @@ fun SubjectWorkspaceScreen(
             modifier = panelModifier
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Ultra-Slim 34dp AI Tab Pill Switcher (replaces 52dp SegmentedButtonRow for max reading room!)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    val tabs = listOf(
-                        Triple(WorkspaceRightTab.STUDY, strings.studyStudio, "tablet_tab_study"),
-                        Triple(WorkspaceRightTab.TUTOR, strings.aiTutor, "tablet_tab_tutor"),
-                        Triple(WorkspaceRightTab.KNOWLEDGE, strings.knowledgeBase, "tablet_tab_kb")
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(9.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.fillMaxWidth()
+                // Only show the top 3-tab AI switcher in Split-Screen / Tablet mode
+                // (In Phone single-tab mode, the bottom NavigationBar already switches STUDY / TUTOR / KNOWLEDGE!)
+                if (!isPhoneSingleTabMode) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        val tabs = listOf(
+                            Triple(WorkspaceRightTab.STUDY, strings.studyStudio, "tablet_tab_study"),
+                            Triple(WorkspaceRightTab.TUTOR, strings.aiTutor, "tablet_tab_tutor"),
+                            Triple(WorkspaceRightTab.KNOWLEDGE, strings.knowledgeBase, "tablet_tab_kb")
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(9.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            tabs.forEach { (tab, label, tag) ->
-                                val selected = rightTab == tab
-                                Surface(
-                                    shape = RoundedCornerShape(7.dp),
-                                    color = if (selected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(7.dp))
-                                        .clickable { rightTab = tab }
-                                        .testTag(tag)
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 5.dp)
-                                    )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                tabs.forEach { (tab, label, tag) ->
+                                    val selected = rightTab == tab
+                                    Surface(
+                                        shape = RoundedCornerShape(7.dp),
+                                        color = if (selected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .clickable { rightTab = tab }
+                                            .testTag(tag)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 5.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                }
 
                 Box(modifier = Modifier.weight(1f)) {
                     when (rightTab) {
@@ -660,8 +671,7 @@ fun SubjectWorkspaceScreen(
     Scaffold(
         topBar = {
             if (!isPdfFullscreen) {
-                // ULTRA-SLIM 44dp UNIFIED WORKSPACE BAR (replaces 64dp TopAppBar + 38dp Split Bar!)
-                // Maximizes simultaneous PDF + AI surface area by grouping workspace tools into 1 clean button.
+                // CLEAN, UNCLUTTERED WORKSPACE COMMAND BAR
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     tonalElevation = 1.dp,
@@ -672,7 +682,7 @@ fun SubjectWorkspaceScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .statusBarsPadding()
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
                                 .testTag("workspace_slim_top_bar"),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -690,14 +700,37 @@ fun SubjectWorkspaceScreen(
                                 )
                             }
 
-                            Text(
-                                text = subject.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                            // Subject Title + Active Document Subtitle (Tap to toggle Files & Chapters drawer)
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable(enabled = pdfFiles.isNotEmpty()) {
+                                        showFilesSidebar = !showFilesSidebar
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = subject.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (selectedPdf != null) {
+                                    Text(
+                                        text = if (pdfFiles.size > 1) {
+                                            "${selectedPdf.displayName} • (${pdfFiles.indexOf(selectedPdf) + 1}/${pdfFiles.size}) ▾"
+                                        } else {
+                                            selectedPdf.displayName
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
 
                             com.example.ui.components.ActiveBackgroundTasksPill(
                                 tasks = backgroundTasks,
@@ -705,9 +738,9 @@ fun SubjectWorkspaceScreen(
                                 onClick = onOpenTaskCenterClick
                             )
 
-                            // Compact Standalone "Don't Turn Off Screen" Toggle Pill
+                            // Compact Icon-Only "Keep Screen On" Toggle (Eliminates crowded text labels!)
                             Surface(
-                                shape = RoundedCornerShape(9.dp),
+                                shape = RoundedCornerShape(8.dp),
                                 color = if (keepScreenOn) MaterialTheme.colorScheme.tertiaryContainer
                                 else MaterialTheme.colorScheme.surfaceContainerHigh,
                                 border = BorderStroke(
@@ -716,52 +749,38 @@ fun SubjectWorkspaceScreen(
                                     else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
                                 ),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(9.dp))
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(8.dp))
                                     .clickable(onClick = onToggleKeepScreenOn)
                                     .testTag("keep_screen_on_toggle_button")
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
+                                Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = if (keepScreenOn) Icons.Rounded.WbSunny else Icons.Rounded.Bedtime,
-                                        contentDescription = if (language == AppLanguage.AR) "منع إطفاء الشاشة" else "Don't Turn Off Screen",
+                                        contentDescription = if (language == AppLanguage.AR) "منع إطفاء الشاشة" else "Keep Screen Awake",
                                         tint = if (keepScreenOn) MaterialTheme.colorScheme.tertiary
                                         else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = if (language == AppLanguage.AR) {
-                                            if (keepScreenOn) "مضاءة" else "منع الإطفاء"
-                                        } else {
-                                            if (keepScreenOn) "Awake" else "Keep On"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = if (keepScreenOn) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (keepScreenOn) MaterialTheme.colorScheme.onTertiaryContainer
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
 
-                            // Compact `+` Create / Import Menu Button (QuickNote, Whiteboard, Notebook, Image, PDF, PPT/Word/EPUB)
+                            // Compact `+` Create / Import Menu Button
                             var showWorkspaceCreateMenu by remember { mutableStateOf(false) }
                             var showWorkspaceNotebookDialog by remember { mutableStateOf(false) }
                             var showWorkspaceWhiteboardDialog by remember { mutableStateOf(false) }
                             Box {
                                 Surface(
-                                    shape = RoundedCornerShape(9.dp),
+                                    shape = RoundedCornerShape(8.dp),
                                     color = MaterialTheme.colorScheme.secondaryContainer,
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(9.dp))
+                                        .height(32.dp)
+                                        .clip(RoundedCornerShape(8.dp))
                                         .clickable { showWorkspaceCreateMenu = true }
                                         .testTag("workspace_plus_create_button")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                                     ) {
@@ -772,11 +791,10 @@ fun SubjectWorkspaceScreen(
                                             modifier = Modifier.size(15.dp)
                                         )
                                         Text(
-                                            text = if (language == AppLanguage.AR) "+ جديد" else "+ New",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            text = "+",
+                                            style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            maxLines = 1
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
                                         )
                                     }
                                 }
@@ -816,10 +834,10 @@ fun SubjectWorkspaceScreen(
                                 )
                             }
 
-                            // 1-Tap AI Panel Collapse / Expand Pill (instantly maximizes PDF or restores Split-Screen!)
+                            // 1-Tap AI Panel Collapse / Expand Pill
                             val isAiCollapsed = splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF
                             Surface(
-                                shape = RoundedCornerShape(9.dp),
+                                shape = RoundedCornerShape(8.dp),
                                 color = if (isAiCollapsed) {
                                     MaterialTheme.colorScheme.secondaryContainer
                                 } else {
@@ -831,7 +849,8 @@ fun SubjectWorkspaceScreen(
                                     else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
                                 ),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(9.dp))
+                                    .height(32.dp)
+                                    .clip(RoundedCornerShape(8.dp))
                                     .clickable {
                                         val next = if (isAiCollapsed) {
                                             WorkspaceSplitDisplayMode.SPLIT
@@ -843,7 +862,7 @@ fun SubjectWorkspaceScreen(
                                     .testTag("workspace_quick_toggle_ai_panel_button")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -854,51 +873,38 @@ fun SubjectWorkspaceScreen(
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
-                                        text = if (language == AppLanguage.AR) {
-                                            if (isAiCollapsed) "إظهار AI" else "إخفاء AI"
-                                        } else {
-                                            if (isAiCollapsed) "Show AI" else "Hide AI"
-                                        },
+                                        text = "AI",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = if (isAiCollapsed) MaterialTheme.colorScheme.onSecondaryContainer
-                                        else MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1
+                                        else MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                             }
 
-                            // ONE Unified Grouped "القائمة / أدوات المادة" Button (Files, Upload, AI Memory, Model, Split Layout)
+                            // Unified Workspace Options Menu Icon Button
                             Box {
                                 Surface(
-                                    shape = RoundedCornerShape(9.dp),
+                                    shape = RoundedCornerShape(8.dp),
                                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(9.dp))
+                                        .size(32.dp)
+                                        .clip(RoundedCornerShape(8.dp))
                                         .clickable { showWorkspaceToolsMenu = true }
                                         .testTag("workspace_tools_menu_button")
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
+                                    Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Rounded.MoreVert,
                                             contentDescription = if (language == AppLanguage.AR) "قائمة أدوات المادة" else "Workspace Menu",
                                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                        Text(
-                                            text = if (language == AppLanguage.AR) "القائمة" else "Menu",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            maxLines = 1
+                                            modifier = Modifier.size(18.dp)
                                         )
                                         if (hasActiveAiMemory) {
                                             Box(
                                                 modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(4.dp)
                                                     .size(6.dp)
                                                     .clip(CircleShape)
                                                     .background(MaterialTheme.colorScheme.primary)
@@ -1038,7 +1044,8 @@ fun SubjectWorkspaceScreen(
                             }
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                        if (pdfFiles.isNotEmpty()) {
+                        // Only show the second file switcher bar when the subject actually has multiple files (> 1)
+                        if (pdfFiles.size > 1) {
                             SubjectQuickFileSwitcherBar(
                                 pdfFiles = pdfFiles,
                                 selectedFileId = selectedPdf?.id,
@@ -1064,11 +1071,12 @@ fun SubjectWorkspaceScreen(
                 .padding(innerPadding)
         ) {
             val isTabletOrLandscape = maxWidth >= 720.dp || maxWidth > maxHeight
+            isPhoneSingleTabMode = !isTabletOrLandscape && phoneTab != PhoneTab.SPLIT
 
             Column(modifier = Modifier.fillMaxSize()) {
                 AnimatedVisibility(visible = !isOnline) {
                     Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        color = MaterialTheme.scholarColors.warningContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -1076,8 +1084,17 @@ fun SubjectWorkspaceScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Rounded.CloudOff, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text(strings.offlineBanner, style = MaterialTheme.typography.bodySmall)
+                            Icon(
+                                Icons.Rounded.CloudOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.scholarColors.onWarningContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                strings.offlineBanner,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.scholarColors.onWarningContainer
+                            )
                         }
                     }
                 }
@@ -1224,21 +1241,36 @@ fun SubjectWorkspaceScreen(
                         }
                     }
 
-                    NavigationBar {
+                    val workspaceSemantic = MaterialTheme.scholarColors
+                    HorizontalDivider(color = workspaceSemantic.brassOnDark.copy(alpha = 0.4f), thickness = 1.dp)
+                    NavigationBar(
+                        containerColor = workspaceSemantic.obsidianSurface,
+                        tonalElevation = 0.dp,
+                        windowInsets = WindowInsets.navigationBars
+                    ) {
+                        val navColors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = workspaceSemantic.brassOnDark,
+                            selectedTextColor = workspaceSemantic.onObsidian,
+                            indicatorColor = MaterialTheme.colorScheme.primary,
+                            unselectedIconColor = workspaceSemantic.onObsidianMuted,
+                            unselectedTextColor = workspaceSemantic.onObsidianMuted
+                        )
                         NavigationBarItem(
                             selected = phoneTab == PhoneTab.SPLIT,
                             onClick = {
                                 splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
                                 phoneTab = PhoneTab.SPLIT
                             },
+                            colors = navColors,
                             icon = { Icon(Icons.Rounded.VerticalSplit, contentDescription = "PDF + AI") },
-                            label = { Text("PDF + AI", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            label = { Text("PDF + AI", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         )
                         NavigationBarItem(
                             selected = phoneTab == PhoneTab.PDF,
                             onClick = { phoneTab = PhoneTab.PDF },
+                            colors = navColors,
                             icon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = strings.pdfViewer) },
-                            label = { Text(strings.pdfViewer, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            label = { Text(strings.pdfViewer, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         )
                         NavigationBarItem(
                             selected = phoneTab == PhoneTab.STUDY,
@@ -1246,8 +1278,9 @@ fun SubjectWorkspaceScreen(
                                 rightTab = WorkspaceRightTab.STUDY
                                 phoneTab = PhoneTab.STUDY
                             },
+                            colors = navColors,
                             icon = { Icon(Icons.Rounded.School, contentDescription = strings.studyStudio) },
-                            label = { Text(strings.studyStudio, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            label = { Text(strings.studyStudio, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         )
                         NavigationBarItem(
                             selected = phoneTab == PhoneTab.TUTOR,
@@ -1255,8 +1288,9 @@ fun SubjectWorkspaceScreen(
                                 rightTab = WorkspaceRightTab.TUTOR
                                 phoneTab = PhoneTab.TUTOR
                             },
+                            colors = navColors,
                             icon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = strings.aiTutor) },
-                            label = { Text(strings.aiTutor, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            label = { Text(strings.aiTutor, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         )
                         NavigationBarItem(
                             selected = phoneTab == PhoneTab.KNOWLEDGE,
@@ -1264,8 +1298,9 @@ fun SubjectWorkspaceScreen(
                                 rightTab = WorkspaceRightTab.KNOWLEDGE
                                 phoneTab = PhoneTab.KNOWLEDGE
                             },
+                            colors = navColors,
                             icon = { Icon(Icons.Rounded.AccountTree, contentDescription = strings.knowledgeBase) },
-                            label = { Text(strings.knowledgeBase, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            label = { Text(strings.knowledgeBase, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         )
                     }
                 }
@@ -1318,8 +1353,8 @@ private fun FilesAndChaptersSidebar(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(18.dp),
-        border = studioHairlineBorder(),
+        shape = RoundedCornerShape(ScholarRadius.md),
+        border = studioHairlineBorder(0.72f),
         modifier = modifier
     ) {
         LazyColumn(

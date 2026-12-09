@@ -26,15 +26,15 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -56,8 +56,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import com.example.R
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.ai.ExamDifficulty
@@ -69,9 +72,17 @@ import com.example.domain.study.RecallQuality
 import com.example.domain.study.Sm2Scheduler
 import com.example.ui.components.AiActionableErrorCard
 import com.example.ui.components.QuizQuestionCard
-import com.example.ui.theme.ErrorCoral
+import com.example.ui.components.ScholarArchitecturalMasthead
+import com.example.ui.components.ScholarBadgeTone
+import com.example.ui.components.ScholarEmptyState
+import com.example.ui.components.ScholarHairlineDivider
+import com.example.ui.components.ScholarLoadingState
+import com.example.ui.components.ScholarStatusBadge
 import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.ScholarSizes
+import com.example.ui.theme.ScholarSpacing
+import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.ActiveQuizUiState
 
@@ -96,6 +107,7 @@ fun StudyToolsScreen(
     onOpenAiEngineClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val isAr = language == AppLanguage.AR
     var activeTab by rememberSaveable { mutableStateOf(StudyToolsTab.EXAM_LAB) }
     var selectedSubjectId by rememberSaveable { mutableStateOf(subjects.firstOrNull()?.id.orEmpty()) }
     val effectiveSubjectId = selectedSubjectId.takeIf { id -> subjects.any { it.id == id } }
@@ -108,21 +120,93 @@ fun StudyToolsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 820.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .widthIn(max = 840.dp)
+                .padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)
         ) {
-            Text(
-                text = strings.toolsTitle,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
+            val semantic = MaterialTheme.scholarColors
+            val dueFlashcardsCount = remember(allFlashcards) {
+                val now = System.currentTimeMillis()
+                allFlashcards.count { Sm2Scheduler.isDue(it.nextReviewAtMillis, now) }
+            }
+            val totalWeakTopicsCount = remember(topicMastery) {
+                topicMastery.count { it.accuracyPercent < 70 }
+            }
+
+            // Compact 1-Row Assessment Telemetry Bar (Saves 120dp of vertical space!)
+            Surface(
+                shape = RoundedCornerShape(ScholarRadius.md),
+                color = semantic.obsidianSurface,
+                border = BorderStroke(1.dp, semantic.obsidianBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = ScholarSpacing.md, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = strings.toolsTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = semantic.onObsidian
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "$dueFlashcardsCount",
+                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
+                                fontWeight = FontWeight.Bold,
+                                color = semantic.brassOnDark
+                            )
+                            Text(
+                                text = if (isAr) "مستحقة" else "Due",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = semantic.onObsidianMuted
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "$totalWeakTopicsCount",
+                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
+                                fontWeight = FontWeight.Bold,
+                                color = semantic.onObsidian
+                            )
+                            Text(
+                                text = if (isAr) "نقاط ضعف" else "Weak",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = semantic.onObsidianMuted
+                            )
+                        }
+                    }
+                }
+            }
 
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                val segColors = SegmentedButtonDefaults.colors(
+                    activeContainerColor = MaterialTheme.colorScheme.primary,
+                    activeContentColor = MaterialTheme.colorScheme.onPrimary,
+                    inactiveContainerColor = MaterialTheme.colorScheme.surface,
+                    inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    activeBorderColor = MaterialTheme.colorScheme.primary,
+                    inactiveBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
+                )
                 SegmentedButton(
                     selected = activeTab == StudyToolsTab.EXAM_LAB,
                     onClick = { activeTab = StudyToolsTab.EXAM_LAB },
                     shape = SegmentedButtonDefaults.itemShape(0, 3),
+                    colors = segColors,
                     modifier = Modifier.testTag("tools_tab_exam")
                 ) {
                     Text(strings.toolsTabExam, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -131,6 +215,7 @@ fun StudyToolsScreen(
                     selected = activeTab == StudyToolsTab.SM2_DECK,
                     onClick = { activeTab = StudyToolsTab.SM2_DECK },
                     shape = SegmentedButtonDefaults.itemShape(1, 3),
+                    colors = segColors,
                     modifier = Modifier.testTag("tools_tab_sm2")
                 ) {
                     Text(strings.toolsTabFlashcards, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -139,6 +224,7 @@ fun StudyToolsScreen(
                     selected = activeTab == StudyToolsTab.ANALYTICS,
                     onClick = { activeTab = StudyToolsTab.ANALYTICS },
                     shape = SegmentedButtonDefaults.itemShape(2, 3),
+                    colors = segColors,
                     modifier = Modifier.testTag("tools_tab_analytics")
                 ) {
                     Text(strings.toolsTabAnalytics, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -203,152 +289,215 @@ private fun TimedExamLabPane(
     onGenerateRevisionPlan: (String) -> Unit,
     onOpenAiEngineClick: (() -> Unit)? = null
 ) {
+    val semantic = MaterialTheme.scholarColors
     var difficulty by rememberSaveable { mutableStateOf(ExamDifficulty.MEDIUM) }
     var timerMinutes by rememberSaveable { mutableIntStateOf(10) }
     var questionCount by rememberSaveable { mutableIntStateOf(6) }
     var feedbackMode by rememberSaveable { mutableStateOf(ExamFeedbackMode.END_OF_EXAM) }
 
+    val chipColors = FilterChipDefaults.filterChipColors(
+        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+        selectedLabelColor = MaterialTheme.colorScheme.primary
+    )
+
     LazyColumn(
-        contentPadding = PaddingValues(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(bottom = ScholarSpacing.xl),
+        verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm),
         modifier = Modifier.fillMaxSize()
     ) {
         if (examState.quiz == null) {
-            // Exam Setup Card
             item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    border = studioHairlineBorder(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                Surface(
+                    shape = RoundedCornerShape(ScholarRadius.lg),
+                    border = studioHairlineBorder(0.75f),
+                    color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier.padding(ScholarSpacing.md),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(strings.examSelectSubject, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        // 1. Subject Selector Row
+                        Text(
+                            text = strings.examSelectSubject,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
                         if (subjects.isEmpty()) {
-                            Text(strings.noSubjectsHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = strings.noSubjectsHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         } else {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 subjects.forEach { subj ->
                                     FilterChip(
                                         selected = subj.id == selectedSubjectId,
                                         onClick = { onSelectSubjectId(subj.id) },
+                                        colors = chipColors,
+                                        shape = RoundedCornerShape(ScholarRadius.sm),
                                         label = { Text(subj.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                                     )
                                 }
                             }
                         }
 
-                        // Difficulty pills
-                        Text(strings.examDifficultyLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // 2. Primary Action Row Right at Top (Immediate 1-Tap Access without scrolling!)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Button(
+                                onClick = {
+                                    if (selectedSubjectId.isNotBlank()) {
+                                        onStartTimedExam(selectedSubjectId, questionCount, difficulty, timerMinutes, feedbackMode, false)
+                                    }
+                                },
+                                enabled = selectedSubjectId.isNotBlank() && !examState.isGenerating,
+                                shape = RoundedCornerShape(ScholarRadius.sm),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("exam_lab_start_button")
+                            ) {
+                                if (examState.isGenerating) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(strings.generatingWithAi, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                } else {
+                                    Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(strings.examStartTimed, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            if (weakCountForSubject > 0 && selectedSubjectId.isNotBlank()) {
+                                FilledTonalButton(
+                                    onClick = {
+                                        onStartTimedExam(selectedSubjectId, 6, ExamDifficulty.MEDIUM, 10, ExamFeedbackMode.IMMEDIATE, true)
+                                    },
+                                    enabled = !examState.isGenerating,
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("exam_lab_practice_weak_button")
+                                ) {
+                                    Icon(Icons.Rounded.WarningAmber, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("${strings.examPracticeWeakTopics} ($weakCountForSubject)", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+
+                        ScholarHairlineDivider()
+
+                        // 3. Compact Inline Parameter Rows (Label + Chips on the Same Line!)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${strings.examDifficultyLabel}:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             ExamDifficulty.entries.forEach { diff ->
                                 FilterChip(
                                     selected = difficulty == diff,
                                     onClick = { difficulty = diff },
+                                    colors = chipColors,
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
                                     label = { Text(if (language == AppLanguage.AR) diff.arLabel else diff.enLabel) }
                                 )
                             }
                         }
 
-                        // Timer pills
-                        Text(strings.examTimerLabel, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                         Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Text(
+                                text = "${strings.examTimerLabel}:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             listOf(0, 10, 20, 30).forEach { mins ->
                                 FilterChip(
                                     selected = timerMinutes == mins,
                                     onClick = { timerMinutes = mins },
+                                    colors = chipColors,
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
                                     label = { Text(if (mins == 0) strings.examUntimed else strings.examMinutesLabel(mins)) }
                                 )
                             }
                         }
 
-                        // Question count + Feedback mode
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("${strings.quizQuestionCount}:", style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                text = "${strings.quizQuestionCount}:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             listOf(5, 8, 12).forEach { cnt ->
                                 FilterChip(
                                     selected = questionCount == cnt,
                                     onClick = { questionCount = cnt },
+                                    colors = chipColors,
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
                                     label = { Text("$cnt") }
                                 )
                             }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("${strings.examFeedbackLabel}:", style = MaterialTheme.typography.labelLarge)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "${strings.examFeedbackLabel}:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             FilterChip(
                                 selected = feedbackMode == ExamFeedbackMode.IMMEDIATE,
                                 onClick = { feedbackMode = ExamFeedbackMode.IMMEDIATE },
+                                colors = chipColors,
+                                shape = RoundedCornerShape(ScholarRadius.sm),
                                 label = { Text(strings.examFeedbackImmediate, style = MaterialTheme.typography.labelSmall) }
                             )
                             FilterChip(
                                 selected = feedbackMode == ExamFeedbackMode.END_OF_EXAM,
                                 onClick = { feedbackMode = ExamFeedbackMode.END_OF_EXAM },
+                                colors = chipColors,
+                                shape = RoundedCornerShape(ScholarRadius.sm),
                                 label = { Text(strings.examFeedbackEnd, style = MaterialTheme.typography.labelSmall) }
                             )
                         }
-
-                        Button(
-                            onClick = {
-                                if (selectedSubjectId.isNotBlank()) {
-                                    onStartTimedExam(selectedSubjectId, questionCount, difficulty, timerMinutes, feedbackMode, false)
-                                }
-                            },
-                            enabled = selectedSubjectId.isNotBlank() && !examState.isGenerating,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("exam_lab_start_button")
-                        ) {
-                            if (examState.isGenerating) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                                Spacer(Modifier.width(8.dp))
-                                Text(strings.generatingWithAi, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            } else {
-                                Icon(Icons.Rounded.Timer, contentDescription = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text(strings.examStartTimed, fontWeight = FontWeight.Bold)
-                            }
-                        }
-
-                        if (weakCountForSubject > 0 && selectedSubjectId.isNotBlank()) {
-                            FilledTonalButton(
-                                onClick = {
-                                    onStartTimedExam(selectedSubjectId, 6, ExamDifficulty.MEDIUM, 10, ExamFeedbackMode.IMMEDIATE, true)
-                                },
-                                enabled = !examState.isGenerating,
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("exam_lab_practice_weak_button")
-                            ) {
-                                Icon(Icons.Rounded.WarningAmber, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("${strings.examPracticeWeakTopics} ($weakCountForSubject)")
-                            }
-                        }
                     }
+                }
+            }
+
+            if (examState.isGenerating) {
+                item {
+                    ScholarLoadingState(label = strings.generatingWithAi)
                 }
             }
 
@@ -363,43 +512,63 @@ private fun TimedExamLabPane(
             }
         } else {
             val quiz = examState.quiz
-            // Active Exam Timer Bar
+            // Active Exam Obsidian Countdown Banner
             item {
                 val urgent = examState.timerMinutes > 0 && examState.remainingSeconds in 1..60 && !examState.submitted
                 Surface(
-                    color = if (urgent) ErrorCoral.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                    shape = RoundedCornerShape(16.dp),
+                    color = if (urgent) MaterialTheme.colorScheme.error else semantic.obsidianSurface,
+                    shape = RoundedCornerShape(ScholarRadius.md),
+                    border = BorderStroke(
+                        1.dp,
+                        if (urgent) MaterialTheme.colorScheme.error
+                        else semantic.brassOnDark.copy(alpha = 0.55f)
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(ScholarSpacing.md),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(quiz.quizTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = quiz.quizTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (urgent) MaterialTheme.colorScheme.onError else semantic.onObsidian
+                            )
                             if (examState.timedOut) {
-                                Text(strings.examTimeUp, style = MaterialTheme.typography.labelSmall, color = ErrorCoral)
+                                Text(
+                                    text = strings.examTimeUp,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = semantic.brassOnDark
+                                )
                             }
                         }
                         if (examState.timerMinutes > 0 && !examState.submitted) {
                             val mins = examState.remainingSeconds / 60
                             val secs = examState.remainingSeconds % 60
                             Surface(
-                                color = if (urgent) ErrorCoral else MaterialTheme.colorScheme.primary,
-                                shape = RoundedCornerShape(10.dp)
+                                color = if (urgent) MaterialTheme.colorScheme.onError.copy(alpha = 0.2f)
+                                else semantic.brassOnDark,
+                                shape = RoundedCornerShape(ScholarRadius.xs)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Timer, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        Icons.Rounded.Timer,
+                                        contentDescription = null,
+                                        tint = if (urgent) MaterialTheme.colorScheme.onError else semantic.obsidianSurface,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                     Text(
                                         text = "%02d:%02d".format(mins, secs),
                                         fontFamily = MonoFontFamily,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimary
+                                        color = if (urgent) MaterialTheme.colorScheme.onError else semantic.obsidianSurface
                                     )
                                 }
                             }
@@ -413,15 +582,17 @@ private fun TimedExamLabPane(
                 item {
                     val total = quiz.questions.size.coerceAtLeast(1)
                     val pct = (examState.score * 100) / total
-                    Card(
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.5.dp, if (pct >= 70) SuccessGreen else ErrorCoral),
+                    val passed = pct >= 70
+                    val borderAccent = if (passed) semantic.success else MaterialTheme.colorScheme.error
+                    Surface(
+                        shape = RoundedCornerShape(ScholarRadius.md),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.25.dp, borderAccent.copy(alpha = 0.55f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            modifier = Modifier.padding(ScholarSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -431,9 +602,13 @@ private fun TimedExamLabPane(
                                 Text(
                                     text = strings.quizScoreTitle(examState.score, total, pct),
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
-                                OutlinedButton(onClick = onResetTimedExam) {
+                                OutlinedButton(
+                                    onClick = onResetTimedExam,
+                                    shape = RoundedCornerShape(ScholarRadius.sm)
+                                ) {
                                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(strings.retakeQuiz)
@@ -448,14 +623,15 @@ private fun TimedExamLabPane(
                                 Text(
                                     text = strings.examWeakTopicsFound,
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = ErrorCoral,
+                                    color = MaterialTheme.colorScheme.error,
                                     fontWeight = FontWeight.Bold
                                 )
                                 weakTopics.forEach { (topic, pair) ->
                                     val acc = (pair.first * 100) / pair.second.coerceAtLeast(1)
                                     Text(
                                         text = "• $topic (${pair.first}/${pair.second} — $acc%)",
-                                        style = MaterialTheme.typography.bodySmall
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -464,20 +640,26 @@ private fun TimedExamLabPane(
                             if (subjId.isNotBlank()) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
                                 ) {
                                     FilledTonalButton(
                                         onClick = {
                                             onStartTimedExam(subjId, 6, ExamDifficulty.MEDIUM, 10, ExamFeedbackMode.IMMEDIATE, true)
                                         },
-                                        modifier = Modifier.weight(1f)
+                                        shape = RoundedCornerShape(ScholarRadius.sm),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(ScholarSizes.buttonHeight)
                                     ) {
                                         Text(strings.examPracticeWeakTopics, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     Button(
                                         onClick = { onGenerateRevisionPlan(subjId) },
                                         enabled = !examState.isGeneratingRevisionPlan,
-                                        modifier = Modifier.weight(1f)
+                                        shape = RoundedCornerShape(ScholarRadius.sm),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(ScholarSizes.buttonHeight)
                                     ) {
                                         Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
@@ -488,13 +670,24 @@ private fun TimedExamLabPane(
 
                             if (!examState.revisionPlanText.isNullOrBlank()) {
                                 Surface(
-                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
-                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
+                                    border = studioHairlineBorder(0.6f),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(strings.examRevisionPlanTitle, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                                        Text(examState.revisionPlanText, style = MaterialTheme.typography.bodySmall)
+                                    Column(
+                                        modifier = Modifier.padding(ScholarSpacing.sm),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = strings.examRevisionPlanTitle,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = examState.revisionPlanText,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
                                     }
                                 }
                             }
@@ -520,15 +713,15 @@ private fun TimedExamLabPane(
                 item {
                     Button(
                         onClick = onSubmitTimedExam,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(ScholarRadius.sm),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(50.dp)
                             .testTag("exam_lab_submit_button")
                     ) {
-                        Icon(Icons.Rounded.CheckCircle, contentDescription = null)
+                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(strings.submitQuiz, fontWeight = FontWeight.Bold)
+                        Text(strings.submitQuiz, style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -543,6 +736,7 @@ private fun Sm2SpacedRepetitionPane(
     subjects: List<StudySubject>,
     onRateCard: (String, RecallQuality) -> Unit
 ) {
+    val semantic = MaterialTheme.scholarColors
     val now = remember(flashcards) { System.currentTimeMillis() }
     val dueCards = remember(flashcards, now) {
         flashcards.filter { Sm2Scheduler.isDue(it.nextReviewAtMillis, now) }
@@ -551,7 +745,11 @@ private fun Sm2SpacedRepetitionPane(
 
     if (deck.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(strings.noSubjectsHint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ScholarEmptyState(
+                icon = Icons.Rounded.Style,
+                title = strings.toolsTabFlashcards,
+                subtitle = strings.noSubjectsHint
+            )
         }
         return
     }
@@ -562,63 +760,128 @@ private fun Sm2SpacedRepetitionPane(
 
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)
     ) {
         Surface(
-            color = if (dueCards.isNotEmpty()) MaterialTheme.colorScheme.primaryContainer else SuccessGreen.copy(alpha = 0.16f),
-            shape = RoundedCornerShape(14.dp),
+            color = if (dueCards.isNotEmpty()) MaterialTheme.colorScheme.surface else semantic.successContainer.copy(alpha = 0.65f),
+            shape = RoundedCornerShape(ScholarRadius.md),
+            border = studioHairlineBorder(0.72f),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier.padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.sm),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
                     text = if (dueCards.isNotEmpty()) strings.sm2DueToday(dueCards.size) else strings.sm2AllCaughtUp,
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = if (dueCards.isNotEmpty()) MaterialTheme.colorScheme.onSurface else semantic.onSuccessContainer
                 )
                 if (subjectName.isNotBlank()) {
-                    Text(subjectName, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    ScholarStatusBadge(
+                        label = subjectName,
+                        tone = ScholarBadgeTone.PRIMARY
+                    )
                 }
             }
         }
 
-        Card(
+        // Luxury Ruled Archival Index Flashcard
+        Surface(
             onClick = { flipped = !flipped },
-            shape = RoundedCornerShape(22.dp),
-            border = studioHairlineBorder(),
-            colors = CardDefaults.cardColors(
-                containerColor = if (flipped) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface
+            shape = RoundedCornerShape(ScholarRadius.lg),
+            border = BorderStroke(
+                width = 1.25.dp,
+                color = if (flipped) semantic.brassAccent.copy(alpha = 0.65f)
+                else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
             ),
-            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            color = if (flipped) semantic.obsidianSurface else MaterialTheme.colorScheme.surface,
+            shadowElevation = 2.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(250.dp)
+                .height(276.dp)
                 .testTag("sm2_flashcard_surface")
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(22.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Top Burnished Brass / Oxford Cobalt Index Rule
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .background(
+                            if (flipped) semantic.brassOnDark else MaterialTheme.colorScheme.primary
+                        )
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = ScholarSpacing.md, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (flipped) currentCard.back else currentCard.front,
-                        style = if (flipped) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleLarge,
-                        fontWeight = if (flipped) FontWeight.Normal else FontWeight.Bold
+                        text = if (flipped) "ANSWER • الإجابة" else "PROMPT • السؤال",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                        fontWeight = FontWeight.Bold,
+                        color = if (flipped) semantic.brassOnDark else MaterialTheme.colorScheme.primary
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Text(
+                        text = "SM-2",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                        color = if (flipped) semantic.onObsidianMuted else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(
+                            if (flipped) semantic.obsidianBorder.copy(alpha = 0.8f)
+                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(ScholarSpacing.lg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)
                     ) {
-                        Icon(Icons.Rounded.Flip, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(strings.tapToFlip, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = if (flipped) currentCard.back else currentCard.front,
+                            style = if (flipped) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleLarge,
+                            fontWeight = if (flipped) FontWeight.Medium else FontWeight.Bold,
+                            color = if (flipped) semantic.onObsidian else MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center
+                        )
+                        Surface(
+                            color = if (flipped) semantic.obsidianSurfaceElevated else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(ScholarRadius.xs)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Flip,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = if (flipped) semantic.brassOnDark else MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = strings.tapToFlip,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (flipped) semantic.onObsidianMuted else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -627,13 +890,13 @@ private fun Sm2SpacedRepetitionPane(
         // 4 SM-2 Recall Quality Buttons (Again / Hard / Good / Easy)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
         ) {
             val qualities = listOf(
-                Triple(RecallQuality.AGAIN, strings.sm2Again, ErrorCoral),
-                Triple(RecallQuality.HARD, strings.sm2Hard, MaterialTheme.colorScheme.tertiary),
+                Triple(RecallQuality.AGAIN, strings.sm2Again, MaterialTheme.colorScheme.error),
+                Triple(RecallQuality.HARD, strings.sm2Hard, semantic.warning),
                 Triple(RecallQuality.GOOD, strings.sm2Good, MaterialTheme.colorScheme.primary),
-                Triple(RecallQuality.EASY, strings.sm2Easy, SuccessGreen)
+                Triple(RecallQuality.EASY, strings.sm2Easy, semantic.success)
             )
             qualities.forEach { (q, label, tint) ->
                 val preview = remember(currentCard.id, q) {
@@ -649,16 +912,22 @@ private fun Sm2SpacedRepetitionPane(
                         flipped = false
                         onRateCard(currentCard.id, q)
                     },
-                    border = BorderStroke(1.dp, tint.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, tint.copy(alpha = 0.5f)),
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(ScholarRadius.sm),
                     modifier = Modifier
                         .weight(1f)
-                        .height(58.dp)
+                        .height(60.dp)
                         .testTag("sm2_rate_${q.name.lowercase()}")
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(label, style = MaterialTheme.typography.labelMedium, color = tint, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = tint,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
                         Text(
                             text = strings.sm2NextReviewDays(preview.intervalDays),
                             style = MaterialTheme.typography.labelSmall,
@@ -680,71 +949,74 @@ private fun WeakTopicsAnalyticsPane(
     onPracticeWeakForSubject: (String) -> Unit,
     onOpenSubject: (StudySubject) -> Unit
 ) {
+    val semantic = MaterialTheme.scholarColors
     if (topicMastery.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(24.dp)
-            ) {
-                Icon(Icons.Rounded.Insights, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(44.dp))
-                Text(strings.analyticsNoData, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            ScholarEmptyState(
+                icon = Icons.Rounded.Insights,
+                title = strings.toolsTabAnalytics,
+                subtitle = strings.analyticsNoData
+            )
         }
         return
     }
 
     LazyColumn(
-        contentPadding = PaddingValues(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(bottom = ScholarSpacing.xl),
+        verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm),
         modifier = Modifier.fillMaxSize()
     ) {
         items(topicMastery, key = { it.id }) { tm ->
             val pct = tm.accuracyPercent
             val isWeak = pct < 70
             val subject = subjects.firstOrNull { it.id == tm.subjectId }
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, (if (isWeak) ErrorCoral else SuccessGreen).copy(alpha = 0.4f)),
+            val statusColor = if (isWeak) MaterialTheme.colorScheme.error else semantic.success
+
+            Surface(
+                shape = RoundedCornerShape(ScholarRadius.md),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, statusColor.copy(alpha = 0.3f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.padding(ScholarSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(tm.topicLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = tm.topicLabel,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                             if (subject != null) {
-                                Text(subject.title, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = subject.title,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
-                        Surface(
-                            color = (if (isWeak) ErrorCoral else SuccessGreen).copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(999.dp)
-                        ) {
-                            Text(
-                                text = "$pct% • ${if (isWeak) strings.analyticsWeakBadge else strings.analyticsMasteredBadge}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isWeak) ErrorCoral else SuccessGreen,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
+                        Spacer(Modifier.width(ScholarSpacing.xs))
+                        ScholarStatusBadge(
+                            label = "$pct% • ${if (isWeak) strings.analyticsWeakBadge else strings.analyticsMasteredBadge}",
+                            tone = if (isWeak) ScholarBadgeTone.ERROR else ScholarBadgeTone.SUCCESS
+                        )
                     }
 
                     LinearProgressIndicator(
                         progress = { pct / 100f },
-                        color = if (isWeak) ErrorCoral else SuccessGreen,
+                        color = statusColor,
+                        trackColor = statusColor.copy(alpha = 0.14f),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(7.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(ScholarRadius.pill))
                     )
 
                     Row(
@@ -755,14 +1027,16 @@ private fun WeakTopicsAnalyticsPane(
                         Text(
                             text = "${tm.correctCount} / ${tm.totalCount}",
                             style = MaterialTheme.typography.labelSmall,
+                            fontFamily = MonoFontFamily,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
                             if (subject != null) {
                                 OutlinedButton(
                                     onClick = { onOpenSubject(subject) },
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier.heightIn(min = 48.dp)
+                                    modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
                                 ) {
                                     Text(strings.homeContinueLearning, style = MaterialTheme.typography.labelSmall)
                                 }
@@ -770,8 +1044,9 @@ private fun WeakTopicsAnalyticsPane(
                             if (isWeak) {
                                 FilledTonalButton(
                                     onClick = { onPracticeWeakForSubject(tm.subjectId) },
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier.heightIn(min = 48.dp)
+                                    modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
                                 ) {
                                     Text(strings.examPracticeWeakTopics, style = MaterialTheme.typography.labelSmall)
                                 }

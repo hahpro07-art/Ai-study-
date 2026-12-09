@@ -101,8 +101,8 @@ import com.example.domain.rag.PdfCitation
 import com.example.domain.rag.PdfSourceAnchor
 import com.example.domain.rag.RagRetriever
 import com.example.domain.voice.CloudTtsResult
-import com.example.ui.theme.ErrorCoral
-import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.ActiveQuizUiState
 import com.example.ui.viewmodel.AutonomousTutorUiState
@@ -214,6 +214,7 @@ fun StudyModesPane(
 
     var showModePickerMenu by remember { mutableStateOf(false) }
     var showScopePickerMenu by remember { mutableStateOf(false) }
+    var showTopicFilterDrawer by remember { mutableStateOf(false) }
     val activeModeLabel = remember(activeMode, modeLabels) {
         modeLabels.firstOrNull { it.first == activeMode }?.second ?: strings.modeExplain
     }
@@ -221,63 +222,55 @@ fun StudyModesPane(
         if (scopeFileId == null) strings.allFilesUnified
         else pdfFiles.firstOrNull { it.id == scopeFileId }?.displayName ?: strings.allFilesUnified
     }
+    val isArLang = language == AppLanguage.AR
 
     Column(modifier = modifier.fillMaxSize()) {
-        // ULTRA-SLIM 36dp GROUPED STUDY MODE + FILE SCOPE BAR (replaces 2 tall chip rows!)
+        // 1. ERGONOMIC 1-TAP STUDY MODE SWITCHER + ALL-11-MODES PICKER
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // 1. Grouped 11-Study-Modes Selector Button
-            Box(modifier = Modifier.weight(1f)) {
+            // "All 11 Modes" Compact Menu Button (preserves study_mode_grouped_picker_button & dropdown tags)
+            Box {
                 Surface(
                     shape = RoundedCornerShape(9.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
                     border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                     modifier = Modifier
-                        .fillMaxWidth()
                         .clip(RoundedCornerShape(9.dp))
                         .clickable { showModePickerMenu = true }
                         .testTag("study_mode_grouped_picker_button")
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(
-                                imageVector = when (activeMode) {
-                                    StudyMode.WHITEBOARD -> Icons.Rounded.RecordVoiceOver
-                                    StudyMode.EXPLAIN_3D -> Icons.Rounded.ViewInAr
-                                    else -> Icons.Rounded.AutoAwesome
-                                },
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = activeModeLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1
-                            )
-                        }
+                        Icon(
+                            imageVector = when (activeMode) {
+                                StudyMode.WHITEBOARD -> Icons.Rounded.RecordVoiceOver
+                                StudyMode.EXPLAIN_3D -> Icons.Rounded.ViewInAr
+                                else -> Icons.Rounded.AutoAwesome
+                            },
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = activeModeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1
+                        )
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                 }
@@ -309,80 +302,319 @@ fun StudyModesPane(
                 }
             }
 
-            // 2. Compact File Scope Selector Button (when > 1 PDF)
-            if (pdfFiles.size > 1) {
-                Box {
+            // Direct 1-Tap Horizontal Pill Bar for Quick Mode Switching (No Dropdown Hunting!)
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                modeLabels.forEach { (mode, label) ->
+                    val isSelected = activeMode == mode
                     Surface(
-                        shape = RoundedCornerShape(9.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = studioHairlineBorder(0.6f),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(9.dp))
-                            .clickable { showScopePickerMenu = true }
-                            .testTag("study_scope_grouped_picker_button")
+                        onClick = { onSelectMode(mode) },
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
                     ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. STICKY ACTION & SCOPE DOCK (Generate button stays pinned and never scrolls away!)
+        if (activeMode != StudyMode.WHITEBOARD) {
+            val hasExistingResult = when (activeMode) {
+                StudyMode.QUIZ -> activeQuiz.quiz != null
+                StudyMode.FLASHCARDS -> flashcards.isNotEmpty()
+                else -> savedArtifact != null
+            }
+            val supportsWholeDocScope = com.example.domain.intelligence.WholeDocumentStudyEngine
+                .supportsMultiStageWholeCoverage(activeMode)
+            val scopedMainTopics = remember(availableTopics, scopeFileId) {
+                if (scopeFileId == null) emptyList()
+                else availableTopics.filter { it.documentId == scopeFileId && it.level == 0 }
+                    .sortedBy { it.orderIndex }
+            }
+            val scopeBadgeText = when (selectedStudyTopicIds.size) {
+                0 -> if (isArLang) "النطاق: الملف بالكامل" else "Scope: Entire PDF"
+                1 -> if (isArLang) "النطاق: موضوع واحد" else "Scope: 1 topic"
+                else -> if (isArLang) "النطاق: ${selectedStudyTopicIds.size} مواضيع" else "Scope: ${selectedStudyTopicIds.size} topics"
+            }
+
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        // Left: Scope & Topic Filter Toggle + File Picker + Model Pill
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.FolderOpen,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(14.dp)
-                            )
+                            // File Scope Selector (when > 1 PDF)
+                            if (pdfFiles.size > 1) {
+                                Box {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        border = studioHairlineBorder(0.6f),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { showScopePickerMenu = true }
+                                            .testTag("study_scope_grouped_picker_button")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.FolderOpen,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.secondary,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = activeScopeLabel.take(12),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
+                                    }
+
+                                    DropdownMenu(
+                                        expanded = showScopePickerMenu,
+                                        onDismissRequest = { showScopePickerMenu = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    strings.allFilesUnified,
+                                                    fontWeight = if (scopeFileId == null) FontWeight.Bold else FontWeight.Normal
+                                                )
+                                            },
+                                            trailingIcon = if (scopeFileId == null) {
+                                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                            } else null,
+                                            onClick = {
+                                                onSelectScopeFile(null)
+                                                showScopePickerMenu = false
+                                            }
+                                        )
+                                        pdfFiles.forEach { file ->
+                                            val isSelected = scopeFileId == file.id
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        file.displayName,
+                                                        maxLines = 1,
+                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                                    )
+                                                },
+                                                trailingIcon = if (isSelected) {
+                                                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                                } else null,
+                                                onClick = {
+                                                    onSelectScopeFile(file.id)
+                                                    showScopePickerMenu = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Collapsible Topic Scope Filter Pill
+                            if (supportsWholeDocScope && scopeFileId != null) {
+                                Surface(
+                                    onClick = { showTopicFilterDrawer = !showTopicFilterDrawer },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (selectedStudyTopicIds.isNotEmpty() || showTopicFilterDrawer) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    modifier = Modifier.testTag("study_scope_indicator_label")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = if (scopedMainTopics.isNotEmpty()) "$scopeBadgeText ▾" else scopeBadgeText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.secondary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            } else {
+                                Text(
+                                    text = selectedModel.shortLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable(onClick = onOpenAiEngineClick)
+                                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.width(8.dp))
+
+                        // Right: Pinned Primary Generate / Regenerate Button
+                        Button(
+                            onClick = { onGenerateMode(focusTopic, quizCount, hasExistingResult) },
+                            enabled = !isGenerating && hasFiles,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .height(36.dp)
+                                .testTag("generate_study_mode_button")
+                        ) {
+                            if (isGenerating) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = when (activeMode) {
+                                        StudyMode.EXPLAIN_3D -> Icons.Rounded.ViewInAr
+                                        else -> Icons.Rounded.AutoAwesome
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(5.dp))
                             Text(
-                                text = activeScopeLabel.take(14),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp)
+                                text = when (activeMode) {
+                                    StudyMode.QUIZ -> strings.generateQuiz
+                                    StudyMode.FLASHCARDS -> strings.generateFlashcards
+                                    else -> if (savedArtifact != null) strings.regenerate else strings.generateNow
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
 
-                    DropdownMenu(
-                        expanded = showScopePickerMenu,
-                        onDismissRequest = { showScopePickerMenu = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = {
+                    // Mode-specific inline parameters (Focus input for 3D/Comparison, or Question Count for Quiz)
+                    if (activeMode == StudyMode.COMPARISON || activeMode == StudyMode.EXPLAIN_3D) {
+                        OutlinedTextField(
+                            value = focusTopic,
+                            onValueChange = { focusTopic = it },
+                            placeholder = {
                                 Text(
-                                    strings.allFilesUnified,
-                                    fontWeight = if (scopeFileId == null) FontWeight.Bold else FontWeight.Normal
+                                    if (activeMode == StudyMode.EXPLAIN_3D) strings.explain3DFocusHint
+                                    else strings.comparisonFocusHint,
+                                    style = MaterialTheme.typography.bodySmall
                                 )
                             },
-                            trailingIcon = if (scopeFileId == null) {
-                                { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                            } else null,
-                            onClick = {
-                                onSelectScopeFile(null)
-                                showScopePickerMenu = false
-                            }
+                            singleLine = true,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (activeMode == StudyMode.EXPLAIN_3D) Icons.Rounded.ViewInAr
+                                    else Icons.Rounded.CompareArrows,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("study_mode_focus_input")
                         )
-                        pdfFiles.forEach { file ->
-                            val isSelected = scopeFileId == file.id
-                            DropdownMenuItem(
-                                text = {
+                    }
+
+                    if (activeMode == StudyMode.QUIZ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(strings.quizQuestionCount, style = MaterialTheme.typography.labelSmall)
+                            listOf(5, 8, 12).forEach { count ->
+                                FilterChip(
+                                    selected = quizCount == count,
+                                    onClick = { quizCount = count },
+                                    label = { Text("$count", style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                    }
+
+                    // Progressive-Disclosure Topic Filter Row (expands on tap or when a topic is active)
+                    AnimatedVisibility(
+                        visible = supportsWholeDocScope && scopeFileId != null &&
+                            scopedMainTopics.isNotEmpty() &&
+                            (showTopicFilterDrawer || selectedStudyTopicIds.isNotEmpty())
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = selectedStudyTopicIds.isEmpty(),
+                                onClick = onClearStudyTopicSelection,
+                                label = {
                                     Text(
-                                        file.displayName,
-                                        maxLines = 1,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                        if (isArLang) "الملف بالكامل" else "Entire PDF",
+                                        style = MaterialTheme.typography.labelSmall
                                     )
                                 },
-                                trailingIcon = if (isSelected) {
-                                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                                } else null,
-                                onClick = {
-                                    onSelectScopeFile(file.id)
-                                    showScopePickerMenu = false
-                                }
+                                modifier = Modifier.testTag("study_scope_entire_pdf_chip")
                             )
+                            scopedMainTopics.forEach { topic ->
+                                val isPicked = topic.topicId in selectedStudyTopicIds
+                                FilterChip(
+                                    selected = isPicked,
+                                    onClick = { onToggleStudyTopicSelection(topic.topicId) },
+                                    label = {
+                                        Text(
+                                            text = topic.title.take(28),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("study_scope_topic_chip_${topic.topicId}")
+                                )
+                            }
                         }
                     }
                 }
@@ -424,181 +656,12 @@ fun StudyModesPane(
             emptyList()
         }
 
-        // Main Mode Content
+        // Main Mode Content (Clean & Focused — no duplicate mode header!)
         LazyColumn(
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.weight(1f)
         ) {
-            // Mode Header & Generate CTA (Autonomous Private Tutor has its own dedicated studio controls)
-            if (activeMode != StudyMode.WHITEBOARD) {
-                item {
-                    val activeLabel = modeLabels.first { it.first == activeMode }.second
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = activeLabel,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "${strings.geminiEngineBadge} • ${selectedModel.displayName}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable(onClick = onOpenAiEngineClick)
-                                        .padding(vertical = 2.dp)
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            val hasExistingResult = when (activeMode) {
-                                StudyMode.QUIZ -> activeQuiz.quiz != null
-                                StudyMode.FLASHCARDS -> flashcards.isNotEmpty()
-                                else -> savedArtifact != null
-                            }
-                            Button(
-                                onClick = { onGenerateMode(focusTopic, quizCount, hasExistingResult) },
-                                enabled = !isGenerating && hasFiles,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("generate_study_mode_button")
-                            ) {
-                                if (isGenerating) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = when (activeMode) {
-                                            StudyMode.EXPLAIN_3D -> Icons.Rounded.ViewInAr
-                                            else -> Icons.Rounded.AutoAwesome
-                                        },
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    when (activeMode) {
-                                        StudyMode.QUIZ -> strings.generateQuiz
-                                        StudyMode.FLASHCARDS -> strings.generateFlashcards
-                                        else -> if (savedArtifact != null) strings.regenerate else strings.generateNow
-                                    }
-                                )
-                            }
-                        }
-
-                        if (activeMode == StudyMode.COMPARISON || activeMode == StudyMode.EXPLAIN_3D) {
-                            OutlinedTextField(
-                                value = focusTopic,
-                                onValueChange = { focusTopic = it },
-                                placeholder = {
-                                    Text(
-                                        if (activeMode == StudyMode.EXPLAIN_3D) strings.explain3DFocusHint
-                                        else strings.comparisonFocusHint
-                                    )
-                                },
-                                singleLine = true,
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = if (activeMode == StudyMode.EXPLAIN_3D) Icons.Rounded.ViewInAr
-                                        else Icons.Rounded.CompareArrows,
-                                        contentDescription = null
-                                    )
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("study_mode_focus_input")
-                            )
-                        }
-
-                        if (activeMode == StudyMode.QUIZ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(strings.quizQuestionCount, style = MaterialTheme.typography.labelLarge)
-                                listOf(5, 8, 12).forEach { count ->
-                                    FilterChip(
-                                        selected = quizCount == count,
-                                        onClick = { quizCount = count },
-                                        label = { Text("$count") }
-                                    )
-                                }
-                            }
-                        }
-
-                        // Explicit Study Scope Strip (Entire PDF vs Single Topic vs Selected Topics)
-                        val supportsWholeDocScope = com.example.domain.intelligence.WholeDocumentStudyEngine
-                            .supportsMultiStageWholeCoverage(activeMode)
-                        val scopedMainTopics = remember(availableTopics, scopeFileId) {
-                            if (scopeFileId == null) emptyList()
-                            else availableTopics.filter { it.documentId == scopeFileId && it.level == 0 }
-                                .sortedBy { it.orderIndex }
-                        }
-                        if (supportsWholeDocScope && scopeFileId != null) {
-                            val isArLang = language == AppLanguage.AR
-                            val scopeBadgeText = when (selectedStudyTopicIds.size) {
-                                0 -> if (isArLang) "النطاق: الملف بالكامل (جميع المواضيع والصفحات بالترتيب)" else "Scope: Entire PDF (all topics & pages in order)"
-                                1 -> if (isArLang) "النطاق: موضوع واحد محدد فقط" else "Scope: Single selected topic only"
-                                else -> if (isArLang) "النطاق: ${selectedStudyTopicIds.size} مواضيع محددة" else "Scope: ${selectedStudyTopicIds.size} selected topics"
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = scopeBadgeText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.secondary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.testTag("study_scope_indicator_label")
-                                )
-                                if (scopedMainTopics.isNotEmpty()) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        FilterChip(
-                                            selected = selectedStudyTopicIds.isEmpty(),
-                                            onClick = onClearStudyTopicSelection,
-                                            label = {
-                                                Text(
-                                                    if (isArLang) "الملف بالكامل" else "Entire PDF",
-                                                    style = MaterialTheme.typography.labelSmall
-                                                )
-                                            },
-                                            modifier = Modifier.testTag("study_scope_entire_pdf_chip")
-                                        )
-                                        scopedMainTopics.forEach { topic ->
-                                            val isPicked = topic.topicId in selectedStudyTopicIds
-                                            FilterChip(
-                                                selected = isPicked,
-                                                onClick = { onToggleStudyTopicSelection(topic.topicId) },
-                                                label = {
-                                                    Text(
-                                                        text = topic.title.take(28),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        maxLines = 1
-                                                    )
-                                                },
-                                                modifier = Modifier.testTag("study_scope_topic_chip_${topic.topicId}")
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
 
             if (!errorMessage.isNullOrBlank()) {
                 item {
@@ -775,7 +838,37 @@ fun StudyModesPane(
                                 }
                             }
                         } else {
-                            // Virtualized block-level rendering: Compose only lays out the ~6-10 visible blocks!
+                            if (preparedProseBlocks.size > 1) {
+                                item(key = "prose_idea_count_${activeMode.name}") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = if (isArLang) "الأفكار والمحاور المنظمة" else "Structured Study Ideas",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = MaterialTheme.colorScheme.secondaryContainer
+                                        ) {
+                                            Text(
+                                                text = if (isArLang) "${preparedProseBlocks.size} بطاقات أفكار" else "${preparedProseBlocks.size} Idea Cards",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            // Virtualized block-level rendering: Each block is a distinct numbered Idea Card!
                             itemsIndexed(
                                 items = preparedProseBlocks,
                                 key = { idx, _ -> "prose_${activeMode.name}_b_$idx" }
@@ -783,10 +876,35 @@ fun StudyModesPane(
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surface,
-                                    border = studioHairlineBorder(0.6f),
+                                    border = studioHairlineBorder(0.65f),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+                                            ) {
+                                                Text(
+                                                    text = String.format("%02d", idx + 1),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = if (isArLang) "محور الفكرة ${idx + 1}" else "Idea Block ${idx + 1}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                         BilingualEducationalBlockItem(
                                             prepared = preparedBlock,
                                             language = language,
@@ -844,10 +962,12 @@ fun StudyModesPane(
                             item {
                                 val total = quiz.questions.size.coerceAtLeast(1)
                                 val pct = (activeQuiz.score * 100) / total
+                                val semantic = MaterialTheme.scholarColors
                                 Surface(
-                                    color = if (pct >= 70) SuccessGreen.copy(alpha = 0.16f)
+                                    color = if (pct >= 70) semantic.successContainer
                                     else MaterialTheme.colorScheme.secondaryContainer,
-                                    shape = RoundedCornerShape(16.dp),
+                                    shape = RoundedCornerShape(ScholarRadius.md),
+                                    border = studioHairlineBorder(0.65f),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
@@ -858,7 +978,8 @@ fun StudyModesPane(
                                         Text(
                                             text = strings.quizScoreTitle(activeQuiz.score, total, pct),
                                             style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (pct >= 70) semantic.onSuccessContainer else MaterialTheme.colorScheme.onSecondaryContainer
                                         )
                                         OutlinedButton(onClick = onResetQuiz) {
                                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -913,9 +1034,9 @@ fun StudyModesPane(
                         }
                         items(quizResults, key = { it.id }) { res ->
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(ScholarRadius.sm),
                                 color = MaterialTheme.colorScheme.surface,
-                                tonalElevation = 1.dp,
+                                border = studioHairlineBorder(0.72f),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -934,7 +1055,7 @@ fun StudyModesPane(
                                     Text(
                                         text = "${res.percentage}%",
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = if (res.percentage >= 70) SuccessGreen else MaterialTheme.colorScheme.secondary,
+                                        color = if (res.percentage >= 70) MaterialTheme.scholarColors.success else MaterialTheme.colorScheme.secondary,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
@@ -1244,10 +1365,11 @@ fun QuizQuestionCard(
         }
     }
 
+    val semantic = MaterialTheme.scholarColors
     Card(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(ScholarRadius.md),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = if (showResult) BorderStroke(1.5.dp, if (isRight) SuccessGreen else ErrorCoral) else studioHairlineBorder(),
+        border = if (showResult) BorderStroke(1.5.dp, if (isRight) semantic.success else MaterialTheme.colorScheme.error) else studioHairlineBorder(0.75f),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -1289,7 +1411,7 @@ fun QuizQuestionCard(
                     Text(
                         text = if (isRight) strings.quizCorrect else strings.quizIncorrect,
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (isRight) SuccessGreen else ErrorCoral,
+                        color = if (isRight) semantic.success else MaterialTheme.colorScheme.error,
                         fontWeight = FontWeight.Bold
                     )
                 }

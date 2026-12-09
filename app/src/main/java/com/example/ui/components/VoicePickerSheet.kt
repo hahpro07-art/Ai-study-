@@ -50,7 +50,9 @@ import com.example.core.AppLanguage
 import com.example.domain.voice.AudioDiagnostics
 import com.example.domain.voice.LocalTtsEngineSummary
 import com.example.domain.voice.LocalTtsVoiceInfo
-import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.ScholarSizes
+import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
 import kotlin.math.roundToInt
 
@@ -142,7 +144,9 @@ fun VoicePickerSheet(
                     }
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.testTag("close_voice_picker_button")
+                        modifier = Modifier
+                            .size(ScholarSizes.minTouchTarget)
+                            .testTag("close_voice_picker_button")
                     ) {
                         Icon(Icons.Rounded.Close, contentDescription = if (isAr) "إغلاق" else "Close")
                     }
@@ -217,7 +221,7 @@ fun VoicePickerSheet(
             // Divider + System TTS Engines Section
             item(key = "system_tts_header") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HorizontalDivider()
+                    ScholarHairlineDivider()
                     Text(
                         text = if (isAr) "أصوات النظام المثبتة على الجهاز" else "Installed System Android TTS Voices",
                         style = MaterialTheme.typography.labelLarge,
@@ -320,7 +324,7 @@ fun VoicePickerSheet(
                             width = if (isSelected) 1.5.dp else 1.dp,
                             color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                         ),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(ScholarRadius.md),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onSelectVoice(voice) }
@@ -336,7 +340,7 @@ fun VoicePickerSheet(
                             Icon(
                                 imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.AutoMirrored.Rounded.VolumeUp,
                                 contentDescription = null,
-                                tint = if (isSelected) SuccessGreen else MaterialTheme.colorScheme.primary,
+                                tint = if (isSelected) MaterialTheme.scholarColors.success else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(22.dp)
                             )
                             Column(

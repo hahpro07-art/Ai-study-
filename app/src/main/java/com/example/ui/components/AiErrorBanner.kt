@@ -37,11 +37,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.AppLanguage
+import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.ScholarSizes
+import com.example.ui.theme.ScholarSpacing
 
 /**
- * Editorial Studio Error Card:
- * Replaces raw red error walls with a scannable, hairline-bordered diagnostic card
- * offering a 1-tap shortcut straight to Gemini AI Engine / API Key settings (and optional Retry).
+ * Quiet Intelligence Diagnostic Error Card:
+ * Calm, hairline-bordered error panel offering a 1-tap shortcut straight to
+ * AI Engine / API Key settings and optional Retry without visual clutter.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -68,26 +71,26 @@ fun AiActionableErrorCard(
     val body = lines.drop(1).joinToString("\n")
 
     Surface(
-        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
-        shape = RoundedCornerShape(18.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(ScholarRadius.md),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f)),
         modifier = modifier
             .fillMaxWidth()
             .testTag("ai_actionable_error_card")
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(ScholarSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
         ) {
             Row(
                 verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(
                     modifier = Modifier
                         .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(ScholarRadius.sm))
                         .background(MaterialTheme.colorScheme.error.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -95,7 +98,7 @@ fun AiActionableErrorCard(
                         imageVector = if (looksLikeTokenOrKeyIssue) Icons.Rounded.Key else Icons.Rounded.ErrorOutline,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
@@ -115,7 +118,7 @@ fun AiActionableErrorCard(
                         Text(
                             text = body,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f)
+                            color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.88f)
                         )
                     }
                 }
@@ -124,7 +127,7 @@ fun AiActionableErrorCard(
                     IconButton(
                         onClick = onDismiss,
                         modifier = Modifier
-                            .size(48.dp)
+                            .size(ScholarSizes.minTouchTarget)
                             .testTag("dismiss_error_banner_button")
                     ) {
                         Icon(
@@ -138,8 +141,8 @@ fun AiActionableErrorCard(
 
             if (onOpenAiEngineClick != null || onRetry != null) {
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     if (onOpenAiEngineClick != null) {
@@ -149,15 +152,15 @@ fun AiActionableErrorCard(
                                 containerColor = MaterialTheme.colorScheme.error,
                                 contentColor = MaterialTheme.colorScheme.onError
                             ),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(ScholarRadius.sm),
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
+                                .heightIn(min = ScholarSizes.buttonHeight)
                                 .testTag("error_open_ai_engine_button")
                         ) {
                             Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (isAr) "محرك Gemini / مفتاح API" else "AI Engine / API Key",
+                                text = if (isAr) "محرك الذكاء الاصطناعي / API" else "AI Engine / API Key",
                                 style = MaterialTheme.typography.labelLarge
                             )
                         }
@@ -166,10 +169,10 @@ fun AiActionableErrorCard(
                     if (onRetry != null) {
                         OutlinedButton(
                             onClick = onRetry,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                            shape = RoundedCornerShape(ScholarRadius.sm),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
+                                .heightIn(min = ScholarSizes.buttonHeight)
                                 .testTag("error_retry_button")
                         ) {
                             Icon(

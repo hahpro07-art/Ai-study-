@@ -49,7 +49,6 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.School
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.UploadFile
@@ -57,25 +56,22 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -84,12 +80,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -103,12 +100,29 @@ import com.example.domain.pdf.IngestionProgress
 import com.example.ui.components.AiActionableErrorCard
 import com.example.ui.components.GeminiModelUsageChip
 import com.example.ui.components.IngestionProgressCard
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import com.example.ui.components.ScholarArchitecturalMasthead
+import com.example.ui.components.ScholarAtelierMonogram
+import com.example.ui.components.ScholarBadgeTone
+import com.example.ui.components.ScholarFolioRingProgress
+import com.example.ui.components.ScholarHairlineDivider
+import com.example.ui.components.ScholarLoadingState
+import com.example.ui.components.ScholarSearchBar
+import com.example.ui.components.ScholarSectionHeader
+import com.example.ui.components.ScholarStatusBadge
 import com.example.ui.components.iconForKey
-import com.example.ui.theme.AcademicTealDeep
-import com.example.ui.theme.MidnightNavy
+import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.PlusJakartaSansFontFamily
-import com.example.ui.theme.ScholarAmberLight
+import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.ScholarSizes
+import com.example.ui.theme.ScholarSpacing
 import com.example.ui.theme.SubjectAccentColors
+import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.DataUiState
 
@@ -173,26 +187,27 @@ fun HomeDashboardScreen(
             }
 
             Column(modifier = Modifier.fillMaxSize()) {
-                // Offline status banner
+                // Offline status strip
                 AnimatedVisibility(visible = !isOnline) {
                     Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        color = MaterialTheme.scholarColors.warningContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = ScholarSpacing.md, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
                         ) {
                             Icon(
                                 Icons.Rounded.CloudOff,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                tint = MaterialTheme.scholarColors.onWarningContainer,
+                                modifier = Modifier.size(18.dp)
                             )
                             Text(
                                 text = strings.offlineBanner,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                                color = MaterialTheme.scholarColors.onWarningContainer
                             )
                         }
                     }
@@ -204,7 +219,7 @@ fun HomeDashboardScreen(
                         language = language,
                         onOpenAiEngineClick = onOpenAiEngineClick,
                         onDismiss = onDismissBanner,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        modifier = Modifier.padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.xs)
                     )
                 }
 
@@ -212,39 +227,47 @@ fun HomeDashboardScreen(
                     IngestionProgressCard(
                         strings = strings,
                         progress = ingestionProgress,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        modifier = Modifier.padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.xs)
                     )
                 }
 
                 Row(modifier = Modifier.fillMaxSize()) {
-                    // Main Dashboard Content
+                    // Main Dashboard Canvas
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(gridColumns),
-                        contentPadding = PaddingValues(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        contentPadding = PaddingValues(
+                            horizontal = if (isTablet) ScholarSpacing.xl else ScholarSpacing.md,
+                            vertical = ScholarSpacing.md
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md),
                         modifier = Modifier
-                            .weight(if (isTablet) 2.3f else 1f)
+                            .weight(if (isTablet) 2.4f else 1f)
                             .fillMaxHeight()
                     ) {
                         if (!isMaterialsOnlyMode) {
-                            // Hero Dashboard Banner + Primary Action Buttons
+                            // 1. Compact Studio Status & Quick-Resume Header (No duplicate buttons here)
                             item(span = { GridItemSpan(maxLineSpan) }) {
-                                DashboardHeroCard(
+                                val lastStudied = remember(subjects) {
+                                    subjects.firstOrNull { it.lastFileName.isNotBlank() && it.lastPageRead > 0 }
+                                        ?: subjects.firstOrNull()
+                                }
+                                ScholarStudioHeroCard(
                                     strings = strings,
+                                    language = language,
                                     subjectCount = subjects.size,
                                     totalFiles = totalFiles,
                                     overallProgress = avgProgress,
-                                    hasSubjects = subjects.isNotEmpty(),
-                                    onAddSubjectClick = onAddSubjectClick,
-                                    onAddPdfsToExistingClick = onAddPdfsToExistingClick
+                                    lastStudiedSubject = lastStudied,
+                                    onResumeSubject = onOpenSubject
                                 )
                             }
 
-                            // Editorial Studio 2x2 Bento Quick-Launch Grid
+                            // 2. Single-Row Ergonomic Tool Dock (Replaces the 3 stacked rows of giant cards)
                             item(span = { GridItemSpan(maxLineSpan) }) {
-                                SolvelyQuickActionsRow(
+                                ScholarStudioShortcutsGrid(
                                     strings = strings,
+                                    language = language,
                                     onQuickSnapSolve = onQuickSnapSolve,
                                     onQuickSmartboard = onQuickSmartboard,
                                     onQuickExamLab = onQuickExamLab,
@@ -252,7 +275,7 @@ fun HomeDashboardScreen(
                                 )
                             }
 
-                            // SM-2 Spaced Repetition & Weak Topics Learning Pulse
+                            // 3. SM-2 Spaced Repetition & Weak Topics Learning Pulse (only when actionable)
                             if (dueFlashcardsCount > 0 || weakTopicsCount > 0) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
                                     LearningPulseCard(
@@ -263,35 +286,12 @@ fun HomeDashboardScreen(
                                     )
                                 }
                             }
-
-                            // Recently Studied Strip
-                            if (subjects.isNotEmpty()) {
-                                item(span = { GridItemSpan(maxLineSpan) }) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(
-                                            text = strings.homeContinueLearning,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        LazyRow(
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            items(subjects.take(5), key = { "recent_${it.id}" }) { subject ->
-                                                RecentSubjectChip(
-                                                    subject = subject,
-                                                    strings = strings,
-                                                    onClick = { onOpenSubject(subject) }
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
                         } else {
-                            // Materials Library Focused Header
+                            // Materials Library Architectural Masthead
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 MaterialsLibraryHeaderCard(
                                     strings = strings,
+                                    language = language,
                                     subjectCount = subjects.size,
                                     totalFiles = totalFiles,
                                     hasSubjects = subjects.isNotEmpty(),
@@ -301,47 +301,97 @@ fun HomeDashboardScreen(
                             }
                         }
 
-                        // Search bar & Subjects Header
+                        // 4. Subjects Command Bar (Primary Creation + PDF Upload + Search in One Logical Place)
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Text(
-                                    text = "${strings.subjects} (${subjects.size})",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(Modifier.weight(1f))
-                                if (subjects.isNotEmpty()) {
-                                    OutlinedTextField(
+                            val isAr = language == AppLanguage.AR
+                            Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
+                                    ) {
+                                        Text(
+                                            text = strings.subjects,
+                                            style = MaterialTheme.typography.titleLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onBackground
+                                        )
+                                        ScholarStatusBadge(
+                                            label = "${subjects.size}",
+                                            tone = ScholarBadgeTone.PRIMARY
+                                        )
+                                    }
+
+                                    // Ergonomic Action Buttons Positioned Directly Next to Subjects Header
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (subjects.isNotEmpty()) {
+                                            FilledTonalButton(
+                                                onClick = onAddPdfsToExistingClick,
+                                                shape = RoundedCornerShape(ScholarRadius.sm),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 40.dp)
+                                                    .testTag("add_pdfs_to_existing_button")
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.UploadFile,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(5.dp))
+                                                Text(
+                                                    text = if (isAr) "رفع PDF" else "Add PDF",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                        Button(
+                                            onClick = onAddSubjectClick,
+                                            shape = RoundedCornerShape(ScholarRadius.sm),
+                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 40.dp)
+                                                .testTag("add_subject_button")
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Add,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text(
+                                                text = strings.addSubject,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (subjects.size > 1) {
+                                    ScholarSearchBar(
                                         value = searchQuery,
                                         onValueChange = { searchQuery = it },
-                                        placeholder = { Text(strings.searchSubjects) },
-                                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .width(if (isTablet) 280.dp else 190.dp)
-                                            .testTag("search_subjects_input")
+                                        placeholder = strings.searchSubjects,
+                                        testTag = "search_subjects_input"
                                     )
                                 }
                             }
                         }
 
-                        // Subjects Loading / Error / Empty / Grid
+                        // 5. Subjects Loading / Error / Empty / Grid (Immediately Above the Fold!)
                         when (subjectsState) {
                             is DataUiState.Loading -> {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(180.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        CircularProgressIndicator()
-                                    }
+                                    ScholarLoadingState(label = strings.subjects)
                                 }
                             }
                             is DataUiState.Error -> {
@@ -375,10 +425,10 @@ fun HomeDashboardScreen(
                             }
                         }
 
-                        // On Phones/Compact screens, show Recent Activity below the grid
-                        if (!isTablet && !isMaterialsOnlyMode) {
+                        // 6. On Phones/Compact screens, show Recent Activity as a clean collapsible drawer card
+                        if (!isTablet && !isMaterialsOnlyMode && activities.isNotEmpty()) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
-                                Spacer(Modifier.height(6.dp))
+                                Spacer(Modifier.height(ScholarSpacing.xs))
                                 RecentActivitySection(
                                     strings = strings,
                                     activities = activities,
@@ -392,35 +442,28 @@ fun HomeDashboardScreen(
 
                     // Tablet Supporting Pane: Recent Activity Feed
                     if (isTablet && !isMaterialsOnlyMode) {
+                        VerticalDivider(
+                            thickness = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                        )
                         Surface(
-                            color = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 1.dp,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
                         ) {
                             LazyColumn(
-                                contentPadding = PaddingValues(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                contentPadding = PaddingValues(ScholarSpacing.lg),
+                                verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
                             ) {
                                 item {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.History,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                        Text(
-                                            text = strings.recentActivity,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                    Spacer(Modifier.height(6.dp))
-                                    HorizontalDivider()
+                                    ScholarSectionHeader(
+                                        title = strings.recentActivity,
+                                        icon = Icons.Rounded.History
+                                    )
+                                    Spacer(Modifier.height(ScholarSpacing.sm))
+                                    ScholarHairlineDivider()
+                                    Spacer(Modifier.height(ScholarSpacing.xs))
                                 }
                                 if (activities.isEmpty()) {
                                     item {
@@ -428,7 +471,7 @@ fun HomeDashboardScreen(
                                             text = strings.noActivityYet,
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(vertical = 12.dp)
+                                            modifier = Modifier.padding(vertical = ScholarSpacing.md)
                                         )
                                     }
                                 } else {
@@ -440,6 +483,7 @@ fun HomeDashboardScreen(
                                                     ?.let(onOpenSubject)
                                             }
                                         )
+                                        ScholarHairlineDivider(horizontalInset = 4.dp)
                                     }
                                 }
                             }
@@ -459,19 +503,7 @@ fun HomeDashboardScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    Icons.Rounded.School,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
+                            ScholarAtelierMonogram(size = 36.dp)
                             Column {
                                 Text(
                                     text = strings.appTitle,
@@ -542,15 +574,16 @@ fun HomeDashboardScreen(
     subjectToDelete?.let { subj ->
         AlertDialog(
             onDismissRequest = { subjectToDelete = null },
-            title = { Text(subj.title) },
-            text = { Text(strings.confirmDeleteSubject) },
+            title = { Text(subj.title, style = MaterialTheme.typography.titleLarge) },
+            text = { Text(strings.confirmDeleteSubject, style = MaterialTheme.typography.bodyMedium) },
             confirmButton = {
                 Button(
                     onClick = {
                         onDeleteSubject(subj)
                         subjectToDelete = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    shape = RoundedCornerShape(ScholarRadius.sm)
                 ) { Text(strings.delete) }
             },
             dismissButton = {
@@ -561,136 +594,183 @@ fun HomeDashboardScreen(
 }
 
 @Composable
-private fun DashboardHeroCard(
+private fun ScholarStudioHeroCard(
     strings: StudyStrings,
+    language: AppLanguage,
     subjectCount: Int,
     totalFiles: Int,
     overallProgress: Int,
-    hasSubjects: Boolean,
-    onAddSubjectClick: () -> Unit,
-    onAddPdfsToExistingClick: () -> Unit
+    lastStudiedSubject: StudySubject?,
+    onResumeSubject: (StudySubject) -> Unit
 ) {
+    val semantic = MaterialTheme.scholarColors
+    val isAr = language == AppLanguage.AR
+
     Surface(
-        shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+        shape = RoundedCornerShape(ScholarRadius.lg),
+        color = semantic.obsidianSurface,
+        border = BorderStroke(1.dp, semantic.obsidianBorder),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
+                .padding(horizontal = ScholarSpacing.md, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.img_study_hero),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize()
-            )
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(
-                                MidnightNavy.copy(alpha = 0.94f),
-                                AcademicTealDeep.copy(alpha = 0.84f),
-                                MidnightNavy.copy(alpha = 0.78f)
-                            )
-                        )
-                    )
-            )
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(22.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Surface(
-                            color = ScholarAmberLight.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(999.dp),
-                            border = BorderStroke(1.dp, ScholarAmberLight.copy(alpha = 0.38f))
-                        ) {
-                            Text(
-                                text = strings.dashboard,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = ScholarAmberLight,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                        Text(
-                            text = strings.appSubtitle,
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "${strings.subjects}: $subjectCount  •  ${strings.filesCount(totalFiles)}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontFamily = PlusJakartaSansFontFamily,
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
-                    }
-
-                    // Mastery Ring
-                    Box(
-                        modifier = Modifier.size(72.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator(
-                            progress = { (overallProgress / 100f).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxSize(),
-                            color = ScholarAmberLight,
-                            trackColor = Color.White.copy(alpha = 0.2f),
-                            strokeWidth = 6.dp
-                        )
-                        Text(
-                            text = "$overallProgress%",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontFamily = PlusJakartaSansFontFamily,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
+            // Top Row: Compact Telemetry Pills + Mastery Ring
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Button(
-                    onClick = onAddSubjectClick,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ScholarAmberLight,
-                        contentColor = MidnightNavy
-                    ),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("add_subject_button")
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(strings.addSubject, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (isAr) "مرصد الإتقان الأكاديمي" else "ACADEMIC MASTERY PULSE",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = semantic.brassOnDark
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        HeroInlineStatPill(
+                            label = strings.subjects,
+                            value = "$subjectCount"
+                        )
+                        HeroInlineStatPill(
+                            label = if (isAr) "الملفات" else "Files",
+                            value = "$totalFiles"
+                        )
+                        HeroInlineStatPill(
+                            label = if (isAr) "الإتقان" else "Mastery",
+                            value = "$overallProgress%",
+                            highlight = true
+                        )
+                    }
                 }
 
-                    if (hasSubjects) {
-                        FilledTonalButton(
-                            onClick = onAddPdfsToExistingClick,
-                            shape = RoundedCornerShape(14.dp),
+                // Compact 48dp Mastery Ring
+                val clamped = (overallProgress / 100f).coerceIn(0f, 1f)
+                Box(
+                    modifier = Modifier.size(48.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val strokePx = 4.dp.toPx()
+                        drawArc(
+                            color = semantic.obsidianBorder.copy(alpha = 0.7f),
+                            startAngle = -90f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        )
+                        if (clamped > 0f) {
+                            drawArc(
+                                color = semantic.brassOnDark,
+                                startAngle = -90f,
+                                sweepAngle = 360f * clamped,
+                                useCenter = false,
+                                style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "$overallProgress%",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                        fontWeight = FontWeight.Bold,
+                        color = semantic.onObsidian
+                    )
+                }
+            }
+
+            // 1-Tap "Resume Last Session" Bar (Replaces the duplicate 5-subject horizontal list!)
+            if (lastStudiedSubject != null) {
+                val accent = SubjectAccentColors[
+                    lastStudiedSubject.colorIndex.coerceIn(0, SubjectAccentColors.lastIndex)
+                ]
+                Surface(
+                    onClick = { onResumeSubject(lastStudiedSubject) },
+                    shape = RoundedCornerShape(ScholarRadius.sm),
+                    color = semantic.obsidianSurfaceElevated,
+                    border = BorderStroke(1.dp, semantic.brassOnDark.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("recent_subject_${lastStudiedSubject.id}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .height(48.dp)
-                                .testTag("add_pdfs_to_existing_button")
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(ScholarRadius.xs))
+                                .background(accent.copy(alpha = 0.22f)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.UploadFile, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text(strings.addPdfsToSubject)
+                            Icon(
+                                imageVector = iconForKey(lastStudiedSubject.iconKey),
+                                contentDescription = null,
+                                tint = semantic.brassOnDark,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            Text(
+                                text = "${strings.homeContinueLearning}: ${lastStudiedSubject.title}",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = semantic.onObsidian,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (lastStudiedSubject.lastFileName.isNotBlank() && lastStudiedSubject.lastPageRead > 0) {
+                                    strings.lastReadLabel(
+                                        lastStudiedSubject.lastFileName.take(28),
+                                        lastStudiedSubject.lastPageRead
+                                    )
+                                } else {
+                                    strings.progressLabel(lastStudiedSubject.progressPercent)
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                color = semantic.onObsidianMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(ScholarRadius.xs),
+                            color = semantic.brassOnDark,
+                            contentColor = semantic.obsidianSurface
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = if (isAr) "متابعة" else "Resume",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -700,50 +780,132 @@ private fun DashboardHeroCard(
 }
 
 @Composable
-private fun RecentSubjectChip(
-    subject: StudySubject,
+private fun HeroInlineStatPill(
+    label: String,
+    value: String,
+    highlight: Boolean = false
+) {
+    val semantic = MaterialTheme.scholarColors
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
+            fontWeight = FontWeight.Bold,
+            color = if (highlight) semantic.brassOnDark else semantic.onObsidian
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = semantic.onObsidianMuted
+        )
+    }
+}
+
+@Composable
+private fun ScholarStudioShortcutsGrid(
     strings: StudyStrings,
+    language: AppLanguage,
+    onQuickSnapSolve: () -> Unit,
+    onQuickSmartboard: () -> Unit,
+    onQuickExamLab: () -> Unit,
+    onUploadClick: () -> Unit
+) {
+    val semantic = MaterialTheme.scholarColors
+    val isAr = language == AppLanguage.AR
+
+    // Single-Row Ergonomic Command Dock (Replaces the 3 stacked banner rows)
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        item {
+            CompactCommandPill(
+                icon = Icons.Rounded.CameraAlt,
+                label = if (isAr) "حل المسائل بالكاميرا" else "Snap & Solve",
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                iconTint = semantic.brassOnDark,
+                testTagName = "quick_action_snap_solve",
+                onClick = onQuickSnapSolve
+            )
+        }
+        item {
+            CompactCommandPill(
+                icon = Icons.Rounded.Draw,
+                label = if (isAr) "السبورة الذكية" else "Smartboard",
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                iconTint = MaterialTheme.colorScheme.tertiary,
+                testTagName = "quick_action_smartboard",
+                onClick = onQuickSmartboard
+            )
+        }
+        item {
+            CompactCommandPill(
+                icon = Icons.Rounded.Timer,
+                label = if (isAr) "مختبر الاختبارات" else "Exam Lab",
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                iconTint = semantic.brassAccent,
+                testTagName = "quick_action_exam_lab",
+                onClick = onQuickExamLab
+            )
+        }
+        item {
+            CompactCommandPill(
+                icon = Icons.Rounded.UploadFile,
+                label = strings.uploadMaterials,
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                iconTint = MaterialTheme.colorScheme.primary,
+                testTagName = "quick_action_upload_materials",
+                onClick = onUploadClick
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactCommandPill(
+    icon: ImageVector,
+    label: String,
+    containerColor: Color,
+    contentColor: Color,
+    iconTint: Color,
+    testTagName: String,
     onClick: () -> Unit
 ) {
-    val accent = SubjectAccentColors[subject.colorIndex.coerceIn(0, SubjectAccentColors.lastIndex)]
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = studioHairlineBorder(),
+        onClick = onClick,
+        shape = RoundedCornerShape(ScholarRadius.pill),
+        color = containerColor,
+        contentColor = contentColor,
+        border = studioHairlineBorder(0.85f),
+        shadowElevation = 1.dp,
         modifier = Modifier
-            .clickable(onClick = onClick)
-            .testTag("recent_subject_${subject.id}")
+            .height(44.dp)
+            .testTag(testTagName)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.16f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(iconForKey(subject.iconKey), contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-            }
-            Column {
-                Text(
-                    text = subject.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = if (subject.lastFileName.isNotBlank() && subject.lastPageRead > 0)
-                        strings.lastReadLabel(subject.lastFileName.take(20), subject.lastPageRead)
-                    else strings.progressLabel(subject.progressPercent),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = iconTint,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
         }
     }
 }
@@ -759,50 +921,63 @@ private fun SubjectCard(
     val accent = SubjectAccentColors[subject.colorIndex.coerceIn(0, SubjectAccentColors.lastIndex)]
     var menuExpanded by remember { mutableStateOf(false) }
 
-    Card(
+    // Hardcover Academic Folio Dossier Card
+    Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
-        border = studioHairlineBorder(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        shape = RoundedCornerShape(ScholarRadius.md),
+        border = studioHairlineBorder(0.85f),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 1.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("subject_card_${subject.id}")
     ) {
-        Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+        ) {
+            // Signature Vertical Hardcover Book-Spine Accent Strip
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
+                    .width(5.dp)
+                    .fillMaxHeight()
                     .background(accent)
             )
             Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(ScholarSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(accent.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
+                    Surface(
+                        shape = RoundedCornerShape(ScholarRadius.xs),
+                        color = accent.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
+                        modifier = Modifier.size(42.dp)
                     ) {
-                        Icon(
-                            imageVector = iconForKey(subject.iconKey),
-                            contentDescription = subject.title,
-                            tint = accent,
-                            modifier = Modifier.size(24.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = iconForKey(subject.iconKey),
+                                contentDescription = subject.title,
+                                tint = accent,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
                     }
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
                             text = subject.title,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -819,9 +994,13 @@ private fun SubjectCard(
                     Box {
                         IconButton(
                             onClick = { menuExpanded = true },
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier.size(ScholarSizes.minTouchTarget)
                         ) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "Options")
+                            Icon(
+                                Icons.Rounded.MoreVert,
+                                contentDescription = "Options",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         DropdownMenu(
                             expanded = menuExpanded,
@@ -853,70 +1032,73 @@ private fun SubjectCard(
                     }
                 }
 
+                ScholarHairlineDivider()
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(8.dp)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                Icons.Rounded.PictureAsPdf,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp),
-                                tint = accent
-                            )
-                            Text(
-                                text = strings.filesCount(subject.fileCount),
-                                style = MaterialTheme.typography.labelSmall
-                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = RoundedCornerShape(ScholarRadius.xs)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.PictureAsPdf,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(13.dp),
+                                        tint = accent
+                                    )
+                                    Text(
+                                        text = strings.filesCount(subject.fileCount),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                shape = RoundedCornerShape(ScholarRadius.xs)
+                            ) {
+                                Text(
+                                    text = strings.pagesCount(subject.totalPages),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
                         }
-                    }
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = strings.pagesCount(subject.totalPages),
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = strings.progressLabel(subject.progressPercent),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = accent,
-                            fontWeight = FontWeight.SemiBold
-                        )
                         if (subject.lastPageRead > 0 && subject.lastFileName.isNotBlank()) {
                             Text(
-                                text = "p.${subject.lastPageRead}",
+                                text = strings.lastReadLabel(subject.lastFileName.take(22), subject.lastPageRead),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    LinearProgressIndicator(
-                        progress = { (subject.progressPercent / 100f).coerceIn(0f, 1f) },
-                        color = accent,
-                        trackColor = accent.copy(alpha = 0.14f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(7.dp)
-                            .clip(RoundedCornerShape(4.dp))
+
+                    Spacer(Modifier.width(ScholarSpacing.sm))
+
+                    // Precision Canvas Circular Folio Mastery Ring
+                    ScholarFolioRingProgress(
+                        progress = (subject.progressPercent / 100f).coerceIn(0f, 1f),
+                        accentColor = accent,
+                        size = 48.dp
                     )
                 }
             }
@@ -930,44 +1112,50 @@ private fun EmptySubjectsCard(
     onAddSubjectClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(ScholarRadius.lg),
         color = MaterialTheme.colorScheme.surface,
-        border = studioHairlineBorder(),
+        border = studioHairlineBorder(0.7f),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(28.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = ScholarSpacing.xl, vertical = ScholarSpacing.xxl),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
         ) {
             Image(
                 painter = painterResource(id = R.drawable.img_empty_library),
                 contentDescription = strings.noSubjectsTitle,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(width = 220.dp, height = 160.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .size(width = 200.dp, height = 144.dp)
+                    .clip(RoundedCornerShape(ScholarRadius.md))
             )
+            Spacer(Modifier.height(4.dp))
             Text(
                 text = strings.noSubjectsTitle,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
             )
             Text(
                 text = strings.noSubjectsHint,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
+            Spacer(Modifier.height(4.dp))
             Button(
                 onClick = onAddSubjectClick,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(ScholarRadius.sm),
                 modifier = Modifier
-                    .height(48.dp)
+                    .height(ScholarSizes.buttonHeight)
                     .testTag("empty_add_subject_button")
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = null)
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(strings.addSubject)
+                Text(strings.addSubject, style = MaterialTheme.typography.labelLarge)
             }
         }
     }
@@ -979,27 +1167,60 @@ private fun RecentActivitySection(
     activities: List<StudyActivity>,
     onActivityClick: (StudyActivity) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(Icons.Rounded.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Text(
-                text = strings.recentActivity,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-        }
-        if (activities.isEmpty()) {
-            Text(
-                text = strings.noActivityYet,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else {
-            activities.take(6).forEach { act ->
-                ActivityItemRow(activity = act, onClick = { onActivityClick(act) })
+    var expanded by remember { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(ScholarRadius.md),
+        color = MaterialTheme.colorScheme.surface,
+        border = studioHairlineBorder(0.68f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = ScholarSpacing.md, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = strings.recentActivity,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    ScholarStatusBadge(
+                        label = "${activities.size}",
+                        tone = ScholarBadgeTone.NEUTRAL
+                    )
+                }
+                Text(
+                    text = if (expanded) "▲" else "▼",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column {
+                    ScholarHairlineDivider()
+                    val displayed = activities.take(6)
+                    displayed.forEachIndexed { idx, act ->
+                        ActivityItemRow(activity = act, onClick = { onActivityClick(act) })
+                        if (idx < displayed.lastIndex) {
+                            ScholarHairlineDivider(horizontalInset = ScholarSpacing.md)
+                        }
+                    }
+                }
             }
         }
     }
@@ -1010,157 +1231,57 @@ private fun ActivityItemRow(
     activity: StudyActivity,
     onClick: () -> Unit
 ) {
-    val icon = when (activity.activityType) {
-        "UPLOAD" -> Icons.Rounded.UploadFile
-        "QUIZ" -> Icons.Rounded.Quiz
-        "FLASHCARD" -> Icons.Rounded.Style
-        else -> Icons.Rounded.AutoAwesome
+    val semantic = MaterialTheme.scholarColors
+    val (icon, nodeColor) = when (activity.activityType) {
+        "UPLOAD" -> Icons.Rounded.UploadFile to MaterialTheme.colorScheme.primary
+        "QUIZ" -> Icons.Rounded.Quiz to semantic.brassAccent
+        "FLASHCARD" -> Icons.Rounded.Style to MaterialTheme.colorScheme.tertiary
+        else -> Icons.Rounded.AutoAwesome to MaterialTheme.colorScheme.primary
     }
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = studioHairlineBorder(),
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
+            .padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        // Editorial timeline node marker
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(nodeColor)
+        )
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(ScholarRadius.xs))
+                .background(nodeColor.copy(alpha = 0.11f)),
+            contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp)
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = activity.subjectTitle,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = activity.detail,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SolvelyQuickActionsRow(
-    strings: StudyStrings,
-    onQuickSnapSolve: () -> Unit,
-    onQuickSmartboard: () -> Unit,
-    onQuickExamLab: () -> Unit,
-    onUploadClick: () -> Unit
-) {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            QuickActionTile(
-                icon = Icons.Rounded.CameraAlt,
-                label = strings.homeQuickSnapSolve,
-                accentColor = MaterialTheme.colorScheme.primary,
-                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                testTagName = "quick_action_snap_solve",
-                onClick = onQuickSnapSolve,
-                modifier = Modifier.weight(1f)
-            )
-            QuickActionTile(
-                icon = Icons.Rounded.Draw,
-                label = strings.homeQuickSmartboard,
-                accentColor = MaterialTheme.colorScheme.tertiary,
-                containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
-                contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                testTagName = "quick_action_smartboard",
-                onClick = onQuickSmartboard,
-                modifier = Modifier.weight(1f)
+                tint = nodeColor,
+                modifier = Modifier.size(17.dp)
             )
         }
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            QuickActionTile(
-                icon = Icons.Rounded.Timer,
-                label = strings.homeQuickExamLab,
-                accentColor = MaterialTheme.colorScheme.secondary,
-                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                testTagName = "quick_action_exam_lab",
-                onClick = onQuickExamLab,
-                modifier = Modifier.weight(1f)
-            )
-            QuickActionTile(
-                icon = Icons.Rounded.UploadFile,
-                label = strings.uploadMaterials,
-                accentColor = MaterialTheme.colorScheme.primary,
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                testTagName = "quick_action_upload_materials",
-                onClick = onUploadClick,
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun QuickActionTile(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    accentColor: Color,
-    containerColor: Color,
-    contentColor: Color,
-    testTagName: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        color = containerColor,
-        border = studioHairlineBorder(0.75f),
-        modifier = modifier
-            .heightIn(min = 66.dp)
-            .testTag(testTagName)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(accentColor.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(icon, contentDescription = label, tint = accentColor, modifier = Modifier.size(20.dp))
-            }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = contentColor,
+                text = activity.subjectTitle,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = activity.detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -1173,11 +1294,15 @@ private fun LearningPulseCard(
     weakTopicsCount: Int,
     onOpenStudyTools: () -> Unit
 ) {
-    Card(
+    val semantic = MaterialTheme.scholarColors
+    val accent = if (weakTopicsCount > 0) semantic.warning else MaterialTheme.colorScheme.primary
+    val iconBg = if (weakTopicsCount > 0) semantic.warningContainer else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+
+    Surface(
         onClick = onOpenStudyTools,
-        shape = RoundedCornerShape(18.dp),
-        border = studioHairlineBorder(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(ScholarRadius.md),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
+        color = MaterialTheme.colorScheme.surface,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("home_learning_pulse_card")
@@ -1185,28 +1310,30 @@ private fun LearningPulseCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
         ) {
             Box(
                 modifier = Modifier
                     .size(42.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                    .clip(RoundedCornerShape(ScholarRadius.sm))
+                    .background(iconBg),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = if (weakTopicsCount > 0) Icons.Rounded.WarningAmber else Icons.Rounded.Flip,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = accent,
+                    modifier = Modifier.size(20.dp)
                 )
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = strings.analyticsWeakPulseTitle,
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 val details = buildList {
                     if (dueFlashcardsCount > 0) add(strings.sm2DueToday(dueFlashcardsCount))
@@ -1220,12 +1347,12 @@ private fun LearningPulseCard(
             }
             FilledTonalButton(
                 onClick = onOpenStudyTools,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(ScholarRadius.sm),
                 modifier = Modifier
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = ScholarSizes.buttonHeight)
                     .testTag("pulse_open_tools_button")
             ) {
-                Text(strings.navTools)
+                Text(strings.navTools, style = MaterialTheme.typography.labelLarge)
             }
         }
     }
@@ -1234,64 +1361,59 @@ private fun LearningPulseCard(
 @Composable
 private fun MaterialsLibraryHeaderCard(
     strings: StudyStrings,
+    language: AppLanguage,
     subjectCount: Int,
     totalFiles: Int,
     hasSubjects: Boolean,
     onAddSubjectClick: () -> Unit,
     onUploadMaterialsClick: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-        border = studioHairlineBorder(),
-        modifier = Modifier.fillMaxWidth()
+    val semantic = MaterialTheme.scholarColors
+    val isAr = language == AppLanguage.AR
+
+    ScholarArchitecturalMasthead(
+        eyebrow = if (isAr) "أرشيف المقررات • ARCHIVE" else "COURSE ARCHIVE • FOLIO VAULT",
+        title = strings.navMaterials,
+        subtitle = "${strings.subjects}: $subjectCount  •  ${strings.filesCount(totalFiles)}  •  PDF, DOCX, PPTX, TXT",
+        backgroundArtRes = R.drawable.img_atelier_hero_banner_1796856357139
     ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = strings.navMaterials,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "${strings.subjects}: $subjectCount  •  ${strings.filesCount(totalFiles)}  •  PDF, DOCX, PPTX, TXT, Images",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Button(
+                onClick = onAddSubjectClick,
+                shape = RoundedCornerShape(ScholarRadius.sm),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = semantic.brassOnDark,
+                    contentColor = semantic.obsidianSurface
+                ),
+                modifier = Modifier
+                    .height(ScholarSizes.buttonHeight)
+                    .testTag("materials_add_subject_button")
             ) {
-                Button(
-                    onClick = onAddSubjectClick,
-                    shape = RoundedCornerShape(14.dp),
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(strings.addSubject, fontWeight = FontWeight.Bold)
+            }
+            if (hasSubjects) {
+                OutlinedButton(
+                    onClick = onUploadMaterialsClick,
+                    shape = RoundedCornerShape(ScholarRadius.sm),
+                    border = BorderStroke(1.dp, semantic.onObsidian.copy(alpha = 0.35f)),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = semantic.obsidianSurfaceElevated.copy(alpha = 0.55f),
+                        contentColor = semantic.onObsidian
+                    ),
                     modifier = Modifier
-                        .height(48.dp)
-                        .testTag("materials_add_subject_button")
+                        .height(ScholarSizes.buttonHeight)
+                        .testTag("materials_upload_files_button")
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null)
+                    Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(strings.addSubject, fontWeight = FontWeight.SemiBold)
-                }
-                if (hasSubjects) {
-                    FilledTonalButton(
-                        onClick = onUploadMaterialsClick,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("materials_upload_files_button")
-                    ) {
-                        Icon(Icons.Rounded.UploadFile, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text(strings.uploadMaterials)
-                    }
+                    Text(strings.uploadMaterials)
                 }
             }
         }
     }
 }
-

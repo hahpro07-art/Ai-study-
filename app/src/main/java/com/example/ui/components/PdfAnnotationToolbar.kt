@@ -72,6 +72,8 @@ import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfInteractionMode
 import com.example.domain.pdf.PenToolSettings
 import com.example.domain.pdf.ShapeToolKind
+import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.studioHairlineBorder
 
 /**
  * Minimalist Goodnotes / Samsung Notes-inspired single-row PDF Annotation Toolbar.
@@ -155,11 +157,11 @@ fun PdfAnnotationToolbar(
         modifier = modifier
             .fillMaxWidth()
             .testTag("pdf_annotation_toolbar"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(ScholarRadius.md),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)),
-        tonalElevation = 4.dp,
-        shadowElevation = 8.dp
+        border = studioHairlineBorder(0.76f),
+        tonalElevation = 2.dp,
+        shadowElevation = 6.dp
     ) {
         Column(
             modifier = Modifier

@@ -96,7 +96,12 @@ import com.example.domain.pdf.MultiFormatDocumentExtractor
 import com.example.domain.pdf.NotebookPaperColor
 import com.example.domain.pdf.NotebookPaperTemplate
 import com.example.domain.pdf.PdfPageRenderer
+import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.ScholarSizes
+import com.example.ui.theme.ScholarSpacing
 import com.example.ui.theme.SubjectAccentColors
+import com.example.ui.theme.scholarColors
+import com.example.ui.theme.studioHairlineBorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -145,7 +150,7 @@ fun CreationPlusDropdownMenu(
         modifier = Modifier.testTag("creation_plus_dropdown_menu")
     ) {
         DropdownMenuItem(
-            text = { Text(if (isAr) "ملاحظة سريعة (QuickNote)" else "QuickNote", fontWeight = FontWeight.Medium) },
+            text = { Text(if (isAr) "ملاحظة سريعة" else "QuickNote", fontWeight = FontWeight.Medium) },
             leadingIcon = { Icon(Icons.Rounded.EditNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
             onClick = {
                 onDismiss()
@@ -154,7 +159,7 @@ fun CreationPlusDropdownMenu(
             modifier = Modifier.testTag("create_menu_quicknote")
         )
         DropdownMenuItem(
-            text = { Text(if (isAr) "سبورة جديدة (Whiteboard)" else "New Whiteboard", fontWeight = FontWeight.Medium) },
+            text = { Text(if (isAr) "سبورة جديدة" else "New Whiteboard", fontWeight = FontWeight.Medium) },
             leadingIcon = { Icon(Icons.Rounded.Draw, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary) },
             onClick = {
                 onDismiss()
@@ -163,7 +168,7 @@ fun CreationPlusDropdownMenu(
             modifier = Modifier.testTag("create_menu_whiteboard")
         )
         DropdownMenuItem(
-            text = { Text(if (isAr) "دفتر جديد (Notebook)" else "New Notebook", fontWeight = FontWeight.Medium) },
+            text = { Text(if (isAr) "دفتر جديد" else "New Notebook", fontWeight = FontWeight.Medium) },
             leadingIcon = { Icon(Icons.Rounded.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
             onClick = {
                 onDismiss()
@@ -173,7 +178,7 @@ fun CreationPlusDropdownMenu(
         )
         if (onCreateFolder != null) {
             DropdownMenuItem(
-                text = { Text(if (isAr) "مجلد جديد (New Folder)" else "New Folder", fontWeight = FontWeight.Medium) },
+                text = { Text(if (isAr) "مجلد جديد" else "New Folder", fontWeight = FontWeight.Medium) },
                 leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) },
                 onClick = {
                     onDismiss()
@@ -184,7 +189,7 @@ fun CreationPlusDropdownMenu(
         }
         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
         DropdownMenuItem(
-            text = { Text(if (isAr) "استيراد صور (Image)" else "Image", fontWeight = FontWeight.Medium) },
+            text = { Text(if (isAr) "استيراد صور" else "Import Images", fontWeight = FontWeight.Medium) },
             leadingIcon = { Icon(Icons.Rounded.PhotoLibrary, contentDescription = null) },
             onClick = {
                 onDismiss()
@@ -194,7 +199,7 @@ fun CreationPlusDropdownMenu(
         )
         DropdownMenuItem(
             text = { Text(if (isAr) "استيراد PDF" else "Import PDF", fontWeight = FontWeight.Medium) },
-            leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = Color(0xFFD32F2F)) },
+            leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
             onClick = {
                 onDismiss()
                 onImportPdf()
@@ -202,8 +207,8 @@ fun CreationPlusDropdownMenu(
             modifier = Modifier.testTag("create_menu_import_pdf")
         )
         DropdownMenuItem(
-            text = { Text(if (isAr) "استيراد PPT / Word / EPUB" else "Import PPT/Word/EPUB", fontWeight = FontWeight.Medium) },
-            leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null, tint = Color(0xFF1976D2)) },
+            text = { Text(if (isAr) "استيراد PPT / Word / EPUB" else "Import PPT / Word / EPUB", fontWeight = FontWeight.Medium) },
+            leadingIcon = { Icon(Icons.Rounded.Description, contentDescription = null, tint = MaterialTheme.scholarColors.info) },
             onClick = {
                 onDismiss()
                 onImportOfficeOrEpub()
@@ -529,38 +534,31 @@ fun MaterialsLibraryScreen(
                     .fillMaxHeight()
                     .background(MaterialTheme.colorScheme.background)
             ) {
-                // Header toolbar with Search, Grid/List Toggle, and `+` Creation Dropdown
+                // Editorial Library Header Toolbar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs),
                         modifier = Modifier.weight(1f)
                     ) {
                         Text(
                             text = headerTitle,
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer
-                        ) {
-                            Text(
-                                text = "${displayedFiles.size}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
+                        ScholarStatusBadge(
+                            label = "${displayedFiles.size}",
+                            tone = ScholarBadgeTone.PRIMARY
+                        )
                         if (selectedSection == LibraryFilterSection.FOLDER) {
                             val currentSubject = subjectsById[selectedFolderId]
                             if (currentSubject != null) {
@@ -569,8 +567,8 @@ fun MaterialsLibraryScreen(
                                     modifier = Modifier.testTag("library_open_folder_workspace")
                                 ) {
                                     Text(
-                                        text = if (isAr) "فتح مساحة الذكاء" else "Open AI Space",
-                                        style = MaterialTheme.typography.labelMedium
+                                        text = if (isAr) "فتح مساحة الدراسة" else "Open Workspace",
+                                        style = MaterialTheme.typography.labelLarge
                                     )
                                 }
                             }
@@ -588,7 +586,8 @@ fun MaterialsLibraryScreen(
                                     containerColor = MaterialTheme.colorScheme.errorContainer,
                                     contentColor = MaterialTheme.colorScheme.onErrorContainer
                                 ),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(ScholarRadius.sm),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier.testTag("library_empty_trash_button")
                             ) {
                                 Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -606,7 +605,8 @@ fun MaterialsLibraryScreen(
                         ) {
                             Icon(
                                 imageVector = if (showSearchBar) Icons.Rounded.Close else Icons.Rounded.Search,
-                                contentDescription = if (isAr) "بحث" else "Search"
+                                contentDescription = if (isAr) "بحث" else "Search",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
 
@@ -616,19 +616,20 @@ fun MaterialsLibraryScreen(
                         ) {
                             Icon(
                                 imageVector = if (isGridView) Icons.AutoMirrored.Rounded.FormatListBulleted else Icons.Rounded.GridView,
-                                contentDescription = if (isAr) "تبديل العرض" else "Toggle Grid/List"
+                                contentDescription = if (isAr) "تبديل العرض" else "Toggle Grid/List",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
 
-                        // Prominent `+` Creation Menu Button (Screenshot 1)
+                        // Prominent `+` Creation Menu Button
                         Box {
                             Surface(
                                 onClick = { showPlusMenu = true },
-                                shape = CircleShape,
+                                shape = RoundedCornerShape(ScholarRadius.sm),
                                 color = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(42.dp)
                                     .testTag("library_plus_create_button")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -654,6 +655,7 @@ fun MaterialsLibraryScreen(
                         }
                     }
                 }
+                ScholarHairlineDivider()
 
                 // Compact horizontal folder bar on compact phone screens
                 if (!showPersistentSidebar) {
@@ -701,16 +703,12 @@ fun MaterialsLibraryScreen(
 
                 // Optional Search Bar
                 if (showSearchBar) {
-                    OutlinedTextField(
+                    ScholarSearchBar(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        singleLine = true,
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        placeholder = { Text(if (isAr) "ابحث في المستندات والدفاتر..." else "Search documents & notebooks...") },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                            .testTag("library_search_input")
+                        placeholder = if (isAr) "ابحث في المستندات والدفاتر..." else "Search documents & notebooks...",
+                        testTag = "library_search_input",
+                        modifier = Modifier.padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.xs)
                     )
                 }
 
@@ -1009,8 +1007,8 @@ private fun LibrarySidebarContent(
 
             Surface(
                 onClick = { onSelectFolder(subject) },
-                shape = RoundedCornerShape(10.dp),
-                color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                shape = RoundedCornerShape(ScholarRadius.sm),
+                color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f) else Color.Transparent,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("sidebar_folder_${subject.id}")
@@ -1025,14 +1023,14 @@ private fun LibrarySidebarContent(
                     Icon(
                         imageVector = if (selected) Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
                         contentDescription = null,
-                        tint = if (selected) MaterialTheme.colorScheme.onPrimary else accent,
+                        tint = if (selected) MaterialTheme.colorScheme.primary else accent,
                         modifier = Modifier.size(19.dp)
                     )
                     Text(
                         text = subject.title,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -1041,7 +1039,7 @@ private fun LibrarySidebarContent(
                         Surface(
                             shape = CircleShape,
                             color = if (selected) {
-                                MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.22f)
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                             } else {
                                 MaterialTheme.colorScheme.surfaceContainerHighest
                             }
@@ -1050,7 +1048,7 @@ private fun LibrarySidebarContent(
                                 text = "$count",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                             )
                         }
@@ -1058,12 +1056,12 @@ private fun LibrarySidebarContent(
                     Box {
                         IconButton(
                             onClick = { menuExpanded = true },
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(30.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.MoreVert,
                                 contentDescription = if (isAr) "خيارات المجلد" else "Folder options",
-                                tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -1114,8 +1112,8 @@ private fun SidebarNavItem(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        shape = RoundedCornerShape(ScholarRadius.sm),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f) else Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
             .testTag(testTag)
@@ -1123,21 +1121,21 @@ private fun SidebarNavItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 9.dp),
+                .padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(19.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f)
             )
             if (count > 0) {
@@ -1145,7 +1143,7 @@ private fun SidebarNavItem(
                     text = "$count",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -1194,9 +1192,9 @@ private fun LibraryDocumentGridCard(
 
     Surface(
         onClick = { if (!isTrashView) onOpen() else menuOpen = true },
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        shape = RoundedCornerShape(ScholarRadius.md),
+        color = MaterialTheme.colorScheme.surface,
+        border = studioHairlineBorder(0.72f),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("library_doc_card_${doc.id}")
@@ -1382,21 +1380,21 @@ private fun LibraryDocumentListRow(
 
     Surface(
         onClick = { if (!isTrashView) onOpen() },
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        shape = RoundedCornerShape(ScholarRadius.md),
+        color = MaterialTheme.colorScheme.surface,
+        border = studioHairlineBorder(0.7f),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = ScholarSpacing.sm, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
         ) {
             Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(ScholarRadius.sm),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
                 modifier = Modifier.size(40.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {

@@ -82,6 +82,12 @@ import com.example.data.local.TutorConversation
 import com.example.data.remote.TutorChatMessage
 import com.example.domain.pdf.PdfSourceNavigator
 import com.example.domain.rag.PdfSourceAnchor
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.ScholarSizes
 import com.example.ui.theme.studioHairlineBorder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -491,7 +497,7 @@ fun AiTutorPane(
             }
         }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        ScholarHairlineDivider()
 
         // Unobstructed Chat Reading Stream (windowed so long page-by-page chats stay ultra-fast!)
         LazyColumn(
@@ -503,9 +509,9 @@ fun AiTutorPane(
             if (messages.isEmpty() && !isResponding && streamingReply.isNullOrBlank()) {
                 item(key = "tutor_welcome_card") {
                     Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.50f),
-                        shape = RoundedCornerShape(18.dp),
-                        border = studioHairlineBorder(0.65f),
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(ScholarRadius.lg),
+                        border = studioHairlineBorder(0.78f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -755,7 +761,7 @@ fun AiTutorPane(
                 IconButton(
                     onClick = { showQuickPrompts = !showQuickPrompts },
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(ScholarSizes.minTouchTarget)
                         .testTag("tutor_toggle_quick_prompts_button")
                 ) {
                     Icon(
@@ -809,6 +815,8 @@ fun AiTutorPane(
     if (showClearChatDialog) {
         AlertDialog(
             onDismissRequest = { showClearChatDialog = false },
+            shape = RoundedCornerShape(ScholarRadius.xl),
+            containerColor = MaterialTheme.colorScheme.surface,
             title = {
                 Text(if (isAr) "مسح رسائل المحادثة الحالية؟" else "Clear Current Conversation?")
             },
@@ -1166,64 +1174,96 @@ private fun TutorMessageBubble(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
     ) {
-        Surface(
-            color = if (isUser) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(16.dp),
-            border = if (isUser) null else studioHairlineBorder(0.8f),
-            modifier = Modifier.fillMaxWidth(if (isUser) 0.88f else 0.96f)
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+        if (isUser) {
+            Surface(
+                color = MaterialTheme.colorScheme.primary,
+                shape = RoundedCornerShape(
+                    topStart = ScholarRadius.md,
+                    topEnd = ScholarRadius.md,
+                    bottomStart = ScholarRadius.md,
+                    bottomEnd = ScholarRadius.xs
+                ),
+                shadowElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth(0.86f)
             ) {
-                if (isUser) {
-                    Text(
-                        text = message.content,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                Text(
+                    text = message.content,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                )
+            }
+        } else {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(
+                    topStart = ScholarRadius.xs,
+                    topEnd = ScholarRadius.md,
+                    bottomStart = ScholarRadius.xs,
+                    bottomEnd = ScholarRadius.md
+                ),
+                border = studioHairlineBorder(0.85f),
+                modifier = Modifier.fillMaxWidth(0.96f)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                ) {
+                    // Editorial Oxford Cobalt Vertical Margin Rule
+                    Box(
+                        modifier = Modifier
+                            .width(3.5.dp)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.primary)
                     )
-                } else {
-                    BilingualEducationalText(
-                        rawText = message.content,
-                        language = language,
-                        bodyStyle = MaterialTheme.typography.bodyMedium,
-                        textColor = MaterialTheme.colorScheme.onSurface,
-                        pdfFiles = pdfFiles,
-                        pdfPages = pdfPages,
-                        pdfChunks = pdfChunks,
-                        fallbackAnchors = parsedAnchors,
-                        onNavigateToSourceAnchor = onNavigateToSourceAnchor
-                    )
-                }
-
-                // Compact source dots + transparent model provenance footer
-                if (!isUser && (parsedAnchors.isNotEmpty() || message.modelUsed.isNotBlank())) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (parsedAnchors.isNotEmpty()) {
-                            AiSourceDotsRow(
-                                anchors = parsedAnchors,
-                                onNavigateToSource = onNavigateToSourceAnchor
-                            )
-                        } else {
-                            Spacer(Modifier.width(1.dp))
-                        }
-                        if (message.modelUsed.isNotBlank()) {
-                            val actualShort = GeminiModelOption.findExactOrNull(message.modelUsed)?.displayName
-                                ?: message.modelUsed
-                            val reqShort = message.requestedModelId.takeIf { it.isNotBlank() && it != message.modelUsed }
-                                ?.let { GeminiModelOption.findExactOrNull(it)?.displayName ?: it }
-                            Text(
-                                text = if (reqShort != null) "$reqShort → $actualShort" else actualShort,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        BilingualEducationalText(
+                            rawText = message.content,
+                            language = language,
+                            bodyStyle = MaterialTheme.typography.bodyMedium,
+                            textColor = MaterialTheme.colorScheme.onSurface,
+                            pdfFiles = pdfFiles,
+                            pdfPages = pdfPages,
+                            pdfChunks = pdfChunks,
+                            fallbackAnchors = parsedAnchors,
+                            onNavigateToSourceAnchor = onNavigateToSourceAnchor
+                        )
+
+                        // Compact source dots + transparent model provenance footer
+                        if (parsedAnchors.isNotEmpty() || message.modelUsed.isNotBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                if (parsedAnchors.isNotEmpty()) {
+                                    AiSourceDotsRow(
+                                        anchors = parsedAnchors,
+                                        onNavigateToSource = onNavigateToSourceAnchor
+                                    )
+                                } else {
+                                    Spacer(Modifier.width(1.dp))
+                                }
+                                if (message.modelUsed.isNotBlank()) {
+                                    val actualShort = GeminiModelOption.findExactOrNull(message.modelUsed)?.displayName
+                                        ?: message.modelUsed
+                                    val reqShort = message.requestedModelId.takeIf { it.isNotBlank() && it != message.modelUsed }
+                                        ?.let { GeminiModelOption.findExactOrNull(it)?.displayName ?: it }
+                                    Text(
+                                        text = if (reqShort != null) "$reqShort → $actualShort" else actualShort,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }

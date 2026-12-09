@@ -49,6 +49,9 @@ import com.example.data.remote.StudySubject
 import com.example.domain.pdf.IngestionProgress
 import com.example.domain.pdf.IngestionStage
 import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.ScholarSizes
+import com.example.ui.theme.ScholarSpacing
 import com.example.ui.theme.SubjectAccentColors
 import com.example.ui.theme.studioHairlineBorder
 
@@ -165,6 +168,7 @@ fun SubjectEditorDialog(
             Button(
                 onClick = { onConfirm(title.trim(), description.trim(), colorIndex, iconKey) },
                 enabled = title.trim().isNotEmpty(),
+                shape = RoundedCornerShape(ScholarRadius.sm),
                 modifier = Modifier.testTag("save_subject_button")
             ) {
                 Text(strings.save)
@@ -196,29 +200,30 @@ fun PickSubjectForPdfDialog(
                 items(subjects, key = { it.id }) { subject ->
                     val accent = SubjectAccentColors[subject.colorIndex.coerceIn(0, SubjectAccentColors.lastIndex)]
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        tonalElevation = 1.dp,
+                        onClick = { onSubjectPicked(subject) },
+                        shape = RoundedCornerShape(ScholarRadius.sm),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = studioHairlineBorder(0.68f),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSubjectPicked(subject) }
                             .testTag("pick_subject_${subject.id}")
                     ) {
                         Row(
-                            modifier = Modifier.padding(14.dp),
+                            modifier = Modifier.padding(ScholarSpacing.sm),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(38.dp)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(accent.copy(alpha = 0.16f)),
+                                    .background(accent.copy(alpha = 0.14f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(iconForKey(subject.iconKey), contentDescription = null, tint = accent)
+                                Icon(iconForKey(subject.iconKey), contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
                             }
-                            Spacer(Modifier.width(12.dp))
+                            Spacer(Modifier.width(ScholarSpacing.sm))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(subject.title, style = MaterialTheme.typography.titleMedium)
+                                Text(subject.title, style = MaterialTheme.typography.titleSmall)
                                 Text(
                                     strings.filesCount(subject.fileCount),
                                     style = MaterialTheme.typography.bodySmall,
@@ -307,49 +312,60 @@ fun IngestionProgressCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.primaryContainer,
-        border = studioHairlineBorder(0.6f),
-        tonalElevation = 2.dp,
+        shape = RoundedCornerShape(ScholarRadius.md),
+        color = MaterialTheme.colorScheme.surface,
+        border = studioHairlineBorder(0.75f),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(ScholarSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.PictureAsPdf,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                )
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PictureAsPdf,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "${strings.processingPdfs} (${progress.currentFileIndex}/${progress.totalFiles})",
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = "${progress.currentFileName} • $stageText",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Text(
                     text = "${(progress.fraction * 100).toInt()}%",
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                    fontFamily = MonoFontFamily,
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
             LinearProgressIndicator(
                 progress = { progress.fraction.coerceIn(0f, 1f) },
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp)
-                    .clip(RoundedCornerShape(3.dp))
+                    .clip(RoundedCornerShape(ScholarRadius.pill))
             )
         }
     }

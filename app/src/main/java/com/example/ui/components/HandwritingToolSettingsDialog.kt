@@ -65,6 +65,9 @@ import com.example.core.AppLanguage
 import com.example.domain.pdf.HandwritingToolSettings
 import com.example.domain.pdf.StylusHardwareEventBus
 import com.example.domain.pdf.StylusShortcutAction
+import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.ScholarSizes
+import com.example.ui.theme.studioHairlineBorder
 import kotlin.math.roundToInt
 
 private enum class StylusBindingField {
@@ -133,9 +136,10 @@ fun HandwritingToolSettingsDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            tonalElevation = 8.dp,
+            shape = RoundedCornerShape(ScholarRadius.xl),
+            color = MaterialTheme.colorScheme.surface,
+            border = studioHairlineBorder(0.85f),
+            tonalElevation = 2.dp,
             modifier = Modifier
                 .fillMaxWidth(0.92f)
                 .widthIn(max = 580.dp)
@@ -154,7 +158,9 @@ fun HandwritingToolSettingsDialog(
                         onClick = {
                             if (pickingField != null) pickingField = null else onDismiss()
                         },
-                        modifier = Modifier.testTag("handwriting_settings_back_button")
+                        modifier = Modifier
+                            .size(ScholarSizes.minTouchTarget)
+                            .testTag("handwriting_settings_back_button")
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -273,8 +279,9 @@ fun HandwritingToolSettingsDialog(
                         )
 
                         Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            shape = RoundedCornerShape(ScholarRadius.md),
+                            border = studioHairlineBorder(0.72f),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -626,8 +633,9 @@ fun HandwritingToolSettingsDialog(
                             text = if (isAr) "ربط Huawei M-Pencil والأقلام الذكية (اتصال مباشر)" else "Huawei M-Pencil & Stylus Connection"
                         )
                         Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            shape = RoundedCornerShape(ScholarRadius.md),
+                            border = studioHairlineBorder(0.72f),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(

@@ -69,6 +69,9 @@ import com.example.domain.ai.AiInstructionPresets
 import com.example.domain.ai.CustomMemoryNote
 import com.example.domain.ai.DocumentAiMemory
 import com.example.domain.ai.GlobalAiMemoryConfig
+import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.ScholarSizes
+import com.example.ui.theme.studioHairlineBorder
 
 /**
  * 4-Tier AI Memory & Custom Instructions Dialog:
@@ -119,9 +122,10 @@ fun AiMemorySheetDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            tonalElevation = 8.dp,
+            shape = RoundedCornerShape(ScholarRadius.xl),
+            color = MaterialTheme.colorScheme.surface,
+            border = studioHairlineBorder(0.85f),
+            tonalElevation = 2.dp,
             modifier = Modifier
                 .fillMaxWidth(0.94f)
                 .widthIn(max = 640.dp)
@@ -173,7 +177,9 @@ fun AiMemorySheetDialog(
                     }
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.testTag("ai_memory_close_button")
+                        modifier = Modifier
+                            .size(ScholarSizes.minTouchTarget)
+                            .testTag("ai_memory_close_button")
                     ) {
                         Icon(Icons.Rounded.Close, contentDescription = if (isAr) "إغلاق" else "Close")
                     }
@@ -182,7 +188,7 @@ fun AiMemorySheetDialog(
                 // 3 Clean Tabs
                 TabRow(
                     selectedTabIndex = selectedTab,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    containerColor = MaterialTheme.colorScheme.surface
                 ) {
                     Tab(
                         selected = selectedTab == 0,
@@ -239,8 +245,9 @@ fun AiMemorySheetDialog(
                         0 -> {
                             // Tier 1 + Master Memory Tier Switches
                             Card(
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                                shape = RoundedCornerShape(ScholarRadius.md),
+                                border = studioHairlineBorder(0.72f),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -729,7 +736,7 @@ private fun CustomNoteRowCard(
             IconButton(
                 onClick = onDelete,
                 modifier = Modifier
-                    .size(32.dp)
+                    .size(ScholarSizes.minTouchTarget)
                     .testTag("ai_memory_delete_note_${note.id}")
             ) {
                 Icon(

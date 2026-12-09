@@ -68,7 +68,8 @@ import com.example.data.backup.BackupState
 import com.example.data.backup.CloudBackupUiState
 import com.example.data.backup.ConflictResolutionStrategy
 import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -115,8 +116,8 @@ fun CloudBackupSection(
     ) {
         // 1. Google Account Identity Card
         Card(
-            shape = RoundedCornerShape(18.dp),
-            border = studioHairlineBorder(),
+            shape = RoundedCornerShape(ScholarRadius.lg),
+            border = studioHairlineBorder(0.72f),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -294,8 +295,8 @@ fun CloudBackupSection(
 
         // 2. Google Drive Personal Cloud Backup Card (PRIMARY)
         Card(
-            shape = RoundedCornerShape(18.dp),
-            border = studioHairlineBorder(),
+            shape = RoundedCornerShape(ScholarRadius.lg),
+            border = studioHairlineBorder(0.72f),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -401,7 +402,7 @@ fun CloudBackupSection(
                     Text(
                         text = if (isAr) backupUiState.progress.messageAr else backupUiState.progress.messageEn,
                         style = MaterialTheme.typography.labelSmall,
-                        color = SuccessGreen,
+                        color = MaterialTheme.scholarColors.success,
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -645,8 +646,8 @@ fun CloudBackupSection(
 
         // 3. Optional Microsoft OneDrive Secondary Destination Card
         Card(
-            shape = RoundedCornerShape(18.dp),
-            border = studioHairlineBorder(),
+            shape = RoundedCornerShape(ScholarRadius.lg),
+            border = studioHairlineBorder(0.72f),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -1016,17 +1017,18 @@ private fun StatusBadgePill(
     isPositive: Boolean,
     isWarning: Boolean = false
 ) {
+    val semantic = MaterialTheme.scholarColors
     val bgColor = when {
         isWarning -> MaterialTheme.colorScheme.errorContainer
-        isPositive -> SuccessGreen.copy(alpha = 0.16f)
-        else -> MaterialTheme.colorScheme.secondaryContainer
+        isPositive -> semantic.successContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val textColor = when {
         isWarning -> MaterialTheme.colorScheme.onErrorContainer
-        isPositive -> SuccessGreen
-        else -> MaterialTheme.colorScheme.onSecondaryContainer
+        isPositive -> semantic.onSuccessContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Surface(color = bgColor, shape = RoundedCornerShape(999.dp)) {
+    Surface(color = bgColor, shape = RoundedCornerShape(ScholarRadius.pill)) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,

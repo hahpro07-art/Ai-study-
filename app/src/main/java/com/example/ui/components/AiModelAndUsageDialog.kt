@@ -100,7 +100,10 @@ import com.example.domain.ai.TokenDiagnosticsAggregator
 import com.example.ui.theme.MidnightNavy
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ScholarAmberLight
+import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.ScholarSpacing
 import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -113,11 +116,12 @@ fun GeminiModelUsageChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val semantic = MaterialTheme.scholarColors
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+        shape = RoundedCornerShape(ScholarRadius.sm),
+        color = semantic.obsidianSurface,
+        border = BorderStroke(1.dp, semantic.brassOnDark.copy(alpha = 0.55f)),
         modifier = modifier
             .heightIn(min = 38.dp)
             .testTag("gemini_model_usage_chip")
@@ -130,29 +134,29 @@ fun GeminiModelUsageChip(
             Icon(
                 imageVector = Icons.Rounded.AutoAwesome,
                 contentDescription = selectedModel.displayName,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp)
+                tint = semantic.brassOnDark,
+                modifier = Modifier.size(15.dp)
             )
             Text(
                 text = selectedModel.shortLabel,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                color = semantic.onObsidian,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             if (usageStats.totalTokens > 0L) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                        .clip(RoundedCornerShape(ScholarRadius.xs))
+                        .background(semantic.brassOnDark.copy(alpha = 0.2f))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = usageStats.formatCompactTokens(),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                        fontWeight = FontWeight.Bold,
+                        color = semantic.brassOnDark
                     )
                 }
             }
@@ -190,9 +194,10 @@ fun AiModelAndUsageDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(ScholarRadius.xl),
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
+            border = studioHairlineBorder(0.85f),
+            tonalElevation = 2.dp,
             modifier = Modifier
                 .fillMaxWidth(0.94f)
                 .widthIn(max = 620.dp)
@@ -200,50 +205,73 @@ fun AiModelAndUsageDialog(
                 .testTag("ai_model_usage_dialog")
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Header
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                val semantic = MaterialTheme.scholarColors
+                // Obsidian Architectural Modal Header
+                Surface(
+                    color = semantic.obsidianSurface,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tune,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
+                    Column {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .background(semantic.brassOnDark)
                         )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = strings.aiEngineTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "${selectedModel.displayName} (${selectedModel.modelId})",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("close_ai_usage_dialog")
-                    ) {
-                        Icon(Icons.Rounded.Close, contentDescription = strings.done)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(ScholarRadius.xs),
+                                color = semantic.brassOnDark.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, semantic.brassOnDark.copy(alpha = 0.45f)),
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tune,
+                                        contentDescription = null,
+                                        tint = semantic.brassOnDark,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = strings.aiEngineTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = semantic.onObsidian
+                                )
+                                Text(
+                                    text = "${selectedModel.displayName} (${selectedModel.modelId})",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                    color = semantic.brassOnDark,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("close_ai_usage_dialog")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = strings.done,
+                                    tint = semantic.onObsidian
+                                )
+                            }
+                        }
                     }
                 }
 
-                HorizontalDivider()
+                ScholarHairlineDivider()
 
                 // Scrollable Body
                 Column(
@@ -294,17 +322,17 @@ fun AiModelAndUsageDialog(
                                 val hasKey = providerApiKeys.hasKeyFor(provider)
                                 Surface(
                                     onClick = { selectedProviderTab = provider },
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
                                     color = when {
                                         isTabSelected -> MaterialTheme.colorScheme.primaryContainer
-                                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                        else -> MaterialTheme.colorScheme.surfaceContainerLow
                                     },
                                     border = BorderStroke(
                                         width = if (isTabSelected) 1.5.dp else 1.dp,
                                         color = when {
                                             isTabSelected -> MaterialTheme.colorScheme.primary
-                                            isOwningActiveModel -> SuccessGreen.copy(alpha = 0.55f)
-                                            else -> MaterialTheme.colorScheme.outlineVariant
+                                            isOwningActiveModel -> MaterialTheme.scholarColors.success.copy(alpha = 0.55f)
+                                            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
                                         }
                                     ),
                                     modifier = Modifier
@@ -526,7 +554,7 @@ fun AiModelAndUsageDialog(
                     }
                 }
 
-                HorizontalDivider()
+                ScholarHairlineDivider()
 
                 // Footer Actions
                 Row(
@@ -644,11 +672,11 @@ private fun ProviderApiKeyConfigCard(
     val clearTag = if (provider == AiProvider.GEMINI) "clear_gemini_api_key_button" else "clear_${provider.name.lowercase()}_api_key_button"
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        shape = RoundedCornerShape(ScholarRadius.lg),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(
             width = 1.dp,
-            color = if (hasSavedKey) SuccessGreen.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
+            color = if (hasSavedKey) MaterialTheme.scholarColors.success.copy(alpha = 0.5f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f)
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -674,8 +702,8 @@ private fun ProviderApiKeyConfigCard(
                     modifier = Modifier.weight(1f)
                 )
                 Surface(
-                    color = if (hasSavedKey) SuccessGreen.copy(alpha = 0.16f) else MaterialTheme.colorScheme.primaryContainer,
-                    shape = RoundedCornerShape(8.dp)
+                    color = if (hasSavedKey) MaterialTheme.scholarColors.successContainer else MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(ScholarRadius.xs)
                 ) {
                     Text(
                         text = when {
@@ -687,7 +715,7 @@ private fun ProviderApiKeyConfigCard(
                         },
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (hasSavedKey) SuccessGreen else MaterialTheme.colorScheme.onPrimaryContainer,
+                        color = if (hasSavedKey) MaterialTheme.scholarColors.onSuccessContainer else MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
@@ -734,14 +762,14 @@ private fun ProviderApiKeyConfigCard(
 
             if (!statusMessage.isNullOrBlank()) {
                 Surface(
-                    color = if (statusIsError) MaterialTheme.colorScheme.errorContainer else SuccessGreen.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(10.dp),
+                    color = if (statusIsError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.scholarColors.successContainer,
+                    shape = RoundedCornerShape(ScholarRadius.sm),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = statusMessage.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (statusIsError) MaterialTheme.colorScheme.onErrorContainer else SuccessGreen,
+                        color = if (statusIsError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.scholarColors.onSuccessContainer,
                         modifier = Modifier.padding(10.dp)
                     )
                 }
@@ -1002,20 +1030,26 @@ private fun UsageSummaryHeroCard(
     val totalInOut = (usageStats.totalPromptTokens + usageStats.totalOutputTokens).coerceAtLeast(1L)
     val inputRatio = (usageStats.totalPromptTokens.toFloat() / totalInOut.toFloat()).coerceIn(0f, 1f)
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(
-                Brush.linearGradient(
-                    listOf(
-                        MidnightNavy,
-                        Color(0xFF1A3A6E)
+    val semantic = MaterialTheme.scholarColors
+    Surface(
+        shape = RoundedCornerShape(ScholarRadius.md),
+        color = semantic.obsidianSurface,
+        border = BorderStroke(1.dp, semantic.brassOnDark.copy(alpha = 0.45f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        listOf(
+                            semantic.obsidianSurface,
+                            Color(0xFF16284F)
+                        )
                     )
                 )
-            )
-            .padding(18.dp)
-    ) {
+                .padding(18.dp)
+        ) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1221,6 +1255,7 @@ private fun UsageSummaryHeroCard(
                     color = Color.White.copy(alpha = 0.82f)
                 )
             }
+        }
         }
     }
 }

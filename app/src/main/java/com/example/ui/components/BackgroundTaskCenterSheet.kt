@@ -60,6 +60,10 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.core.AppLanguage
 import com.example.data.local.BackgroundTaskEntity
 import com.example.data.local.BackgroundTaskStatus
+import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.ScholarSizes
+import com.example.ui.theme.scholarColors
+import com.example.ui.theme.studioHairlineBorder
 
 /**
  * Compact live status pill placed in the app & workspace top bars.
@@ -207,9 +211,10 @@ fun BackgroundTaskCenterDialog(
                 .widthIn(max = 680.dp)
                 .heightIn(max = 680.dp)
                 .testTag("background_task_center_dialog"),
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(ScholarRadius.xl),
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp
+            border = studioHairlineBorder(0.85f),
+            tonalElevation = 2.dp
         ) {
             Column(
                 modifier = Modifier.padding(20.dp)
@@ -251,7 +256,9 @@ fun BackgroundTaskCenterDialog(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = onRefreshReconciliation,
-                            modifier = Modifier.testTag("task_center_refresh_button")
+                            modifier = Modifier
+                                .size(ScholarSizes.minTouchTarget)
+                                .testTag("task_center_refresh_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
@@ -260,7 +267,9 @@ fun BackgroundTaskCenterDialog(
                         }
                         IconButton(
                             onClick = onDismissDialog,
-                            modifier = Modifier.testTag("task_center_close_button")
+                            modifier = Modifier
+                                .size(ScholarSizes.minTouchTarget)
+                                .testTag("task_center_close_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
@@ -703,7 +712,7 @@ private fun statusLabelAndColor(status: String, isArabic: Boolean): Pair<String,
         BackgroundTaskStatus.QUEUED -> (if (isArabic) "في الانتظار" else "Queued") to MaterialTheme.colorScheme.tertiary
         BackgroundTaskStatus.WAITING -> (if (isArabic) "بانتظار الاتصال" else "Waiting") to MaterialTheme.colorScheme.tertiary
         BackgroundTaskStatus.RETRYING -> (if (isArabic) "إعادة محاولة" else "Retrying") to MaterialTheme.colorScheme.tertiary
-        BackgroundTaskStatus.COMPLETED -> (if (isArabic) "مكتمل" else "Completed") to Color(0xFF1B8A5A)
+        BackgroundTaskStatus.COMPLETED -> (if (isArabic) "مكتمل" else "Completed") to MaterialTheme.scholarColors.success
         BackgroundTaskStatus.CANCELLED -> (if (isArabic) "موقوف بأمان" else "Paused") to MaterialTheme.colorScheme.secondary
         BackgroundTaskStatus.FAILED -> (if (isArabic) "متوقف" else "Interrupted") to MaterialTheme.colorScheme.error
         else -> status to MaterialTheme.colorScheme.onSurfaceVariant

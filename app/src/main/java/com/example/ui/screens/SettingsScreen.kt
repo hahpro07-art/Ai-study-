@@ -16,19 +16,21 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WbSunny
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -45,6 +47,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.R
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.ai.AiUsageStats
@@ -56,9 +64,18 @@ import com.example.data.backup.ConflictResolutionStrategy
 import com.example.domain.pdf.HandwritingToolSettings
 import com.example.ui.components.CloudBackupSection
 import com.example.ui.components.HandwritingToolSettingsDialog
+import com.example.ui.components.ScholarArchitecturalMasthead
+import com.example.ui.components.ScholarAtelierMonogram
+import com.example.ui.components.ScholarBadgeTone
+import com.example.ui.components.ScholarHairlineDivider
+import com.example.ui.components.ScholarSectionHeader
+import com.example.ui.components.ScholarSettingsRow
+import com.example.ui.components.ScholarStatusBadge
 import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.PlusJakartaSansFontFamily
-import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.ScholarSizes
+import com.example.ui.theme.ScholarSpacing
+import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
 import kotlin.math.roundToInt
 
@@ -108,97 +125,156 @@ fun SettingsScreen(
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md),
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 720.dp)
+                .widthIn(max = ScholarSizes.maxReadableWidth)
         ) {
+            // 1. Quick Preferences Dock: Theme, Language & Screen Awake in One Clean Card at Top
             item {
-                Text(
-                    text = strings.settingsTitle,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+                Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
+                    ScholarSectionHeader(
+                        title = strings.settingsAppearanceSection,
+                        icon = Icons.Rounded.Palette
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(ScholarRadius.md),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = studioHairlineBorder(0.72f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(ScholarSpacing.md),
+                                horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
+                            ) {
+                                OutlinedButton(
+                                    onClick = onToggleTheme,
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(ScholarSizes.buttonHeight)
+                                        .testTag("settings_toggle_theme")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.toggleTheme, style = MaterialTheme.typography.labelLarge)
+                                }
+                                OutlinedButton(
+                                    onClick = onToggleLanguage,
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(ScholarSizes.buttonHeight)
+                                        .testTag("settings_toggle_language")
+                                ) {
+                                    Icon(Icons.Rounded.Translate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.toggleLanguage, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
 
-            // Quick Stats Strip
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    SettingsStatPill(strings.subjects, "$subjectCount", Modifier.weight(1f))
-                    SettingsStatPill(strings.toolsTabFlashcards, "$dueFlashcardsCount", Modifier.weight(1f))
-                    SettingsStatPill(strings.navSolver, "$solvedHomeworkCount", Modifier.weight(1f))
+                            ScholarHairlineDivider(horizontalInset = ScholarSpacing.md)
+
+                            ScholarSettingsRow(
+                                icon = Icons.Rounded.WbSunny,
+                                title = if (isAr) "إبقاء الشاشة مضاءة أثناء الدراسة" else "Keep Screen Awake",
+                                subtitle = if (isAr) "منع انطفاء الشاشة أثناء قراءة ملفات PDF أو الكتابة" else "Prevent screen timeout while reading PDFs and taking notes",
+                                iconTint = if (keepScreenOn) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                trailing = {
+                                    Switch(
+                                        checked = keepScreenOn,
+                                        onCheckedChange = { onToggleKeepScreenOn() },
+                                        modifier = Modifier.testTag("settings_keep_screen_on_switch")
+                                    )
+                                }
+                            )
+                        }
+                    }
                 }
             }
 
-            // 1. Reading, Display & Stylus Handwriting Settings
+            // 2. AI Engine & Providers (Single, Un-duplicated Section)
             item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    border = studioHairlineBorder(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
+                    ScholarSectionHeader(
+                        title = strings.settingsAiSection,
+                        icon = Icons.Rounded.AutoAwesome
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(ScholarRadius.md),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = studioHairlineBorder(0.72f),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Rounded.Draw, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text(
-                                text = if (isAr) "القراءة والقلم (Display & Stylus)" else "Reading, Display & Stylus",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        // Keep Screen On Switch
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Column(
+                            modifier = Modifier.padding(ScholarSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
                         ) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.WbSunny,
-                                    contentDescription = null,
-                                    tint = if (keepScreenOn) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp)
+                                Text(
+                                    text = selectedModel.displayName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
-                                Column {
-                                    Text(
-                                        text = if (isAr) "منع إطفاء الشاشة (Don't Turn Off Screen)" else "Don't Turn Off Screen",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = if (isAr) "إبقاء الشاشة مضاءة أثناء الدراسة وقراءة ملفات PDF" else "Keep screen awake while reading PDFs and studying",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                                ScholarStatusBadge(
+                                    label = if (hasCustomApiKey) {
+                                        if (isAr) "مفتاح شخصي نشط" else "Custom API Key"
+                                    } else {
+                                        if (isAr) "الوضع الافتراضي" else "Default Engine"
+                                    },
+                                    tone = if (hasCustomApiKey) ScholarBadgeTone.SUCCESS else ScholarBadgeTone.NEUTRAL,
+                                    icon = Icons.Rounded.Key
+                                )
                             }
-                            Spacer(Modifier.width(8.dp))
-                            Switch(
-                                checked = keepScreenOn,
-                                onCheckedChange = { onToggleKeepScreenOn() },
-                                modifier = Modifier.testTag("settings_keep_screen_on_switch")
+                            Text(
+                                text = strings.aiModelUsageLine(aiUsageStats.totalRequests, "${aiUsageStats.totalTokens}"),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = MonoFontFamily,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            FilledTonalButton(
+                                onClick = onOpenAiEngineClick,
+                                shape = RoundedCornerShape(ScholarRadius.sm),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(ScholarSizes.buttonHeight)
+                                    .testTag("settings_manage_gemini_button")
+                            ) {
+                                Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.settingsManageGemini, style = MaterialTheme.typography.labelLarge)
+                            }
                         }
+                    }
+                }
+            }
 
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                        // Handwriting & Stylus Shortcuts Summary + Launcher
+            // 3. Stylus & Handwriting Precision
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
+                    ScholarSectionHeader(
+                        title = if (isAr) "القلم والكتابة اليدوية" else "Stylus & Handwriting",
+                        icon = Icons.Rounded.Draw
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(ScholarRadius.md),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = studioHairlineBorder(0.72f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         val penPct = (handwritingSettings.penSensitivity * 100f).roundToInt()
                         val eraserPct = (handwritingSettings.eraserSensitivity * 100f).roundToInt()
                         val doubleTapBadge = if (isAr) {
@@ -207,39 +283,44 @@ fun SettingsScreen(
                             handwritingSettings.stylusDoubleTapAction.shortBadgeEn
                         }
 
-                        Text(
-                            text = if (isAr) {
-                                "حساسية القلم: $penPct% • حساسية الممحاة: $eraserPct% • النقر المزدوج: $doubleTapBadge"
-                            } else {
-                                "Pen Sensitivity: $penPct% • Eraser: $eraserPct% • Double Tap: $doubleTapBadge"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        FilledTonalButton(
-                            onClick = { showHandwritingDialog = true },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("settings_open_handwriting_stylus_button")
+                        Column(
+                            modifier = Modifier.padding(ScholarSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Gesture,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (isAr) "إعدادات القلم والستيلس (Handwriting Tool Settings)" else "Handwriting & Stylus Settings"
+                                text = if (isAr) {
+                                    "حساسية القلم: $penPct%  •  الممحاة: $eraserPct%  •  النقر المزدوج: $doubleTapBadge"
+                                } else {
+                                    "Pen: $penPct%  •  Eraser: $eraserPct%  •  Double-tap: $doubleTapBadge"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            FilledTonalButton(
+                                onClick = { showHandwritingDialog = true },
+                                shape = RoundedCornerShape(ScholarRadius.sm),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(ScholarSizes.buttonHeight)
+                                    .testTag("settings_open_handwriting_stylus_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Gesture,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (isAr) "إعدادات القلم والستيلس" else "Handwriting & Stylus Settings",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            // 2. Google Account, Google Drive Personal Backup & Optional OneDrive
+            // 4. Cloud Account & Backup
             item {
                 CloudBackupSection(
                     strings = strings,
@@ -260,131 +341,7 @@ fun SettingsScreen(
                 )
             }
 
-            // 3. Gemini AI Engine & In-App Custom API Key
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    border = studioHairlineBorder(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Text(strings.settingsAiSection, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = selectedModel.displayName,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Surface(
-                                color = if (hasCustomApiKey) SuccessGreen.copy(alpha = 0.16f) else MaterialTheme.colorScheme.secondaryContainer,
-                                shape = RoundedCornerShape(999.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Key,
-                                        contentDescription = null,
-                                        tint = if (hasCustomApiKey) SuccessGreen else MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = if (hasCustomApiKey) {
-                                            if (isAr) "مفتاح شخصي نشط" else "Custom API Key Active"
-                                        } else {
-                                            if (isAr) "افتراضي" else "Default"
-                                        },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (hasCustomApiKey) SuccessGreen else MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                }
-                            }
-                        }
-                        Text(
-                            text = strings.aiModelUsageLine(aiUsageStats.totalRequests, "${aiUsageStats.totalTokens}"),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = MonoFontFamily,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        FilledTonalButton(
-                            onClick = onOpenAiEngineClick,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("settings_manage_gemini_button")
-                        ) {
-                            Text(strings.settingsManageGemini)
-                        }
-                    }
-                }
-            }
-
-            // 4. Appearance & Language
-            item {
-                Card(
-                    shape = RoundedCornerShape(18.dp),
-                    border = studioHairlineBorder(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Text(strings.settingsAppearanceSection, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = onToggleTheme,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("settings_toggle_theme")
-                            ) {
-                                Icon(
-                                    imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(strings.toggleTheme)
-                            }
-                            OutlinedButton(
-                                onClick = onToggleLanguage,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("settings_toggle_language")
-                            ) {
-                                Icon(Icons.Rounded.Translate, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(strings.toggleLanguage)
-                            }
-                        }
-                    }
-                }
-            }
+            item { Spacer(Modifier.height(ScholarSpacing.md)) }
         }
     }
 
@@ -395,30 +352,5 @@ fun SettingsScreen(
             onUpdateSettings = onUpdateHandwritingSettings,
             onDismiss = { showHandwritingDialog = false }
         )
-    }
-}
-
-@Composable
-private fun SettingsStatPill(label: String, value: String, modifier: Modifier = Modifier) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = studioHairlineBorder(),
-        modifier = modifier
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleLarge,
-                fontFamily = PlusJakartaSansFontFamily,
-                fontWeight = FontWeight.ExtraBold,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-        }
     }
 }
