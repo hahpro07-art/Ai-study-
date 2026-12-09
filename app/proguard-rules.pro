@@ -18,10 +18,12 @@
 -keep class com.example.domain.pdf.** { *; }
 -keep class com.example.domain.intelligence.** { *; }
 
-# Firebase Firestore / Auth / App Check / AI Logic (reflection & serialization safety)
+# Firebase Firestore / Auth / App Check / reCAPTCHA Enterprise / AI Logic (reflection & serialization safety)
 -keepattributes *Annotation*
 -keep class com.google.firebase.** { *; }
 -keep class com.google.android.gms.** { *; }
+-keep class com.google.android.recaptcha.** { *; }
+-dontwarn com.google.android.recaptcha.**
 -keep class com.google.android.libraries.identity.googleid.** { *; }
 -keep class androidx.credentials.** { *; }
 -keepclassmembers class * {

@@ -197,7 +197,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        configureAppCheck(this, intent)
+        if (com.example.core.hasAppCheckDebugTokenExtra(intent)) {
+            configureAppCheck(this, intent)
+        }
         captureTaskNavigationIntentIfPresent(intent)
     }
 

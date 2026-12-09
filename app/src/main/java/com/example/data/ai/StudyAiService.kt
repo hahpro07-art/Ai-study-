@@ -360,21 +360,48 @@ class StudyAiService(
         }
     }
 
+    private fun resolveFirebaseThinkingLevel(
+        modelId: String,
+        taskProfile: AiTaskProfile
+    ): com.google.firebase.ai.type.ThinkingLevel? {
+        val norm = modelId.trim().lowercase()
+        return when {
+            norm.startsWith("gemini-3.5-flash-lite") ->
+                com.google.firebase.ai.type.ThinkingLevel.MINIMAL
+            norm.startsWith("gemini-4-hydrogen") || norm.startsWith("gemini-3.8-flash") || norm.startsWith("gemini-3.6-flash") ->
+                if (taskProfile == AiTaskProfile.DEEP_TEACHING) {
+                    com.google.firebase.ai.type.ThinkingLevel.MEDIUM
+                } else {
+                    com.google.firebase.ai.type.ThinkingLevel.LOW
+                }
+            norm.startsWith("gemini-4-argon") ->
+                com.google.firebase.ai.type.ThinkingLevel.LOW
+            else -> null
+        }
+    }
+
     private fun getGeneralModel(
         modelId: String,
         taskProfile: AiTaskProfile = AiTaskProfile.DEEP_TEACHING,
         maxOutputTokensLimit: Int = DEFAULT_MAX_OUTPUT_TOKENS
     ): GenerativeModel {
         val resolvedThinking = GeminiThinkingConfigResolver.resolve(modelId, taskProfile)
-        val cacheKey = "general::$modelId::${resolvedThinking.label}::$maxOutputTokensLimit"
+        val sdkLevel = resolveFirebaseThinkingLevel(modelId, taskProfile)
+        val cacheKey = "general::$modelId::${resolvedThinking.label}::${sdkLevel?.toString().orEmpty()}::$maxOutputTokensLimit"
         return modelCache.getOrPut(cacheKey) {
             Firebase.ai.generativeModel(
                 modelName = modelId,
                 generationConfig = generationConfig {
                     maxOutputTokens = maxOutputTokensLimit
-                    resolvedThinking.thinkingBudget?.let { budget ->
+                    if (sdkLevel != null) {
                         thinkingConfig = thinkingConfig {
-                            thinkingBudget = budget
+                            thinkingLevel = sdkLevel
+                        }
+                    } else {
+                        resolvedThinking.thinkingBudget?.let { budget ->
+                            thinkingConfig = thinkingConfig {
+                                thinkingBudget = budget
+                            }
                         }
                     }
                 }
@@ -390,7 +417,8 @@ class StudyAiService(
         maxOutputTokensLimit: Int = DEFAULT_MAX_OUTPUT_TOKENS
     ): GenerativeModel {
         val resolvedThinking = GeminiThinkingConfigResolver.resolve(modelId, taskProfile)
-        val cacheKey = "$schemaKey::$modelId::${resolvedThinking.label}::$maxOutputTokensLimit"
+        val sdkLevel = resolveFirebaseThinkingLevel(modelId, taskProfile)
+        val cacheKey = "$schemaKey::$modelId::${resolvedThinking.label}::${sdkLevel?.toString().orEmpty()}::$maxOutputTokensLimit"
         return modelCache.getOrPut(cacheKey) {
             Firebase.ai.generativeModel(
                 modelName = modelId,
@@ -398,9 +426,15 @@ class StudyAiService(
                     responseMimeType = "application/json"
                     responseSchema = schema
                     maxOutputTokens = maxOutputTokensLimit
-                    resolvedThinking.thinkingBudget?.let { budget ->
+                    if (sdkLevel != null) {
                         thinkingConfig = thinkingConfig {
-                            thinkingBudget = budget
+                            thinkingLevel = sdkLevel
+                        }
+                    } else {
+                        resolvedThinking.thinkingBudget?.let { budget ->
+                            thinkingConfig = thinkingConfig {
+                                thinkingBudget = budget
+                            }
                         }
                     }
                 }
