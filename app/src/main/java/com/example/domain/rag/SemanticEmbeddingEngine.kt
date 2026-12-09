@@ -76,7 +76,8 @@ object SemanticEmbeddingEngine {
         subjectId: String,
         query: String,
         candidateChunks: List<PdfChunkEntity>,
-        repository: HybridStudyRepository
+        repository: HybridStudyRepository,
+        scopeFileId: String? = null
     ): SemanticSearchOutcome {
         val cleanKey = apiKey.trim()
         if (cleanKey.isBlank()) {
@@ -86,8 +87,13 @@ object SemanticEmbeddingEngine {
                 fallbackReason = "No custom Gemini API key configured for REST embeddings; using lexical BM25 retrieval."
             )
         }
-        if (query.isBlank() || candidateChunks.isEmpty()) {
-            return SemanticSearchOutcome(emptyMap(), usedRealEmbeddings = false, fallbackReason = "Empty query or candidates.")
+        val scopedCandidates = if (!scopeFileId.isNullOrBlank()) {
+            candidateChunks.filter { it.pdfFileId == scopeFileId }
+        } else {
+            candidateChunks
+        }
+        if (query.isBlank() || scopedCandidates.isEmpty()) {
+            return SemanticSearchOutcome(emptyMap(), usedRealEmbeddings = false, fallbackReason = "Empty query or candidates in document scope.")
         }
 
         // Embed the query first — if no live embedding model is available or quota fails, stop immediately
@@ -112,10 +118,14 @@ object SemanticEmbeddingEngine {
 
         val modelUsed = queryEmbed.modelUsed
         val queryVec = queryEmbed.values
-        val boundedCandidates = candidateChunks.take(MAX_CANDIDATE_POOL)
+        val boundedCandidates = scopedCandidates.take(MAX_CANDIDATE_POOL)
 
         val cachedList = runCatching {
-            repository.getChunkEmbeddingsForSubject(subjectId, modelUsed)
+            if (!scopeFileId.isNullOrBlank()) {
+                repository.getChunkEmbeddingsForDocument(scopeFileId, modelUsed)
+            } else {
+                repository.getChunkEmbeddingsForSubject(subjectId, modelUsed)
+            }
         }.getOrDefault(emptyList())
         val cachedByKey = cachedList.associateBy { it.chunkKey }
 

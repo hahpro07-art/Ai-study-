@@ -94,6 +94,12 @@ interface DocumentIntelligenceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertTopics(topics: List<KnowledgeTopicEntity>)
 
+    @Query("SELECT * FROM knowledge_topics WHERE documentId = :documentId ORDER BY level ASC, orderIndex ASC")
+    fun observeTopicsForDocument(documentId: String): Flow<List<KnowledgeTopicEntity>>
+
+    @Query("SELECT * FROM knowledge_topics WHERE documentId = :documentId ORDER BY level ASC, orderIndex ASC")
+    suspend fun getTopicsForDocument(documentId: String): List<KnowledgeTopicEntity>
+
     @Query("DELETE FROM knowledge_topics WHERE mapId = :mapId")
     suspend fun deleteTopicsForMap(mapId: String)
 
@@ -119,9 +125,25 @@ interface DocumentIntelligenceDao {
     @Query("DELETE FROM document_coverage WHERE subjectId = :subjectId")
     suspend fun deleteCoverageForSubject(subjectId: String)
 
-    // --- CACHED TOPIC & PAGE EXPLANATIONS ---
+    // --- CACHED TOPIC & PAGE EXPLANATIONS (STRICTLY SCOPED BY DOCUMENT + TOPIC) ---
     @Query("SELECT * FROM topic_explanations WHERE subjectId = :subjectId ORDER BY updatedAtMillis DESC")
     fun observeTopicExplanationsForSubject(subjectId: String): Flow<List<TopicExplanationEntity>>
+
+    @Query("SELECT * FROM topic_explanations WHERE documentId = :documentId ORDER BY updatedAtMillis DESC")
+    fun observeTopicExplanationsForDocument(documentId: String): Flow<List<TopicExplanationEntity>>
+
+    @Query("SELECT * FROM topic_explanations WHERE documentId = :documentId ORDER BY updatedAtMillis DESC")
+    suspend fun getTopicExplanationsForDocument(documentId: String): List<TopicExplanationEntity>
+
+    @Query(
+        "SELECT * FROM topic_explanations WHERE documentId = :documentId AND topicId = :topicId " +
+            "AND workflowType = :workflowType ORDER BY updatedAtMillis DESC LIMIT 1"
+    )
+    suspend fun getLatestExplanationForTopicInDocument(
+        documentId: String,
+        topicId: String,
+        workflowType: String = "TOPIC"
+    ): TopicExplanationEntity?
 
     @Query("SELECT * FROM topic_explanations WHERE explanationId = :explanationId LIMIT 1")
     suspend fun getTopicExplanationById(explanationId: String): TopicExplanationEntity?
@@ -147,6 +169,57 @@ interface DocumentIntelligenceDao {
 
     @Query("DELETE FROM topic_explanations WHERE subjectId = :subjectId")
     suspend fun deleteExplanationsForSubject(subjectId: String)
+
+    // --- EXPLANATION VERSION HISTORY (NON-DESTRUCTIVE RE-EXPLAIN) ---
+    @Query("SELECT * FROM topic_explanation_versions WHERE explanationId = :explanationId ORDER BY versionNumber DESC")
+    fun observeVersionsForExplanation(explanationId: String): Flow<List<TopicExplanationVersionEntity>>
+
+    @Query("SELECT * FROM topic_explanation_versions WHERE explanationId = :explanationId ORDER BY versionNumber DESC")
+    suspend fun getVersionsForExplanation(explanationId: String): List<TopicExplanationVersionEntity>
+
+    @Query("SELECT * FROM topic_explanation_versions WHERE documentId = :documentId AND topicId = :topicId ORDER BY versionNumber DESC")
+    suspend fun getVersionsForTopicInDocument(documentId: String, topicId: String): List<TopicExplanationVersionEntity>
+
+    @Query("SELECT * FROM topic_explanation_versions WHERE versionId = :versionId LIMIT 1")
+    suspend fun getExplanationVersionById(versionId: String): TopicExplanationVersionEntity?
+
+    @Query("SELECT MAX(versionNumber) FROM topic_explanation_versions WHERE explanationId = :explanationId")
+    suspend fun getMaxVersionNumberForExplanation(explanationId: String): Int?
+
+    @Query("SELECT COUNT(*) FROM topic_explanation_versions WHERE explanationId = :explanationId")
+    suspend fun getVersionCountForExplanation(explanationId: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertExplanationVersion(version: TopicExplanationVersionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertExplanationVersionsForRestore(items: List<TopicExplanationVersionEntity>)
+
+    @Query("SELECT * FROM topic_explanation_versions ORDER BY createdAtMillis ASC")
+    suspend fun getAllExplanationVersionsForBackup(): List<TopicExplanationVersionEntity>
+
+    @Query("DELETE FROM topic_explanation_versions WHERE documentId = :documentId")
+    suspend fun deleteExplanationVersionsForDocument(documentId: String)
+
+    @Query("DELETE FROM topic_explanation_versions WHERE subjectId = :subjectId")
+    suspend fun deleteExplanationVersionsForSubject(subjectId: String)
+
+    @Query("DELETE FROM topic_explanation_versions")
+    suspend fun deleteAllExplanationVersions()
+
+    /**
+     * Atomically commits the active [explanation] AND its immutable [version] snapshot so
+     * re-explaining never deletes or corrupts prior saved versions and "Explained" state is
+     * only reflected after both records persist cleanly.
+     */
+    @androidx.room.Transaction
+    suspend fun saveExplanationWithVersionAtomically(
+        explanation: TopicExplanationEntity,
+        version: TopicExplanationVersionEntity
+    ) {
+        upsertExplanationVersion(version)
+        upsertTopicExplanation(explanation)
+    }
 
     @Query("DELETE FROM semantic_chunks WHERE chunkId IN (:chunkIds)")
     suspend fun deleteSemanticChunksByIds(chunkIds: List<String>)
@@ -349,6 +422,7 @@ interface DocumentIntelligenceDao {
         deleteTopicsForSubject(subjectId)
         deleteCoverageForSubject(subjectId)
         deleteExplanationsForSubject(subjectId)
+        deleteExplanationVersionsForSubject(subjectId)
     }
 
     /**

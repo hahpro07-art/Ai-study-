@@ -36,6 +36,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         KnowledgeTopicEntity::class,
         DocumentCoverageEntity::class,
         TopicExplanationEntity::class,
+        TopicExplanationVersionEntity::class,
         PageProcessingCheckpointEntity::class,
         OcrResultCacheEntity::class,
         DocumentProcessingJobEntity::class,
@@ -44,7 +45,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TeachingDuplicateInfoEntity::class,
         BackgroundTaskEntity::class
     ],
-    version = 13,
+    version = 14,
     exportSchema = false
 )
 abstract class StudyLocalDatabase : RoomDatabase() {
@@ -899,6 +900,92 @@ abstract class StudyLocalDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Non-destructive migration from v13 -> v14:
+         * 1. Expands `topic_explanations` with version tracking (`versionNumber`, `totalVersions`),
+         *    `providerUsed`, `createdAtMillis`, and `regenerationReason` plus a composite index on
+         *    `(documentId, topicId, workflowType)` for strict per-file isolation and fast "Explained" lookups.
+         * 2. Creates `topic_explanation_versions` so re-explaining a topic preserves every prior version
+         *    with its timestamp, provider, and full markdown.
+         * 3. Backfills every pre-existing `topic_explanations` row into `topic_explanation_versions` as v1
+         *    so zero existing explanations are ever lost.
+         */
+        internal val MIGRATION_13_14_STATEMENTS: List<String> = listOf(
+            "ALTER TABLE `topic_explanations` ADD COLUMN `versionNumber` INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE `topic_explanations` ADD COLUMN `totalVersions` INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE `topic_explanations` ADD COLUMN `providerUsed` TEXT NOT NULL DEFAULT 'GEMINI'",
+            "ALTER TABLE `topic_explanations` ADD COLUMN `createdAtMillis` INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE `topic_explanations` ADD COLUMN `regenerationReason` TEXT NOT NULL DEFAULT ''",
+            "UPDATE `topic_explanations` SET `createdAtMillis` = `updatedAtMillis` WHERE `createdAtMillis` = 0",
+            "CREATE INDEX IF NOT EXISTS `index_topic_explanations_documentId_topicId_workflowType` ON `topic_explanations` (`documentId`, `topicId`, `workflowType`)",
+            """
+            CREATE TABLE IF NOT EXISTS `topic_explanation_versions` (
+                `versionId` TEXT NOT NULL,
+                `explanationId` TEXT NOT NULL,
+                `subjectId` TEXT NOT NULL,
+                `documentId` TEXT NOT NULL,
+                `topicId` TEXT NOT NULL,
+                `topicTitle` TEXT NOT NULL,
+                `workflowType` TEXT NOT NULL,
+                `versionNumber` INTEGER NOT NULL,
+                `languageCode` TEXT NOT NULL,
+                `fullMarkdown` TEXT NOT NULL,
+                `sectionsJson` TEXT NOT NULL,
+                `sourcePageNumbersJson` TEXT NOT NULL,
+                `retrievedBlockIdsJson` TEXT NOT NULL,
+                `coveredBlockIdsJson` TEXT NOT NULL,
+                `uncoveredReasonsJson` TEXT NOT NULL,
+                `coveragePercent` INTEGER NOT NULL,
+                `providerUsed` TEXT NOT NULL,
+                `modelUsed` TEXT NOT NULL,
+                `regenerationReason` TEXT NOT NULL,
+                `createdAtMillis` INTEGER NOT NULL,
+                PRIMARY KEY(`versionId`)
+            )
+            """.trimIndent(),
+            "CREATE UNIQUE INDEX IF NOT EXISTS `index_topic_explanation_versions_explanationId_versionNumber` ON `topic_explanation_versions` (`explanationId`, `versionNumber`)",
+            "CREATE INDEX IF NOT EXISTS `index_topic_explanation_versions_documentId_topicId_versionNumber` ON `topic_explanation_versions` (`documentId`, `topicId`, `versionNumber`)",
+            "CREATE INDEX IF NOT EXISTS `index_topic_explanation_versions_subjectId` ON `topic_explanation_versions` (`subjectId`)",
+            """
+            INSERT OR IGNORE INTO `topic_explanation_versions` (
+                `versionId`, `explanationId`, `subjectId`, `documentId`, `topicId`, `topicTitle`,
+                `workflowType`, `versionNumber`, `languageCode`, `fullMarkdown`, `sectionsJson`,
+                `sourcePageNumbersJson`, `retrievedBlockIdsJson`, `coveredBlockIdsJson`,
+                `uncoveredReasonsJson`, `coveragePercent`, `providerUsed`, `modelUsed`,
+                `regenerationReason`, `createdAtMillis`
+            )
+            SELECT
+                `explanationId` || '::v' || `versionNumber`,
+                `explanationId`,
+                `subjectId`,
+                `documentId`,
+                `topicId`,
+                `title`,
+                `workflowType`,
+                `versionNumber`,
+                `languageCode`,
+                `fullMarkdown`,
+                `sectionsJson`,
+                `sourcePageNumbersJson`,
+                `retrievedBlockIdsJson`,
+                `coveredBlockIdsJson`,
+                `uncoveredReasonsJson`,
+                `coveragePercent`,
+                `providerUsed`,
+                `modelUsed`,
+                `regenerationReason`,
+                CASE WHEN `createdAtMillis` > 0 THEN `createdAtMillis` ELSE `updatedAtMillis` END
+            FROM `topic_explanations`
+            WHERE length(trim(`fullMarkdown`)) > 0
+            """.trimIndent()
+        )
+
+        internal val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_13_14_STATEMENTS.forEach { sql -> db.execSQL(sql) }
+            }
+        }
+
         fun getInstance(context: Context): StudyLocalDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -917,7 +1004,8 @@ abstract class StudyLocalDatabase : RoomDatabase() {
                     MIGRATION_9_10,
                     MIGRATION_10_11,
                     MIGRATION_11_12,
-                    MIGRATION_12_13
+                    MIGRATION_12_13,
+                    MIGRATION_13_14
                 )
                     .build()
                     .also { INSTANCE = it }

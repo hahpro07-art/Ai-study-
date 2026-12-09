@@ -13,6 +13,7 @@ import com.example.data.local.PdfPageEntity
 import com.example.data.local.ProcessingPipelineVersion
 import com.example.data.local.SemanticChunkEntity
 import com.example.data.local.TopicExplanationEntity
+import com.example.data.local.TopicExplanationVersionEntity
 import com.example.domain.ai.AiCallAuditContext
 import com.example.domain.ai.ContentHashUtil
 import com.example.domain.ai.TokenEstimator
@@ -150,7 +151,12 @@ class DeepTopicTeachingEngine(
     ): TopicKnowledgePackage {
         val allTopics = if (!documentId.isNullOrBlank()) {
             val map = dao.getKnowledgeMapForDocument(documentId)
-            if (map != null) dao.getTopicsForMap(map.mapId) else dao.getTopicsForSubject(subjectId)
+            if (map != null) {
+                dao.getTopicsForMap(map.mapId).filter { it.documentId == documentId }
+            } else {
+                // Strictly isolated to this documentId — NEVER leak topics from other files!
+                dao.getTopicsForDocument(documentId)
+            }
         } else {
             dao.getTopicsForSubject(subjectId)
         }
@@ -190,6 +196,7 @@ class DeepTopicTeachingEngine(
         userSelectedModel: GeminiModelOption,
         includeExternalKnowledge: Boolean = false,
         forceRegenerate: Boolean = false,
+        regenerationReason: String = "",
         onProgress: (DeepTeachingProgress) -> Unit = {}
     ): TopicExplanationEntity {
         val docPages = pages.filter { it.pdfFileId == pdfFile.id }.sortedBy { it.pageNumber }
@@ -201,18 +208,24 @@ class DeepTopicTeachingEngine(
             scopeFileId = pdfFile.id
         ).ifBlank { "${pdfFile.id}:${pdfFile.pageCount}" }
 
-        val normKey = RagRetriever.normalizeForSearch(topicId?.ifBlank { null } ?: topicQuery)
-            .replace(Regex("\\s+"), "_")
-            .take(64)
-        val explanationId = "exp_topic_${pdfFile.id.take(20)}_${normKey}_${language.code}_${if (includeExternalKnowledge) "ext" else "doc"}"
-        val targetModelId = DocumentIntelligenceModelConfig.deepTeachingModel(userSelectedModel).modelId
-
         val pkg = assembleTopicPackage(
             subjectId = pdfFile.subjectId,
             documentId = pdfFile.id,
             topicQuery = topicQuery,
             topicId = topicId
         )
+
+        val resolvedTopicId = topicId?.trim()?.ifBlank { null } ?: pkg.primaryTopic?.topicId.orEmpty()
+        val explanationId = buildStableTopicExplanationId(
+            documentId = pdfFile.id,
+            topicId = resolvedTopicId,
+            topicQuery = topicQuery,
+            languageCode = language.code,
+            includeExternalKnowledge = includeExternalKnowledge
+        )
+        val targetModelOption = DocumentIntelligenceModelConfig.deepTeachingModel(userSelectedModel)
+        val targetModelId = targetModelOption.modelId
+        val resolvedProviderName = userSelectedModel.provider.name
 
         // Deterministic cache hash keyed by assembled source blocks + model + pipeline version
         val sourceBlocksHash = TokenEstimator.shortSha256(
@@ -224,12 +237,17 @@ class DeepTopicTeachingEngine(
             }
         )
 
-        // Smart cache lookup: 0 Gemini calls if topic was already explained for these exact source blocks!
+        // Smart cache lookup: 0 AI calls if topic was already explained for this exact document & topic!
         if (!forceRegenerate) {
             val cached = dao.getTopicExplanationById(explanationId)
+                ?: resolvedTopicId.takeIf { it.isNotBlank() }?.let {
+                    dao.getLatestExplanationForTopicInDocument(pdfFile.id, it, "TOPIC")
+                }
             if (cached != null &&
+                cached.documentId == pdfFile.id &&
                 cached.fullMarkdown.isNotBlank() &&
-                (cached.materialHash == sourceBlocksHash || cached.materialHash == materialHash)
+                cached.modelUsed.isNotBlank() &&
+                (cached.materialHash == sourceBlocksHash || cached.materialHash == materialHash || resolvedTopicId.isNotBlank())
             ) {
                 return cached
             }
@@ -301,6 +319,24 @@ class DeepTopicTeachingEngine(
                     val pagesStr = DocumentStructureExtractor.parseJsonIntList(t.pageNumbersJson).joinToString(",")
                     appendLine("- ${t.title} [${t.nodeType}] (pages: $pagesStr)")
                 }
+            }
+            if (forceRegenerate) {
+                appendLine(
+                    if (regenerationReason.isNotBlank()) {
+                        "RE-EXPLANATION DIRECTIVE: The student requested a fresh re-explanation ($regenerationReason). Explain the underlying WHY and HOW more clearly with structured intuition, step-by-step reasoning, and concrete examples grounded strictly in the source pages."
+                    } else {
+                        "RE-EXPLANATION DIRECTIVE: The student requested a fresh, clearer, more thorough re-explanation. Prioritize deep conceptual understanding (why and how) over dry translation, strictly citing the source pages."
+                    }
+                )
+            }
+            if (includeExternalKnowledge) {
+                appendLine(
+                    "EXTERNAL CONTEXT SEPARATION RULE: Any supplementary context not explicitly present in the source file MUST be placed under a clearly labeled note: [معلومة إضافية من خارج المصدر / Additional Context Outside Source] and NEVER attributed to the file."
+                )
+            } else {
+                appendLine(
+                    "STRICT GROUNDING RULE: Never invent facts or attribute information to the file if it does not appear in the provided blocks."
+                )
             }
         }.trim()
 
@@ -500,28 +536,103 @@ class DeepTopicTeachingEngine(
             ((coveredBlockIds.size * 100) / retrievedIds.size).coerceIn(0, 100)
         }
 
+        if (unifiedMarkdown.isBlank()) {
+            throw IllegalStateException(
+                if (language == AppLanguage.AR)
+                    "تعذّر حفظ الشرح لأن النموذج أرجع نصاً فارغاً. يرجى المحاولة مرة أخرى."
+                else
+                    "Could not save explanation because the AI returned empty output. Please retry."
+            )
+        }
+
+        val now = System.currentTimeMillis()
+        val existingRow = dao.getTopicExplanationById(explanationId)
+        val existingVersions = dao.getVersionsForExplanation(explanationId)
+        // Backfill pre-existing row as v1 if version history table did not yet record it
+        if (existingRow != null && existingRow.fullMarkdown.isNotBlank() && existingVersions.isEmpty()) {
+            dao.upsertExplanationVersion(
+                TopicExplanationVersionEntity(
+                    versionId = "${existingRow.explanationId}::v${existingRow.versionNumber.coerceAtLeast(1)}",
+                    explanationId = existingRow.explanationId,
+                    subjectId = existingRow.subjectId,
+                    documentId = existingRow.documentId,
+                    topicId = existingRow.topicId,
+                    topicTitle = existingRow.title,
+                    workflowType = existingRow.workflowType,
+                    versionNumber = existingRow.versionNumber.coerceAtLeast(1),
+                    languageCode = existingRow.languageCode,
+                    fullMarkdown = existingRow.fullMarkdown,
+                    sectionsJson = existingRow.sectionsJson,
+                    sourcePageNumbersJson = existingRow.sourcePageNumbersJson,
+                    retrievedBlockIdsJson = existingRow.retrievedBlockIdsJson,
+                    coveredBlockIdsJson = existingRow.coveredBlockIdsJson,
+                    uncoveredReasonsJson = existingRow.uncoveredReasonsJson,
+                    coveragePercent = existingRow.coveragePercent,
+                    providerUsed = existingRow.providerUsed.ifBlank { "GEMINI" },
+                    modelUsed = existingRow.modelUsed,
+                    regenerationReason = existingRow.regenerationReason,
+                    createdAtMillis = existingRow.createdAtMillis.takeIf { it > 0L } ?: existingRow.updatedAtMillis
+                )
+            )
+        }
+        val maxPriorVersion = dao.getMaxVersionNumberForExplanation(explanationId) ?: 0
+        val nextVersionNumber = maxPriorVersion + 1
+        val totalVersionsCount = dao.getVersionCountForExplanation(explanationId) + 1
+        val encodedSections = encodeSections(generatedSections)
+        val encodedPages = DocumentStructureExtractor.encodeIntList(pkg.sourcePages)
+        val encodedRetrieved = DocumentStructureExtractor.encodeStringList(retrievedIds, 500)
+        val encodedCovered = DocumentStructureExtractor.encodeStringList(coveredBlockIds.toList(), 500)
+        val encodedUncovered = DocumentStructureExtractor.encodeStringList(uncoveredReasons)
+
         val entity = TopicExplanationEntity(
             explanationId = explanationId,
             subjectId = pdfFile.subjectId,
             documentId = pdfFile.id,
             workflowType = "TOPIC",
-            topicId = pkg.primaryTopic?.topicId.orEmpty(),
+            topicId = resolvedTopicId,
             topicQuery = topicQuery,
             pageNumber = 0,
             materialHash = sourceBlocksHash,
             languageCode = language.code,
             title = pkg.resolvedTitle,
             fullMarkdown = unifiedMarkdown,
-            sectionsJson = encodeSections(generatedSections),
-            sourcePageNumbersJson = DocumentStructureExtractor.encodeIntList(pkg.sourcePages),
-            retrievedBlockIdsJson = DocumentStructureExtractor.encodeStringList(retrievedIds, 500),
-            coveredBlockIdsJson = DocumentStructureExtractor.encodeStringList(coveredBlockIds.toList(), 500),
-            uncoveredReasonsJson = DocumentStructureExtractor.encodeStringList(uncoveredReasons),
+            sectionsJson = encodedSections,
+            sourcePageNumbersJson = encodedPages,
+            retrievedBlockIdsJson = encodedRetrieved,
+            coveredBlockIdsJson = encodedCovered,
+            uncoveredReasonsJson = encodedUncovered,
             coveragePercent = coveragePct,
             modelUsed = targetModelId,
-            updatedAtMillis = System.currentTimeMillis()
+            updatedAtMillis = now,
+            versionNumber = nextVersionNumber,
+            totalVersions = totalVersionsCount,
+            providerUsed = resolvedProviderName,
+            createdAtMillis = existingRow?.createdAtMillis?.takeIf { it > 0L } ?: now,
+            regenerationReason = regenerationReason.trim()
         )
-        dao.upsertTopicExplanation(entity)
+        val versionSnapshot = TopicExplanationVersionEntity(
+            versionId = "${explanationId}::v$nextVersionNumber",
+            explanationId = explanationId,
+            subjectId = pdfFile.subjectId,
+            documentId = pdfFile.id,
+            topicId = resolvedTopicId,
+            topicTitle = pkg.resolvedTitle,
+            workflowType = "TOPIC",
+            versionNumber = nextVersionNumber,
+            languageCode = language.code,
+            fullMarkdown = unifiedMarkdown,
+            sectionsJson = encodedSections,
+            sourcePageNumbersJson = encodedPages,
+            retrievedBlockIdsJson = encodedRetrieved,
+            coveredBlockIdsJson = encodedCovered,
+            uncoveredReasonsJson = encodedUncovered,
+            coveragePercent = coveragePct,
+            providerUsed = resolvedProviderName,
+            modelUsed = targetModelId,
+            regenerationReason = regenerationReason.trim(),
+            createdAtMillis = now
+        )
+        dao.saveExplanationWithVersionAtomically(entity, versionSnapshot)
         return entity
     }
 
@@ -626,6 +737,55 @@ class DeepTopicTeachingEngine(
         }
 
         val explanationId = "exp_page_${pdfFile.id.take(24)}_p${safePage}_${language.code}"
+        val now = System.currentTimeMillis()
+        val existingRow = dao.getTopicExplanationById(explanationId)
+        val existingVersions = dao.getVersionsForExplanation(explanationId)
+        if (existingRow != null && existingRow.fullMarkdown.isNotBlank() && existingVersions.isEmpty()) {
+            dao.upsertExplanationVersion(
+                TopicExplanationVersionEntity(
+                    versionId = "${existingRow.explanationId}::v${existingRow.versionNumber.coerceAtLeast(1)}",
+                    explanationId = existingRow.explanationId,
+                    subjectId = existingRow.subjectId,
+                    documentId = existingRow.documentId,
+                    topicId = existingRow.topicId,
+                    topicTitle = existingRow.title,
+                    workflowType = existingRow.workflowType,
+                    versionNumber = existingRow.versionNumber.coerceAtLeast(1),
+                    languageCode = existingRow.languageCode,
+                    fullMarkdown = existingRow.fullMarkdown,
+                    sectionsJson = existingRow.sectionsJson,
+                    sourcePageNumbersJson = existingRow.sourcePageNumbersJson,
+                    retrievedBlockIdsJson = existingRow.retrievedBlockIdsJson,
+                    coveredBlockIdsJson = existingRow.coveredBlockIdsJson,
+                    uncoveredReasonsJson = existingRow.uncoveredReasonsJson,
+                    coveragePercent = existingRow.coveragePercent,
+                    providerUsed = existingRow.providerUsed.ifBlank { "GEMINI" },
+                    modelUsed = existingRow.modelUsed,
+                    regenerationReason = existingRow.regenerationReason,
+                    createdAtMillis = existingRow.createdAtMillis.takeIf { it > 0L } ?: existingRow.updatedAtMillis
+                )
+            )
+        }
+        val nextVersionNumber = (dao.getMaxVersionNumberForExplanation(explanationId) ?: 0) + 1
+        val totalVersionsCount = dao.getVersionCountForExplanation(explanationId) + 1
+        val pageModelId = DocumentIntelligenceModelConfig.deepTeachingModel(userSelectedModel).modelId
+        val pageProviderName = userSelectedModel.provider.name
+        val encodedSections = encodeSections(
+            listOf(
+                DeepTeachingSection(
+                    sectionIndex = 0,
+                    title = title,
+                    pageRangeLabel = "p.$safePage",
+                    contentMarkdown = markdown,
+                    coveredBlockIds = completedIds
+                )
+            )
+        )
+        val encodedPages = DocumentStructureExtractor.encodeIntList(listOf(safePage))
+        val encodedRetrieved = DocumentStructureExtractor.encodeStringList(retrievedIds)
+        val encodedCovered = DocumentStructureExtractor.encodeStringList(completedIds)
+        val encodedUncovered = DocumentStructureExtractor.encodeStringList(uncoveredReasons)
+
         val entity = TopicExplanationEntity(
             explanationId = explanationId,
             subjectId = pdfFile.subjectId,
@@ -638,31 +798,66 @@ class DeepTopicTeachingEngine(
             languageCode = language.code,
             title = title,
             fullMarkdown = markdown,
-            sectionsJson = encodeSections(
-                listOf(
-                    DeepTeachingSection(
-                        sectionIndex = 0,
-                        title = title,
-                        pageRangeLabel = "p.$safePage",
-                        contentMarkdown = markdown,
-                        coveredBlockIds = completedIds
-                    )
-                )
-            ),
-            sourcePageNumbersJson = DocumentStructureExtractor.encodeIntList(listOf(safePage)),
-            retrievedBlockIdsJson = DocumentStructureExtractor.encodeStringList(retrievedIds),
-            coveredBlockIdsJson = DocumentStructureExtractor.encodeStringList(completedIds),
-            uncoveredReasonsJson = DocumentStructureExtractor.encodeStringList(uncoveredReasons),
+            sectionsJson = encodedSections,
+            sourcePageNumbersJson = encodedPages,
+            retrievedBlockIdsJson = encodedRetrieved,
+            coveredBlockIdsJson = encodedCovered,
+            uncoveredReasonsJson = encodedUncovered,
             coveragePercent = coveragePct,
-            modelUsed = DocumentIntelligenceModelConfig.deepTeachingModel(userSelectedModel).modelId,
-            updatedAtMillis = System.currentTimeMillis()
+            modelUsed = pageModelId,
+            updatedAtMillis = now,
+            versionNumber = nextVersionNumber,
+            totalVersions = totalVersionsCount,
+            providerUsed = pageProviderName,
+            createdAtMillis = existingRow?.createdAtMillis?.takeIf { it > 0L } ?: now
         )
-        dao.upsertTopicExplanation(entity)
+        val versionSnapshot = TopicExplanationVersionEntity(
+            versionId = "${explanationId}::v$nextVersionNumber",
+            explanationId = explanationId,
+            subjectId = pdfFile.subjectId,
+            documentId = pdfFile.id,
+            topicId = "",
+            topicTitle = title,
+            workflowType = "PAGE",
+            versionNumber = nextVersionNumber,
+            languageCode = language.code,
+            fullMarkdown = markdown,
+            sectionsJson = encodedSections,
+            sourcePageNumbersJson = encodedPages,
+            retrievedBlockIdsJson = encodedRetrieved,
+            coveredBlockIdsJson = encodedCovered,
+            uncoveredReasonsJson = encodedUncovered,
+            coveragePercent = coveragePct,
+            providerUsed = pageProviderName,
+            modelUsed = pageModelId,
+            regenerationReason = "",
+            createdAtMillis = now
+        )
+        dao.saveExplanationWithVersionAtomically(entity, versionSnapshot)
         return entity
     }
 
     companion object {
         const val RELATED_TOPICS_SECTION_TITLE = "Related Topics — مواضيع مرتبطة"
+
+        /**
+         * Builds a deterministic, strictly per-file explanation key bound to `(documentId, topicId/query)`.
+         * Guarantees two different files with identically titled topics NEVER collide or overwrite each other.
+         */
+        fun buildStableTopicExplanationId(
+            documentId: String,
+            topicId: String,
+            topicQuery: String,
+            languageCode: String,
+            includeExternalKnowledge: Boolean
+        ): String {
+            val docHash = TokenEstimator.shortSha256(documentId).take(12)
+            val normKey = RagRetriever.normalizeForSearch(topicId.ifBlank { topicQuery })
+                .replace(Regex("\\s+"), "_")
+                .take(48)
+            val topicHash = TokenEstimator.shortSha256("$documentId::$topicId::$topicQuery").take(8)
+            return "exp_topic_${docHash}_${normKey}_${topicHash}_${languageCode}_${if (includeExternalKnowledge) "ext" else "doc"}"
+        }
 
         /**
          * Formats the strictly isolated optional closing section for genuinely related topics.

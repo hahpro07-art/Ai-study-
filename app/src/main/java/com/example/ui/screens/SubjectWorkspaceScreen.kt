@@ -272,7 +272,9 @@ fun SubjectWorkspaceScreen(
     onProgrammaticNavigationSettled: (Long) -> Unit = {},
     onLayoutResizeAnchorLock: (Boolean) -> Unit = {},
     onStylusWritingStateChanged: (Boolean) -> Unit = {},
-    onAddPagesIncrementallyToKnowledgeBase: (pdfFileId: String, pageNumbers: List<Int>, generateExplanation: Boolean) -> Unit = { _, _, _ -> }
+    onAddPagesIncrementallyToKnowledgeBase: (pdfFileId: String, pageNumbers: List<Int>, generateExplanation: Boolean) -> Unit = { _, _, _ -> },
+    onSelectExplanationVersion: (Int?) -> Unit = {},
+    onReexplainTopic: ((topicQuery: String, topicId: String?, pdfFileId: String?, reason: String) -> Unit)? = null
 ) {
     var isPdfFullscreen by rememberSaveable { mutableStateOf(false) }
     var showAiMemoryDialog by remember { mutableStateOf(false) }
@@ -644,7 +646,10 @@ fun SubjectWorkspaceScreen(
                             onAddMissingPagesIncrementally = { docId, missingPages ->
                                 onAddPagesIncrementallyToKnowledgeBase(docId, missingPages, false)
                             },
-                            deepTeachingReaderActions = deepTeachingReaderActions
+                            deepTeachingReaderActions = deepTeachingReaderActions,
+                            onSelectPdfFile = { fileId -> onSelectPdf(fileId, 1) },
+                            onSelectExplanationVersion = onSelectExplanationVersion,
+                            onReexplainTopic = onReexplainTopic
                         )
                     }
                 }

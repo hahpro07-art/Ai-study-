@@ -34,6 +34,7 @@ import com.example.data.local.TeachingDuplicateInfoEntity
 import com.example.data.local.TeachingLearningProgressEntity
 import com.example.data.local.TeachingSectionProgressEntity
 import com.example.data.local.TopicExplanationEntity
+import com.example.data.local.TopicExplanationVersionEntity
 import com.example.data.local.TopicMasteryEntity
 import java.io.BufferedWriter
 import java.io.File
@@ -73,6 +74,7 @@ data class BackupDatabaseSnapshot(
     val knowledgeTopics: List<KnowledgeTopicEntity> = emptyList(),
     val documentCoverages: List<DocumentCoverageEntity> = emptyList(),
     val topicExplanations: List<TopicExplanationEntity> = emptyList(),
+    val topicExplanationVersions: List<TopicExplanationVersionEntity> = emptyList(),
     val pageCheckpoints: List<PageProcessingCheckpointEntity> = emptyList(),
     val processingJobs: List<DocumentProcessingJobEntity> = emptyList(),
     val teachingLearningProgress: List<TeachingLearningProgressEntity> = emptyList(),
@@ -338,7 +340,26 @@ object BackupSerializer {
                     "coveredBlockIdsJson" to te.coveredBlockIdsJson,
                     "uncoveredReasonsJson" to te.uncoveredReasonsJson,
                     "coveragePercent" to te.coveragePercent, "modelUsed" to te.modelUsed,
-                    "updatedAtMillis" to te.updatedAtMillis
+                    "updatedAtMillis" to te.updatedAtMillis,
+                    "versionNumber" to te.versionNumber, "totalVersions" to te.totalVersions,
+                    "providerUsed" to te.providerUsed, "createdAtMillis" to te.createdAtMillis,
+                    "regenerationReason" to te.regenerationReason
+                )
+            }
+            writeList(w, "topicExplanationVersions", snapshot.topicExplanationVersions, false) { tv ->
+                obj(
+                    "versionId" to tv.versionId, "explanationId" to tv.explanationId,
+                    "subjectId" to tv.subjectId, "documentId" to tv.documentId,
+                    "topicId" to tv.topicId, "topicTitle" to tv.topicTitle,
+                    "workflowType" to tv.workflowType, "versionNumber" to tv.versionNumber,
+                    "languageCode" to tv.languageCode, "fullMarkdown" to tv.fullMarkdown,
+                    "sectionsJson" to tv.sectionsJson, "sourcePageNumbersJson" to tv.sourcePageNumbersJson,
+                    "retrievedBlockIdsJson" to tv.retrievedBlockIdsJson,
+                    "coveredBlockIdsJson" to tv.coveredBlockIdsJson,
+                    "uncoveredReasonsJson" to tv.uncoveredReasonsJson,
+                    "coveragePercent" to tv.coveragePercent, "providerUsed" to tv.providerUsed,
+                    "modelUsed" to tv.modelUsed, "regenerationReason" to tv.regenerationReason,
+                    "createdAtMillis" to tv.createdAtMillis
                 )
             }
             writeList(w, "pageCheckpoints", snapshot.pageCheckpoints, false) { pc ->
@@ -690,6 +711,7 @@ object BackupSerializer {
                 )
             },
             topicExplanations = root.mapList("topicExplanations") { m ->
+                val updated = m.longVal("updatedAtMillis")
                 TopicExplanationEntity(
                     explanationId = m.strVal("explanationId"), subjectId = m.strVal("subjectId"),
                     documentId = m.strVal("documentId"), workflowType = m.strVal("workflowType", "TOPIC"),
@@ -702,7 +724,32 @@ object BackupSerializer {
                     coveredBlockIdsJson = m.strVal("coveredBlockIdsJson", "[]"),
                     uncoveredReasonsJson = m.strVal("uncoveredReasonsJson", "[]"),
                     coveragePercent = m.intVal("coveragePercent"), modelUsed = m.strVal("modelUsed"),
-                    updatedAtMillis = m.longVal("updatedAtMillis")
+                    updatedAtMillis = updated,
+                    versionNumber = m.intVal("versionNumber", 1).coerceAtLeast(1),
+                    totalVersions = m.intVal("totalVersions", 1).coerceAtLeast(1),
+                    providerUsed = m.strVal("providerUsed", "GEMINI"),
+                    createdAtMillis = m.longVal("createdAtMillis").takeIf { it > 0L } ?: updated,
+                    regenerationReason = m.strVal("regenerationReason")
+                )
+            },
+            topicExplanationVersions = root.mapList("topicExplanationVersions") { m ->
+                TopicExplanationVersionEntity(
+                    versionId = m.strVal("versionId"), explanationId = m.strVal("explanationId"),
+                    subjectId = m.strVal("subjectId"), documentId = m.strVal("documentId"),
+                    topicId = m.strVal("topicId"), topicTitle = m.strVal("topicTitle"),
+                    workflowType = m.strVal("workflowType", "TOPIC"),
+                    versionNumber = m.intVal("versionNumber", 1).coerceAtLeast(1),
+                    languageCode = m.strVal("languageCode", "ar"), fullMarkdown = m.strVal("fullMarkdown"),
+                    sectionsJson = m.strVal("sectionsJson", "[]"),
+                    sourcePageNumbersJson = m.strVal("sourcePageNumbersJson", "[]"),
+                    retrievedBlockIdsJson = m.strVal("retrievedBlockIdsJson", "[]"),
+                    coveredBlockIdsJson = m.strVal("coveredBlockIdsJson", "[]"),
+                    uncoveredReasonsJson = m.strVal("uncoveredReasonsJson", "[]"),
+                    coveragePercent = m.intVal("coveragePercent"),
+                    providerUsed = m.strVal("providerUsed", "GEMINI"),
+                    modelUsed = m.strVal("modelUsed"),
+                    regenerationReason = m.strVal("regenerationReason"),
+                    createdAtMillis = m.longVal("createdAtMillis")
                 )
             },
             pageCheckpoints = root.mapList("pageCheckpoints") { m ->

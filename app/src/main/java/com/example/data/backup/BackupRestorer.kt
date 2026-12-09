@@ -52,6 +52,7 @@ object RestoreMergeEngine {
             knowledgeTopics = mergeByKey(local.knowledgeTopics, remote.knowledgeTopics, strategy, { it.topicId }, { it.updatedAtMillis }),
             documentCoverages = mergeByKey(local.documentCoverages, remote.documentCoverages, strategy, { it.documentId }, { it.updatedAtMillis }),
             topicExplanations = mergeByKey(local.topicExplanations, remote.topicExplanations, strategy, { it.explanationId }, { it.updatedAtMillis }),
+            topicExplanationVersions = mergeByKey(local.topicExplanationVersions, remote.topicExplanationVersions, strategy, { it.versionId }, { it.createdAtMillis }),
             pageCheckpoints = mergeByKey(local.pageCheckpoints, remote.pageCheckpoints, strategy, { it.checkpointId }, { it.updatedAtMillis }),
             processingJobs = mergeByKey(local.processingJobs, remote.processingJobs, strategy, { it.documentId }, { it.updatedAtMillis }),
             teachingLearningProgress = mergeByKey(local.teachingLearningProgress, remote.teachingLearningProgress, strategy, { it.progressKey }, { it.updatedAtMillis }),
@@ -392,6 +393,7 @@ class BackupRestorer(
                 if (mergedSnapshot.knowledgeTopics.isNotEmpty()) docIntelDao.upsertTopics(mergedSnapshot.knowledgeTopics)
                 if (mergedSnapshot.documentCoverages.isNotEmpty()) docIntelDao.upsertDocumentCoveragesForRestore(mergedSnapshot.documentCoverages)
                 if (mergedSnapshot.topicExplanations.isNotEmpty()) docIntelDao.upsertTopicExplanationsForRestore(mergedSnapshot.topicExplanations)
+                if (mergedSnapshot.topicExplanationVersions.isNotEmpty()) docIntelDao.upsertExplanationVersionsForRestore(mergedSnapshot.topicExplanationVersions)
                 if (mergedSnapshot.pageCheckpoints.isNotEmpty()) docIntelDao.upsertPageCheckpoints(mergedSnapshot.pageCheckpoints)
                 if (mergedSnapshot.processingJobs.isNotEmpty()) docIntelDao.upsertProcessingJobsForRestore(mergedSnapshot.processingJobs)
                 if (mergedSnapshot.teachingLearningProgress.isNotEmpty()) docIntelDao.upsertLearningProgressList(mergedSnapshot.teachingLearningProgress)

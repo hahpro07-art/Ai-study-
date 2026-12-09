@@ -1,0 +1,10 @@
+name = "scholarai-hybrid-gateway"
+main = "index.js"
+compatibility_date = "2025-01-01"
+
+# NEVER place real API keys in this file!
+# Store secrets securely in Cloudflare Worker Secrets:
+#   wrangler secret put GEMINI_API_KEY
+#   wrangler secret put GROQ_API_KEY
+#   wrangler secret put OPENROUTER_API_KEY
+#   wrangler secret put GATEWAY_CLIENT_TOKEN

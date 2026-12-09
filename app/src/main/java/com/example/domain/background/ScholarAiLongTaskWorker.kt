@@ -685,6 +685,7 @@ class ScholarAiLongTaskWorker(
         val topicId = payload.optString("topicId").trim().ifBlank { null }
         val includeExternal = payload.optBoolean("includeExternalKnowledge", false)
         val forceRegenerate = payload.optBoolean("forceRegenerate", false)
+        val regenerationReason = payload.optString("regenerationReason").trim()
 
         val filePages = runtime.localDao.getPagesForSubject(task.subjectId)
             .filter { it.pdfFileId == pdf.id }
@@ -707,6 +708,7 @@ class ScholarAiLongTaskWorker(
             userSelectedModel = selectedModel,
             includeExternalKnowledge = includeExternal,
             forceRegenerate = forceRegenerate,
+            regenerationReason = regenerationReason,
             onProgress = { p ->
                 val frac = (0.15f + (p.currentSection.toFloat() / p.totalSections.coerceAtLeast(1)) * 0.80f)
                     .coerceIn(0.15f, 0.96f)

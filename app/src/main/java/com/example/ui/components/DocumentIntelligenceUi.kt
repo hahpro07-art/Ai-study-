@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.School
@@ -41,7 +43,9 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -57,6 +61,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -91,6 +96,7 @@ import com.example.data.local.TeachingLearningProgressEntity
 import com.example.data.local.TeachingSectionProgressEntity
 import com.example.data.local.TeachingSectionStatus
 import com.example.data.local.TopicExplanationEntity
+import com.example.data.local.TopicExplanationVersionEntity
 import com.example.domain.intelligence.DeepTeachingStructureParser
 import com.example.domain.intelligence.ParsedDeepExplanation
 import com.example.domain.intelligence.ParsedTeachingBlock
@@ -100,6 +106,9 @@ import com.example.domain.intelligence.TeachingProgressResolver
 import com.example.domain.rag.PdfSourceAnchor
 import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.DocumentIntelligenceUiState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -148,28 +157,30 @@ fun InteractiveKnowledgeMapSection(
     onOpenCachedExplanation: (String) -> Unit,
     onJumpToPage: (documentId: String, pageNumber: Int) -> Unit,
     onOpenAiEngineClick: (() -> Unit)? = null,
+    onSelectPdfFile: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
     var searchQuery by rememberSaveable { mutableStateOf("") }
     val expandedTopicIds = remember { mutableStateMapOf<String, Boolean>() }
+    var localSelectedFileId by rememberSaveable(selectedPdfFileId) { mutableStateOf(selectedPdfFileId) }
 
-    val activeFile = remember(pdfFiles, selectedPdfFileId) {
-        pdfFiles.firstOrNull { it.id == selectedPdfFileId } ?: pdfFiles.firstOrNull()
+    val activeFile = remember(pdfFiles, localSelectedFileId, selectedPdfFileId) {
+        val targetId = localSelectedFileId ?: selectedPdfFileId
+        pdfFiles.firstOrNull { it.id == targetId } ?: pdfFiles.firstOrNull()
     }
-    val activeMap: KnowledgeMapEntity? = remember(state.knowledgeMaps, activeFile) {
-        state.knowledgeMaps.firstOrNull { it.documentId == activeFile?.id }
-            ?: state.knowledgeMaps.firstOrNull()
+    // STRICT PER-FILE ISOLATION: NEVER fall back to another document's map, topics, or explanations!
+    val activeMap: KnowledgeMapEntity? = remember(state.knowledgeMaps, activeFile?.id) {
+        state.knowledgeMapForDocument(activeFile?.id)
     }
-    val activeCoverage: DocumentCoverageEntity? = remember(state.coverages, activeFile, activeMap) {
-        state.coverages.firstOrNull { it.documentId == (activeFile?.id ?: activeMap?.documentId) }
+    val activeCoverage: DocumentCoverageEntity? = remember(state.coverages, activeFile?.id) {
+        state.coverageForDocument(activeFile?.id)
     }
-    val activeTopics = remember(state.knowledgeTopics, activeMap, searchQuery) {
-        val scoped = if (activeMap != null) {
-            state.knowledgeTopics.filter { it.mapId == activeMap.mapId }
-        } else {
-            state.knowledgeTopics
-        }
+    val activeDocExplanations = remember(state.cachedExplanations, activeFile?.id) {
+        state.explanationsForDocument(activeFile?.id)
+    }
+    val activeTopics = remember(state.knowledgeTopics, state.knowledgeMaps, activeFile?.id, searchQuery) {
+        val scoped = state.topicsForDocument(activeFile?.id)
         val q = searchQuery.trim().lowercase()
         if (q.isEmpty()) scoped
         else scoped.filter { t ->
@@ -195,6 +206,65 @@ fun InteractiveKnowledgeMapSection(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = modifier.fillMaxSize()
     ) {
+        // 0. Per-File Isolated Knowledge Base Switcher (when 2+ files exist in this subject)
+        if (pdfFiles.size > 1) {
+            item(key = "per_file_kb_switcher") {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.PictureAsPdf,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (isAr) "قاعدة المعرفة المستقلة لكل ملف" else "Independent Per-File Knowledge Base",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("per_file_kb_switcher_row")
+                    ) {
+                        items(pdfFiles, key = { it.id }) { file ->
+                            val isSelected = file.id == activeFile?.id
+                            val explainedCount = state.explanationsForDocument(file.id).size
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    localSelectedFileId = file.id
+                                    onSelectPdfFile?.invoke(file.id)
+                                },
+                                label = {
+                                    val suffix = if (explainedCount > 0) " ($explainedCount)" else ""
+                                    Text(
+                                        text = "${file.displayName.take(24)}$suffix",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.Description,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                modifier = Modifier.testTag("kb_file_chip_${file.id}")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // 1. Indexing Control & Resumable Progress Card
         item {
             KnowledgeMapHeaderCard(
@@ -359,8 +429,8 @@ fun InteractiveKnowledgeMapSection(
             }
         }
 
-        // 3. Quick Resume Banner (most recent stopping point in this subject's saved explanations)
-        val latestResumablePair = state.cachedExplanations
+        // 3. Quick Resume Banner (scoped STRICTLY to the active file's saved explanations)
+        val latestResumablePair = activeDocExplanations
             .mapNotNull { exp ->
                 state.learningProgressByExplanationId[exp.explanationId]?.let { prog -> exp to prog }
             }
@@ -375,8 +445,8 @@ fun InteractiveKnowledgeMapSection(
             }
         }
 
-        // 4. Cached Deep Explanations (0-cost instant revisit)
-        if (state.cachedExplanations.isNotEmpty()) {
+        // 4. Cached Deep Explanations for THIS FILE ONLY (0-cost instant revisit)
+        if (activeDocExplanations.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
@@ -390,8 +460,8 @@ fun InteractiveKnowledgeMapSection(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = if (isAr) "الشروحات العميقة المحفوظة (${state.cachedExplanations.size})"
-                            else "Saved Deep Explanations (${state.cachedExplanations.size})",
+                            text = if (isAr) "الشروحات المحفوظة لهذا الملف (${activeDocExplanations.size})"
+                            else "Saved Explanations for This File (${activeDocExplanations.size})",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
@@ -400,14 +470,15 @@ fun InteractiveKnowledgeMapSection(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        state.cachedExplanations.take(8).forEach { exp ->
+                        activeDocExplanations.take(10).forEach { exp ->
                             val hasStopPoint = state.learningProgressByExplanationId.containsKey(exp.explanationId)
+                            val versionTag = if (exp.totalVersions > 1) " • v${exp.versionNumber}" else ""
                             FilterChip(
                                 selected = state.activeExplanation?.explanationId == exp.explanationId,
                                 onClick = { onOpenCachedExplanation(exp.explanationId) },
                                 label = {
                                     Text(
-                                        text = "${exp.title.take(30)} (${exp.coveragePercent}%)",
+                                        text = "${exp.title.take(28)}$versionTag",
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -416,7 +487,7 @@ fun InteractiveKnowledgeMapSection(
                                     Icon(
                                         if (hasStopPoint) Icons.Rounded.Bookmark
                                         else if (exp.workflowType == "PAGE") Icons.Rounded.Description
-                                        else Icons.Rounded.School,
+                                        else Icons.Rounded.CheckCircle,
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -506,8 +577,12 @@ fun InteractiveKnowledgeMapSection(
                     isExpanded = isExpanded,
                     isAr = isAr,
                     isTeaching = state.isTeachingTopic,
+                    resolveSavedExplanation = { t ->
+                        state.savedExplanationForTopic(t.documentId, t.topicId, t.title)
+                    },
                     onToggleExpand = { expandedTopicIds[root.topicId] = !isExpanded },
                     onTeachTopic = { t -> onTeachTopic(t.title, t.topicId, t.documentId, false) },
+                    onOpenSavedExplanation = onOpenCachedExplanation,
                     onJumpToPage = { page -> onJumpToPage(root.documentId, page) }
                 )
             }
@@ -710,10 +785,13 @@ private fun KnowledgeTopicNodeCard(
     isExpanded: Boolean,
     isAr: Boolean,
     isTeaching: Boolean,
+    resolveSavedExplanation: (KnowledgeTopicEntity) -> TopicExplanationEntity?,
     onToggleExpand: () -> Unit,
     onTeachTopic: (KnowledgeTopicEntity) -> Unit,
+    onOpenSavedExplanation: (String) -> Unit,
     onJumpToPage: (Int) -> Unit
 ) {
+    val savedExplanation = resolveSavedExplanation(topic)
     val pages = remember(topic.pageNumbersJson) { decodeJsonInts(topic.pageNumbersJson) }
     val definitions = remember(topic.definitionsJson) { decodeJsonStrings(topic.definitionsJson) }
     val terminology = remember(topic.terminologyJson) { decodeJsonStrings(topic.terminologyJson) }
@@ -764,19 +842,41 @@ private fun KnowledgeTopicNodeCard(
                         )
                     }
                 }
-                FilledTonalButton(
-                    onClick = { onTeachTopic(topic) },
-                    enabled = !isTeaching,
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                    modifier = Modifier.testTag("teach_topic_button_${topic.topicId}")
-                ) {
-                    Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = if (isAr) "شرح عميق" else "Teach",
-                        style = MaterialTheme.typography.labelMedium
-                    )
+                if (savedExplanation != null) {
+                    val versionSuffix = if (savedExplanation.totalVersions > 1) " • v${savedExplanation.versionNumber}" else ""
+                    Button(
+                        onClick = { onOpenSavedExplanation(savedExplanation.explanationId) },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("explained_topic_button_${topic.topicId}")
+                    ) {
+                        Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (isAr) "تم شرحه$versionSuffix" else "Explained$versionSuffix",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                } else {
+                    FilledTonalButton(
+                        onClick = { onTeachTopic(topic) },
+                        enabled = !isTeaching,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.testTag("teach_topic_button_${topic.topicId}")
+                    ) {
+                        Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (isAr) "شرح عميق" else "Deep Explain",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
                 }
             }
 
@@ -955,16 +1055,35 @@ private fun KnowledgeTopicNodeCard(
                                                 fontWeight = FontWeight.Bold,
                                                 modifier = Modifier.weight(1f)
                                             )
-                                            OutlinedButton(
-                                                onClick = { onTeachTopic(sub) },
-                                                enabled = !isTeaching,
-                                                shape = RoundedCornerShape(8.dp),
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                            ) {
-                                                Text(
-                                                    if (isAr) "شرح" else "Teach",
-                                                    style = MaterialTheme.typography.labelSmall
-                                                )
+                                            val subSaved = resolveSavedExplanation(sub)
+                                            if (subSaved != null) {
+                                                Button(
+                                                    onClick = { onOpenSavedExplanation(subSaved.explanationId) },
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                    modifier = Modifier.testTag("explained_subtopic_button_${sub.topicId}")
+                                                ) {
+                                                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(
+                                                        if (isAr) "تم شرحه" else "Explained",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            } else {
+                                                OutlinedButton(
+                                                    onClick = { onTeachTopic(sub) },
+                                                    enabled = !isTeaching,
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                    modifier = Modifier.testTag("teach_subtopic_button_${sub.topicId}")
+                                                ) {
+                                                    Text(
+                                                        if (isAr) "شرح عميق" else "Explain",
+                                                        style = MaterialTheme.typography.labelSmall
+                                                    )
+                                                }
                                             }
                                         }
                                         if (sub.summary.isNotBlank()) {
@@ -1370,9 +1489,16 @@ fun DeepTopicExplanationReaderView(
     hideRepeatedInformation: Boolean = false,
     isAnalyzingDuplicates: Boolean = false,
     readerActions: DeepTeachingReaderActions = DeepTeachingReaderActions(),
+    versions: List<TopicExplanationVersionEntity> = emptyList(),
+    selectedVersionNumber: Int? = null,
+    onSelectVersion: (Int?) -> Unit = {},
+    onReexplainWithReason: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
+    var showReexplainDialog by remember { mutableStateOf(false) }
+    var reexplainCustomNote by remember { mutableStateOf("") }
+    var selectedReexplainPreset by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     val sourcePages = remember(explanation.sourcePageNumbersJson) { decodeJsonInts(explanation.sourcePageNumbersJson) }
@@ -1413,8 +1539,9 @@ fun DeepTopicExplanationReaderView(
     }
 
     val hasResumeBanner = learningProgress != null && learningProgress.lastSectionId.isNotBlank()
-    // Fixed items preceding readerItems: Header (0), [ResumeBanner (1)?], Progress+DuplicateBar, CoverageCard
-    val bodyStartOffset = if (hasResumeBanner) 4 else 3
+    val hasVersionStrip = versions.size > 1
+    // Fixed items preceding readerItems: Header (0), [VersionStrip?], [ResumeBanner?], Progress+DuplicateBar, CoverageCard
+    val bodyStartOffset = 3 + (if (hasVersionStrip) 1 else 0) + (if (hasResumeBanner) 1 else 0)
 
     val anchorToLazyIndex = remember(readerItems, bodyStartOffset) {
         buildMap<String, Int> {
@@ -1496,6 +1623,106 @@ fun DeepTopicExplanationReaderView(
         visibleDuplicateFindings.count { DuplicateInfoCategory.isAutoHideEligible(it.duplicateType, it.confidence) }
     }
 
+    val formattedTimestamp = remember(explanation.updatedAtMillis, isAr) {
+        runCatching {
+            val locale = if (isAr) Locale("ar") else Locale.US
+            SimpleDateFormat("dd MMM • HH:mm", locale).format(Date(explanation.updatedAtMillis))
+        }.getOrDefault("")
+    }
+
+    if (showReexplainDialog) {
+        val quickReasons = if (isAr) {
+            listOf(
+                "شرح أوضح وأبسط خطوة بخطوة",
+                "الشرح السابق مختصر — أريد تفصيلاً أعمق",
+                "أمثلة عملية وتطبيقات أكثر",
+                "ربط الأسباب والنتائج (لماذا وكيف)"
+            )
+        } else {
+            listOf(
+                "Clearer step-by-step explanation",
+                "Previous version was too brief — go deeper",
+                "More concrete examples & applications",
+                "Focus more on why & how mechanisms work"
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { showReexplainDialog = false },
+            title = {
+                Text(
+                    text = if (isAr) "إعادة الشرح (نسخة جديدة)" else "Re-explain (New Version)",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (isAr) {
+                            "سيتم إنشاء نسخة جديدة (${explanation.totalVersions + 1}) مع الاحتفاظ الكامل بجميع النسخ السابقة للرجوع إليها في أي وقت."
+                        } else {
+                            "This creates a new version (v${explanation.totalVersions + 1}) while safely preserving all previous versions in history."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        quickReasons.forEach { preset ->
+                            FilterChip(
+                                selected = selectedReexplainPreset == preset,
+                                onClick = {
+                                    selectedReexplainPreset = if (selectedReexplainPreset == preset) "" else preset
+                                },
+                                label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = reexplainCustomNote,
+                        onValueChange = { reexplainCustomNote = it },
+                        placeholder = {
+                            Text(
+                                if (isAr) "ملاحظة اختيارية (مثلاً: ركّز على المعادلات)..."
+                                else "Optional note (e.g., focus on equations)..."
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("reexplain_reason_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val combinedReason = listOf(selectedReexplainPreset, reexplainCustomNote.trim())
+                            .filter { it.isNotBlank() }
+                            .joinToString(" • ")
+                        showReexplainDialog = false
+                        selectedReexplainPreset = ""
+                        reexplainCustomNote = ""
+                        if (onReexplainWithReason != null) {
+                            onReexplainWithReason(combinedReason)
+                        } else {
+                            onRegenerate()
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_reexplain_button")
+                ) {
+                    Text(if (isAr) "إعادة الشرح الآن" else "Re-explain Now")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReexplainDialog = false }) {
+                    Text(if (isAr) "إلغاء" else "Cancel")
+                }
+            }
+        )
+    }
+
     LazyColumn(
         state = listState,
         contentPadding = PaddingValues(14.dp),
@@ -1504,48 +1731,172 @@ fun DeepTopicExplanationReaderView(
             .fillMaxSize()
             .testTag("deep_topic_explanation_reader")
     ) {
-        // 0. Header bar
+        // 0. Header bar with Provider/Model/Version badge + «إعادة الشرح» button
         item(key = "deep_exp_header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("close_deep_explanation_button")
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = if (isAr) "العودة لخريطة المعرفة" else "Back to Knowledge Map"
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (explanation.workflowType == "PAGE") {
-                            if (isAr) "المسار A • شرح كامل للصفحة" else "Workflow A • Complete Page Teaching"
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("close_deep_explanation_button")
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = if (isAr) "العودة لخريطة المعرفة" else "Back to Knowledge Map"
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (explanation.workflowType == "PAGE") {
+                                if (isAr) "شرح كامل للصفحة • محفوظ" else "Complete Page Teaching • Saved"
+                            } else {
+                                if (isAr) "شرح أكاديمي عميق • محفوظ" else "Deep Topic Teaching • Saved"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = explanation.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { showReexplainDialog = true },
+                        enabled = !isRegenerating,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("regenerate_deep_explanation_button")
+                    ) {
+                        if (isRegenerating) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                         } else {
-                            if (isAr) "المسار B • شرح أكاديمي عميق للموضوع" else "Workflow B • Deep Topic Teaching"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = explanation.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isAr) "إعادة الشرح" else "Re-explain")
+                    }
                 }
-                OutlinedButton(
-                    onClick = onRegenerate,
-                    enabled = !isRegenerating,
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.testTag("regenerate_deep_explanation_button")
+
+                // Transparent Provider, Model, Version & File Provenance Strip
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(start = 8.dp)
                 ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (isAr) "إعادة توليد" else "Regenerate")
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = "${explanation.providerUsed.ifBlank { "GEMINI" }} • ${explanation.modelUsed.ifBlank { "gemini" }}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = if (isAr) "النسخة ${explanation.versionNumber} من ${explanation.totalVersions.coerceAtLeast(1)}"
+                            else "Version ${explanation.versionNumber} of ${explanation.totalVersions.coerceAtLeast(1)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    if (formattedTimestamp.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = formattedTimestamp,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    if (explanation.regenerationReason.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = explanation.regenerationReason,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 0.5 Non-Destructive Version History Selector (when 2+ versions exist)
+        if (hasVersionStrip) {
+            item(key = "deep_exp_version_history") {
+                val activeVerNum = selectedVersionNumber ?: explanation.versionNumber
+                val latestVerNum = versions.maxOfOrNull { it.versionNumber } ?: explanation.versionNumber
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.History,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (isAr) "سجل النسخ السابقة (${versions.size})" else "Explanation Version History (${versions.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("explanation_version_history_row")
+                    ) {
+                        items(versions, key = { it.versionId }) { ver ->
+                            val isSelected = ver.versionNumber == activeVerNum
+                            val isLatest = ver.versionNumber == latestVerNum
+                            val verDate = runCatching {
+                                val locale = if (isAr) Locale("ar") else Locale.US
+                                SimpleDateFormat("dd/MM HH:mm", locale).format(Date(ver.createdAtMillis))
+                            }.getOrDefault("")
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    onSelectVersion(if (isLatest) null else ver.versionNumber)
+                                },
+                                label = {
+                                    val base = if (isAr) {
+                                        if (isLatest) "النسخة ${ver.versionNumber} (الأحدث)" else "النسخة ${ver.versionNumber}"
+                                    } else {
+                                        if (isLatest) "v${ver.versionNumber} (Latest)" else "v${ver.versionNumber}"
+                                    }
+                                    Text(
+                                        text = "$base • $verDate",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                modifier = Modifier.testTag("explanation_version_chip_${ver.versionNumber}")
+                            )
+                        }
+                    }
                 }
             }
         }

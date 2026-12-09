@@ -437,6 +437,42 @@ object RagRetriever {
         }
     }
 
+    /**
+     * Formats strictly scoped evidence chunks alongside explicit anti-fabrication and
+     * external-context labeling instructions so answers cite exact `[fileName - p.N]` pages
+     * and never attribute outside knowledge to the uploaded file.
+     */
+    fun formatGroundedContextWithCitations(
+        chunks: List<PdfChunkEntity>,
+        includeExternalContext: Boolean = false,
+        isArabic: Boolean = true
+    ): String {
+        val header = if (isArabic) {
+            buildString {
+                appendLine("=== قواعد الاعتماد على المصدر (ملزمة) ===")
+                appendLine("1. استند في جميع الحقائق إلى المقاطع المسترجعة أدناه فقط، واذكر المصدر بصيغة [اسم الملف - ص رقم] لكل فكرة رئيسية.")
+                appendLine("2. لا تخترع أو تنسب للملف أي معلومة أو رقم أو صفحة غير موجودة صراحةً في المقاطع المسترجعة.")
+                if (includeExternalContext) {
+                    appendLine("3. إذا أضفت شرحاً أو مثالاً توضيحياً من خارج الملف، افصله صراحةً تحت الوسم: [معلومة إضافية من خارج المصدر].")
+                } else {
+                    appendLine("3. إذا كانت المعلومة غير موجودة في المقاطع المسترجعة، صرّح بوضوح أنها غير مذكورة في هذا الملف.")
+                }
+            }
+        } else {
+            buildString {
+                appendLine("=== MANDATORY SOURCE-GROUNDING RULES ===")
+                appendLine("1. Ground all file-attributed facts strictly in the retrieved excerpts below and cite [fileName - p.N] for key points.")
+                appendLine("2. NEVER fabricate or attribute facts, numbers, or pages to the file that are not present in the excerpts.")
+                if (includeExternalContext) {
+                    appendLine("3. Clearly separate any helpful external background under: [Additional Context Outside Source].")
+                } else {
+                    appendLine("3. If an answer is not covered by the retrieved excerpts, explicitly state that it is not found in this file.")
+                }
+            }
+        }
+        return "$header\n${formatChunksForPrompt(chunks)}"
+    }
+
     fun extractCitationsFromText(text: String, knownFileNames: List<String>): List<PdfCitation> {
         val results = linkedSetOf<PdfCitation>()
         val bracketRegex = Regex("\\[([^\\]]+?)\\]")

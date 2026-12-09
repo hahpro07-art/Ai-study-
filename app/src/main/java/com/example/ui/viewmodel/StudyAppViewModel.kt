@@ -387,6 +387,7 @@ class StudyAppViewModel(
     private data class DocIntelControlState(
         val activeExplanationId: String? = null,
         val activeExplanationOverride: com.example.data.local.TopicExplanationEntity? = null,
+        val selectedVersionNumber: Int? = null,
         val indexingProgress: KnowledgeMapBuildProgress? = null,
         val isIndexing: Boolean = false,
         val indexingError: String? = null,
@@ -510,6 +511,9 @@ class StudyAppViewModel(
             val activeExplanationIdFlow = _docIntelControl
                 .map { it.activeExplanationOverride?.explanationId ?: it.activeExplanationId }
                 .distinctUntilChanged()
+            val activeExplanationVersionsFlow = activeExplanationIdFlow.flatMapLatest { expId ->
+                if (expId.isNullOrBlank()) flowOf(emptyList()) else docIntelligenceDao.observeVersionsForExplanation(expId)
+            }
             val activeSectionProgressFlow = activeExplanationIdFlow.flatMapLatest { expId ->
                 if (expId.isNullOrBlank()) flowOf(emptyList()) else docIntelligenceDao.observeSectionProgressForExplanation(expId)
             }
@@ -552,6 +556,7 @@ class StudyAppViewModel(
                     coverages = coverages,
                     cachedExplanations = explanations,
                     activeExplanation = resolvedActive,
+                    selectedVersionNumber = ctrl.selectedVersionNumber,
                     indexingProgress = ctrl.indexingProgress,
                     isIndexing = ctrl.isIndexing,
                     indexingError = ctrl.indexingError,
@@ -578,8 +583,15 @@ class StudyAppViewModel(
                 )
             }
 
-            combine(
+            val versionedDocIntelFlow = combine(
                 enrichedDocIntelFlow,
+                activeExplanationVersionsFlow
+            ) { state, versions ->
+                state.copy(activeExplanationVersions = versions)
+            }
+
+            combine(
+                versionedDocIntelFlow,
                 missingPagesMapFlow,
                 backgroundTasks,
                 activeSubjectIdFlow
@@ -4115,7 +4127,8 @@ class StudyAppViewModel(
                             subjectId = subjectId,
                             query = analyzedQuery.effectiveSearchQuery,
                             candidateChunks = candidatePool,
-                            repository = cloudRepo
+                            repository = cloudRepo,
+                            scopeFileId = scopeId
                         )
                     } else {
                         null
@@ -7576,7 +7589,8 @@ class StudyAppViewModel(
         topicQuery: String,
         topicId: String? = null,
         pdfFileId: String? = null,
-        forceRegenerate: Boolean = false
+        forceRegenerate: Boolean = false,
+        regenerationReason: String = ""
     ) {
         val subjectId = _workspace.value.activeSubjectId ?: return
         val engine = deepTopicTeachingEngine ?: return
@@ -7591,7 +7605,7 @@ class StudyAppViewModel(
                 val targetFile = allFiles.firstOrNull { it.id == (pdfFileId ?: _workspace.value.scopeFileId ?: _workspace.value.selectedPdfFileId) }
                     ?: allFiles.firstOrNull()
                     ?: return@launch
-                _docIntelControl.update { it.copy(teachingError = null) }
+                _docIntelControl.update { it.copy(teachingError = null, selectedVersionNumber = null) }
                 val payload = org.json.JSONObject().apply {
                     put("languageCode", lang.code)
                     put("modelId", preferences.value.selectedModel.modelId)
@@ -7599,6 +7613,7 @@ class StudyAppViewModel(
                     put("topicId", topicId.orEmpty())
                     put("includeExternalKnowledge", _docIntelControl.value.includeExternalKnowledge)
                     put("forceRegenerate", forceRegenerate)
+                    put("regenerationReason", regenerationReason.trim())
                 }
                 com.example.domain.background.BackgroundTaskCoordinator.enqueueOrAttachTask(
                     context = bgCtx,
@@ -7609,8 +7624,8 @@ class StudyAppViewModel(
                         documentId = targetFile.id,
                         documentName = targetFile.displayName,
                         scopeKey = topicId?.ifBlank { cleanQuery.lowercase() } ?: cleanQuery.lowercase(),
-                        titleAr = "شرح عميق: ${cleanQuery.ifBlank { "موضوع محدد" }}",
-                        titleEn = "Deep Teaching: ${cleanQuery.ifBlank { "Selected Topic" }}",
+                        titleAr = if (forceRegenerate) "إعادة شرح: ${cleanQuery.ifBlank { "موضوع محدد" }}" else "شرح عميق: ${cleanQuery.ifBlank { "موضوع محدد" }}",
+                        titleEn = if (forceRegenerate) "Re-explain: ${cleanQuery.ifBlank { "Selected Topic" }}" else "Deep Teaching: ${cleanQuery.ifBlank { "Selected Topic" }}",
                         initialStageAr = "جارٍ تجميع مقاطع الموضوع وتوليد الشرح في الخلفية...",
                         initialStageEn = "Assembling topic sections in background...",
                         payloadJson = payload.toString(),
@@ -7628,6 +7643,7 @@ class StudyAppViewModel(
             it.copy(
                 isTeachingTopic = true,
                 teachingError = null,
+                selectedVersionNumber = null,
                 teachingProgress = com.example.domain.intelligence.DeepTeachingProgress(
                     topicTitle = cleanQuery,
                     currentSection = 0,
@@ -7661,6 +7677,7 @@ class StudyAppViewModel(
                     userSelectedModel = preferences.value.selectedModel,
                     includeExternalKnowledge = _docIntelControl.value.includeExternalKnowledge,
                     forceRegenerate = forceRegenerate,
+                    regenerationReason = regenerationReason,
                     onProgress = { progress ->
                         _docIntelControl.update { it.copy(teachingProgress = progress) }
                     }
@@ -7672,7 +7689,8 @@ class StudyAppViewModel(
                         teachingProgress = null,
                         teachingError = null,
                         activeExplanationId = explanation.explanationId,
-                        activeExplanationOverride = explanation
+                        activeExplanationOverride = explanation,
+                        selectedVersionNumber = null
                     )
                 }
                 ensureDuplicateAnalysisForExplanation(explanation)
@@ -7831,6 +7849,7 @@ class StudyAppViewModel(
             it.copy(
                 activeExplanationId = explanationId,
                 activeExplanationOverride = found,
+                selectedVersionNumber = null,
                 teachingError = null
             )
         }
@@ -7839,11 +7858,18 @@ class StudyAppViewModel(
         }
     }
 
+    fun selectExplanationVersion(versionNumber: Int?) {
+        _docIntelControl.update {
+            it.copy(selectedVersionNumber = versionNumber)
+        }
+    }
+
     fun dismissActiveTopicExplanation() {
         _docIntelControl.update {
             it.copy(
                 activeExplanationId = null,
                 activeExplanationOverride = null,
+                selectedVersionNumber = null,
                 teachingError = null
             )
         }

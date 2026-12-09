@@ -73,6 +73,7 @@ class BackupCollector(
             knowledgeTopics = docIntelDao.getAllKnowledgeTopicsForBackup(),
             documentCoverages = docIntelDao.getAllDocumentCoveragesForBackup(),
             topicExplanations = docIntelDao.getAllTopicExplanationsForBackup(),
+            topicExplanationVersions = docIntelDao.getAllExplanationVersionsForBackup(),
             pageCheckpoints = docIntelDao.getAllPageCheckpointsForBackup(),
             processingJobs = docIntelDao.getAllProcessingJobsForBackup(),
             teachingLearningProgress = docIntelDao.getAllTeachingLearningProgressForBackup(),

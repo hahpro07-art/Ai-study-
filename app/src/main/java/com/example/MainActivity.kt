@@ -1152,6 +1152,16 @@ private fun StudyAppShell(
             onOpenCachedExplanation = { viewModel.openCachedTopicExplanation(it) },
             onDismissActiveExplanation = { viewModel.dismissActiveTopicExplanation() },
             onToggleExternalKnowledge = { viewModel.setIncludeExternalKnowledge(it) },
+            onSelectExplanationVersion = { viewModel.selectExplanationVersion(it) },
+            onReexplainTopic = { query, topicId, fileId, reason ->
+                viewModel.teachTopicInExtremeDetail(
+                    topicQuery = query,
+                    topicId = topicId,
+                    pdfFileId = fileId,
+                    forceRegenerate = true,
+                    regenerationReason = reason
+                )
+            },
             deepTeachingReaderActions = com.example.ui.components.DeepTeachingReaderActions(
                 onMarkStoppingPoint = { explanation, sectionId, sectionTitle, sectionIndex, subsectionId, subsectionTitle, contentBlockId, positionLabel, positionIndex ->
                     viewModel.markTeachingStoppingPoint(

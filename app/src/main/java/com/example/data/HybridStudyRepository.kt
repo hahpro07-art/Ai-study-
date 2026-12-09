@@ -1021,6 +1021,12 @@ class HybridStudyRepository(
     ): List<ChunkEmbeddingEntity> =
         localWorkspaceDao.getChunkEmbeddingsForSubject(subjectId, embeddingModel)
 
+    suspend fun getChunkEmbeddingsForDocument(
+        documentId: String,
+        embeddingModel: String
+    ): List<ChunkEmbeddingEntity> =
+        localWorkspaceDao.getChunkEmbeddingsForDocument(documentId, embeddingModel)
+
     suspend fun saveChunkEmbeddings(embeddings: List<ChunkEmbeddingEntity>) {
         if (embeddings.isNotEmpty()) {
             localWorkspaceDao.upsertChunkEmbeddings(embeddings)

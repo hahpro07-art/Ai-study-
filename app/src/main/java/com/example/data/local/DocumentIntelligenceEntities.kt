@@ -197,13 +197,15 @@ data class DocumentCoverageEntity(
 /**
  * Cached Deep Topic Explanation (Workflow B) or Complete Page Explanation (Workflow A)
  * with verified source block coverage metadata so revisits incur 0 AI calls.
+ * Strictly anchored to (documentId, topicId) so explanations from one file never leak into another.
  */
 @Entity(
     tableName = "topic_explanations",
     indices = [
         Index(value = ["subjectId", "workflowType"]),
         Index(value = ["documentId"]),
-        Index(value = ["topicId"])
+        Index(value = ["topicId"]),
+        Index(value = ["documentId", "topicId", "workflowType"])
     ]
 )
 data class TopicExplanationEntity(
@@ -225,7 +227,48 @@ data class TopicExplanationEntity(
     val uncoveredReasonsJson: String = "[]",
     val coveragePercent: Int = 0,
     val modelUsed: String = "",
-    val updatedAtMillis: Long = System.currentTimeMillis()
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val versionNumber: Int = 1,
+    val totalVersions: Int = 1,
+    val providerUsed: String = "GEMINI",
+    val createdAtMillis: Long = updatedAtMillis,
+    val regenerationReason: String = ""
+)
+
+/**
+ * Immutable historical version snapshot of a Deep Topic or Complete Page explanation.
+ * Re-explaining a topic creates a new version (v2, v3, ...) without ever deleting earlier versions,
+ * strictly isolated by (documentId, topicId).
+ */
+@Entity(
+    tableName = "topic_explanation_versions",
+    indices = [
+        Index(value = ["explanationId", "versionNumber"], unique = true),
+        Index(value = ["documentId", "topicId", "versionNumber"]),
+        Index(value = ["subjectId"])
+    ]
+)
+data class TopicExplanationVersionEntity(
+    @PrimaryKey val versionId: String, // "${explanationId}::v${versionNumber}"
+    val explanationId: String,
+    val subjectId: String,
+    val documentId: String,
+    val topicId: String = "",
+    val topicTitle: String,
+    val workflowType: String = "TOPIC", // TOPIC or PAGE
+    val versionNumber: Int = 1,
+    val languageCode: String = "ar",
+    val fullMarkdown: String,
+    val sectionsJson: String = "[]",
+    val sourcePageNumbersJson: String = "[]",
+    val retrievedBlockIdsJson: String = "[]",
+    val coveredBlockIdsJson: String = "[]",
+    val uncoveredReasonsJson: String = "[]",
+    val coveragePercent: Int = 0,
+    val providerUsed: String = "GEMINI",
+    val modelUsed: String = "",
+    val regenerationReason: String = "",
+    val createdAtMillis: Long = System.currentTimeMillis()
 )
 
 object ProcessingPipelineVersion {

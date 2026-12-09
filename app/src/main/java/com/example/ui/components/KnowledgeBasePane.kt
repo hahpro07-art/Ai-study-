@@ -223,6 +223,9 @@ fun KnowledgeBasePane(
     onRunRemainingOcr: () -> Unit = {},
     onAddMissingPagesIncrementally: (pdfFileId: String, missingPages: List<Int>) -> Unit = { _, _ -> },
     deepTeachingReaderActions: DeepTeachingReaderActions = DeepTeachingReaderActions(),
+    onSelectPdfFile: ((String) -> Unit)? = null,
+    onSelectExplanationVersion: (Int?) -> Unit = {},
+    onReexplainTopic: ((topicQuery: String, topicId: String?, pdfFileId: String?, reason: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -235,7 +238,8 @@ fun KnowledgeBasePane(
     }
 
     // If a Deep Topic or Complete Page Explanation is open, render the full academic reader
-    val activeExp = documentIntelligenceState.activeExplanation
+    // showing either the latest version or whichever historical version the student picked.
+    val activeExp = documentIntelligenceState.displayedActiveExplanation()
     if (activeExp != null) {
         BackHandler(onBack = onDismissActiveExplanation)
         DeepTopicExplanationReaderView(
@@ -259,6 +263,25 @@ fun KnowledgeBasePane(
                     )
                 }
             },
+            onReexplainWithReason = { reason ->
+                if (activeExp.workflowType == "PAGE") {
+                    onExplainPageCompletely(activeExp.pageNumber, activeExp.documentId, true)
+                } else if (onReexplainTopic != null) {
+                    onReexplainTopic(
+                        activeExp.topicQuery.ifBlank { activeExp.title },
+                        activeExp.topicId.ifBlank { null },
+                        activeExp.documentId.takeIf { !it.startsWith("SUBJECT::") },
+                        reason
+                    )
+                } else {
+                    onTeachTopicDeeply(
+                        activeExp.topicQuery.ifBlank { activeExp.title },
+                        activeExp.topicId.ifBlank { null },
+                        activeExp.documentId.takeIf { !it.startsWith("SUBJECT::") },
+                        true
+                    )
+                }
+            },
             onDismiss = onDismissActiveExplanation,
             onNavigateToSourceAnchor = effectiveNavigateToAnchor,
             learningProgress = documentIntelligenceState.activeLearningProgress,
@@ -267,6 +290,9 @@ fun KnowledgeBasePane(
             hideRepeatedInformation = documentIntelligenceState.hideRepeatedInformation,
             isAnalyzingDuplicates = documentIntelligenceState.isAnalyzingDuplicates,
             readerActions = deepTeachingReaderActions,
+            versions = documentIntelligenceState.activeExplanationVersions,
+            selectedVersionNumber = documentIntelligenceState.selectedVersionNumber,
+            onSelectVersion = onSelectExplanationVersion,
             modifier = modifier
         )
         return
@@ -359,6 +385,7 @@ fun KnowledgeBasePane(
                     }
                 },
                 onOpenAiEngineClick = onOpenAiEngineClick,
+                onSelectPdfFile = onSelectPdfFile,
                 modifier = Modifier.weight(1f)
             )
 
