@@ -299,6 +299,52 @@ object GeminiDirectRestClient {
         return Result.failure(studioFailure ?: IllegalStateException("API key verification failed"))
     }
 
+    private val VERTEX_EXPRESS_EXTRA_PROBE_MODELS = listOf(
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite"
+    )
+
+    internal fun isDirectRestUsableTextModel(modelId: String): Boolean {
+        val lower = modelId.removePrefix("models/").trim().lowercase()
+        if (!lower.startsWith("gemini-")) return false
+        if (lower.startsWith("gemini-1.")) return false
+        return !lower.contains("tts") &&
+            !lower.contains("image") &&
+            !lower.contains("banana") &&
+            !lower.contains("embedding") &&
+            !lower.contains("aqa") &&
+            !lower.contains("veo") &&
+            !lower.contains("imagen") &&
+            !lower.contains("live") &&
+            !lower.contains("transcribe") &&
+            !lower.contains("robotics") &&
+            !lower.contains("computer-use") &&
+            !lower.contains("thinking") &&
+            !lower.contains("carbon") &&
+            !lower.contains("argon") &&
+            !lower.contains("neon") &&
+            !lower.contains("-pro") &&
+            !lower.contains("ultra")
+    }
+
+    internal fun directRestModelRank(modelId: String): Int {
+        val lower = modelId.removePrefix("models/").trim().lowercase()
+        val staticIdx = AiFallbackPolicy.FULL_CASCADE_ORDER.indexOfFirst { it.equals(lower, ignoreCase = true) }
+        if (staticIdx >= 0) return staticIdx
+        return when {
+            lower.startsWith("gemini-4") && !lower.contains("lite") -> 10
+            lower.startsWith("gemini-4") -> 15
+            lower.startsWith("gemini-3") && lower.contains("flash") && !lower.contains("lite") -> 25
+            lower.startsWith("gemini-3") && !lower.contains("lite") -> 30
+            lower.startsWith("gemini-2.5-flash") && !lower.contains("lite") -> 40
+            lower.startsWith("gemini-2.5-pro") -> 45
+            lower.startsWith("gemini-2.5-flash-lite") -> 50
+            lower.startsWith("gemini-2.0-flash") && !lower.contains("lite") -> 60
+            lower.contains("flash-lite") || lower.contains("lite") -> 90
+            else -> 70
+        }
+    }
+
     private fun testVertexExpressApiKey(cleanKey: String): Result<List<String>> {
         val pingBody = JSONObject()
             .put(
@@ -312,8 +358,10 @@ object GeminiDirectRestClient {
             .put("generationConfig", JSONObject().put("maxOutputTokens", 4))
             .toString()
 
+        val probeOrder = (AiFallbackPolicy.FULL_CASCADE_ORDER + VERTEX_EXPRESS_EXTRA_PROBE_MODELS)
+            .distinctBy { it.lowercase() }
         var lastError: Throwable? = null
-        for (modelId in AiFallbackPolicy.FULL_CASCADE_ORDER) {
+        for (modelId in probeOrder) {
             val urls = listOf(
                 "$VERTEX_EXPRESS_V1_BASE/models/$modelId:generateContent",
                 "$VERTEX_EXPRESS_V1BETA1_BASE/models/$modelId:generateContent"
@@ -336,9 +384,10 @@ object GeminiDirectRestClient {
                     val code = conn.responseCode
                     val body = readStreamText(if (code in 200..299) conn.inputStream else conn.errorStream)
                     if (code in 200..299) {
+                        val verifiedList = (listOf(modelId) + probeOrder.filterNot { it.equals(modelId, ignoreCase = true) })
                         cachedEndpointModeByKeyHash[cleanKey.hashCode()] = ApiEndpointMode.VERTEX_EXPRESS
-                        cachedLiveModelsByKeyHash[cleanKey.hashCode()] = AiFallbackPolicy.FULL_CASCADE_ORDER
-                        return Result.success(listOf(modelId) + AiFallbackPolicy.FULL_CASCADE_ORDER.filterNot { it == modelId })
+                        cachedLiveModelsByKeyHash[cleanKey.hashCode()] = verifiedList
+                        return Result.success(verifiedList)
                     }
                     val errMsg = parseErrorMessage(body, code)
                     lastError = GeminiApiHttpException(code, errMsg)
@@ -604,19 +653,22 @@ object GeminiDirectRestClient {
         liveModelsOverride: List<String>? = null
     ): List<String> {
         val discovered = liveModelsOverride ?: discoverLiveModelsSync(cleanKey)
-        val eligibleDiscovered = discovered
-            .map { it.trim() }
-            .filter { AiFallbackPolicy.isSupportedActiveTextModel(it) }
-            .sortedWith(
-                compareBy<String>(
-                    { AiFallbackPolicy.capabilityRank(it) },
-                    { id ->
-                        val lower = id.lowercase()
-                        if (!lower.contains("preview") && !lower.contains("exp")) 0 else 1
-                    },
-                    { it }
-                )
+        val trimmedDiscovered = discovered.map { it.trim() }
+        val modernEligible = trimmedDiscovered.filter { AiFallbackPolicy.isSupportedActiveTextModel(it) }
+        val eligibleDiscovered = (if (modernEligible.isNotEmpty()) {
+            modernEligible
+        } else {
+            trimmedDiscovered.filter { isDirectRestUsableTextModel(it) }
+        }).sortedWith(
+            compareBy<String>(
+                { directRestModelRank(it) },
+                { id ->
+                    val lower = id.lowercase()
+                    if (!lower.contains("preview") && !lower.contains("exp")) 0 else 1
+                },
+                { it }
             )
+        )
         val discoveredLowerSet = discovered
             .map { it.removePrefix("models/").trim().lowercase() }
             .filter { it.isNotEmpty() }
@@ -625,6 +677,11 @@ object GeminiDirectRestClient {
         val cleanedPrimary = primaryCandidates
             .map { it.trim() }
             .filter { it.isNotEmpty() }
+        val vertexExtras = if (getResolvedEndpointMode(cleanKey) == ApiEndpointMode.VERTEX_EXPRESS || hasAqKeyPrefix(cleanKey)) {
+            VERTEX_EXPRESS_EXTRA_PROBE_MODELS
+        } else {
+            emptyList()
+        }
 
         val merged = if (discoveredLowerSet.isNotEmpty()) {
             val verifiedPrimary = mutableListOf<String>()
@@ -638,10 +695,10 @@ object GeminiDirectRestClient {
                     (routedTarget != null && routedTarget in discoveredLowerSet)
                 if (isConfirmedLive) verifiedPrimary.add(candidate) else unverifiedPrimary.add(candidate)
             }
-            (verifiedPrimary + eligibleDiscovered + unverifiedPrimary)
+            (verifiedPrimary + eligibleDiscovered + vertexExtras + unverifiedPrimary)
                 .distinctBy { it.lowercase() }
         } else {
-            (cleanedPrimary + eligibleDiscovered)
+            (cleanedPrimary + eligibleDiscovered + vertexExtras)
                 .distinctBy { it.lowercase() }
         }
         return AiFallbackPolicy.orderByQuotaAvailability(merged)

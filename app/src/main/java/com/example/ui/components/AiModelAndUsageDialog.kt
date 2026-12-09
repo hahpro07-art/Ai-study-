@@ -357,12 +357,17 @@ fun AiModelAndUsageDialog(
                         )
                     }
 
-                    // Section 2: Per-Provider API Key Configuration (Gemini / ChatGPT / DeepSeek / Claude)
+                    // Section 2: Per-Provider API Key Configuration (Gemini / Groq / OpenRouter / ChatGPT / DeepSeek / Claude)
                     ProviderApiKeyConfigCard(
                         provider = selectedProviderTab,
                         isArabic = isAr,
                         savedApiKey = providerApiKeys.keyFor(selectedProviderTab),
-                        onSaveApiKey = { newKey -> onSaveProviderApiKey(selectedProviderTab, newKey) },
+                        onSaveApiKey = { newKey ->
+                            onSaveProviderApiKey(selectedProviderTab, newKey)
+                            if (newKey.isNotBlank() && selectedModel.provider != selectedProviderTab) {
+                                onSelectModel(GeminiModelOption.defaultForProvider(selectedProviderTab))
+                            }
+                        },
                         onTestApiKey = { testKey -> onTestProviderApiKey(selectedProviderTab, testKey) }
                     )
 

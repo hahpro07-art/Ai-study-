@@ -204,6 +204,9 @@ object ExternalAiProvidersClient {
         provider: AiProvider,
         rawApiKey: String
     ): Result<List<String>> = withContext(Dispatchers.IO) {
+        if (provider == AiProvider.GEMINI) {
+            return@withContext GeminiDirectRestClient.testApiKey(rawApiKey)
+        }
         val keys = parseApiKeys(rawApiKey)
         if (keys.isEmpty()) {
             return@withContext Result.failure(
@@ -214,11 +217,36 @@ object ExternalAiProvidersClient {
         var conn: HttpURLConnection? = null
         try {
             val baseUrl = resolveBaseUrl(provider)
-            val endpoint = when (provider) {
-                AiProvider.OPENAI, AiProvider.GROQ, AiProvider.OPENROUTER, AiProvider.DEEPSEEK, AiProvider.ANTHROPIC ->
-                    "$baseUrl/models"
-                AiProvider.GEMINI -> return@withContext GeminiDirectRestClient.testApiKey(rawApiKey)
+            val isTestingOverride = baseUrlOverridesForTesting.containsKey(provider)
+            // OpenRouter's /models endpoint is public even with invalid keys; verify real keys via /auth/key first.
+            if (provider == AiProvider.OPENROUTER && !isTestingOverride) {
+                var authConn: HttpURLConnection? = null
+                try {
+                    authConn = (URL("$baseUrl/auth/key").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = CONNECT_TIMEOUT_MS
+                        readTimeout = 15_000
+                        setRequestProperty("Accept", "application/json")
+                        applyAuthHeaders(this, provider, primaryKey)
+                    }
+                    val authCode = authConn.responseCode
+                    val authBody = readStreamText(if (authCode in 200..299) authConn.inputStream else authConn.errorStream)
+                    if (authCode in 200..299) {
+                        markKeyHealthy(primaryKey)
+                        return@withContext Result.success(
+                            GeminiModelOption.forProvider(provider).map { it.modelId }
+                        )
+                    }
+                    if (authCode == 401 || authCode == 403) {
+                        return@withContext Result.failure(
+                            GeminiApiHttpException(authCode, parseErrorMessage(provider, authBody, authCode))
+                        )
+                    }
+                } finally {
+                    authConn?.disconnect()
+                }
             }
+            val endpoint = "$baseUrl/models"
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = CONNECT_TIMEOUT_MS

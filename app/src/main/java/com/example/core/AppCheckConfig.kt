@@ -247,7 +247,7 @@ fun inspectAppCheckState(context: Context, hasCustomApiKey: Boolean): AppCheckDi
  * Performs an optional non-blocking probe against FirebaseAppCheck.getAppCheckToken(false)
  * to confirm whether Firebase returns a genuine attestation token or fails/times out.
  */
-suspend fun checkLiveAppCheckToken(timeoutMs: Long = 5_000L): Pair<Boolean, String?> =
+suspend fun checkLiveAppCheckToken(timeoutMs: Long = 15_000L): Pair<Boolean, String?> =
     withTimeoutOrNull(timeoutMs) {
         suspendCancellableCoroutine { cont ->
             try {

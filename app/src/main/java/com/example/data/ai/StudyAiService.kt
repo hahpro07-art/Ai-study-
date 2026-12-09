@@ -277,7 +277,11 @@ class StudyAiService(
         GeminiDirectRestClient.testApiKey(apiKey)
 
     suspend fun testProviderApiKey(provider: AiProvider, apiKey: String): Result<List<String>> =
-        ExternalAiProvidersClient.testProviderApiKey(provider, apiKey)
+        if (provider == AiProvider.GEMINI) {
+            GeminiDirectRestClient.testApiKey(apiKey)
+        } else {
+            ExternalAiProvidersClient.testProviderApiKey(provider, apiKey)
+        }
 
     private suspend fun resolveProviderApiKeys(): ProviderApiKeys {
         val keys = runCatching { providerApiKeysProvider() }.getOrElse { ProviderApiKeys() }
@@ -1266,7 +1270,15 @@ class StudyAiService(
                 val isBadKey = e.statusCode == 401 || e.statusCode == 403 ||
                     e.message.contains("API key not valid", ignoreCase = true) ||
                     e.message.contains("API_KEY_INVALID", ignoreCase = true)
-                if (isBadKey) throw e
+                if (isBadKey) {
+                    if (selectedModel.provider == AiProvider.GEMINI) {
+                        for (altProvider in providerKeys.configuredExternalProviders()) {
+                            val (altJson, _) = tryExternalUnary(altProvider, null, isRescue = true)
+                            if (altJson != null) return@withContext altJson
+                        }
+                    }
+                    throw e
+                }
                 customKeyError = e
                 retried = true
                 retryReason = "HTTP ${e.statusCode}"
@@ -1980,7 +1992,15 @@ class StudyAiService(
                 val isPermanentReject = e.statusCode == 401 || e.statusCode == 403 || e.statusCode == 413 ||
                     msg.contains("API_KEY_INVALID", ignoreCase = true) ||
                     msg.contains("API key not valid", ignoreCase = true)
-                if (isPermanentReject) throw e
+                if (isPermanentReject) {
+                    if (accumulatedRest.isBlank() && selectedModel.provider == AiProvider.GEMINI) {
+                        for (altProvider in providerKeys.configuredExternalProviders()) {
+                            val (altOk, _) = streamExternalProvider(altProvider, null, isRescue = true)
+                            if (altOk) return@flow
+                        }
+                    }
+                    throw e
+                }
                 restFailed = true
                 restError = e
                 retried = true
@@ -2368,8 +2388,11 @@ class StudyAiService(
                 }
                 Log.w(AI_TAG, "Streaming $taskLabel failed on $modelId (${e.message}); cascading", e)
                 val errCat = AiRequestRetryPolicy.classifyError(e)
-                if (StudyErrorFormatter.isAuthOrAppCheckError(e) ||
-                    errCat == AiErrorCategory.INVALID_REQUEST ||
+                if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
+                    com.example.core.markAppCheckFallbackRejected()
+                    break
+                }
+                if (errCat == AiErrorCategory.INVALID_REQUEST ||
                     errCat == AiErrorCategory.NETWORK_ERROR
                 ) {
                     break
@@ -2557,6 +2580,12 @@ class StudyAiService(
         )
 
         if (finalText.isBlank()) {
+            if (selectedModel.provider == AiProvider.GEMINI) {
+                for (altProvider in providerKeys.configuredExternalProviders()) {
+                    val (altOk, _) = streamExternalProvider(altProvider, null, isRescue = true)
+                    if (altOk) return@flow
+                }
+            }
             throw lastError ?: IllegalStateException("Gemini AI returned an empty response.")
         }
         if (finalFailedOrTruncated) {
