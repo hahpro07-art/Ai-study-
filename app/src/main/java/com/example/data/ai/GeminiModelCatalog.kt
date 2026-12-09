@@ -53,7 +53,8 @@ data class ProviderApiKeys(
     val openRouterKey: String = "",
     val openAiKey: String = "",
     val deepSeekKey: String = "",
-    val anthropicKey: String = ""
+    val anthropicKey: String = "",
+    val allowExternalFallbackFromGemini: Boolean = false
 ) {
     fun keyFor(provider: AiProvider): String = when (provider) {
         AiProvider.GEMINI -> geminiKey.trim()

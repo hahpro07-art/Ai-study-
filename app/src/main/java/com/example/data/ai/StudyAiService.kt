@@ -46,16 +46,17 @@ import java.util.concurrent.ConcurrentHashMap
 
 private const val AI_TAG = "StudyAiService"
 private const val FALLBACK_MODEL_NAME = "gemini-3.5-flash-lite"
-private const val PRIMARY_TIMEOUT_MS = 50_000L
-private const val REST_CASCADE_TIMEOUT_MS = 105_000L
-private const val FALLBACK_TIMEOUT_MS = 45_000L
-private const val STREAM_FIRST_CHUNK_TIMEOUT_MS = 65_000L
-private const val STREAM_IDLE_CHUNK_TIMEOUT_MS = 28_000L
-private const val STREAM_MAX_TOTAL_DURATION_MS = 165_000L
+private const val PRIMARY_TIMEOUT_MS = 45_000L
+private const val REST_CASCADE_TIMEOUT_MS = 65_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val STREAM_FIRST_CHUNK_TIMEOUT_MS = 45_000L
+private const val STREAM_IDLE_CHUNK_TIMEOUT_MS = 25_000L
+private const val STREAM_MAX_TOTAL_DURATION_MS = 120_000L
 private const val DEFAULT_MAX_OUTPUT_TOKENS = 8192
 private const val MAX_INLINE_PDF_TOTAL_BYTES = 4L * 1024L * 1024L // Fast & reliable inline PDF cap (4 MB)
 private const val MAX_INLINE_PDF_COUNT = 2
-private const val MAX_CASCADE_CANDIDATES = 6
+private const val MAX_CASCADE_CANDIDATES = 3
+private const val MAX_CONTINUATION_PASSES = 2
 
 /**
  * Thrown when a structured indexing response hits MAX_TOKENS so the caller can split the batch
@@ -366,18 +367,14 @@ class StudyAiService(
 
     private fun resolveFirebaseThinkingLevel(
         modelId: String,
-        taskProfile: AiTaskProfile
+        @Suppress("UNUSED_PARAMETER") taskProfile: AiTaskProfile
     ): com.google.firebase.ai.type.ThinkingLevel? {
         val norm = modelId.trim().lowercase()
         return when {
             norm.startsWith("gemini-3.5-flash-lite") ->
                 com.google.firebase.ai.type.ThinkingLevel.MINIMAL
             norm.startsWith("gemini-4-hydrogen") || norm.startsWith("gemini-3.8-flash") || norm.startsWith("gemini-3.6-flash") ->
-                if (taskProfile == AiTaskProfile.DEEP_TEACHING) {
-                    com.google.firebase.ai.type.ThinkingLevel.MEDIUM
-                } else {
-                    com.google.firebase.ai.type.ThinkingLevel.LOW
-                }
+                com.google.firebase.ai.type.ThinkingLevel.LOW
             norm.startsWith("gemini-4-argon") ->
                 com.google.firebase.ai.type.ThinkingLevel.LOW
             else -> null
@@ -1017,7 +1014,7 @@ class StudyAiService(
      * 1) Primary selected Gemini model with primary multimodal content
      * 2) On timeout OR any transient/payload exception -> Gemini 3.5 Flash-Lite with compact visual/text payload.
      */
-    private suspend fun generateWithResilientFallback(
+    internal suspend fun generateWithResilientFallback(
         selectedModel: GeminiModelOption,
         schemaKey: String,
         schema: Schema,
@@ -1034,6 +1031,8 @@ class StudyAiService(
             throw java.io.IOException("Device is offline — internet connection is required for $taskLabel.")
         }
         val startedMs = System.currentTimeMillis()
+        val deadlineMs = startedMs + REST_CASCADE_TIMEOUT_MS
+        fun remainingBudgetMs(): Long = (deadlineMs - System.currentTimeMillis()).coerceAtLeast(0L)
         var retried = false
         var retryReason = ""
         val payloadHash = TokenEstimator.shortSha256("$schemaKey|$textPrompt")
@@ -1172,18 +1171,21 @@ class StudyAiService(
             val primaryParts = buildPrimaryRestParts(pdfSources, pageSnapshots)
             val candidates = GeminiDirectRestClient.candidateRestModels(effectiveGeminiModel)
             var restAttemptCount = 0
+            val primaryBudgetMs = remainingBudgetMs().coerceAtLeast(15_000L)
             try {
-                val res = withTimeout(REST_CASCADE_TIMEOUT_MS) {
+                val res = withTimeout(primaryBudgetMs + 5_000L) {
                     GeminiDirectRestClient.generateContent(
                         apiKey = customApiKey,
                         modelCandidates = candidates,
                         inlineParts = primaryParts,
                         textPrompt = textPrompt,
                         responseSchemaKey = schemaKey,
-                        readTimeoutMs = 24_000,
+                        readTimeoutMs = 45_000,
                         maxOutputTokens = maxOutputTokensLimit,
                         thinkingBudget = primaryThinking.thinkingBudget,
                         maxCascadeModels = MAX_CASCADE_CANDIDATES,
+                        totalBudgetMs = primaryBudgetMs,
+                        taskLabel = taskLabel,
                         onAttemptFailed = { failedModel, statusCode, errMsg ->
                             restAttemptCount++
                             emitUsageValues(
@@ -1271,7 +1273,7 @@ class StudyAiService(
                     e.message.contains("API key not valid", ignoreCase = true) ||
                     e.message.contains("API_KEY_INVALID", ignoreCase = true)
                 if (isBadKey) {
-                    if (selectedModel.provider == AiProvider.GEMINI) {
+                    if (selectedModel.provider == AiProvider.GEMINI && providerKeys.allowExternalFallbackFromGemini) {
                         for (altProvider in providerKeys.configuredExternalProviders()) {
                             val (altJson, _) = tryExternalUnary(altProvider, null, isRescue = true)
                             if (altJson != null) return@withContext altJson
@@ -1292,63 +1294,72 @@ class StudyAiService(
                 retryReason = "Network"
             }
 
-            // If heavy inline media was attached and primary REST timed out or hit 503 overload, retry compact over Direct REST
+            // If heavy inline media was attached and primary REST timed out, hit 413, or hit 503 overload,
+            // retry ONCE with genuinely smaller compact media strictly within the remaining unified budget.
             val httpCode = (customKeyError as? GeminiApiHttpException)?.statusCode
-            val canTryCompactRest = (pdfSources.isNotEmpty() || pageSnapshots.size > 2) &&
-                httpCode != 400 && httpCode != 401 && httpCode != 403 && httpCode != 429 &&
-                isOnlineProvider()
+            val compactBudgetMs = remainingBudgetMs()
+            val canTryCompactRest = compactBudgetMs >= 15_000L &&
+                isOnlineProvider() &&
+                (httpCode == 413 || ((pdfSources.isNotEmpty() || pageSnapshots.size > 2) &&
+                    httpCode != 400 && httpCode != 401 && httpCode != 403 && httpCode != 429))
             if (canTryCompactRest) {
-                val compactRes = runCatching {
-                    val compact = buildCompactRestParts(pageSnapshots)
-                    val refreshedCandidates = GeminiDirectRestClient.candidateRestModels(effectiveGeminiModel)
-                    withTimeout(65_000L) {
-                        GeminiDirectRestClient.generateContent(
-                            apiKey = customApiKey,
-                            modelCandidates = refreshedCandidates,
-                            inlineParts = compact,
-                            textPrompt = textPrompt,
-                            responseSchemaKey = schemaKey,
-                            readTimeoutMs = 22_000,
-                            maxOutputTokens = maxOutputTokensLimit,
-                            thinkingBudget = null,
-                            maxCascadeModels = 4
+                val compact = buildCompactRestParts(pageSnapshots)
+                val primaryBytes = primaryParts.sumOf { it.bytes.size }
+                val compactBytes = compact.sumOf { it.bytes.size }
+                if (compactBytes < primaryBytes) {
+                    val compactRes = runCatching {
+                        val refreshedCandidates = GeminiDirectRestClient.candidateRestModels(effectiveGeminiModel)
+                        withTimeout(compactBudgetMs + 3_000L) {
+                            GeminiDirectRestClient.generateContent(
+                                apiKey = customApiKey,
+                                modelCandidates = refreshedCandidates,
+                                inlineParts = compact,
+                                textPrompt = textPrompt,
+                                responseSchemaKey = schemaKey,
+                                readTimeoutMs = compactBudgetMs.toInt().coerceIn(15_000, 30_000),
+                                maxOutputTokens = maxOutputTokensLimit,
+                                thinkingBudget = null,
+                                maxCascadeModels = 2,
+                                totalBudgetMs = compactBudgetMs,
+                                taskLabel = "$taskLabel:CompactRescue"
+                            )
+                        }
+                    }.getOrNull()
+                    if (compactRes != null) {
+                        emitUsageValues(
+                            modelId = compactRes.modelUsed,
+                            taskLabel = taskLabel,
+                            prompt = compactRes.usage.promptTokens,
+                            output = compactRes.usage.outputTokens,
+                            total = compactRes.usage.totalTokens,
+                            usageMetadataAvailable = compactRes.usage.usageMetadataAvailable,
+                            durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                            retried = true,
+                            retryReason = "CompactRestRescue",
+                            thoughtsTokens = compactRes.usage.thoughtsTokens,
+                            cachedContentTokens = compactRes.usage.cachedContentTokens,
+                            estimatedInputTokens = estimatedInputTokens,
+                            finishReason = compactRes.usage.finishReason,
+                            status = "SUCCESS",
+                            thinkingConfigLabel = GeminiThinkingConfigResolver.resolve(compactRes.modelUsed, taskProfile).label,
+                            transport = "DIRECT_REST",
+                            retryAttempt = restAttemptCount + 1,
+                            payloadHash = payloadHash,
+                            auditContext = auditContext,
+                            requestedModelId = compactRes.requestedModelId,
+                            wasFallback = compactRes.wasFallback,
+                            wasRouted = compactRes.wasRouted,
+                            routingNote = compactRes.routingNote
                         )
+                        return@withContext extractJsonObject(compactRes.text.trim())
                     }
-                }.getOrNull()
-                if (compactRes != null) {
-                    emitUsageValues(
-                        modelId = compactRes.modelUsed,
-                        taskLabel = taskLabel,
-                        prompt = compactRes.usage.promptTokens,
-                        output = compactRes.usage.outputTokens,
-                        total = compactRes.usage.totalTokens,
-                        usageMetadataAvailable = compactRes.usage.usageMetadataAvailable,
-                        durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
-                        retried = true,
-                        retryReason = "CompactRestRescue",
-                        thoughtsTokens = compactRes.usage.thoughtsTokens,
-                        cachedContentTokens = compactRes.usage.cachedContentTokens,
-                        estimatedInputTokens = estimatedInputTokens,
-                        finishReason = compactRes.usage.finishReason,
-                        status = "SUCCESS",
-                        thinkingConfigLabel = GeminiThinkingConfigResolver.resolve(compactRes.modelUsed, taskProfile).label,
-                        transport = "DIRECT_REST",
-                        retryAttempt = restAttemptCount + 1,
-                        payloadHash = payloadHash,
-                        auditContext = auditContext,
-                        requestedModelId = compactRes.requestedModelId,
-                        wasFallback = compactRes.wasFallback,
-                        wasRouted = compactRes.wasRouted,
-                        routingNote = compactRes.routingNote
-                    )
-                    return@withContext extractJsonObject(compactRes.text.trim())
                 }
             }
 
-            // Never fall through to Firebase AI Logic on sideloaded APKs where App Check is unregistered —
-            // try any configured external provider (ChatGPT / DeepSeek / Claude) first before surfacing the error.
+            // Never fall through to Firebase AI Logic on sideloaded APKs where App Check is unregistered.
+            // Only fail over to external providers when the user explicitly opted in.
             if (!com.example.core.isFirebaseAppCheckReadyForFallback()) {
-                if (selectedModel.provider == AiProvider.GEMINI) {
+                if (selectedModel.provider == AiProvider.GEMINI && providerKeys.allowExternalFallbackFromGemini) {
                     for (altProvider in providerKeys.configuredExternalProviders()) {
                         val (altJson, _) = tryExternalUnary(altProvider, null, isRescue = true)
                         if (altJson != null) return@withContext altJson
@@ -1374,11 +1385,15 @@ class StudyAiService(
                 lastError = java.io.IOException("Connection lost during $taskLabel.")
                 break
             }
+            val sdkRemainingMs = remainingBudgetMs()
+            if (idx > 0 && sdkRemainingMs < 8_000L) break
             val attemptStartedMs = System.currentTimeMillis()
             val resolvedThinking = GeminiThinkingConfigResolver.resolve(modelId, taskProfile)
             val model = getStructuredModel(modelId, schemaKey, schema, taskProfile, maxOutputTokensLimit)
             val inputPayload = if (idx == 0) primaryInput else compactInput
-            val timeout = if (idx == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS
+            val timeout = sdkRemainingMs
+                .coerceAtLeast(10_000L)
+                .coerceAtMost(if (idx == 0) PRIMARY_TIMEOUT_MS else FALLBACK_TIMEOUT_MS)
             try {
                 val response = withTimeout(timeout) {
                     model.generateContent(inputPayload)
@@ -1542,7 +1557,10 @@ class StudyAiService(
                 )
                 lastError = e
                 val errCat = AiRequestRetryPolicy.classifyError(e)
-                if (resolvedThinking.thinkingBudget != null && errCat == AiErrorCategory.INVALID_REQUEST) {
+                if (resolvedThinking.thinkingBudget != null &&
+                    errCat == AiErrorCategory.INVALID_REQUEST &&
+                    GeminiThinkingConfigResolver.isThinkingConfigRejection(e.message.orEmpty())
+                ) {
                     GeminiThinkingConfigResolver.markModelRejectedThinkingBudget(modelId)
                 }
                 if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
@@ -1567,12 +1585,13 @@ class StudyAiService(
                     retryReason = if (isQuota) "429/Quota" else "ModelUnavailable"
                     continue
                 }
-                // Attempt schema-free rescue (without thinkingConfig) on the primary candidate before cascading
-                if (idx == 0) {
+                // Attempt schema-free rescue (without thinkingConfig) on the primary candidate only when remaining budget allows
+                if (idx == 0 && remainingBudgetMs() >= 14_000L) {
                     val rescueStart = System.currentTimeMillis()
+                    val rescueTimeout = remainingBudgetMs().coerceAtMost(FALLBACK_TIMEOUT_MS)
                     val rescueResult = runCatching {
                         val generalModel = getGeneralModel(modelId, AiTaskProfile.DEEP_TEACHING, maxOutputTokensLimit)
-                        withTimeout(FALLBACK_TIMEOUT_MS) {
+                        withTimeout(rescueTimeout) {
                             generalModel.generateContent(schemaFreeCompactInput)
                         }
                     }.getOrNull()
@@ -1601,7 +1620,7 @@ class StudyAiService(
             }
         }
 
-        if (selectedModel.provider == AiProvider.GEMINI) {
+        if (selectedModel.provider == AiProvider.GEMINI && providerKeys.allowExternalFallbackFromGemini) {
             for (altProvider in providerKeys.configuredExternalProviders()) {
                 val (altJson, _) = tryExternalUnary(altProvider, null, isRescue = true)
                 if (altJson != null) return@withContext altJson
@@ -1623,7 +1642,7 @@ class StudyAiService(
      * seamless continuation on `MAX_TOKENS` or mid-stream interruption, and transparent
      * [IncompleteStreamException] reporting instead of silently truncating after 1–2 lines.
      */
-    private fun streamWithResilientFallback(
+    internal fun streamWithResilientFallback(
         selectedModel: GeminiModelOption,
         pdfSources: List<PdfInlineSource>,
         pageSnapshots: List<PdfPageSnapshot>,
@@ -1637,6 +1656,8 @@ class StudyAiService(
             throw java.io.IOException("Device is offline — internet connection is required for $taskLabel.")
         }
         val startedMs = System.currentTimeMillis()
+        val streamDeadlineMs = startedMs + STREAM_MAX_TOTAL_DURATION_MS
+        fun remainingStreamBudgetMs(): Long = (streamDeadlineMs - System.currentTimeMillis()).coerceAtLeast(0L)
         var retried = false
         var retryReason = ""
         val payloadHash = TokenEstimator.shortSha256(textPrompt)
@@ -1906,6 +1927,7 @@ class StudyAiService(
             var restFinishReason = ""
             var restModelUsed = candidates.firstOrNull().orEmpty()
             var restRetryAttempt = 0
+            val initialStreamBudgetMs = remainingStreamBudgetMs().coerceAtLeast(20_000L)
 
             try {
                 collectWithStallTimeout(
@@ -1916,7 +1938,10 @@ class StudyAiService(
                         textPrompt = textPrompt,
                         maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
                         thinkingBudget = primaryThinking.thinkingBudget,
+                        readTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS.toInt(),
                         maxCascadeModels = MAX_CASCADE_CANDIDATES,
+                        totalBudgetMs = initialStreamBudgetMs,
+                        taskLabel = taskLabel,
                         onAttemptFailed = { failedModel, statusCode, errMsg ->
                             restRetryAttempt++
                             emitUsageValues(
@@ -1971,7 +1996,7 @@ class StudyAiService(
                     ),
                     firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS,
                     idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
-                    maxTotalDurationMs = STREAM_MAX_TOTAL_DURATION_MS
+                    maxTotalDurationMs = initialStreamBudgetMs
                 ) { partial ->
                     accumulatedRest.clear()
                     accumulatedRest.append(partial)
@@ -1993,7 +2018,7 @@ class StudyAiService(
                     msg.contains("API_KEY_INVALID", ignoreCase = true) ||
                     msg.contains("API key not valid", ignoreCase = true)
                 if (isPermanentReject) {
-                    if (accumulatedRest.isBlank() && selectedModel.provider == AiProvider.GEMINI) {
+                    if (accumulatedRest.isBlank() && selectedModel.provider == AiProvider.GEMINI && providerKeys.allowExternalFallbackFromGemini) {
                         for (altProvider in providerKeys.configuredExternalProviders()) {
                             val (altOk, _) = streamExternalProvider(altProvider, null, isRescue = true)
                             if (altOk) return@flow
@@ -2029,101 +2054,113 @@ class StudyAiService(
                 throw IncompleteStreamException(accumulatedRest.toString(), restFinishReason, restError)
             }
 
-            // If primary stream stalled/errored with < 120 chars AND had heavy inline media (not quota/400), retry cleanly on compact fallback
             val restHttpCode = (restError as? GeminiApiHttpException)?.statusCode
+            val compactStreamBudgetMs = remainingStreamBudgetMs()
             val canRetryCompactRest = restFailed &&
+                compactStreamBudgetMs >= 18_000L &&
                 accumulatedRest.length < 120 &&
-                primaryParts.isNotEmpty() &&
-                restHttpCode != 400 &&
-                restHttpCode != 401 &&
-                restHttpCode != 403 &&
-                restHttpCode != 429
+                (restHttpCode == 413 || (primaryParts.isNotEmpty() &&
+                    restHttpCode != 400 &&
+                    restHttpCode != 401 &&
+                    restHttpCode != 403 &&
+                    restHttpCode != 429))
             if (canRetryCompactRest) {
                 if (!isOnlineProvider()) {
                     throw restError ?: java.io.IOException("Device is offline.")
                 }
                 val compact = buildCompactRestParts(resolveCompactSnapshots())
-                val nextCandidates = GeminiDirectRestClient.candidateRestModels(effectiveGeminiModel)
-                accumulatedRest.clear()
-                restFailed = false
-                restError = null
-                restFinishReason = ""
-                try {
-                    collectWithStallTimeout(
-                        source = GeminiDirectRestClient.streamGenerateContent(
-                            apiKey = customApiKey,
-                            modelCandidates = nextCandidates,
-                            inlineParts = compact,
-                            textPrompt = textPrompt,
-                            maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
-                            thinkingBudget = null,
-                            maxCascadeModels = 2,
-                            onCompleted = { usedModel, usage ->
-                                restModelUsed = usedModel
-                                restFinishReason = usage.finishReason
-                                emitUsageValues(
-                                    modelId = usedModel,
-                                    taskLabel = taskLabel,
-                                    prompt = usage.promptTokens,
-                                    output = usage.outputTokens,
-                                    total = usage.totalTokens,
-                                    usageMetadataAvailable = usage.usageMetadataAvailable,
-                                    durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
-                                    retried = true,
-                                    retryReason = retryReason,
-                                    thoughtsTokens = usage.thoughtsTokens,
-                                    cachedContentTokens = usage.cachedContentTokens,
-                                    estimatedInputTokens = estimatedInputTokens,
-                                    finishReason = usage.finishReason,
-                                    status = "SUCCESS",
-                                    thinkingConfigLabel = GeminiThinkingConfigResolver.resolve(usedModel, taskProfile).label,
-                                    transport = "DIRECT_REST",
-                                    retryAttempt = restRetryAttempt + 1,
-                                    payloadHash = payloadHash,
-                                    auditContext = auditContext,
-                                    requestedModelId = usage.requestedModelId.ifBlank { effectiveGeminiModel.modelId },
-                                    wasFallback = usage.wasFallback,
-                                    wasRouted = usage.wasRouted,
-                                    routingNote = usage.routingNote
-                                )
-                            }
-                        ),
-                        firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS,
-                        idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
-                        maxTotalDurationMs = STREAM_MAX_TOTAL_DURATION_MS
-                    ) { partial ->
-                        accumulatedRest.clear()
-                        accumulatedRest.append(partial)
-                        emit(partial)
-                    }
-                } catch (fbErr: Exception) {
-                    if (fbErr is CancellationException && fbErr !is TimeoutCancellationException) throw fbErr
-                    if (accumulatedRest.isNotBlank()) {
-                        throw IncompleteStreamException(accumulatedRest.toString(), "FallbackInterrupted", fbErr)
-                    }
-                    if (selectedModel.provider == AiProvider.GEMINI) {
-                        for (altProvider in providerKeys.configuredExternalProviders()) {
-                            val (altOk, _) = streamExternalProvider(altProvider, null, isRescue = true)
-                            if (altOk) return@flow
+                val primaryBytes = primaryParts.sumOf { it.bytes.size }
+                val compactBytes = compact.sumOf { it.bytes.size }
+                if (compactBytes < primaryBytes) {
+                    val nextCandidates = GeminiDirectRestClient.candidateRestModels(effectiveGeminiModel)
+                    accumulatedRest.clear()
+                    restFailed = false
+                    restError = null
+                    restFinishReason = ""
+                    try {
+                        collectWithStallTimeout(
+                            source = GeminiDirectRestClient.streamGenerateContent(
+                                apiKey = customApiKey,
+                                modelCandidates = nextCandidates,
+                                inlineParts = compact,
+                                textPrompt = textPrompt,
+                                maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
+                                thinkingBudget = null,
+                                readTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS.toInt(),
+                                maxCascadeModels = 2,
+                                totalBudgetMs = compactStreamBudgetMs,
+                                taskLabel = "$taskLabel:CompactStream",
+                                onCompleted = { usedModel, usage ->
+                                    restModelUsed = usedModel
+                                    restFinishReason = usage.finishReason
+                                    emitUsageValues(
+                                        modelId = usedModel,
+                                        taskLabel = taskLabel,
+                                        prompt = usage.promptTokens,
+                                        output = usage.outputTokens,
+                                        total = usage.totalTokens,
+                                        usageMetadataAvailable = usage.usageMetadataAvailable,
+                                        durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                                        retried = true,
+                                        retryReason = retryReason,
+                                        thoughtsTokens = usage.thoughtsTokens,
+                                        cachedContentTokens = usage.cachedContentTokens,
+                                        estimatedInputTokens = estimatedInputTokens,
+                                        finishReason = usage.finishReason,
+                                        status = "SUCCESS",
+                                        thinkingConfigLabel = GeminiThinkingConfigResolver.resolve(usedModel, taskProfile).label,
+                                        transport = "DIRECT_REST",
+                                        retryAttempt = restRetryAttempt + 1,
+                                        payloadHash = payloadHash,
+                                        auditContext = auditContext,
+                                        requestedModelId = usage.requestedModelId.ifBlank { effectiveGeminiModel.modelId },
+                                        wasFallback = usage.wasFallback,
+                                        wasRouted = usage.wasRouted,
+                                        routingNote = usage.routingNote
+                                    )
+                                }
+                            ),
+                            firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS.coerceAtMost(compactStreamBudgetMs),
+                            idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
+                            maxTotalDurationMs = compactStreamBudgetMs
+                        ) { partial ->
+                            accumulatedRest.clear()
+                            accumulatedRest.append(partial)
+                            emit(partial)
                         }
+                    } catch (fbErr: Exception) {
+                        if (fbErr is CancellationException && fbErr !is TimeoutCancellationException) throw fbErr
+                        if (accumulatedRest.isNotBlank()) {
+                            throw IncompleteStreamException(accumulatedRest.toString(), "FallbackInterrupted", fbErr)
+                        }
+                        if (selectedModel.provider == AiProvider.GEMINI && providerKeys.allowExternalFallbackFromGemini) {
+                            for (altProvider in providerKeys.configuredExternalProviders()) {
+                                val (altOk, _) = streamExternalProvider(altProvider, null, isRescue = true)
+                                if (altOk) return@flow
+                            }
+                        }
+                        throw IllegalStateException(
+                            fbErr.localizedMessage ?: restError?.localizedMessage ?: "Gemini API request failed.",
+                            fbErr
+                        )
                     }
-                    throw IllegalStateException(
-                        fbErr.localizedMessage ?: restError?.localizedMessage ?: "Gemini API request failed.",
-                        fbErr
-                    )
                 }
             }
 
-            // Auto-continue seamlessly (up to 2 passes) — each continuation records its own distinct usage event!
+            // Auto-continue seamlessly (strictly capped at MAX_CONTINUATION_PASSES within remaining budget) —
+            // never runs on blocked finish reasons, 400/401/403, offline, or cancellation.
             var restContPass = 0
             while (
-                restContPass < 2 &&
+                restContPass < MAX_CONTINUATION_PASSES &&
                 isOnlineProvider() &&
                 accumulatedRest.length >= 24 &&
                 !isBlockedFinishReason(restFinishReason) &&
+                restHttpCode !in setOf(400, 401, 403) &&
+                remainingStreamBudgetMs() >= 15_000L &&
                 (restFailed || AiCompletenessValidator.isStreamOutputIncomplete(accumulatedRest.toString(), restFinishReason))
             ) {
                 restContPass++
+                val contBudgetMs = remainingStreamBudgetMs().coerceIn(15_000L, 45_000L)
                 val basePrefix = accumulatedRest.toString()
                 val continuationPrompt = buildSeamlessContinuationPrompt(
                     alreadyGenerated = basePrefix,
@@ -2146,7 +2183,10 @@ class StudyAiService(
                             textPrompt = continuationPrompt,
                             maxOutputTokens = DEFAULT_MAX_OUTPUT_TOKENS,
                             thinkingBudget = GeminiThinkingConfigResolver.resolve(contCandidates.first(), AiTaskProfile.STREAM_CONTINUATION).thinkingBudget,
-                            maxCascadeModels = 4,
+                            readTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS.toInt(),
+                            maxCascadeModels = 2,
+                            totalBudgetMs = contBudgetMs,
+                            taskLabel = "$taskLabel:Continue#$restContPass",
                             onCompleted = { usedModel, usage ->
                                 restModelUsed = usedModel
                                 contFinishReason = usage.finishReason
@@ -2173,9 +2213,9 @@ class StudyAiService(
                                 )
                             }
                         ),
-                        firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS,
+                        firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS.coerceAtMost(contBudgetMs),
                         idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
-                        maxTotalDurationMs = 90_000L
+                        maxTotalDurationMs = contBudgetMs
                     ) { contPartial ->
                         if (contPartial.isNotBlank()) {
                             contMadeProgress = true
@@ -2201,7 +2241,7 @@ class StudyAiService(
             }
 
             if (accumulatedRest.isBlank()) {
-                if (selectedModel.provider == AiProvider.GEMINI) {
+                if (selectedModel.provider == AiProvider.GEMINI && providerKeys.allowExternalFallbackFromGemini) {
                     for (altProvider in providerKeys.configuredExternalProviders()) {
                         val (altOk, _) = streamExternalProvider(altProvider, null, isRescue = true)
                         if (altOk) return@flow
@@ -2258,6 +2298,8 @@ class StudyAiService(
                 lastError = java.io.IOException("Connection lost during $taskLabel.")
                 break
             }
+            val sdkStreamBudgetMs = remainingStreamBudgetMs()
+            if (idx > 0 && sdkStreamBudgetMs < 12_000L) break
             val model = getGeneralModel(modelId, taskProfile, DEFAULT_MAX_OUTPUT_TOKENS)
             val inputPayload = if (idx == 0) {
                 primaryInput
@@ -2278,11 +2320,12 @@ class StudyAiService(
             }
 
             try {
+                val attemptMaxTotalMs = sdkStreamBudgetMs.coerceAtLeast(15_000L)
                 collectWithStallTimeout(
                     source = model.generateContentStream(inputPayload),
-                    firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS,
+                    firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS.coerceAtMost(attemptMaxTotalMs),
                     idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
-                    maxTotalDurationMs = STREAM_MAX_TOTAL_DURATION_MS
+                    maxTotalDurationMs = attemptMaxTotalMs
                 ) { chunk ->
                     chunk.usageMetadata?.let { attemptMeta = it }
                     val reason = chunk.candidates.firstOrNull()?.finishReason?.name.orEmpty().trim()
@@ -2455,13 +2498,15 @@ class StudyAiService(
 
         var continuationPass = 0
         while (
-            continuationPass < 2 &&
+            continuationPass < MAX_CONTINUATION_PASSES &&
             isOnlineProvider() &&
             accumulated.length >= 24 &&
             !isBlockedFinishReason(latestFinishReason) &&
+            remainingStreamBudgetMs() >= 15_000L &&
             (midStreamInterrupted || !completedCleanly || isTokenLimitFinishReason(latestFinishReason))
         ) {
             continuationPass++
+            val sdkContBudgetMs = remainingStreamBudgetMs().coerceIn(15_000L, 45_000L)
             val basePrefix = accumulated.toString()
             val continuationPrompt = buildSeamlessContinuationPrompt(
                 alreadyGenerated = basePrefix,
@@ -2480,9 +2525,9 @@ class StudyAiService(
                 var firstContChunk = true
                 collectWithStallTimeout(
                     source = contModel.generateContentStream(continuationPrompt),
-                    firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS,
+                    firstItemTimeoutMs = STREAM_FIRST_CHUNK_TIMEOUT_MS.coerceAtMost(sdkContBudgetMs),
                     idleItemTimeoutMs = STREAM_IDLE_CHUNK_TIMEOUT_MS,
-                    maxTotalDurationMs = 90_000L
+                    maxTotalDurationMs = sdkContBudgetMs
                 ) { chunk ->
                     chunk.usageMetadata?.let { contPassMeta = it }
                     val reason = chunk.candidates.firstOrNull()?.finishReason?.name.orEmpty().trim()
@@ -2580,7 +2625,7 @@ class StudyAiService(
         )
 
         if (finalText.isBlank()) {
-            if (selectedModel.provider == AiProvider.GEMINI) {
+            if (selectedModel.provider == AiProvider.GEMINI && providerKeys.allowExternalFallbackFromGemini) {
                 for (altProvider in providerKeys.configuredExternalProviders()) {
                     val (altOk, _) = streamExternalProvider(altProvider, null, isRescue = true)
                     if (altOk) return@flow
@@ -2671,13 +2716,67 @@ class StudyAiService(
         }
     }
 
-    private fun mergeContinuationText(prefix: String, continuationCumulative: String): String {
+    internal fun mergeContinuationText(prefix: String, continuationCumulative: String): String {
         if (continuationCumulative.isBlank()) return prefix
         if (prefix.isBlank()) return continuationCumulative
+
+        val trimmedPrefixEnd = prefix.trimEnd()
+        val trimmedContStart = continuationCumulative.trimStart()
+        if (trimmedContStart.isEmpty()) return prefix
+        if (trimmedPrefixEnd.endsWith(trimmedContStart)) return prefix
+
+        // 1) Exact suffix/prefix overlap deduplication
+        val maxWindow = minOf(trimmedPrefixEnd.length, trimmedContStart.length, 400)
+        var overlapLen = 0
+        for (len in maxWindow downTo 6) {
+            if (trimmedPrefixEnd.regionMatches(trimmedPrefixEnd.length - len, trimmedContStart, 0, len)) {
+                overlapLen = len
+                break
+            }
+        }
+
+        // 2) Whitespace-normalized overlap fallback for minor newline/double-space differences
+        val dedupedContinuation = if (overlapLen > 0) {
+            trimmedContStart.substring(overlapLen)
+        } else {
+            val normalizedTail = trimmedPrefixEnd.takeLast(240).replace(Regex("\\s+"), " ").trimEnd()
+            val normalizedHead = trimmedContStart.take(240).replace(Regex("\\s+"), " ").trimStart()
+            var normOverlap = 0
+            val maxNorm = minOf(normalizedTail.length, normalizedHead.length)
+            for (len in maxNorm downTo 14) {
+                if (normalizedTail.regionMatches(normalizedTail.length - len, normalizedHead, 0, len)) {
+                    normOverlap = len
+                    break
+                }
+            }
+            if (normOverlap > 0) {
+                var rawIdx = 0
+                var normCount = 0
+                var prevWasSpace = false
+                while (rawIdx < trimmedContStart.length && normCount < normOverlap) {
+                    val ch = trimmedContStart[rawIdx]
+                    if (ch.isWhitespace()) {
+                        if (!prevWasSpace) {
+                            normCount++
+                            prevWasSpace = true
+                        }
+                    } else {
+                        normCount++
+                        prevWasSpace = false
+                    }
+                    rawIdx++
+                }
+                trimmedContStart.substring(rawIdx)
+            } else {
+                continuationCumulative
+            }
+        }
+
+        if (dedupedContinuation.isBlank()) return prefix
         val needsSpacer = !prefix.last().isWhitespace() &&
-            !continuationCumulative.first().isWhitespace() &&
-            continuationCumulative.first() !in listOf('.', ',', '،', ';', '؛', ':', ')', ']', '؟', '!')
-        return if (needsSpacer) "$prefix $continuationCumulative" else "$prefix$continuationCumulative"
+            !dedupedContinuation.first().isWhitespace() &&
+            dedupedContinuation.first() !in listOf('.', ',', '،', ';', '؛', ':', ')', ']', '؟', '!')
+        return if (needsSpacer) "$prefix $dedupedContinuation" else "$prefix$dedupedContinuation"
     }
 
     /**
@@ -2831,12 +2930,16 @@ class StudyAiService(
             }
         }
 
+        val ocrTotalBudgetMs = (effectiveTimeoutMs * 2L).coerceIn(45_000L, 65_000L)
+        val ocrDeadlineMs = startedMs + ocrTotalBudgetMs
+        fun remainingOcrBudgetMs(): Long = (ocrDeadlineMs - System.currentTimeMillis()).coerceAtLeast(0L)
+
         if (customApiKey.isNotEmpty()) {
-            val perRequestReadTimeout = 19_000
-            val ocrCascadeTimeoutMs = (effectiveTimeoutMs * 2L).coerceIn(58_000L, 95_000L)
+            val perRequestReadTimeout = 30_000
+            val primaryOcrBudgetMs = remainingOcrBudgetMs().coerceAtLeast(20_000L)
             var firstError: Throwable? = null
             try {
-                val res = withTimeout(ocrCascadeTimeoutMs) {
+                val res = withTimeout(primaryOcrBudgetMs + 4_000L) {
                     GeminiDirectRestClient.generateContent(
                         apiKey = customApiKey,
                         modelCandidates = ocrCandidates,
@@ -2847,6 +2950,8 @@ class StudyAiService(
                         maxOutputTokens = 4096,
                         thinkingBudget = resolvedThinking.thinkingBudget,
                         maxCascadeModels = MAX_CASCADE_CANDIDATES,
+                        totalBudgetMs = primaryOcrBudgetMs,
+                        taskLabel = ocrTaskLabel,
                         onAttemptFailed = { failedModel, statusCode, errMsg ->
                             emitUsageValues(
                                 modelId = failedModel,
@@ -2896,7 +3001,7 @@ class StudyAiService(
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
                 firstError = e
-                Log.w(AI_TAG, "Custom API Vision OCR timed out for $fileName p.$pageNumber; retrying compact image", e)
+                Log.w(AI_TAG, "Custom API Vision OCR timed out for $fileName p.$pageNumber; checking compact image retry", e)
             } catch (e: GeminiApiHttpException) {
                 val isBadKey = e.statusCode == 401 || e.statusCode == 403 ||
                     e.message.contains("API key not valid", ignoreCase = true) ||
@@ -2906,37 +3011,46 @@ class StudyAiService(
                     throw e
                 }
                 firstError = e
-                Log.w(AI_TAG, "Custom API Vision OCR HTTP ${e.statusCode} for $fileName p.$pageNumber; retrying compact image", e)
+                Log.w(AI_TAG, "Custom API Vision OCR HTTP ${e.statusCode} for $fileName p.$pageNumber; checking compact image retry", e)
             } catch (e: Exception) {
                 if (e is java.net.UnknownHostException || e is java.net.ConnectException || !isOnlineProvider()) {
                     throw e
                 }
                 firstError = e
-                Log.w(AI_TAG, "Custom API Vision OCR failed for $fileName p.$pageNumber; retrying compact image", e)
+                Log.w(AI_TAG, "Custom API Vision OCR failed for $fileName p.$pageNumber; checking compact image retry", e)
             }
             customKeyPrimaryError = firstError
 
             if (!isOnlineProvider()) throw firstError ?: java.io.IOException("Device is offline.")
-            val retryPart = if ((firstError as? GeminiApiHttpException)?.statusCode == 400 && primaryInlinePart.mimeType == "image/jpeg") {
+            val firstHttpCode = (firstError as? GeminiApiHttpException)?.statusCode
+            val retryPart = if (firstHttpCode == 400 && primaryInlinePart.mimeType == "image/jpeg") {
                 if (pngFallbackPart.bytes.isNotEmpty()) pngFallbackPart else compactInlinePart
             } else {
                 compactInlinePart
             }
-            val firstHttpCode = (firstError as? GeminiApiHttpException)?.statusCode
-            val compactParsed = if (retryPart.bytes.isNotEmpty() && firstHttpCode != 429 && firstHttpCode != 401 && firstHttpCode != 403) {
+            val compactOcrBudgetMs = remainingOcrBudgetMs()
+            val canCompactOcrRetry = compactOcrBudgetMs >= 14_000L &&
+                retryPart.bytes.isNotEmpty() &&
+                firstHttpCode != 429 &&
+                firstHttpCode != 401 &&
+                firstHttpCode != 403 &&
+                !(firstHttpCode == 400 && primaryInlinePart.mimeType != "image/jpeg")
+            val compactParsed = if (canCompactOcrRetry) {
                 try {
-                    val refreshedOcrCandidates = GeminiThinkingConfigResolver.buildOcrCandidateModelIds(effectiveOcrModel, selectedModel)
-                    val compactRes = withTimeout(65_000L) {
+                    val refreshedOcrCandidates = GeminiThinkingConfigResolver.buildOcrCandidateModelIds(effectiveGeminiOcrModel, effectiveGeminiSelectedModel)
+                    val compactRes = withTimeout(compactOcrBudgetMs + 3_000L) {
                         GeminiDirectRestClient.generateContent(
                             apiKey = customApiKey,
                             modelCandidates = refreshedOcrCandidates,
                             inlineParts = listOf(retryPart),
                             textPrompt = prompt,
                             responseSchemaKey = null,
-                            readTimeoutMs = 20_000,
+                            readTimeoutMs = compactOcrBudgetMs.toInt().coerceIn(14_000, 26_000),
                             maxOutputTokens = 4096,
                             thinkingBudget = null,
-                            maxCascadeModels = 4
+                            maxCascadeModels = 2,
+                            totalBudgetMs = compactOcrBudgetMs,
+                            taskLabel = "$ocrTaskLabel:Compact"
                         )
                     }
                     val parsed = parseOcrOutcome(compactRes.text, compactRes.modelUsed)
@@ -2983,16 +3097,20 @@ class StudyAiService(
             }
         }
 
-        // Firebase AI Logic SDK OCR cascade (prioritizing cost-efficient Flash-Lite -> 3.8-Flash -> 3.6-Flash -> Hydrogen -> selectedModel)
+        // Firebase AI Logic SDK OCR cascade (strictly bounded to MAX_CASCADE_CANDIDATES within unified budget)
         var lastError: Throwable? = customKeyPrimaryError
-        for ((idx, ocrModelId) in ocrCandidates.take(6).withIndex()) {
+        for ((idx, ocrModelId) in ocrCandidates.take(MAX_CASCADE_CANDIDATES).withIndex()) {
             if (!isOnlineProvider()) {
                 lastError = java.io.IOException("Connection lost during Vision OCR.")
                 break
             }
+            val sdkOcrBudgetMs = remainingOcrBudgetMs()
+            if (idx > 0 && sdkOcrBudgetMs < 10_000L) break
             val payloadPart = if (idx == 0) primaryInlinePart else compactInlinePart
             if (payloadPart.bytes.isEmpty()) continue
-            val attemptTimeout = if (idx == 0) effectiveTimeoutMs else FALLBACK_TIMEOUT_MS
+            val attemptTimeout = sdkOcrBudgetMs
+                .coerceAtLeast(12_000L)
+                .coerceAtMost(if (idx == 0) effectiveTimeoutMs else FALLBACK_TIMEOUT_MS)
             var retriedWithoutThinking = false
             while (true) {
                 val attemptStart = System.currentTimeMillis()
@@ -3054,7 +3172,8 @@ class StudyAiService(
                     val errCat = AiRequestRetryPolicy.classifyError(e)
                     if (!retriedWithoutThinking &&
                         candidateThinking.thinkingBudget != null &&
-                        errCat == AiErrorCategory.INVALID_REQUEST
+                        errCat == AiErrorCategory.INVALID_REQUEST &&
+                        GeminiThinkingConfigResolver.isThinkingConfigRejection(e.message.orEmpty())
                     ) {
                         GeminiThinkingConfigResolver.markModelRejectedThinkingBudget(ocrModelId)
                         retriedWithoutThinking = true

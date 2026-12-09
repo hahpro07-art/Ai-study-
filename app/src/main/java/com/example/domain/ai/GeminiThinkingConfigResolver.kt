@@ -63,24 +63,63 @@ data class ResolvedThinkingConfig(
  */
 object GeminiThinkingConfigResolver {
 
-    private val rejectedThinkingBudgetModels: MutableSet<String> =
-        java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private const val THINKING_REJECTION_TTL_MS = 15L * 60_000L
 
-    fun markModelRejectedThinkingBudget(modelId: String) {
+    private val rejectedThinkingBudgetUntilMs: java.util.concurrent.ConcurrentHashMap<String, Long> =
+        java.util.concurrent.ConcurrentHashMap()
+
+    fun markModelRejectedThinkingBudget(modelId: String, nowMs: Long = System.currentTimeMillis()) {
         val norm = modelId.trim().lowercase()
         if (norm.isNotEmpty()) {
-            rejectedThinkingBudgetModels.add(norm)
+            rejectedThinkingBudgetUntilMs[norm] = nowMs + THINKING_REJECTION_TTL_MS
         }
+    }
+
+    internal fun clearRejectedThinkingCache() {
+        rejectedThinkingBudgetUntilMs.clear()
+    }
+
+    /**
+     * Returns true ONLY when Google's HTTP 400 error specifically rejects `thinkingConfig` / `thinkingBudget` / `thinkingLevel`.
+     * Prevents false-positive retries on unrelated HTTP 400 errors (such as malformed media or invalid contents).
+     */
+    fun isThinkingConfigRejection(errorMessage: String): Boolean {
+        val lower = errorMessage.lowercase()
+        return lower.contains("thinkingconfig") ||
+            lower.contains("thinking_config") ||
+            lower.contains("thinkingbudget") ||
+            lower.contains("thinking_budget") ||
+            lower.contains("thinkinglevel") ||
+            lower.contains("thinking_level") ||
+            (lower.contains("thinking") && (lower.contains("not supported") || lower.contains("cannot find field") || lower.contains("unknown name") || lower.contains("invalid")))
+    }
+
+    /**
+     * Returns true ONLY when Google's HTTP 400 error specifically rejects `responseMimeType` / `responseSchema` / JSON mode.
+     */
+    fun isJsonMimeOrSchemaRejection(errorMessage: String): Boolean {
+        val lower = errorMessage.lowercase()
+        return lower.contains("responsemimetype") ||
+            lower.contains("response_mime_type") ||
+            lower.contains("responseschema") ||
+            lower.contains("response_schema") ||
+            lower.contains("json mode") ||
+            (lower.contains("application/json") && (lower.contains("not enabled") || lower.contains("unsupported") || lower.contains("invalid")))
     }
 
     /**
      * Checks whether [modelId] accepts `generationConfig.thinkingConfig.thinkingBudget` (integer token budget).
      * Integer `thinkingBudget` is supported by Gemini 2.5 models (`gemini-2.5-*`), whereas Gemini 3 / Gemini 4
-     * endpoints reject `thinkingConfig.thinkingBudget` with `HTTP 400: Request contains an invalid argument`.
+     * endpoints reject `thinkingConfig.thinkingBudget` with `HTTP 400`.
      */
-    fun supportsThinkingBudget(modelId: String): Boolean {
+    fun supportsThinkingBudget(modelId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
         val norm = modelId.trim().lowercase()
-        if (norm.isBlank() || norm in rejectedThinkingBudgetModels) return false
+        if (norm.isBlank()) return false
+        val rejectedUntil = rejectedThinkingBudgetUntilMs[norm]
+        if (rejectedUntil != null) {
+            if (nowMs < rejectedUntil) return false
+            rejectedThinkingBudgetUntilMs.remove(norm, rejectedUntil)
+        }
         if (norm.contains("tts") || norm.contains("image") || norm.contains("embedding") || norm.contains("nano-banana")) {
             return false
         }

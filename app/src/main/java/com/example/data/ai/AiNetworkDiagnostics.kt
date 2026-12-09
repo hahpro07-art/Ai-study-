@@ -146,6 +146,79 @@ object AiRetryPolicy {
         val scale = backoffScaleForTesting.coerceIn(0.0, 1.0)
         return (withJitter * scale).toLong().coerceAtLeast(if (scale == 0.0) 0L else 1L)
     }
+
+    /**
+     * Parses HTTP `Retry-After` header (integer seconds or HTTP-date) into milliseconds.
+     */
+    fun parseRetryAfterMs(headerValue: String?, nowMs: Long = System.currentTimeMillis()): Long? {
+        val raw = headerValue?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        raw.toLongOrNull()?.let { seconds ->
+            return if (seconds > 0L) seconds * 1_000L else 0L
+        }
+        val parsedDateMs = runCatching {
+            val fmt = java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", java.util.Locale.US)
+            fmt.parse(raw)?.time
+        }.getOrNull()
+        return parsedDateMs?.let { (it - nowMs).coerceAtLeast(0L) }
+    }
+
+    /**
+     * Computes a bounded wait from `Retry-After`, scaled by test hook and capped at [maxWaitMs].
+     */
+    fun computeBoundedRetryAfterWaitMs(
+        headerValue: String?,
+        maxWaitMs: Long = 3_000L,
+        nowMs: Long = System.currentTimeMillis()
+    ): Long? {
+        val parsed = parseRetryAfterMs(headerValue, nowMs) ?: return null
+        if (parsed > maxWaitMs) return null
+        val scale = backoffScaleForTesting.coerceIn(0.0, 1.0)
+        return (parsed * scale).toLong().coerceAtLeast(if (scale == 0.0) 0L else 1L)
+    }
+}
+
+/**
+ * Redacted structured request trace entry recorded for every AI network attempt.
+ * Never stores API keys, Authorization headers, or raw user prompt/PDF contents.
+ */
+data class AiRequestTraceEntry(
+    val timestampMs: Long = System.currentTimeMillis(),
+    val taskLabel: String,
+    val provider: String,
+    val modelId: String,
+    val endpointHost: String,
+    val attempt: Int,
+    val httpStatus: Int?,
+    val durationMs: Long,
+    val outcome: String,
+    val finishReason: String = "",
+    val detail: String = ""
+)
+
+/**
+ * Thread-safe bounded ring buffer capturing recent AI request traces for engineering diagnostics.
+ */
+object AiDiagnosticTraceLog {
+    private const val MAX_ENTRIES = 60
+    private val entries = java.util.concurrent.ConcurrentLinkedDeque<AiRequestTraceEntry>()
+
+    fun record(entry: AiRequestTraceEntry) {
+        val safeEntry = entry.copy(
+            endpointHost = AiSecretRedactor.redact(entry.endpointHost).take(120),
+            detail = AiSecretRedactor.redact(entry.detail).take(260)
+        )
+        entries.addLast(safeEntry)
+        while (entries.size > MAX_ENTRIES) {
+            entries.pollFirst()
+        }
+    }
+
+    fun snapshot(): List<AiRequestTraceEntry> = entries.toList()
+
+    fun clear() {
+        entries.clear()
+    }
 }
 
 /**
@@ -225,6 +298,17 @@ object AiErrorDiagnostics {
         return m?.groupValues?.getOrNull(1)?.toIntOrNull()
     }
 
+    /**
+     * Distinguishes a bad API route/version 404 from a model-specific 404 so callers do not
+     * mis-mark healthy models as permanently unavailable due to an endpoint path mismatch.
+     */
+    fun isEndpointOrVersionNotFound404(errorMessage: String): Boolean {
+        val lower = errorMessage.lowercase()
+        val mentionsModel = lower.contains("models/") || lower.contains("model ") || lower.contains("not found for api version")
+        val mentionsPath = lower.contains("requested url") || lower.contains("no route") || lower.contains("unknown method")
+        return mentionsPath && !mentionsModel
+    }
+
     private fun buildFriendlyMessages(
         category: AiNetworkErrorCategory,
         providerAr: String,
@@ -287,12 +371,24 @@ data class SseEvent(
 )
 
 /**
+ * Structured summary of an SSE stream read pass, explicitly flagging mid-JSON EOF truncation
+ * and total-duration deadline interruption so callers never mistake truncated streams for success.
+ */
+data class SseStreamReadSummary(
+    val sawDone: Boolean,
+    val eventCount: Int,
+    val hadTruncatedJsonAtEof: Boolean,
+    val hitDeadline: Boolean = false,
+    val truncatedFragmentPreview: String = ""
+)
+
+/**
  * Stateful, UTF-8 safe W3C Server-Sent Events (SSE) parser supporting:
  * - Multi-line `data:` fields assembled per event frame (terminated by blank line)
- * - Fragmented JSON split across multiple `data:` lines or TCP chunks
- * - Immediate stop on `[DONE]` sentinel (never hangs waiting for TCP close)
+ * - Fragmented JSON split across multiple `data:` lines or TCP chunks without cross-event corruption
+ * - Immediate stop on `[DONE]` sentinel or elapsed [deadlineMs]
  * - SSE comment lines (`: keep-alive`, `: OPENROUTER PROCESSING`) ignored cleanly
- * - Clean EOF flush when a provider closes the stream without `[DONE]` or trailing blank line
+ * - Explicit mid-JSON EOF truncation detection via [readEventsDetailed]
  * - Cooperative coroutine cancellation checks and guaranteed stream/reader closing
  */
 object SseEventStreamParser {
@@ -304,12 +400,26 @@ object SseEventStreamParser {
     suspend fun readEvents(
         inputStream: InputStream,
         onEvent: suspend (SseEvent) -> Unit
-    ): Boolean {
+    ): Boolean = readEventsDetailed(inputStream = inputStream, deadlineMs = 0L, onEvent = onEvent).sawDone
+
+    /**
+     * Detailed UTF-8 SSE reader returning [SseStreamReadSummary] with explicit mid-JSON EOF truncation
+     * and deadline flags so streaming clients never silently treat truncated connections as clean completion.
+     */
+    suspend fun readEventsDetailed(
+        inputStream: InputStream,
+        deadlineMs: Long = 0L,
+        onEvent: suspend (SseEvent) -> Unit
+    ): SseStreamReadSummary {
         var sawDone = false
+        var eventCount = 0
+        var hadTruncatedJsonAtEof = false
+        var hitDeadline = false
+        var truncatedPreview = ""
+
         BufferedReader(InputStreamReader(inputStream, Charsets.UTF_8), 8_192).use { reader ->
             var currentEventType = ""
             val dataLines = StringBuilder()
-            // Buffer for fragmented JSON that a proxy/gateway splits across separate `data:` lines
             val pendingJsonFragment = StringBuilder()
 
             suspend fun dispatchPayload(eventType: String, rawPayload: String): Boolean {
@@ -320,19 +430,28 @@ object SseEventStreamParser {
                     return true
                 }
                 if (pendingJsonFragment.isNotEmpty()) {
+                    // Guard against cross-event corruption: if the incoming frame is already a fresh,
+                    // complete balanced JSON object, drop the stale broken fragment instead of merging them!
+                    if ((trimmed.startsWith("{") || trimmed.startsWith("[")) && isBalancedJsonCandidate(trimmed)) {
+                        pendingJsonFragment.clear()
+                        eventCount++
+                        onEvent(SseEvent(eventType = eventType, data = trimmed))
+                        return false
+                    }
                     pendingJsonFragment.append(trimmed)
                     val combined = pendingJsonFragment.toString()
                     if (isBalancedJsonCandidate(combined)) {
                         pendingJsonFragment.clear()
+                        eventCount++
                         onEvent(SseEvent(eventType = eventType, data = combined))
                     }
                     return false
                 }
                 if ((trimmed.startsWith("{") || trimmed.startsWith("[")) && !isBalancedJsonCandidate(trimmed)) {
-                    // JSON object was fragmented across multiple chunks/frames — buffer until balanced!
                     pendingJsonFragment.append(trimmed)
                     return false
                 }
+                eventCount++
                 onEvent(SseEvent(eventType = eventType, data = trimmed))
                 return false
             }
@@ -351,16 +470,22 @@ object SseEventStreamParser {
 
             while (true) {
                 currentCoroutineContext().ensureActive()
+                if (deadlineMs > 0L && System.currentTimeMillis() >= deadlineMs) {
+                    hitDeadline = true
+                    break
+                }
                 val rawLine = reader.readLine() ?: break
+                if (deadlineMs > 0L && System.currentTimeMillis() >= deadlineMs) {
+                    hitDeadline = true
+                    break
+                }
                 val line = rawLine.removeSuffix("\r")
 
                 if (line.isEmpty()) {
-                    // Blank line terminates an SSE event frame
                     if (flushFrame()) break
                     continue
                 }
                 if (line.startsWith(":")) {
-                    // SSE comment / heartbeat (e.g., ": OPENROUTER PROCESSING")
                     continue
                 }
                 when {
@@ -372,7 +497,6 @@ object SseEventStreamParser {
                             if (it.startsWith(" ")) it.substring(1) else it
                         }
                         if (content.trim() == "[DONE]") {
-                            // Flush any pending event before terminating cleanly
                             if (dataLines.isNotEmpty()) {
                                 flushFrame()
                             }
@@ -381,12 +505,7 @@ object SseEventStreamParser {
                         }
                         if (dataLines.isEmpty()) {
                             dataLines.append(content)
-                            // If this single data line is already a complete JSON object and we're not inside
-                            // a multi-line payload, emit immediately on next blank line — OR if a non-standard
-                            // server streams back-to-back `data:` lines without blank separators, check below!
                         } else {
-                            // Check whether previous dataLines already formed a complete JSON object
-                            // (some proxies omit blank lines between `data:` events!).
                             val prev = dataLines.toString().trim()
                             if ((prev.startsWith("{") || prev.startsWith("[")) && isBalancedJsonCandidate(prev)) {
                                 val evtType = currentEventType
@@ -402,7 +521,6 @@ object SseEventStreamParser {
                         // Standard SSE metadata fields — ignored safely
                     }
                     else -> {
-                        // Fallback for non-SSE raw JSON lines (e.g., NDJSON or error JSON returned directly)
                         val trimmed = line.trim()
                         if (trimmed.startsWith("{") || pendingJsonFragment.isNotEmpty()) {
                             if (dispatchPayload(currentEventType, trimmed)) break
@@ -411,8 +529,7 @@ object SseEventStreamParser {
                 }
             }
 
-            // EOF flush: handle streams that terminate cleanly without sending `[DONE]` or trailing blank line
-            if (!sawDone) {
+            if (!sawDone && !hitDeadline) {
                 if (dataLines.isNotEmpty()) {
                     flushFrame()
                 }
@@ -420,12 +537,24 @@ object SseEventStreamParser {
                     val leftover = pendingJsonFragment.toString().trim()
                     pendingJsonFragment.clear()
                     if (leftover.isNotEmpty()) {
-                        onEvent(SseEvent(eventType = currentEventType, data = leftover))
+                        if ((leftover.startsWith("{") || leftover.startsWith("[")) && !isBalancedJsonCandidate(leftover)) {
+                            hadTruncatedJsonAtEof = true
+                            truncatedPreview = AiSecretRedactor.redact(leftover).take(120)
+                        } else {
+                            eventCount++
+                            onEvent(SseEvent(eventType = currentEventType, data = leftover))
+                        }
                     }
                 }
             }
         }
-        return sawDone
+        return SseStreamReadSummary(
+            sawDone = sawDone,
+            eventCount = eventCount,
+            hadTruncatedJsonAtEof = hadTruncatedJsonAtEof,
+            hitDeadline = hitDeadline,
+            truncatedFragmentPreview = truncatedPreview
+        )
     }
 
     /**

@@ -1246,7 +1246,7 @@ class AutonomousTutorAiClient(
         }
     }
 
-    private suspend fun executeJsonTextModelWithRetry(
+    internal suspend fun executeJsonTextModelWithRetry(
         prompt: String,
         selectedModel: GeminiModelOption,
         taskLabel: String,
@@ -1259,6 +1259,9 @@ class AutonomousTutorAiClient(
         var retried = false
         var retryReason = ""
         val boundedTimeoutMs = timeoutMs.coerceIn(12_000L, 36_000L)
+        val tutorTotalBudgetMs = (boundedTimeoutMs * 2L).coerceIn(40_000L, 65_000L)
+        val tutorDeadlineMs = startedMs + tutorTotalBudgetMs
+        fun remainingTutorBudgetMs(): Long = (tutorDeadlineMs - System.currentTimeMillis()).coerceAtLeast(0L)
         val providerKeys = runCatching { providerApiKeysProvider() }.getOrElse { ProviderApiKeys() }.let { keys ->
             if (keys.geminiKey.isBlank()) {
                 val legacy = runCatching { customApiKeyProvider().trim() }.getOrDefault("")
@@ -1282,7 +1285,7 @@ class AutonomousTutorAiClient(
             if (apiKey.isEmpty()) return null to null
             val candidates = ExternalAiProvidersClient.candidateModelsForProvider(provider, preferred)
             val perModelReadMs = boundedTimeoutMs.toInt().coerceIn(16_000, 28_000)
-            val cascadeBudgetMs = (boundedTimeoutMs * 2L).coerceIn(60_000L, 95_000L)
+            val cascadeBudgetMs = (boundedTimeoutMs * 2L).coerceIn(45_000L, 65_000L)
             return try {
                 val res = withTimeout(cascadeBudgetMs) {
                     ExternalAiProvidersClient.generateContent(
@@ -1350,23 +1353,22 @@ class AutonomousTutorAiClient(
         }
 
         if (customKey.isNotEmpty()) {
+            // Single HTTP retry owner: GeminiDirectRestClient handles bounded retries & cascade (max 3 models)
+            // within the unified total budget. Only retry once here if a 200 response produced non-JSON prose.
             try {
-                return AiRequestRetryPolicy.executeWithRetry(
-                    maxAttempts = 2,
-                    shouldFastFailOnQuota = true,
-                    onRetry = { attempt, cat, delayMs ->
-                        retried = true
-                        retryReason = cat.name
-                        Log.w(AUTO_AI_TAG, "$taskLabel (Custom REST) retry #$attempt after $cat in ${delayMs}ms")
-                    }
-                ) { attempt ->
+                val baseCandidates = GeminiDirectRestClient.candidateRestModels(effectiveGeminiModel)
+                for (formatAttempt in 0..1) {
                     if (!isOnlineProvider()) throw IOException("Device is offline.")
-                    val restModels = GeminiDirectRestClient.candidateRestModels(effectiveGeminiModel).let { list ->
-                        if (attempt > 0 && list.size > 1) list.drop(1) + list.first() else list
+                    val attemptBudgetMs = remainingTutorBudgetMs()
+                    if (formatAttempt > 0 && attemptBudgetMs < 15_000L) break
+                    val restModels = if (formatAttempt > 0 && baseCandidates.size > 1) {
+                        baseCandidates.drop(1) + baseCandidates.first()
+                    } else {
+                        baseCandidates
                     }
-                    val perModelReadMs = boundedTimeoutMs.toInt().coerceIn(14_000, 24_000)
-                    val cascadeBudgetMs = (boundedTimeoutMs * 2L).coerceIn(60_000L, 95_000L)
-                    val res = withTimeout(cascadeBudgetMs) {
+                    val effectiveBudget = attemptBudgetMs.coerceAtLeast(15_000L)
+                    val perModelReadMs = boundedTimeoutMs.toInt().coerceIn(20_000, 36_000)
+                    val res = withTimeout(effectiveBudget + 4_000L) {
                         GeminiDirectRestClient.generateContent(
                             apiKey = customKey,
                             modelCandidates = restModels,
@@ -1374,12 +1376,22 @@ class AutonomousTutorAiClient(
                             textPrompt = prompt,
                             responseSchemaKey = null,
                             readTimeoutMs = perModelReadMs,
-                            maxCascadeModels = if (attempt == 0) 6 else 4
+                            maxCascadeModels = if (formatAttempt == 0) 3 else 2,
+                            totalBudgetMs = effectiveBudget,
+                            taskLabel = taskLabel
                         )
                     }
                     val extracted = extractJsonObject(res.text)
                     if (extracted.isBlank() || !extracted.trimStart().startsWith("{")) {
-                        throw IllegalStateException("Invalid JSON returned by custom REST endpoint")
+                        retried = true
+                        retryReason = "InvalidJsonFormat"
+                        val formatErr = IllegalStateException("Invalid JSON returned by custom REST endpoint")
+                        customKeyError = formatErr
+                        if (formatAttempt == 0 && remainingTutorBudgetMs() >= 15_000L) {
+                            Log.w(AUTO_AI_TAG, "$taskLabel returned non-JSON from ${res.modelUsed}; retrying once on next candidate")
+                            continue
+                        }
+                        throw formatErr
                     }
                     onUsageRecorded(
                         AiUsageEvent(
@@ -1391,18 +1403,19 @@ class AutonomousTutorAiClient(
                             usageMetadataAvailable = res.usage.usageMetadataAvailable,
                             apiRequestCount = 1,
                             durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
-                            retried = retried || attempt > 0,
-                            retryReason = retryReason
+                            retried = retried || formatAttempt > 0,
+                            retryReason = retryReason,
+                            transport = "DIRECT_REST"
                         )
                     )
-                    extracted
+                    return extracted
                 }
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
                 customKeyError = e
                 Log.w(AUTO_AI_TAG, "$taskLabel timed out on custom API key", e)
             } catch (e: GeminiApiHttpException) {
-                if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 403) throw e
+                if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 403 || e.statusCode == 413) throw e
                 customKeyError = e
                 Log.w(AUTO_AI_TAG, "$taskLabel hit HTTP ${e.statusCode} on custom key", e)
             } catch (e: Exception) {
@@ -1414,7 +1427,7 @@ class AutonomousTutorAiClient(
                 Log.w(AUTO_AI_TAG, "$taskLabel failed on custom key (${e.message})", e)
             }
             if (!com.example.core.isFirebaseAppCheckReadyForFallback()) {
-                if (selectedModel.provider == AiProvider.GEMINI) {
+                if (selectedModel.provider == AiProvider.GEMINI && providerKeys.allowExternalFallbackFromGemini) {
                     for (altProvider in providerKeys.configuredExternalProviders()) {
                         val (altJson, _) = tryExternalJson(altProvider, null, isRescue = true)
                         if (altJson != null) return altJson
@@ -1428,7 +1441,7 @@ class AutonomousTutorAiClient(
             throw customKeyError ?: IOException("Device is offline — internet connection is required.")
         }
 
-        // Resilient Firebase AI Logic bounded cascade (primary + up to 2 fallbacks)
+        // Resilient Firebase AI Logic bounded cascade (max 3 models, single pass each within unified budget)
         val firebaseCandidates = AiFallbackPolicy.buildCandidateModelIds(effectiveGeminiModel).take(3)
         var lastError: Throwable? = customKeyError
 
@@ -1438,51 +1451,44 @@ class AutonomousTutorAiClient(
                 lastError = IOException("Connection lost during $taskLabel.")
                 break
             }
+            val sdkRemainingMs = remainingTutorBudgetMs()
+            if (modelIdx > 0 && sdkRemainingMs < 10_000L) break
+            val attemptTimeoutMs = sdkRemainingMs.coerceIn(10_000L, boundedTimeoutMs)
             try {
-                return AiRequestRetryPolicy.executeWithRetry(
-                    maxAttempts = 2,
-                    shouldFastFailOnQuota = true,
-                    onRetry = { attempt, cat, delayMs ->
-                        retried = true
-                        retryReason = cat.name
-                        Log.w(AUTO_AI_TAG, "$taskLabel ($modelId) retry #$attempt after $cat in ${delayMs}ms")
+                val model = Firebase.ai.generativeModel(
+                    modelName = modelId,
+                    generationConfig = generationConfig {
+                        responseMimeType = "application/json"
                     }
-                ) { attempt ->
-                    val model = Firebase.ai.generativeModel(
-                        modelName = modelId,
-                        generationConfig = generationConfig {
-                            responseMimeType = "application/json"
-                        }
-                    )
-                    val response = withTimeout(boundedTimeoutMs) {
-                        model.generateContent(prompt)
-                    }
-                    val text = response.text?.trim().orEmpty()
-                    if (text.isBlank()) {
-                        throw IllegalStateException("AI returned an empty JSON response ($modelId).")
-                    }
-                    val extracted = extractJsonObject(text)
-                    if (extracted.isBlank() || !extracted.trimStart().startsWith("{")) {
-                        throw IllegalStateException("AI returned invalid JSON payload ($modelId).")
-                    }
-                    AiFallbackPolicy.markModelHealthy(modelId)
-                    val meta = response.usageMetadata
-                    onUsageRecorded(
-                        AiUsageEvent(
-                            modelId = modelId,
-                            taskLabel = taskLabel,
-                            promptTokens = meta?.promptTokenCount ?: 0,
-                            outputTokens = meta?.candidatesTokenCount ?: 0,
-                            totalTokens = meta?.totalTokenCount ?: 0,
-                            usageMetadataAvailable = meta != null,
-                            apiRequestCount = 1,
-                            durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
-                            retried = retried || attempt > 0 || modelIdx > 0,
-                            retryReason = if (retryReason.isBlank() && modelIdx > 0) "ModelFallback" else retryReason
-                        )
-                    )
-                    extracted
+                )
+                val response = withTimeout(attemptTimeoutMs) {
+                    model.generateContent(prompt)
                 }
+                val text = response.text?.trim().orEmpty()
+                if (text.isBlank()) {
+                    throw IllegalStateException("AI returned an empty JSON response ($modelId).")
+                }
+                val extracted = extractJsonObject(text)
+                if (extracted.isBlank() || !extracted.trimStart().startsWith("{")) {
+                    throw IllegalStateException("AI returned invalid JSON payload ($modelId).")
+                }
+                AiFallbackPolicy.markModelHealthy(modelId)
+                val meta = response.usageMetadata
+                onUsageRecorded(
+                    AiUsageEvent(
+                        modelId = modelId,
+                        taskLabel = taskLabel,
+                        promptTokens = meta?.promptTokenCount ?: 0,
+                        outputTokens = meta?.candidatesTokenCount ?: 0,
+                        totalTokens = meta?.totalTokenCount ?: 0,
+                        usageMetadataAvailable = meta != null,
+                        apiRequestCount = 1,
+                        durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
+                        retried = retried || modelIdx > 0,
+                        retryReason = if (retryReason.isBlank() && modelIdx > 0) "ModelFallback" else retryReason
+                    )
+                )
+                return extracted
             } catch (e: CancellationException) {
                 if (e !is TimeoutCancellationException) throw e
                 lastError = e
@@ -1511,7 +1517,7 @@ class AutonomousTutorAiClient(
             }
         }
 
-        if (selectedModel.provider == AiProvider.GEMINI) {
+        if (selectedModel.provider == AiProvider.GEMINI && providerKeys.allowExternalFallbackFromGemini) {
             for (altProvider in providerKeys.configuredExternalProviders()) {
                 val (altJson, _) = tryExternalJson(altProvider, null, isRescue = true)
                 if (altJson != null) return altJson

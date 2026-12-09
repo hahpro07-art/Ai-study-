@@ -11,14 +11,23 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.Closeable
+import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 private const val REST_TAG = "GeminiDirectRest"
 private const val GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
@@ -77,13 +86,116 @@ object GeminiDirectRestClient {
         VERTEX_EXPRESS
     }
 
-    private val cachedLiveModelsByKeyHash = java.util.concurrent.ConcurrentHashMap<Int, List<String>>()
+    private data class CachedModelList(
+        val models: List<String>,
+        val cachedAtMs: Long
+    )
+
+    private data class UnaryHttpResponse(
+        val statusCode: Int,
+        val body: String,
+        val retryAfterHeader: String?
+    )
+
+    private class EmbeddedSseErrorAbort(val httpError: GeminiApiHttpException) : Exception(httpError.message)
+
+    private val cachedLiveModelsByKeyHash = java.util.concurrent.ConcurrentHashMap<Int, CachedModelList>()
+    private val discoveryFailedUntilByKeyHash = java.util.concurrent.ConcurrentHashMap<Int, Long>()
     private val cachedEmbeddingModelsByKeyHash = java.util.concurrent.ConcurrentHashMap<Int, List<String>>()
     private val cachedEndpointModeByKeyHash = java.util.concurrent.ConcurrentHashMap<Int, ApiEndpointMode>()
     private val keyCooldownUntilByHash = java.util.concurrent.ConcurrentHashMap<Int, Long>()
 
+    private const val MODEL_DISCOVERY_TTL_MS = 15L * 60_000L
+    private const val MODEL_DISCOVERY_FAILURE_COOLDOWN_MS = 2L * 60_000L
     private const val KEY_QUOTA_COOLDOWN_MS = 65_000L
     private const val KEY_OVERLOAD_COOLDOWN_MS = 25_000L
+
+    internal const val DEFAULT_CONNECT_TIMEOUT_MS = 10_000
+    internal const val DEFAULT_UNARY_READ_TIMEOUT_MS = 45_000
+    internal const val DEFAULT_STREAM_READ_TIMEOUT_MS = 45_000
+    internal const val DEFAULT_UNARY_TOTAL_BUDGET_MS = 65_000L
+    internal const val DEFAULT_STREAM_TOTAL_BUDGET_MS = 120_000L
+    internal const val DEFAULT_MAX_CASCADE_MODELS = 3
+    private const val MAX_TOTAL_INLINE_BYTES = 18L * 1024L * 1024L
+
+    private val httpWorkerExecutor = Executors.newCachedThreadPool { r ->
+        Thread(r, "GeminiHttpWorker").apply { isDaemon = true }
+    }
+
+    private val httpCleanupScheduler: ScheduledExecutorService = Executors.newScheduledThreadPool(2) { r ->
+        Thread(r, "GeminiHttpCleanup").apply { isDaemon = true }
+    }
+
+    private fun disconnectAsync(conn: HttpURLConnection?, stream: Closeable? = null) {
+        if (conn == null && stream == null) return
+        httpCleanupScheduler.execute {
+            runCatching { stream?.close() }
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    private suspend fun executeUnaryPostCancellable(
+        opened: HttpURLConnection,
+        bodyToSend: String
+    ): UnaryHttpResponse = suspendCancellableCoroutine { cont ->
+        val future = httpWorkerExecutor.submit {
+            try {
+                OutputStreamWriter(opened.outputStream, Charsets.UTF_8).use { writer ->
+                    writer.write(bodyToSend)
+                    writer.flush()
+                }
+                val code = opened.responseCode
+                val retryAfter = opened.getHeaderField("Retry-After")
+                val body = readStreamText(if (code in 200..299) opened.inputStream else opened.errorStream)
+                if (cont.isActive) {
+                    cont.resume(UnaryHttpResponse(code, body, retryAfter))
+                }
+            } catch (t: Throwable) {
+                if (cont.isActive) {
+                    cont.resumeWithException(t)
+                }
+            } finally {
+                runCatching { opened.disconnect() }
+            }
+        }
+        cont.invokeOnCancellation {
+            future.cancel(true)
+            disconnectAsync(opened)
+        }
+    }
+
+    private suspend fun openStreamResponseCancellable(
+        opened: HttpURLConnection,
+        bodyToSend: String
+    ): Pair<Int, String?> = suspendCancellableCoroutine { cont ->
+        val future = httpWorkerExecutor.submit {
+            try {
+                OutputStreamWriter(opened.outputStream, Charsets.UTF_8).use { writer ->
+                    writer.write(bodyToSend)
+                    writer.flush()
+                }
+                val code = opened.responseCode
+                val retryAfter = opened.getHeaderField("Retry-After")
+                if (cont.isActive) {
+                    cont.resume(code to retryAfter)
+                } else {
+                    disconnectAsync(opened)
+                }
+            } catch (t: Throwable) {
+                if (cont.isActive) {
+                    cont.resumeWithException(t)
+                }
+                disconnectAsync(opened)
+            }
+        }
+        cont.invokeOnCancellation {
+            future.cancel(true)
+            disconnectAsync(opened)
+        }
+    }
+
+    private fun extractSafeHost(endpointUrl: String): String =
+        runCatching { URL(endpointUrl).host.orEmpty() }.getOrDefault("gemini-endpoint")
 
     /**
      * Parses one or more user-supplied Gemini API keys separated by newlines, commas, or semicolons.
@@ -143,7 +255,11 @@ object GeminiDirectRestClient {
     fun getCachedLiveModels(apiKey: String): List<String> {
         val keys = parseApiKeys(apiKey)
         if (keys.isEmpty()) return emptyList()
-        return keys.flatMap { cachedLiveModelsByKeyHash[it.hashCode()].orEmpty() }.distinct()
+        val now = System.currentTimeMillis()
+        return keys.flatMap { key ->
+            val entry = cachedLiveModelsByKeyHash[key.hashCode()]
+            if (entry != null && now - entry.cachedAtMs <= MODEL_DISCOVERY_TTL_MS) entry.models else emptyList()
+        }.distinct()
     }
 
     /**
@@ -177,6 +293,7 @@ object GeminiDirectRestClient {
     internal fun clearTestingOverrides() {
         baseUrlOverrideForTesting = null
         cachedLiveModelsByKeyHash.clear()
+        discoveryFailedUntilByKeyHash.clear()
         cachedEmbeddingModelsByKeyHash.clear()
         cachedEndpointModeByKeyHash.clear()
         keyCooldownUntilByHash.clear()
@@ -273,7 +390,8 @@ object GeminiDirectRestClient {
                 cachedEndpointModeByKeyHash[keyHash] = ApiEndpointMode.GOOGLE_AI_STUDIO
                 val models = parseGenerateContentModelList(body)
                 if (models.isNotEmpty()) {
-                    cachedLiveModelsByKeyHash[keyHash] = models
+                    cachedLiveModelsByKeyHash[keyHash] = CachedModelList(models, System.currentTimeMillis())
+                    discoveryFailedUntilByKeyHash.remove(keyHash)
                 }
                 return Result.success(models)
             }
@@ -386,7 +504,7 @@ object GeminiDirectRestClient {
                     if (code in 200..299) {
                         val verifiedList = (listOf(modelId) + probeOrder.filterNot { it.equals(modelId, ignoreCase = true) })
                         cachedEndpointModeByKeyHash[cleanKey.hashCode()] = ApiEndpointMode.VERTEX_EXPRESS
-                        cachedLiveModelsByKeyHash[cleanKey.hashCode()] = verifiedList
+                        cachedLiveModelsByKeyHash[cleanKey.hashCode()] = CachedModelList(verifiedList, System.currentTimeMillis())
                         return Result.success(verifiedList)
                     }
                     val errMsg = parseErrorMessage(body, code)
@@ -498,7 +616,8 @@ object GeminiDirectRestClient {
                 val body = readStreamText(conn.inputStream)
                 val genModels = parseGenerateContentModelList(body)
                 if (genModels.isNotEmpty()) {
-                    cachedLiveModelsByKeyHash[cleanKey.hashCode()] = genModels
+                    cachedLiveModelsByKeyHash[cleanKey.hashCode()] = CachedModelList(genModels, System.currentTimeMillis())
+                    discoveryFailedUntilByKeyHash.remove(cleanKey.hashCode())
                 }
                 val embModels = parseEmbeddingModelList(body)
                 cachedEmbeddingModelsByKeyHash[cleanKey.hashCode()] = embModels
@@ -610,32 +729,45 @@ object GeminiDirectRestClient {
     private fun discoverLiveModelsSync(cleanKey: String): List<String> {
         if (baseUrlOverrideForTesting != null) return emptyList()
         if (cleanKey.isEmpty() || getResolvedEndpointMode(cleanKey) == ApiEndpointMode.VERTEX_EXPRESS) return emptyList()
-        cachedLiveModelsByKeyHash[cleanKey.hashCode()]?.takeIf { it.isNotEmpty() }?.let { return it }
+        val keyHash = cleanKey.hashCode()
+        val now = System.currentTimeMillis()
+        cachedLiveModelsByKeyHash[keyHash]?.let { cached ->
+            if (cached.models.isNotEmpty() && now - cached.cachedAtMs <= MODEL_DISCOVERY_TTL_MS) {
+                return cached.models
+            }
+        }
+        val failUntil = discoveryFailedUntilByKeyHash[keyHash]
+        if (failUntil != null && now < failUntil) {
+            return cachedLiveModelsByKeyHash[keyHash]?.models.orEmpty()
+        }
 
         var conn: HttpURLConnection? = null
         return try {
             val url = URL("$GEMINI_BASE_URL/models?pageSize=100")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 7_500
-                readTimeout = 8_500
+                connectTimeout = 3_500
+                readTimeout = 4_000
                 setRequestProperty("x-goog-api-key", cleanKey)
                 setRequestProperty("Accept", "application/json")
             }
             val code = conn.responseCode
             if (code in 200..299) {
-                cachedEndpointModeByKeyHash[cleanKey.hashCode()] = ApiEndpointMode.GOOGLE_AI_STUDIO
+                cachedEndpointModeByKeyHash[keyHash] = ApiEndpointMode.GOOGLE_AI_STUDIO
                 val body = readStreamText(conn.inputStream)
                 val models = parseGenerateContentModelList(body)
                 if (models.isNotEmpty()) {
-                    cachedLiveModelsByKeyHash[cleanKey.hashCode()] = models
+                    cachedLiveModelsByKeyHash[keyHash] = CachedModelList(models, now)
+                    discoveryFailedUntilByKeyHash.remove(keyHash)
                 }
                 models
             } else {
-                emptyList()
+                discoveryFailedUntilByKeyHash[keyHash] = now + MODEL_DISCOVERY_FAILURE_COOLDOWN_MS
+                cachedLiveModelsByKeyHash[keyHash]?.models.orEmpty()
             }
         } catch (_: Exception) {
-            emptyList()
+            discoveryFailedUntilByKeyHash[keyHash] = now + MODEL_DISCOVERY_FAILURE_COOLDOWN_MS
+            cachedLiveModelsByKeyHash[keyHash]?.models.orEmpty()
         } finally {
             conn?.disconnect()
         }
@@ -712,9 +844,10 @@ object GeminiDirectRestClient {
         cleanKey: String,
         primaryCandidates: List<String>
     ): List<String> {
+        val now = System.currentTimeMillis()
         val cached = cachedLiveModelsByKeyHash[cleanKey.hashCode()]
-        val liveModels = if (!cached.isNullOrEmpty()) {
-            cached
+        val liveModels = if (cached != null && cached.models.isNotEmpty() && now - cached.cachedAtMs <= MODEL_DISCOVERY_TTL_MS) {
+            cached.models
         } else {
             discoverLiveModelsSync(cleanKey)
         }
@@ -742,7 +875,7 @@ object GeminiDirectRestClient {
         return AiFallbackPolicy.orderByQuotaAvailability(merged)
     }
 
-    internal const val MAX_ALLOWED_CASCADE_MODELS = 8
+    internal const val MAX_ALLOWED_CASCADE_MODELS = 5
 
     internal fun capCascadeCandidates(
         candidates: List<String>,
@@ -822,6 +955,9 @@ object GeminiDirectRestClient {
         responseSchemaKey: String?
     ): String {
         if (responseSchemaKey.isNullOrBlank()) return textPrompt
+        if (textPrompt.contains("RETURN ONLY VALID RAW JSON", ignoreCase = true)) {
+            return textPrompt
+        }
         val contract = when (responseSchemaKey) {
             "homework_solver" -> """
                 RETURN ONLY VALID RAW JSON (no markdown code fences) matching this exact structure:
@@ -910,10 +1046,14 @@ object GeminiDirectRestClient {
         inlineParts: List<RestInlinePart>,
         textPrompt: String,
         responseSchemaKey: String? = null,
-        readTimeoutMs: Int = 26_000,
+        readTimeoutMs: Int = DEFAULT_UNARY_READ_TIMEOUT_MS,
         maxOutputTokens: Int = 8192,
         thinkingBudget: Int? = null,
-        maxCascadeModels: Int = 6,
+        maxCascadeModels: Int = DEFAULT_MAX_CASCADE_MODELS,
+        connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
+        totalBudgetMs: Long = DEFAULT_UNARY_TOTAL_BUDGET_MS,
+        maxTransientRetries: Int = 1,
+        taskLabel: String = "GeminiRest",
         onAttemptFailed: ((modelId: String, statusCode: Int?, errorMessage: String) -> Unit)? = null
     ): RestGenerateResult = withContext(Dispatchers.IO) {
         val orderedKeys = orderKeysForAttempt(parseApiKeys(apiKey))
@@ -921,6 +1061,9 @@ object GeminiDirectRestClient {
             throw IllegalArgumentException("Gemini API key is empty.")
         }
         val effectivePrompt = appendJsonContractToPrompt(textPrompt, responseSchemaKey)
+        val startedMs = System.currentTimeMillis()
+        val deadlineMs = startedMs + totalBudgetMs.coerceAtLeast(400L)
+        fun remainingBudgetMs(): Long = (deadlineMs - System.currentTimeMillis()).coerceAtLeast(0L)
 
         fun buildBody(useJson: Boolean, budget: Int?): String = buildRequestBodyJson(
             inlineParts = inlineParts,
@@ -932,10 +1075,17 @@ object GeminiDirectRestClient {
 
         val primaryRequestedModel = modelCandidates.firstOrNull()?.trim().orEmpty()
         var lastError: Throwable? = null
-        val boundedReadTimeout = readTimeoutMs.coerceIn(1_500, 60_000)
+        val boundedConnectTimeout = connectTimeoutMs.coerceIn(1_000, 20_000)
+        val boundedReadTimeout = readTimeoutMs.coerceIn(150, 90_000)
+        val cappedTransientRetries = maxTransientRetries.coerceIn(0, 2)
+        var globalAttemptCounter = 0
 
         for ((keyIndex, cleanKey) in orderedKeys.withIndex()) {
             currentCoroutineContext().ensureActive()
+            if (remainingBudgetMs() <= 0L) {
+                lastError = lastError ?: java.net.SocketTimeoutException("Gemini request exceeded total budget (${totalBudgetMs}ms).")
+                break
+            }
             val hasNextKey = keyIndex < orderedKeys.lastIndex
             val resolvedCandidates = capCascadeCandidates(
                 resolveTextModelCandidatesFast(cleanKey, modelCandidates),
@@ -948,141 +1098,203 @@ object GeminiDirectRestClient {
 
             for ((index, modelId) in resolvedCandidates.withIndex()) {
                 currentCoroutineContext().ensureActive()
+                if (remainingBudgetMs() <= 0L) {
+                    lastError = lastError ?: java.net.SocketTimeoutException("Gemini request exceeded total budget (${totalBudgetMs}ms).")
+                    break
+                }
                 if (shouldSkipRedundantRoutedAlias(modelId, failedInCascade)) {
                     Log.i(REST_TAG, "Skipping redundant compatibility-routed alias $modelId because its target backend already failed in this cascade")
                     continue
                 }
                 val isLastModelOnKey = index == resolvedCandidates.lastIndex
-                val perModelReadTimeout = if (!isLastModelOnKey && resolvedCandidates.size > 1) {
-                    boundedReadTimeout.coerceAtMost(24_000)
-                } else {
-                    boundedReadTimeout
-                }
                 val endpoints = buildModelEndpointUrls(cleanKey, modelId, "generateContent")
                 var endpointIdx = 0
-                var schemaFallbackAttempt = 0
+                var strippedThinkingOn400 = false
+                var strippedJsonOn400 = false
+                var retried429Once = false
                 var transientRetries = 0
-                val maxTransientRetriesForCandidate = if (isLastModelOnKey && !hasNextKey) {
-                    AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES
-                } else {
-                    1
-                }
                 var useJsonMime = !responseSchemaKey.isNullOrBlank()
                 var activeThinkingBudget = if (com.example.domain.ai.GeminiThinkingConfigResolver.supportsThinkingBudget(modelId)) {
                     thinkingBudget
                 } else {
                     null
                 }
+
                 while (endpointIdx < endpoints.size) {
                     currentCoroutineContext().ensureActive()
-                    var conn: HttpURLConnection? = null
-                    var cancelHandle: kotlinx.coroutines.DisposableHandle? = null
+                    val budgetLeft = remainingBudgetMs()
+                    if (budgetLeft <= 0L) {
+                        lastError = lastError ?: java.net.SocketTimeoutException("Gemini request exceeded total budget (${totalBudgetMs}ms).")
+                        break
+                    }
+                    val endpointUrl = endpoints[endpointIdx]
+                    val endpointHost = extractSafeHost(endpointUrl)
+                    val attemptStartMs = System.currentTimeMillis()
+                    globalAttemptCounter++
+                    val effectiveReadTimeout = minOf(boundedReadTimeout.toLong(), budgetLeft).toInt().coerceAtLeast(150)
+                    val effectiveConnectTimeout = minOf(boundedConnectTimeout.toLong(), budgetLeft).toInt().coerceAtLeast(150)
+
                     try {
                         val bodyToSend = buildBody(useJsonMime, activeThinkingBudget)
-                        val url = URL(endpoints[endpointIdx])
+                        val url = URL(endpointUrl)
                         val opened = (url.openConnection() as HttpURLConnection).apply {
                             requestMethod = "POST"
                             doOutput = true
-                            connectTimeout = 9_000
-                            readTimeout = perModelReadTimeout
+                            connectTimeout = effectiveConnectTimeout
+                            readTimeout = effectiveReadTimeout
                             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                             setRequestProperty("Accept", "application/json")
                             setRequestProperty("x-goog-api-key", cleanKey)
                         }
-                        conn = opened
-                        cancelHandle = currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion { cause ->
-                            if (cause != null) runCatching { opened.disconnect() }
-                        }
-                        OutputStreamWriter(opened.outputStream, Charsets.UTF_8).use { writer ->
-                            writer.write(bodyToSend)
-                            writer.flush()
-                        }
-                        val code = opened.responseCode
-                        val body = readStreamText(if (code in 200..299) opened.inputStream else opened.errorStream)
+                        val httpRes = executeUnaryPostCancellable(opened, bodyToSend)
+                        val code = httpRes.statusCode
+                        val body = httpRes.body
+                        val elapsedMs = (System.currentTimeMillis() - attemptStartMs).coerceAtLeast(1L)
+
                         if (code !in 200..299) {
                             val errMsg = parseErrorMessage(body, code)
                             val httpEx = GeminiApiHttpException(code, errMsg)
                             lastError = httpEx
                             onAttemptFailed?.invoke(modelId, code, errMsg)
-                            val currentUrl = endpoints[endpointIdx]
+                            AiDiagnosticTraceLog.record(
+                                AiRequestTraceEntry(
+                                    taskLabel = taskLabel,
+                                    provider = "GEMINI",
+                                    modelId = modelId,
+                                    endpointHost = endpointHost,
+                                    attempt = globalAttemptCounter,
+                                    httpStatus = code,
+                                    durationMs = elapsedMs,
+                                    outcome = "HTTP_ERROR",
+                                    detail = errMsg
+                                )
+                            )
+
                             val nextUrl = endpoints.getOrNull(endpointIdx + 1)
                             val shouldTryNextEndpoint = nextUrl != null && (
-                                ((code == 404 || (code == 400 && activeThinkingBudget == null)) && isVertexUrl(currentUrl) && isVertexUrl(nextUrl)) ||
-                                    ((code == 400 || code == 401 || code == 403) && !isVertexUrl(currentUrl) && isVertexUrl(nextUrl))
+                                ((code == 404 || (code == 400 && activeThinkingBudget == null)) && isVertexUrl(endpointUrl) && isVertexUrl(nextUrl)) ||
+                                    ((code == 400 || code == 401 || code == 403) && !isVertexUrl(endpointUrl) && isVertexUrl(nextUrl))
                                 )
                             if (shouldTryNextEndpoint) {
                                 endpointIdx++
-                                schemaFallbackAttempt = 0
+                                strippedThinkingOn400 = false
+                                strippedJsonOn400 = false
                                 transientRetries = 0
                                 continue
                             }
-                            if (code == 400 && activeThinkingBudget != null && schemaFallbackAttempt < 2) {
-                                Log.w(REST_TAG, "Model $modelId rejected request with thinkingBudget=$activeThinkingBudget (HTTP 400: ${AiSecretRedactor.redact(errMsg)}); retrying without thinkingConfig...")
-                                com.example.domain.ai.GeminiThinkingConfigResolver.markModelRejectedThinkingBudget(modelId)
-                                activeThinkingBudget = null
-                                schemaFallbackAttempt++
-                                continue
-                            }
-                            if (code == 400 && useJsonMime && schemaFallbackAttempt < 2) {
-                                Log.w(REST_TAG, "Model $modelId rejected JSON mimeConfig (HTTP 400); retrying plain prompt JSON mode...")
-                                useJsonMime = false
-                                schemaFallbackAttempt++
-                                continue
-                            }
-                            if (code == 413 || code == 400) {
-                                // Permanent client error after schema fallbacks — do NOT retry identically
+
+                            // Targeted HTTP 400 recovery: ONLY strip thinkingConfig or responseMimeType when Google's
+                            // error specifically rejects that parameter. Any unrelated 400 fails immediately (no loop).
+                            if (code == 400) {
+                                if (!strippedThinkingOn400 &&
+                                    activeThinkingBudget != null &&
+                                    com.example.domain.ai.GeminiThinkingConfigResolver.isThinkingConfigRejection(errMsg)
+                                ) {
+                                    Log.w(REST_TAG, "Model $modelId rejected thinkingConfig (HTTP 400); retrying once without thinkingConfig")
+                                    com.example.domain.ai.GeminiThinkingConfigResolver.markModelRejectedThinkingBudget(modelId)
+                                    activeThinkingBudget = null
+                                    strippedThinkingOn400 = true
+                                    continue
+                                }
+                                if (!strippedJsonOn400 &&
+                                    useJsonMime &&
+                                    com.example.domain.ai.GeminiThinkingConfigResolver.isJsonMimeOrSchemaRejection(errMsg)
+                                ) {
+                                    Log.w(REST_TAG, "Model $modelId rejected responseMimeType (HTTP 400); retrying once with plain JSON prompt")
+                                    useJsonMime = false
+                                    strippedJsonOn400 = true
+                                    continue
+                                }
                                 throw httpEx
                             }
-                            if (code == 429 || code == 404) {
-                                failedInCascade.add(modelId.lowercase())
-                                if (code == 429) {
-                                    keyHitQuota = true
+
+                            if (code == 413) {
+                                throw httpEx
+                            }
+
+                            if (isInvalidApiKeyError(code, errMsg)) {
+                                keyInvalid = true
+                                if (hasNextKey) {
+                                    Log.w(REST_TAG, "API key #${keyIndex + 1} rejected (HTTP $code); rotating to backup key...")
+                                    break
                                 }
-                                if (!hasNextKey || code == 404) {
+                                throw httpEx
+                            }
+
+                            if (code == 429) {
+                                keyHitQuota = true
+                                val retryAfterWaitMs = AiRetryPolicy.computeBoundedRetryAfterWaitMs(
+                                    headerValue = httpRes.retryAfterHeader,
+                                    maxWaitMs = 3_000L
+                                )
+                                if (!retried429Once &&
+                                    isLastModelOnKey &&
+                                    !hasNextKey &&
+                                    retryAfterWaitMs != null &&
+                                    retryAfterWaitMs + 500L < remainingBudgetMs()
+                                ) {
+                                    retried429Once = true
+                                    if (retryAfterWaitMs > 0L) kotlinx.coroutines.delay(retryAfterWaitMs)
+                                    continue
+                                }
+                                failedInCascade.add(modelId.lowercase())
+                                if (!hasNextKey) {
                                     AiFallbackPolicy.markModelExhausted(
                                         modelId = modelId,
                                         errorMessage = errMsg,
-                                        isDailyOrUnavailable = code == 404 || isHardDailyQuotaZero(errMsg),
-                                        isUnavailable404 = code == 404
+                                        isDailyOrUnavailable = isHardDailyQuotaZero(errMsg),
+                                        isUnavailable404 = false
                                     )
                                 }
-                                Log.w(REST_TAG, "Model $modelId exhausted/unavailable (HTTP $code) on key #${keyIndex + 1}; cascading (${index + 1}/${resolvedCandidates.size})...")
+                                Log.w(REST_TAG, "Model $modelId hit HTTP 429 on key #${keyIndex + 1}; cascading (${index + 1}/${resolvedCandidates.size})...")
                                 break
                             }
+
+                            if (code == 404) {
+                                failedInCascade.add(modelId.lowercase())
+                                if (!AiErrorDiagnostics.isEndpointOrVersionNotFound404(errMsg)) {
+                                    AiFallbackPolicy.markModelExhausted(
+                                        modelId = modelId,
+                                        errorMessage = errMsg,
+                                        isDailyOrUnavailable = true,
+                                        isUnavailable404 = true
+                                    )
+                                }
+                                Log.w(REST_TAG, "Model $modelId unavailable (HTTP 404); cascading (${index + 1}/${resolvedCandidates.size})...")
+                                break
+                            }
+
                             if (isTransientOverloadStatus(code)) {
                                 keyHitOverload = true
-                                if (transientRetries < maxTransientRetriesForCandidate) {
+                                if (transientRetries < cappedTransientRetries) {
                                     val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(transientRetries)
-                                    Log.w(REST_TAG, "Model $modelId returned transient HTTP $code; backoff ${backoffMs}ms (retry ${transientRetries + 1}/$maxTransientRetriesForCandidate)")
-                                    activeThinkingBudget = if (com.example.domain.ai.GeminiThinkingConfigResolver.supportsThinkingBudget(modelId) &&
-                                        com.example.domain.ai.GeminiThinkingConfigResolver.supportsZeroThinkingBudget(modelId)
-                                    ) 0 else null
-                                    transientRetries++
-                                    if (backoffMs > 0L) kotlinx.coroutines.delay(backoffMs)
-                                    continue
+                                    if (backoffMs + 250L < remainingBudgetMs()) {
+                                        Log.w(REST_TAG, "Model $modelId transient HTTP $code; backoff ${backoffMs}ms (retry ${transientRetries + 1}/$cappedTransientRetries)")
+                                        // Only reduce an explicitly non-null thinkingBudget to 0; never inject thinkingConfig when null!
+                                        if (activeThinkingBudget != null &&
+                                            com.example.domain.ai.GeminiThinkingConfigResolver.supportsZeroThinkingBudget(modelId)
+                                        ) {
+                                            activeThinkingBudget = 0
+                                        }
+                                        transientRetries++
+                                        if (backoffMs > 0L) kotlinx.coroutines.delay(backoffMs)
+                                        continue
+                                    }
                                 }
                                 failedInCascade.add(modelId.lowercase())
                                 AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
                                 Log.w(REST_TAG, "Model $modelId overloaded (HTTP $code); failing over (${index + 1}/${resolvedCandidates.size})...")
                                 break
                             }
-                            if (isInvalidApiKeyError(code, errMsg)) {
-                                keyInvalid = true
-                                if (hasNextKey) {
-                                    Log.w(REST_TAG, "API key #${keyIndex + 1} rejected (HTTP $code); rotating to backup key #${keyIndex + 2}...")
-                                    break
-                                }
-                                throw httpEx
-                            }
+
                             if (isFallbackableHttpStatus(code)) {
                                 failedInCascade.add(modelId.lowercase())
-                                Log.w(REST_TAG, "Model $modelId returned HTTP $code (${AiSecretRedactor.redact(errMsg)}); cascading (${index + 1}/${resolvedCandidates.size})...")
                                 break
                             }
                             throw httpEx
                         }
 
-                        recordEndpointModeFromUrl(cleanKey, endpoints[endpointIdx])
+                        recordEndpointModeFromUrl(cleanKey, endpointUrl)
                         markKeyHealthy(cleanKey)
                         val root = try {
                             JSONObject(body)
@@ -1123,6 +1335,19 @@ object GeminiDirectRestClient {
                                 wasRouted = execResolution.wasRouted,
                                 routingNote = execResolution.routingNote
                             )
+                        AiDiagnosticTraceLog.record(
+                            AiRequestTraceEntry(
+                                taskLabel = taskLabel,
+                                provider = "GEMINI",
+                                modelId = execResolution.actualModelId,
+                                endpointHost = endpointHost,
+                                attempt = globalAttemptCounter,
+                                httpStatus = code,
+                                durationMs = elapsedMs,
+                                outcome = "SUCCESS",
+                                finishReason = finishReason
+                            )
+                        )
                         return@withContext RestGenerateResult(
                             text = text,
                             modelUsed = execResolution.actualModelId,
@@ -1146,11 +1371,26 @@ object GeminiDirectRestClient {
                         lastError = e
                         keyHitOverload = true
                         onAttemptFailed?.invoke(modelId, 408, "SocketTimeoutException: ${e.localizedMessage ?: "timed out"}")
-                        if (transientRetries < maxTransientRetriesForCandidate) {
+                        AiDiagnosticTraceLog.record(
+                            AiRequestTraceEntry(
+                                taskLabel = taskLabel,
+                                provider = "GEMINI",
+                                modelId = modelId,
+                                endpointHost = endpointHost,
+                                attempt = globalAttemptCounter,
+                                httpStatus = 408,
+                                durationMs = (System.currentTimeMillis() - attemptStartMs).coerceAtLeast(1L),
+                                outcome = "TIMEOUT",
+                                detail = e.localizedMessage ?: "SocketTimeoutException"
+                            )
+                        )
+                        if (transientRetries < cappedTransientRetries) {
                             val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(transientRetries)
-                            transientRetries++
-                            if (backoffMs > 0L) kotlinx.coroutines.delay(backoffMs)
-                            continue
+                            if (backoffMs + 250L < remainingBudgetMs()) {
+                                transientRetries++
+                                if (backoffMs > 0L) kotlinx.coroutines.delay(backoffMs)
+                                continue
+                            }
                         }
                         failedInCascade.add(modelId.lowercase())
                         AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
@@ -1158,20 +1398,30 @@ object GeminiDirectRestClient {
                     } catch (e: Exception) {
                         lastError = e
                         failedInCascade.add(modelId.lowercase())
-                        onAttemptFailed?.invoke(modelId, null, AiSecretRedactor.redact(e.localizedMessage ?: e.javaClass.simpleName))
+                        val redacted = AiSecretRedactor.redact(e.localizedMessage ?: e.javaClass.simpleName)
+                        onAttemptFailed?.invoke(modelId, null, redacted)
+                        AiDiagnosticTraceLog.record(
+                            AiRequestTraceEntry(
+                                taskLabel = taskLabel,
+                                provider = "GEMINI",
+                                modelId = modelId,
+                                endpointHost = endpointHost,
+                                attempt = globalAttemptCounter,
+                                httpStatus = null,
+                                durationMs = (System.currentTimeMillis() - attemptStartMs).coerceAtLeast(1L),
+                                outcome = "IO_ERROR",
+                                detail = redacted
+                            )
+                        )
                         val isOfflineOrDns = e is java.net.UnknownHostException || e is java.net.ConnectException
                         if (isOfflineOrDns) throw e
                         break
-                    } finally {
-                        cancelHandle?.dispose()
-                        cancelHandle = null
-                        conn?.disconnect()
                     }
                 }
                 if (keyInvalid) break
             }
 
-            if (hasNextKey) {
+            if (hasNextKey && remainingBudgetMs() > 0L) {
                 when {
                     keyInvalid || keyHitQuota -> markKeyTemporarilyCoolingDown(cleanKey, KEY_QUOTA_COOLDOWN_MS)
                     keyHitOverload -> markKeyTemporarilyCoolingDown(cleanKey, KEY_OVERLOAD_COOLDOWN_MS)
@@ -1457,8 +1707,12 @@ object GeminiDirectRestClient {
         textPrompt: String,
         maxOutputTokens: Int = 8192,
         thinkingBudget: Int? = null,
-        maxCascadeModels: Int = 6,
-        readTimeoutMs: Int = 45_000,
+        maxCascadeModels: Int = DEFAULT_MAX_CASCADE_MODELS,
+        readTimeoutMs: Int = DEFAULT_STREAM_READ_TIMEOUT_MS,
+        connectTimeoutMs: Int = DEFAULT_CONNECT_TIMEOUT_MS,
+        totalBudgetMs: Long = DEFAULT_STREAM_TOTAL_BUDGET_MS,
+        maxTransientRetries: Int = 1,
+        taskLabel: String = "GeminiStream",
         onAttemptFailed: ((modelId: String, statusCode: Int?, errorMessage: String) -> Unit)? = null,
         onCompleted: (modelUsed: String, usage: RestUsage) -> Unit
     ): Flow<String> = flow {
@@ -1466,6 +1720,10 @@ object GeminiDirectRestClient {
         if (orderedKeys.isEmpty()) {
             throw IllegalArgumentException("Gemini API key is empty.")
         }
+        val startedMs = System.currentTimeMillis()
+        val streamDeadlineMs = startedMs + totalBudgetMs.coerceAtLeast(300L)
+        fun remainingStreamBudgetMs(): Long = (streamDeadlineMs - System.currentTimeMillis()).coerceAtLeast(0L)
+
         fun buildStreamBody(budget: Int?): String = buildRequestBodyJson(
             inlineParts = inlineParts,
             textPrompt = textPrompt,
@@ -1475,13 +1733,21 @@ object GeminiDirectRestClient {
         ).toString()
 
         val primaryRequestedModel = modelCandidates.firstOrNull()?.trim().orEmpty()
-        val boundedStreamReadTimeout = readTimeoutMs.coerceIn(1_500, 90_000)
+        val boundedConnectTimeout = connectTimeoutMs.coerceIn(1_000, 20_000)
+        val boundedStreamReadTimeout = readTimeoutMs.coerceIn(150, 90_000)
+        val cappedTransientRetries = maxTransientRetries.coerceIn(0, 2)
         var lastError: Throwable? = null
         var succeeded = false
+        var hadAnyPartialOutput = false
         var lastResolvedCandidates: List<String> = modelCandidates
+        var globalAttemptCounter = 0
 
         for ((keyIndex, cleanKey) in orderedKeys.withIndex()) {
             currentCoroutineContext().ensureActive()
+            if (remainingStreamBudgetMs() <= 0L) {
+                lastError = lastError ?: java.net.SocketTimeoutException("Gemini streaming exceeded total budget (${totalBudgetMs}ms).")
+                break
+            }
             val hasNextKey = keyIndex < orderedKeys.lastIndex
             val resolvedCandidates = capCascadeCandidates(
                 resolveTextModelCandidatesFast(cleanKey, modelCandidates),
@@ -1495,74 +1761,103 @@ object GeminiDirectRestClient {
 
             for ((modelIdx, modelId) in resolvedCandidates.withIndex()) {
                 currentCoroutineContext().ensureActive()
+                if (remainingStreamBudgetMs() <= 0L) {
+                    lastError = lastError ?: java.net.SocketTimeoutException("Gemini streaming exceeded total budget (${totalBudgetMs}ms).")
+                    break
+                }
                 if (shouldSkipRedundantRoutedAlias(modelId, failedInCascade)) {
                     Log.i(REST_TAG, "Skipping redundant compatibility-routed streaming alias $modelId because its target backend already failed in this cascade")
                     continue
                 }
                 val isLastModelOnKey = modelIdx == resolvedCandidates.lastIndex
-                val maxTransientRetriesForCandidate = if (isLastModelOnKey && !hasNextKey) {
-                    AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES
-                } else {
-                    1
-                }
                 val streamEndpoints = buildModelEndpointUrls(
                     cleanKey = cleanKey,
                     modelId = modelId,
                     action = "streamGenerateContent",
                     querySuffix = "?alt=sse"
                 )
-                var conn: HttpURLConnection? = null
-                var cancelHandle: kotlinx.coroutines.DisposableHandle? = null
                 var activeBudget = if (com.example.domain.ai.GeminiThinkingConfigResolver.supportsThinkingBudget(modelId)) {
                     thinkingBudget
                 } else {
                     null
                 }
                 var epIdx = 0
+                var strippedThinkingOn400 = false
+                var retried429Once = false
                 var transientRetries = 0
 
                 while (epIdx < streamEndpoints.size) {
                     currentCoroutineContext().ensureActive()
+                    val budgetLeft = remainingStreamBudgetMs()
+                    if (budgetLeft <= 0L) {
+                        lastError = lastError ?: java.net.SocketTimeoutException("Gemini streaming exceeded total budget (${totalBudgetMs}ms).")
+                        break
+                    }
                     val endpointUrl = streamEndpoints[epIdx]
+                    val endpointHost = extractSafeHost(endpointUrl)
+                    val attemptStartMs = System.currentTimeMillis()
+                    globalAttemptCounter++
+
+                    var conn: HttpURLConnection? = null
+                    var rawStream: InputStream? = null
+                    var cancelHandle: kotlinx.coroutines.DisposableHandle? = null
+                    var deadlineFuture: ScheduledFuture<*>? = null
+                    val deadlineTriggered = java.util.concurrent.atomic.AtomicBoolean(false)
+
                     val accumulated = StringBuilder()
                     var latestUsage = RestUsage()
                     var latestFinishReason = ""
                     var latestModelVersion = ""
                     var emittedAny = false
+                    var lastEmittedLen = 0
+                    var lastEmitMs = 0L
+
+                    suspend fun flushPendingEmit(force: Boolean) {
+                        val currentLen = accumulated.length
+                        if (currentLen <= lastEmittedLen) return
+                        val now = System.currentTimeMillis()
+                        if (force || lastEmittedLen == 0 || (currentLen - lastEmittedLen) >= 16 || (now - lastEmitMs) >= 32L) {
+                            lastEmittedLen = currentLen
+                            lastEmitMs = now
+                            emit(accumulated.toString())
+                        }
+                    }
 
                     try {
+                        val effectiveReadTimeout = minOf(boundedStreamReadTimeout.toLong(), budgetLeft).toInt().coerceAtLeast(150)
+                        val effectiveConnectTimeout = minOf(boundedConnectTimeout.toLong(), budgetLeft).toInt().coerceAtLeast(150)
                         val url = URL(endpointUrl)
                         val opened = (url.openConnection() as HttpURLConnection).apply {
                             requestMethod = "POST"
                             doOutput = true
-                            connectTimeout = 9_000
-                            // Upfront read timeout avoids Android HttpURLConnection's no-op post-open mutation bug
-                            readTimeout = boundedStreamReadTimeout
+                            connectTimeout = effectiveConnectTimeout
+                            readTimeout = effectiveReadTimeout
                             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                             setRequestProperty("Accept", "text/event-stream")
                             setRequestProperty("x-goog-api-key", cleanKey)
                         }
                         conn = opened
-                        cancelHandle = currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion { cause ->
-                            if (cause != null) runCatching { opened.disconnect() }
-                        }
-                        OutputStreamWriter(opened.outputStream, Charsets.UTF_8).use { writer ->
-                            writer.write(buildStreamBody(activeBudget))
-                            writer.flush()
-                        }
-                        val code = opened.responseCode
+                        val (code, retryAfterHeader) = openStreamResponseCancellable(opened, buildStreamBody(activeBudget))
                         if (code !in 200..299) {
                             val errBody = readStreamText(opened.errorStream)
                             val errMsg = parseErrorMessage(errBody, code)
                             val httpEx = GeminiApiHttpException(code, errMsg)
                             lastError = httpEx
                             onAttemptFailed?.invoke(modelId, code, errMsg)
-                            if (code == 400 && activeBudget != null) {
-                                Log.w(REST_TAG, "Streaming model $modelId rejected request with thinkingBudget=$activeBudget (HTTP 400: ${AiSecretRedactor.redact(errMsg)}); retrying without thinkingConfig...")
-                                com.example.domain.ai.GeminiThinkingConfigResolver.markModelRejectedThinkingBudget(modelId)
-                                activeBudget = null
-                                continue
-                            }
+                            AiDiagnosticTraceLog.record(
+                                AiRequestTraceEntry(
+                                    taskLabel = taskLabel,
+                                    provider = "GEMINI",
+                                    modelId = modelId,
+                                    endpointHost = endpointHost,
+                                    attempt = globalAttemptCounter,
+                                    httpStatus = code,
+                                    durationMs = (System.currentTimeMillis() - attemptStartMs).coerceAtLeast(1L),
+                                    outcome = "STREAM_HTTP_ERROR",
+                                    detail = errMsg
+                                )
+                            )
+
                             val nextUrl = streamEndpoints.getOrNull(epIdx + 1)
                             val shouldTryNextEndpoint = nextUrl != null && (
                                 ((code == 404 || (code == 400 && activeBudget == null)) && isVertexUrl(endpointUrl) && isVertexUrl(nextUrl)) ||
@@ -1570,28 +1865,29 @@ object GeminiDirectRestClient {
                                 )
                             if (shouldTryNextEndpoint) {
                                 epIdx++
+                                strippedThinkingOn400 = false
                                 transientRetries = 0
                                 continue
                             }
-                            if (code == 413 || code == 400) {
+
+                            if (code == 400) {
+                                if (!strippedThinkingOn400 &&
+                                    activeBudget != null &&
+                                    com.example.domain.ai.GeminiThinkingConfigResolver.isThinkingConfigRejection(errMsg)
+                                ) {
+                                    Log.w(REST_TAG, "Streaming model $modelId rejected thinkingConfig (HTTP 400); retrying once without thinkingConfig")
+                                    com.example.domain.ai.GeminiThinkingConfigResolver.markModelRejectedThinkingBudget(modelId)
+                                    activeBudget = null
+                                    strippedThinkingOn400 = true
+                                    continue
+                                }
                                 throw httpEx
                             }
-                            if (code == 429 || code == 404) {
-                                failedInCascade.add(modelId.lowercase())
-                                if (code == 429) {
-                                    keyHitQuota = true
-                                }
-                                if (!hasNextKey || code == 404) {
-                                    AiFallbackPolicy.markModelExhausted(
-                                        modelId = modelId,
-                                        errorMessage = errMsg,
-                                        isDailyOrUnavailable = code == 404 || isHardDailyQuotaZero(errMsg),
-                                        isUnavailable404 = code == 404
-                                    )
-                                }
-                                Log.w(REST_TAG, "Streaming model $modelId exhausted/unavailable (HTTP $code) on key #${keyIndex + 1}; cascading...")
-                                break
+
+                            if (code == 413) {
+                                throw httpEx
                             }
+
                             if (isInvalidApiKeyError(code, errMsg)) {
                                 keyInvalid = true
                                 if (hasNextKey) {
@@ -1600,22 +1896,65 @@ object GeminiDirectRestClient {
                                 }
                                 throw httpEx
                             }
+
+                            if (code == 429) {
+                                keyHitQuota = true
+                                val retryAfterWaitMs = AiRetryPolicy.computeBoundedRetryAfterWaitMs(
+                                    headerValue = retryAfterHeader,
+                                    maxWaitMs = 3_000L
+                                )
+                                if (!retried429Once &&
+                                    isLastModelOnKey &&
+                                    !hasNextKey &&
+                                    retryAfterWaitMs != null &&
+                                    retryAfterWaitMs + 500L < remainingStreamBudgetMs()
+                                ) {
+                                    retried429Once = true
+                                    if (retryAfterWaitMs > 0L) kotlinx.coroutines.delay(retryAfterWaitMs)
+                                    continue
+                                }
+                                failedInCascade.add(modelId.lowercase())
+                                if (!hasNextKey) {
+                                    AiFallbackPolicy.markModelExhausted(
+                                        modelId = modelId,
+                                        errorMessage = errMsg,
+                                        isDailyOrUnavailable = isHardDailyQuotaZero(errMsg),
+                                        isUnavailable404 = false
+                                    )
+                                }
+                                break
+                            }
+
+                            if (code == 404) {
+                                failedInCascade.add(modelId.lowercase())
+                                if (!AiErrorDiagnostics.isEndpointOrVersionNotFound404(errMsg)) {
+                                    AiFallbackPolicy.markModelExhausted(
+                                        modelId = modelId,
+                                        errorMessage = errMsg,
+                                        isDailyOrUnavailable = true,
+                                        isUnavailable404 = true
+                                    )
+                                }
+                                break
+                            }
+
                             if (isTransientOverloadStatus(code)) {
                                 keyHitOverload = true
-                                if (transientRetries < maxTransientRetriesForCandidate) {
+                                if (transientRetries < cappedTransientRetries) {
                                     val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(transientRetries)
-                                    transientRetries++
-                                    Log.w(REST_TAG, "Streaming model $modelId transient HTTP $code — backoff ${backoffMs}ms (retry $transientRetries/$maxTransientRetriesForCandidate)")
-                                    if (backoffMs > 0L) kotlinx.coroutines.delay(backoffMs)
-                                    continue
+                                    if (backoffMs + 250L < remainingStreamBudgetMs()) {
+                                        transientRetries++
+                                        if (backoffMs > 0L) kotlinx.coroutines.delay(backoffMs)
+                                        continue
+                                    }
                                 }
                                 failedInCascade.add(modelId.lowercase())
                                 AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
                                 break
                             }
+
                             if (isFallbackableHttpStatus(code)) {
                                 failedInCascade.add(modelId.lowercase())
-                                Log.w(REST_TAG, "Streaming model $modelId returned HTTP $code (${AiSecretRedactor.redact(errMsg)}); cascading to next candidate...")
                                 break
                             }
                             throw httpEx
@@ -1623,34 +1962,68 @@ object GeminiDirectRestClient {
 
                         recordEndpointModeFromUrl(cleanKey, endpointUrl)
                         markKeyHealthy(cleanKey)
-                        var streamEmbeddedError: GeminiApiHttpException? = null
-                        SseEventStreamParser.readEvents(opened.inputStream) { sseEvent ->
-                            val chunkObj = runCatching { JSONObject(sseEvent.data) }.getOrNull() ?: return@readEvents
-                            val errObj = chunkObj.optJSONObject("error")
-                            if (errObj != null) {
-                                val errCode = errObj.optInt("code", 500).takeIf { it in 400..599 } ?: 500
-                                val errMsg = AiSecretRedactor.redact(errObj.optString("message", "Gemini streaming error"))
-                                streamEmbeddedError = GeminiApiHttpException(errCode, "HTTP $errCode: $errMsg")
-                                return@readEvents
-                            }
-                            chunkObj.optJSONObject("usageMetadata")?.let {
-                                latestUsage = parseUsageMetadata(it)
-                            }
-                            val chunkVersion = extractModelVersion(chunkObj)
-                            if (chunkVersion.isNotEmpty()) {
-                                latestModelVersion = chunkVersion
-                            }
-                            val chunkFinish = extractFinishReason(chunkObj)
-                            if (chunkFinish.isNotEmpty()) {
-                                latestFinishReason = chunkFinish
-                            }
-                            val piece = extractTextFromResponse(chunkObj)
-                            if (piece.isNotEmpty()) {
-                                emittedAny = true
-                                accumulated.append(piece)
-                                emit(accumulated.toString())
+
+                        val streamIn = opened.inputStream
+                        rawStream = streamIn
+                        cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                            if (cause != null) {
+                                disconnectAsync(opened, streamIn)
                             }
                         }
+                        val remainingForRead = remainingStreamBudgetMs()
+                        if (remainingForRead > 0L) {
+                            deadlineFuture = httpCleanupScheduler.schedule(
+                                {
+                                    deadlineTriggered.set(true)
+                                    runCatching { streamIn.close() }
+                                    runCatching { opened.disconnect() }
+                                },
+                                remainingForRead,
+                                TimeUnit.MILLISECONDS
+                            )
+                        }
+
+                        var streamEmbeddedError: GeminiApiHttpException? = null
+                        val readSummary = try {
+                            SseEventStreamParser.readEventsDetailed(
+                                inputStream = streamIn,
+                                deadlineMs = streamDeadlineMs
+                            ) { sseEvent ->
+                                val chunkObj = runCatching { JSONObject(sseEvent.data) }.getOrNull() ?: return@readEventsDetailed
+                                val errObj = chunkObj.optJSONObject("error")
+                                if (errObj != null) {
+                                    val errCode = errObj.optInt("code", 500).takeIf { it in 400..599 } ?: 500
+                                    val errMsg = AiSecretRedactor.redact(errObj.optString("message", "Gemini streaming error"))
+                                    val embedded = GeminiApiHttpException(errCode, "HTTP $errCode: $errMsg")
+                                    streamEmbeddedError = embedded
+                                    throw EmbeddedSseErrorAbort(embedded)
+                                }
+                                chunkObj.optJSONObject("usageMetadata")?.let {
+                                    latestUsage = parseUsageMetadata(it)
+                                }
+                                val chunkVersion = extractModelVersion(chunkObj)
+                                if (chunkVersion.isNotEmpty()) {
+                                    latestModelVersion = chunkVersion
+                                }
+                                val chunkFinish = extractFinishReason(chunkObj)
+                                if (chunkFinish.isNotEmpty()) {
+                                    latestFinishReason = chunkFinish
+                                }
+                                val piece = extractTextFromResponse(chunkObj)
+                                if (piece.isNotEmpty()) {
+                                    emittedAny = true
+                                    hadAnyPartialOutput = true
+                                    accumulated.append(piece)
+                                    flushPendingEmit(force = false)
+                                }
+                            }
+                        } catch (abort: EmbeddedSseErrorAbort) {
+                            streamEmbeddedError = abort.httpError
+                            SseStreamReadSummary(sawDone = false, eventCount = 0, hadTruncatedJsonAtEof = false)
+                        }
+
+                        // Ensure every buffered character reaches the UI before handling completion or errors
+                        flushPendingEmit(force = true)
 
                         if (streamEmbeddedError != null) {
                             val embedded = streamEmbeddedError!!
@@ -1659,25 +2032,53 @@ object GeminiDirectRestClient {
                                     partialText = accumulated.toString(),
                                     provider = AiProvider.GEMINI,
                                     modelId = modelId,
-                                    reason = "HTTP ${embedded.statusCode}",
+                                    reason = "SseError:HTTP_${embedded.statusCode}",
                                     cause = embedded
                                 )
                             }
                             lastError = embedded
                             onAttemptFailed?.invoke(modelId, embedded.statusCode, embedded.message)
-                            if (isTransientOverloadStatus(embedded.statusCode) &&
-                                transientRetries < maxTransientRetriesForCandidate
-                            ) {
+                            if (isTransientOverloadStatus(embedded.statusCode) && transientRetries < cappedTransientRetries) {
                                 val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(transientRetries)
-                                transientRetries++
-                                if (backoffMs > 0L) kotlinx.coroutines.delay(backoffMs)
-                                continue
+                                if (backoffMs + 250L < remainingStreamBudgetMs()) {
+                                    transientRetries++
+                                    if (backoffMs > 0L) kotlinx.coroutines.delay(backoffMs)
+                                    continue
+                                }
                             }
                             if (!isFallbackableHttpStatus(embedded.statusCode)) throw embedded
                             break
                         }
 
+                        if (readSummary.hitDeadline || deadlineTriggered.get()) {
+                            throw AiStreamingInterruptedException(
+                                partialText = accumulated.toString(),
+                                provider = AiProvider.GEMINI,
+                                modelId = modelId,
+                                reason = "TotalDurationExceeded"
+                            )
+                        }
+
+                        if (readSummary.hadTruncatedJsonAtEof) {
+                            throw AiStreamingInterruptedException(
+                                partialText = accumulated.toString(),
+                                provider = AiProvider.GEMINI,
+                                modelId = modelId,
+                                reason = "TruncatedJsonAtEOF"
+                            )
+                        }
+
                         if (accumulated.isNotBlank()) {
+                            // If stream ended at EOF with NO finishReason and NO [DONE] sentinel, treat as interrupted!
+                            if (latestFinishReason.isBlank() && !readSummary.sawDone) {
+                                throw AiStreamingInterruptedException(
+                                    partialText = accumulated.toString(),
+                                    provider = AiProvider.GEMINI,
+                                    modelId = modelId,
+                                    reason = "UnexpectedEOF"
+                                )
+                            }
+
                             val upperFinish = latestFinishReason.uppercase()
                             val isBlocked = upperFinish.contains("SAFETY") ||
                                 upperFinish.contains("RECITATION") ||
@@ -1690,6 +2091,19 @@ object GeminiDirectRestClient {
                                 requestedModelId = primaryRequestedModel.ifBlank { modelId },
                                 attemptedModelId = modelId,
                                 reportedModelVersion = latestModelVersion
+                            )
+                            AiDiagnosticTraceLog.record(
+                                AiRequestTraceEntry(
+                                    taskLabel = taskLabel,
+                                    provider = "GEMINI",
+                                    modelId = execResolution.actualModelId,
+                                    endpointHost = endpointHost,
+                                    attempt = globalAttemptCounter,
+                                    httpStatus = code,
+                                    durationMs = (System.currentTimeMillis() - attemptStartMs).coerceAtLeast(1L),
+                                    outcome = "STREAM_SUCCESS",
+                                    finishReason = latestFinishReason
+                                )
                             )
                             onCompleted(
                                 execResolution.actualModelId,
@@ -1716,6 +2130,7 @@ object GeminiDirectRestClient {
                         throw e
                     } catch (e: GeminiApiHttpException) {
                         lastError = e
+                        flushPendingEmit(force = true)
                         if (emittedAny && accumulated.isNotBlank()) {
                             throw AiStreamingInterruptedException(
                                 partialText = accumulated.toString(),
@@ -1730,27 +2145,41 @@ object GeminiDirectRestClient {
                     } catch (e: java.net.SocketTimeoutException) {
                         lastError = e
                         keyHitOverload = true
+                        flushPendingEmit(force = true)
                         onAttemptFailed?.invoke(modelId, 408, "SocketTimeoutException: ${e.localizedMessage ?: "timed out"}")
                         if (emittedAny && accumulated.isNotBlank()) {
                             throw AiStreamingInterruptedException(
                                 partialText = accumulated.toString(),
                                 provider = AiProvider.GEMINI,
                                 modelId = modelId,
-                                reason = "StreamTimeout",
+                                reason = if (deadlineTriggered.get()) "TotalDurationExceeded" else "StreamTimeout",
                                 cause = e
                             )
                         }
-                        if (transientRetries < maxTransientRetriesForCandidate) {
+                        if (transientRetries < cappedTransientRetries) {
                             val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(transientRetries)
-                            transientRetries++
-                            if (backoffMs > 0L) kotlinx.coroutines.delay(backoffMs)
-                            continue
+                            if (backoffMs + 250L < remainingStreamBudgetMs()) {
+                                transientRetries++
+                                if (backoffMs > 0L) kotlinx.coroutines.delay(backoffMs)
+                                continue
+                            }
                         }
                         failedInCascade.add(modelId.lowercase())
                         AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
                         break
                     } catch (e: Exception) {
                         lastError = e
+                        flushPendingEmit(force = true)
+                        if (deadlineTriggered.get()) {
+                            throw AiStreamingInterruptedException(
+                                partialText = accumulated.toString(),
+                                provider = AiProvider.GEMINI,
+                                modelId = modelId,
+                                reason = "TotalDurationExceeded",
+                                cause = e
+                            )
+                        }
+                        currentCoroutineContext().ensureActive()
                         failedInCascade.add(modelId.lowercase())
                         onAttemptFailed?.invoke(modelId, null, AiSecretRedactor.redact(e.localizedMessage ?: e.javaClass.simpleName))
                         if (emittedAny && accumulated.isNotBlank()) {
@@ -1766,16 +2195,19 @@ object GeminiDirectRestClient {
                         if (isOfflineOrDns) throw e
                         break
                     } finally {
+                        deadlineFuture?.cancel(false)
+                        deadlineFuture = null
                         cancelHandle?.dispose()
                         cancelHandle = null
-                        conn?.disconnect()
+                        disconnectAsync(conn, rawStream)
+                        rawStream = null
                         conn = null
                     }
                 }
                 if (succeeded || keyInvalid) break
             }
             if (succeeded) break
-            if (hasNextKey) {
+            if (hasNextKey && remainingStreamBudgetMs() > 0L) {
                 when {
                     keyInvalid || keyHitQuota -> markKeyTemporarilyCoolingDown(cleanKey, KEY_QUOTA_COOLDOWN_MS)
                     keyHitOverload -> markKeyTemporarilyCoolingDown(cleanKey, KEY_OVERLOAD_COOLDOWN_MS)
@@ -1784,8 +2216,14 @@ object GeminiDirectRestClient {
             }
         }
 
-        // Only rescue via unary generateContent on transient SSE transport/503 failure — never after 400/401/403/404/413/429/offline/cancel
-        if (!succeeded && shouldAttemptUnaryRescue(lastError, hadPartialOutput = false)) {
+        // Only rescue via unary generateContent on transient SSE transport/503 failure with zero partial output
+        // and sufficient remaining budget (>= 8s), strictly capped to 1 candidate.
+        val rescueBudgetMs = remainingStreamBudgetMs()
+        if (!succeeded &&
+            !hadAnyPartialOutput &&
+            rescueBudgetMs >= 8_000L &&
+            shouldAttemptUnaryRescue(lastError, hadPartialOutput = false)
+        ) {
             currentCoroutineContext().ensureActive()
             val rescueModels = AiFallbackPolicy.orderByQuotaAvailability(lastResolvedCandidates)
             val unaryRescue = try {
@@ -1795,10 +2233,14 @@ object GeminiDirectRestClient {
                     inlineParts = inlineParts,
                     textPrompt = textPrompt,
                     responseSchemaKey = null,
-                    readTimeoutMs = boundedStreamReadTimeout.coerceAtMost(24_000),
+                    readTimeoutMs = minOf(boundedStreamReadTimeout.toLong(), rescueBudgetMs).toInt(),
                     maxOutputTokens = maxOutputTokens,
                     thinkingBudget = null,
-                    maxCascadeModels = 2,
+                    maxCascadeModels = 1,
+                    connectTimeoutMs = boundedConnectTimeout,
+                    totalBudgetMs = rescueBudgetMs,
+                    maxTransientRetries = 0,
+                    taskLabel = "$taskLabel:UnaryRescue",
                     onAttemptFailed = onAttemptFailed
                 )
             } catch (e: CancellationException) {
@@ -1830,6 +2272,13 @@ object GeminiDirectRestClient {
         val validInlineParts = inlineParts.filter { it.bytes.isNotEmpty() && it.mimeType.isNotBlank() }
         if (inlineParts.isNotEmpty() && validInlineParts.isEmpty()) {
             throw IllegalArgumentException("Inline media payload is empty and cannot be sent to Gemini.")
+        }
+        val totalInlineBytes = validInlineParts.sumOf { it.bytes.size.toLong() }
+        if (totalInlineBytes > MAX_TOTAL_INLINE_BYTES) {
+            throw GeminiApiHttpException(
+                413,
+                "HTTP 413: Inline attachment size (${totalInlineBytes / (1024 * 1024)} MB) exceeds safe Gemini REST inline limit (18 MB)."
+            )
         }
         validInlineParts.forEach { part ->
             val normalizedMime = part.mimeType.trim().lowercase().let { if (it == "image/jpg") "image/jpeg" else it }
