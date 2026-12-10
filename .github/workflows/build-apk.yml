@@ -15,18 +15,21 @@ on:
         options:
           - debug
           - release
+
       mandatory_update:
         description: "Mark this update as mandatory in update.json"
         required: false
         default: false
         type: boolean
+
       minimum_supported_version:
         description: "Minimum supported versionCode before mandatory upgrade"
         required: false
         default: "1"
         type: string
+
       release_notes:
-        description: "Release notes for update.json (defaults to latest git commit summary)"
+        description: "Release notes for update.json"
         required: false
         default: ""
         type: string
@@ -51,28 +54,37 @@ jobs:
       INPUT_RELEASE_NOTES: ${{ inputs.release_notes || '' }}
 
     steps:
-      # 1. Download project
+
+      # 1. Checkout
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Restore Firebase Configuration
+      # 2. Restore Firebase
       - name: Restore Google Services Configuration
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
+          set -euo pipefail
+
           if [ -z "$GOOGLE_SERVICES_JSON_BASE64" ]; then
             echo "::error::Missing GOOGLE_SERVICES_JSON_BASE64 secret."
             exit 1
           fi
 
           mkdir -p app
-          printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > app/google-services.json
+
+          printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" \
+            | base64 --decode > app/google-services.json
+
           python3 -m json.tool app/google-services.json > /dev/null
+
           echo "Firebase configuration restored successfully."
 
       # 3. Verify Gradle
       - name: Verify Gradle Wrapper
         run: |
+          set -euo pipefail
+
           if [ ! -f "./gradlew" ]; then
             echo "::error::gradlew is missing."
             exit 1
@@ -103,12 +115,13 @@ jobs:
       # 6. Install SDK packages
       - name: Install required Android SDK packages
         run: |
+          set -euo pipefail
+
           sdkmanager --install \
             "platform-tools" \
             "platforms;android-36" \
             "build-tools;36.0.0"
 
-          echo "=== Installed SDK Packages ==="
           sdkmanager --list_installed
 
       # 7. Gradle cache
@@ -117,7 +130,7 @@ jobs:
         with:
           gradle-home-cache-cleanup: true
 
-      # 8. Gradle version
+      # 8. Check Gradle
       - name: Check Gradle version
         run: ./gradlew --version
 
@@ -129,12 +142,14 @@ jobs:
           path: debug.keystore
           key: android-debug-keystore-v1
 
-      # 10. Generate and configure Debug Keystore
+      # 10. Prepare Debug Keystore
       - name: Prepare Debug Keystore
         if: env.BUILD_TYPE == 'debug'
         run: |
+          set -euo pipefail
+
           if [ ! -f "./debug.keystore" ]; then
-            echo "Generating debug keystore..."
+            echo "Generating stable debug keystore..."
 
             keytool -genkeypair -v \
               -keystore ./debug.keystore \
@@ -150,9 +165,8 @@ jobs:
           fi
 
           mkdir -p "$HOME/.android"
-          cp ./debug.keystore "$HOME/.android/debug.keystore"
 
-          echo "=== Actual Debug Signing Certificate ==="
+          cp ./debug.keystore "$HOME/.android/debug.keystore"
 
           keytool -list -v \
             -keystore "$HOME/.android/debug.keystore" \
@@ -160,7 +174,7 @@ jobs:
             -storepass android \
             | grep -E 'SHA1:|SHA256:'
 
-      # 11. Release Keystore
+      # 11. Prepare Release Keystore
       - name: Prepare Release Keystore
         if: env.BUILD_TYPE == 'release'
         env:
@@ -168,6 +182,8 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -euo pipefail
+
           if [ -z "$RELEASE_KEYSTORE_BASE64" ] || \
              [ -z "$STORE_PASSWORD" ] || \
              [ -z "$KEY_PASSWORD" ]; then
@@ -179,17 +195,19 @@ jobs:
             | base64 --decode \
             > "$GITHUB_WORKSPACE/my-upload-key.jks"
 
-          echo "Release keystore decoded successfully."
+          echo "Release keystore restored successfully."
 
-      # 12. Build Debug APK
+      # 12. Build Debug
       - name: Build Debug APK
         if: env.BUILD_TYPE == 'debug'
         run: |
+          set -euo pipefail
+
           ./gradlew :app:assembleDebug \
             --stacktrace \
             --no-daemon
 
-      # 13. Build Release APK
+      # 13. Build Release
       - name: Build Release APK
         if: env.BUILD_TYPE == 'release'
         env:
@@ -197,74 +215,66 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -euo pipefail
+
           ./gradlew :app:assembleRelease \
             --stacktrace \
             --no-daemon
 
-      # 14. Verify APK, Extract Actual Version Metadata, and Calculate SHA-256
+      # 14. Verify APK and Extract Metadata
       - name: Verify APK and Extract Metadata
         run: |
           set -euo pipefail
 
           APK_DIR="app/build/outputs/apk/$BUILD_TYPE"
 
-          echo "=== APK Files ==="
-          find "$APK_DIR" -maxdepth 1 -type f -name "*.apk"
-
-          APK_PATH=$(find "$APK_DIR" -maxdepth 1 -type f -name "*.apk" -print -quit)
+          APK_PATH=$(find "$APK_DIR" \
+            -maxdepth 1 \
+            -type f \
+            -name "*.apk" \
+            -print -quit)
 
           if [ -z "$APK_PATH" ] || [ ! -s "$APK_PATH" ]; then
-            echo "::error::APK file not found or empty."
+            echo "::error::APK not found or empty."
             exit 1
           fi
 
-          # Extract actual versionCode and versionName from the built APK via aapt2 (with fallback to build.gradle.kts)
-          AAPT2_BIN="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/36.0.0/aapt2"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          AAPT2_BIN="$SDK_ROOT/build-tools/36.0.0/aapt2"
+
           VERSION_CODE=""
           VERSION_NAME=""
 
           if [ -x "$AAPT2_BIN" ]; then
-            BADGING=$("$AAPT2_BIN" dump badging "$APK_PATH" || true)
-            VERSION_CODE=$(printf '%s\n' "$BADGING" | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" | head -n 1)
-            VERSION_NAME=$(printf '%s\n' "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n 1)
-          fi
+            BADGING=$("$AAPT2_BIN" dump badging "$APK_PATH")
 
-          if [ -z "$VERSION_CODE" ]; then
-            VERSION_CODE=$(python3 -c "
-          import re, pathlib
-          text = pathlib.Path('app/build.gradle.kts').read_text()
-          m = re.search(r'versionCode\s*=\s*(\d+)', text)
-          print(m.group(1) if m else '')
-          ")
-          fi
+            VERSION_CODE=$(printf '%s\n' "$BADGING" \
+              | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" \
+              | head -n 1)
 
-          if [ -z "$VERSION_NAME" ]; then
-            VERSION_NAME=$(python3 -c "
-          import re, pathlib
-          text = pathlib.Path('app/build.gradle.kts').read_text()
-          m = re.search(r'versionName\s*=\s*\"([^\"]+)\"', text)
-          print(m.group(1) if m else '')
-          ")
+            VERSION_NAME=$(printf '%s\n' "$BADGING" \
+              | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" \
+              | head -n 1)
           fi
 
           if [ -z "$VERSION_CODE" ] || [ -z "$VERSION_NAME" ]; then
-            echo "::error::Failed to extract versionCode or versionName from built APK."
+            echo "::error::Could not extract actual APK version metadata."
             exit 1
           fi
 
           APK_SHA256=$(sha256sum "$APK_PATH" | awk '{print tolower($1)}')
+          APK_SIZE_BYTES=$(stat -c%s "$APK_PATH")
+
           if [[ ! "$APK_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "::error::Invalid SHA-256 calculated for APK: $APK_SHA256"
+            echo "::error::Invalid APK SHA256."
             exit 1
           fi
 
-          APK_SIZE_BYTES=$(stat -c%s "$APK_PATH")
-
-          echo "Verified APK: $APK_PATH"
-          echo "versionCode: $VERSION_CODE"
-          echo "versionName: $VERSION_NAME"
-          echo "sha256: $APK_SHA256"
-          echo "sizeBytes: $APK_SIZE_BYTES"
+          echo "APK: $APK_PATH"
+          echo "Version Code: $VERSION_CODE"
+          echo "Version Name: $VERSION_NAME"
+          echo "SHA256: $APK_SHA256"
+          echo "Size: $APK_SIZE_BYTES bytes"
 
           {
             echo "APK_PATH=$APK_PATH"
@@ -288,20 +298,17 @@ jobs:
           echo "ANDROID_HOME=${ANDROID_HOME:-unset}"
           echo "ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT:-unset}"
 
-          echo "=== Installed Platforms ==="
-          sdkmanager --list_installed || true
-
-          echo "=== Project Files ==="
+          echo "=== Project ==="
           ls -la
           ls -la app || true
 
-      # 16. Install rclone and restore Google Drive configuration
+      # 16. Configure Google Drive
       - name: Configure Google Drive
         if: success()
         env:
           RCLONE_CONFIG_BASE64: ${{ secrets.RCLONE_CONFIG_BASE64 }}
         run: |
-          set -e
+          set -euo pipefail
 
           if [ -z "$RCLONE_CONFIG_BASE64" ]; then
             echo "::error::Missing RCLONE_CONFIG_BASE64 secret."
@@ -320,9 +327,10 @@ jobs:
           chmod 600 "$HOME/.config/rclone/rclone.conf"
 
           echo "Checking Google Drive connection..."
+
           rclone lsd gdrive:
 
-      # 17. Upload APK to Google Drive (Preserving Previous Versions for Rollback)
+      # 17. Upload APK and Resolve File ID
       - name: Upload APK to Google Drive
         if: success()
         run: |
@@ -330,59 +338,73 @@ jobs:
 
           DRIVE_DIR="gdrive:ScholarAI Builds"
 
-          # Rollback-safe run-tagged APK filename (preserves every historical build)
           ROLLBACK_APK_NAME="ScholarAI-${BUILD_TYPE}-run-${GITHUB_RUN_NUMBER}-${GITHUB_SHA:0:7}.apk"
-          # Canonical versioned APK filename referenced by update.json
+
           VERSIONED_APK_NAME="ScholarAI-${APK_VERSION_NAME}.apk"
-          # Latest channel alias
+
           LATEST_NAME="ScholarAI-${BUILD_TYPE}-latest.apk"
 
-          echo "Creating Google Drive folder if needed..."
+          echo "Creating Drive folder..."
           rclone mkdir "$DRIVE_DIR"
 
-          echo "Uploading rollback-safe archive APK ($ROLLBACK_APK_NAME)..."
+          echo "Uploading rollback archive..."
           rclone copyto "$APK_PATH" "$DRIVE_DIR/$ROLLBACK_APK_NAME"
 
-          echo "Uploading canonical versioned APK ($VERSIONED_APK_NAME)..."
+          echo "Uploading versioned APK..."
           rclone copyto "$APK_PATH" "$DRIVE_DIR/$VERSIONED_APK_NAME"
 
-          echo "Updating latest channel APK ($LATEST_NAME)..."
+          echo "Updating latest APK..."
           rclone copyto "$APK_PATH" "$DRIVE_DIR/$LATEST_NAME"
 
-          echo "Resolving Google Drive File ID for $VERSIONED_APK_NAME..."
+          echo "Listing Drive files..."
+
           DRIVE_FILES_JSON=$(rclone lsjson "$DRIVE_DIR" --files-only)
 
-          APK_FILE_ID=$(python3 -c '
-          import json, os, sys
-          items = json.loads(sys.stdin.read() or "[]")
-          target = os.environ["TARGET_NAME"]
-          fallback = os.environ["FALLBACK_NAME"]
-          file_id = ""
-          for item in items:
-              if item.get("Name") == target and item.get("ID"):
-                  file_id = item["ID"]
-                  break
-          if not file_id:
-              for item in items:
-                  if item.get("Name") == fallback and item.get("ID"):
-                      file_id = item["ID"]
-                      break
-          print(file_id)
-          ' <<< "$DRIVE_FILES_JSON" TARGET_NAME="$VERSIONED_APK_NAME" FALLBACK_NAME="$ROLLBACK_APK_NAME")
+          echo "Resolving APK File ID..."
+
+          APK_FILE_ID=$(
+            printf '%s' "$DRIVE_FILES_JSON" |
+            TARGET_NAME="$VERSIONED_APK_NAME" \
+            FALLBACK_NAME="$ROLLBACK_APK_NAME" \
+            python3 -c '
+import json, os, sys
+
+items = json.loads(sys.stdin.read() or "[]")
+
+target = os.environ["TARGET_NAME"]
+fallback = os.environ["FALLBACK_NAME"]
+
+file_id = ""
+
+for item in items:
+    if item.get("Name") == target and item.get("ID"):
+        file_id = item["ID"]
+        break
+
+if not file_id:
+    for item in items:
+        if item.get("Name") == fallback and item.get("ID"):
+            file_id = item["ID"]
+            break
+
+print(file_id)
+'
+          )
 
           if [ -z "$APK_FILE_ID" ]; then
-            echo "::error::Failed to resolve Google Drive File ID for uploaded APK. Aborting manifest publish."
+            echo "::error::Failed to resolve Google Drive APK File ID."
             exit 1
           fi
 
-          echo "Google Drive APK upload verified. File ID resolved."
+          echo "APK uploaded and File ID resolved."
+
           {
             echo "UPLOADED_APK_FILE_ID=$APK_FILE_ID"
             echo "UPLOADED_APK_FILE_NAME=$VERSIONED_APK_NAME"
             echo "ROLLBACK_APK_FILE_NAME=$ROLLBACK_APK_NAME"
           } >> "$GITHUB_ENV"
 
-      # 18. Generate and Publish update.json Manifest (Only After Successful APK Upload)
+      # 18. Generate and Publish update.json
       - name: Generate and Publish update.json Manifest
         if: success()
         env:
@@ -390,27 +412,42 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [ -z "${UPLOADED_APK_FILE_ID:-}" ] || [ -z "${APK_SHA256:-}" ]; then
-            echo "::error::Missing verified APK upload metadata; refusing to publish update.json."
+          if [ -z "${UPLOADED_APK_FILE_ID:-}" ] || \
+             [ -z "${APK_SHA256:-}" ]; then
+            echo "::error::Missing verified APK metadata."
             exit 1
           fi
 
           PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
           COMMIT_MSG=$(git log -1 --pretty=%B | head -n 5 | tr '\r' ' ')
+
           RELEASE_NOTES="${INPUT_RELEASE_NOTES:-$COMMIT_MSG}"
+
           if [ -z "$RELEASE_NOTES" ]; then
             RELEASE_NOTES="ScholarAI update ${APK_VERSION_NAME} (build ${APK_VERSION_CODE})"
           fi
 
-          # Optional asymmetric signature over canonical manifest payload if UPDATE_SIGNING_PRIVATE_KEY_BASE64 is configured
           MANIFEST_SIGNATURE=""
+
           if [ -n "${UPDATE_SIGNING_PRIVATE_KEY_BASE64:-}" ]; then
             KEY_FILE=$(mktemp)
+
             trap 'rm -f "$KEY_FILE"' EXIT
-            printf '%s' "$UPDATE_SIGNING_PRIVATE_KEY_BASE64" | base64 --decode > "$KEY_FILE"
+
+            printf '%s' "$UPDATE_SIGNING_PRIVATE_KEY_BASE64" \
+              | base64 --decode > "$KEY_FILE"
+
             CANONICAL_PAYLOAD="v1:${APK_VERSION_CODE}:${APK_VERSION_NAME}:${UPLOADED_APK_FILE_ID}:${APK_SHA256}"
-            MANIFEST_SIGNATURE=$(printf '%s' "$CANONICAL_PAYLOAD" | openssl dgst -sha256 -sign "$KEY_FILE" | base64 -w 0 || true)
+
+            MANIFEST_SIGNATURE=$(
+              printf '%s' "$CANONICAL_PAYLOAD" \
+                | openssl dgst -sha256 -sign "$KEY_FILE" \
+                | base64 -w 0
+            )
+
             rm -f "$KEY_FILE"
+            trap - EXIT
           fi
 
           export PUBLISHED_AT
@@ -418,65 +455,110 @@ jobs:
           export MANIFEST_SIGNATURE
 
           python3 - <<'PY'
-          import json, os
+import json
+import os
+import re
+import sys
 
-          version_code = int(os.environ["APK_VERSION_CODE"])
-          version_name = os.environ["APK_VERSION_NAME"].strip()
-          apk_file_id = os.environ["UPLOADED_APK_FILE_ID"].strip()
-          apk_file_name = os.environ["UPLOADED_APK_FILE_NAME"].strip()
-          sha256 = os.environ["APK_SHA256"].strip().lower()
-          size_bytes = int(os.environ.get("APK_SIZE_BYTES", "0"))
-          mandatory_raw = os.environ.get("MANDATORY_UPDATE", "false").strip().lower()
-          mandatory = mandatory_raw in ("true", "1", "yes")
-          min_supported = int(os.environ.get("MIN_SUPPORTED_VERSION", "1") or "1")
-          release_notes = os.environ.get("RELEASE_NOTES", "").strip()
-          published_at = os.environ["PUBLISHED_AT"].strip()
-          signature = os.environ.get("MANIFEST_SIGNATURE", "").strip()
+version_code = int(os.environ["APK_VERSION_CODE"])
+version_name = os.environ["APK_VERSION_NAME"].strip()
+apk_file_id = os.environ["UPLOADED_APK_FILE_ID"].strip()
+apk_file_name = os.environ["UPLOADED_APK_FILE_NAME"].strip()
+sha256 = os.environ["APK_SHA256"].strip().lower()
+size_bytes = int(os.environ.get("APK_SIZE_BYTES", "0"))
 
-          manifest = {
-              "versionCode": version_code,
-              "versionName": version_name,
-              "apkFileId": apk_file_id,
-              "apkFileName": apk_file_name,
-              "sha256": sha256,
-              "fileSizeBytes": size_bytes,
-              "downloadUrl": f"https://drive.google.com/uc?export=download&id={apk_file_id}",
-              "mandatory": mandatory,
-              "releaseNotes": release_notes,
-              "minimumSupportedVersion": min_supported,
-              "publishedAt": published_at,
-          }
-          if signature:
-              manifest["signature"] = signature
+mandatory_raw = os.environ.get("MANDATORY_UPDATE", "false").strip().lower()
+mandatory = mandatory_raw in ("true", "1", "yes")
 
-          with open("update.json", "w", encoding="utf-8") as f:
-              json.dump(manifest, f, ensure_ascii=False, indent=2)
-              f.write("\n")
-          PY
+min_supported = int(os.environ.get("MIN_SUPPORTED_VERSION", "1") or "1")
 
-          # Validate generated JSON before uploading
+release_notes = os.environ.get("RELEASE_NOTES", "").strip()
+published_at = os.environ["PUBLISHED_AT"].strip()
+signature = os.environ.get("MANIFEST_SIGNATURE", "").strip()
+
+if version_code < 1:
+    sys.exit("Invalid versionCode.")
+
+if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+    sys.exit("Invalid SHA256.")
+
+if not apk_file_id or not apk_file_name:
+    sys.exit("Missing APK Drive metadata.")
+
+if min_supported < 1:
+    sys.exit("Invalid minimum supported version.")
+
+manifest = {
+    "versionCode": version_code,
+    "versionName": version_name,
+    "apkFileId": apk_file_id,
+    "apkFileName": apk_file_name,
+    "sha256": sha256,
+    "fileSizeBytes": size_bytes,
+    "downloadUrl": f"https://drive.google.com/uc?export=download&id={apk_file_id}",
+    "mandatory": mandatory,
+    "releaseNotes": release_notes,
+    "minimumSupportedVersion": min_supported,
+    "publishedAt": published_at
+}
+
+if signature:
+    manifest["signature"] = signature
+
+with open("update.json", "w", encoding="utf-8") as f:
+    json.dump(manifest, f, ensure_ascii=False, indent=2)
+    f.write("\n")
+
+print(json.dumps(manifest, ensure_ascii=False, indent=2))
+PY
+
+          echo "Validating update.json..."
+
           python3 -m json.tool update.json > /dev/null
 
           DRIVE_DIR="gdrive:ScholarAI Builds"
-          echo "Uploading update.json to Google Drive ($DRIVE_DIR/update.json)..."
-          rclone copyto "update.json" "$DRIVE_DIR/update.json"
 
-          # Also keep a channel-specific copy for debug/release inspection
-          rclone copyto "update.json" "$DRIVE_DIR/update-${BUILD_TYPE}.json"
+          echo "Uploading update.json..."
 
-          MANIFEST_FILE_ID=$(rclone lsjson "$DRIVE_DIR" --files-only | python3 -c '
-          import json, sys
-          items = json.loads(sys.stdin.read() or "[]")
-          for item in items:
-              if item.get("Name") == "update.json":
-                  print(item.get("ID", ""))
-                  break
-          ')
+          rclone copyto \
+            "update.json" \
+            "$DRIVE_DIR/update.json"
 
-          echo "update.json published successfully."
-          echo "Manifest File ID: ${MANIFEST_FILE_ID:-resolved}"
-          echo "Published Version: ${APK_VERSION_NAME} (versionCode=${APK_VERSION_CODE})"
-          echo "Rollback Archive Preserved: ${ROLLBACK_APK_FILE_NAME}"
+          echo "Uploading channel manifest..."
+
+          rclone copyto \
+            "update.json" \
+            "$DRIVE_DIR/update-${BUILD_TYPE}.json"
+
+          echo "Verifying published manifest..."
+
+          rclone cat "$DRIVE_DIR/update.json" \
+            | python3 -m json.tool > /dev/null
+
+          MANIFEST_FILE_ID=$(
+            rclone lsjson "$DRIVE_DIR" --files-only |
+            python3 -c '
+import json, sys
+
+items = json.loads(sys.stdin.read() or "[]")
+
+for item in items:
+    if item.get("Name") == "update.json":
+        print(item.get("ID", ""))
+        break
+'
+          )
+
+          echo "=================================="
+          echo "UPDATE MANIFEST PUBLISHED"
+          echo "=================================="
+          echo "Version: ${APK_VERSION_NAME}"
+          echo "Version Code: ${APK_VERSION_CODE}"
+          echo "Manifest File ID: ${MANIFEST_FILE_ID:-not-returned}"
+          echo "APK File ID: ${UPLOADED_APK_FILE_ID}"
+          echo "SHA256: ${APK_SHA256}"
+          echo "Rollback APK: ${ROLLBACK_APK_FILE_NAME}"
+          echo "=================================="
 
       # 19. Cleanup sensitive files
       - name: Cleanup signing and configuration files
@@ -485,5 +567,4 @@ jobs:
           rm -f "$GITHUB_WORKSPACE/my-upload-key.jks"
           rm -f "$GITHUB_WORKSPACE/app/google-services.json"
           rm -f "$HOME/.config/rclone/rclone.conf"
-          rm -f "$GITHUB_WORKSPACE/debug.keystore"
           rm -f "$GITHUB_WORKSPACE/update.json"
