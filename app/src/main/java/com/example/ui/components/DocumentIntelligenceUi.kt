@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -1582,6 +1583,11 @@ fun DeepTopicExplanationReaderView(
     selectedVersionNumber: Int? = null,
     onSelectVersion: (Int?) -> Unit = {},
     onReexplainWithReason: ((String) -> Unit)? = null,
+    nextTopicTitle: String? = null,
+    nextTopicHasSavedExplanation: Boolean = false,
+    currentTopicPosition: Int? = null,
+    totalTopicsCount: Int? = null,
+    onOpenNextTopic: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -1590,6 +1596,9 @@ fun DeepTopicExplanationReaderView(
     var selectedReexplainPreset by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
+    LaunchedEffect(explanation.explanationId) {
+        listState.scrollToItem(0)
+    }
     val sourcePages = remember(explanation.sourcePageNumbersJson) { decodeJsonInts(explanation.sourcePageNumbersJson) }
     val retrievedBlocks = remember(explanation.retrievedBlockIdsJson) { decodeJsonStrings(explanation.retrievedBlockIdsJson) }
     val coveredBlocks = remember(explanation.coveredBlockIdsJson) { decodeJsonStrings(explanation.coveredBlockIdsJson) }
@@ -1812,62 +1821,113 @@ fun DeepTopicExplanationReaderView(
         )
     }
 
-    LazyColumn(
-        state = listState,
-        contentPadding = PaddingValues(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    Column(
         modifier = modifier
             .fillMaxSize()
-            .testTag("deep_topic_explanation_reader")
+            .testTag("deep_topic_explanation_reader_container")
     ) {
-        // 0. Header bar with Provider/Model/Version badge + «إعادة الشرح» button
-        item(key = "deep_exp_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Always-visible sticky navigation bar so the student can exit to the Knowledge Base at any moment
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 3.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("deep_explanation_sticky_bar")
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    IconButton(
+                    FilledTonalButton(
                         onClick = onDismiss,
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier.testTag("close_deep_explanation_button")
                     ) {
                         Icon(
                             Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = if (isAr) "العودة لخريطة المعرفة" else "Back to Knowledge Map"
+                            contentDescription = if (isAr) "الخروج إلى قاعدة المعرفة" else "Back to Knowledge Base",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (isAr) "قاعدة المعرفة" else "Knowledge Base",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
                         )
                     }
+
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (explanation.workflowType == "PAGE") {
-                                if (isAr) "شرح كامل للصفحة • محفوظ" else "Complete Page Teaching • Saved"
-                            } else {
-                                if (isAr) "شرح أكاديمي عميق • محفوظ" else "Deep Topic Teaching • Saved"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
                             text = explanation.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        if (currentTopicPosition != null && totalTopicsCount != null && totalTopicsCount > 1) {
+                            Text(
+                                text = if (isAr) "الموضوع $currentTopicPosition من $totalTopicsCount" else "Topic $currentTopicPosition of $totalTopicsCount",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1
+                            )
+                        }
                     }
-                    OutlinedButton(
+
+                    IconButton(
                         onClick = { showReexplainDialog = true },
                         enabled = !isRegenerating,
-                        shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.testTag("regenerate_deep_explanation_button")
                     ) {
                         if (isRegenerating) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                         } else {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                contentDescription = if (isAr) "إعادة الشرح" else "Re-explain",
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (isAr) "إعادة الشرح" else "Re-explain")
                     }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            }
+        }
+
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .testTag("deep_topic_explanation_reader")
+        ) {
+        // 0. Header bar with full Title + Provider/Model/Version badge
+        item(key = "deep_exp_header") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = if (explanation.workflowType == "PAGE") {
+                            if (isAr) "شرح كامل للصفحة • محفوظ" else "Complete Page Teaching • Saved"
+                        } else {
+                            if (isAr) "شرح أكاديمي عميق • محفوظ" else "Deep Topic Teaching • Saved"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = explanation.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
 
                 // Transparent Provider, Model, Version & File Provenance Strip
@@ -2281,7 +2341,90 @@ fun DeepTopicExplanationReaderView(
             }
         }
 
+        // 5. End-of-Explanation Navigation Card: Jump straight to the Next Topic or return to Knowledge Base
+        item(key = "deep_exp_next_topic_footer") {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                border = studioHairlineBorder(),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (nextTopicTitle != null && onOpenNextTopic != null) {
+                        Text(
+                            text = if (isAr) "الموضوع التالي في الملف" else "Next Topic in This File",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = nextTopicTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Button(
+                            onClick = onOpenNextTopic,
+                            enabled = !isRegenerating,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("next_topic_deep_explanation_button")
+                        ) {
+                            Text(
+                                text = if (isAr) {
+                                    if (nextTopicHasSavedExplanation) "الانتقال إلى الموضوع التالي (جاهز)"
+                                    else "الانتقال وشرح الموضوع التالي بعمق"
+                                } else {
+                                    if (nextTopicHasSavedExplanation) "Continue to Next Topic (Ready)"
+                                    else "Deep Explain Next Topic"
+                                },
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = if (isAr) "وصلت إلى نهاية الشرح ومواضيع هذا الملف" else "You've reached the end of this file's topics",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("footer_back_to_kb_button")
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isAr) "العودة إلى قاعدة المعرفة" else "Return to Knowledge Base")
+                    }
+                }
+            }
+        }
+
         item(key = "deep_exp_footer_spacer") { Spacer(Modifier.height(24.dp)) }
+        }
     }
 }
 

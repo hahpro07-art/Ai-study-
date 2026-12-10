@@ -54,6 +54,8 @@ import androidx.compose.material.icons.filled.LocationSearching
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PanTool
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.AlertDialog
@@ -73,6 +75,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -291,6 +294,10 @@ fun PdfViewerPane(
     var eraserBehaviorMode by remember { mutableStateOf(EraserBehaviorMode.PARTIAL_SPLIT) }
     var markupSubTool by remember { mutableStateOf(MarkupSubTool.TEXT_HIGHLIGHT) }
     var lastTinyDotAddedAtMs by remember { mutableLongStateOf(0L) }
+    var lastStylusTriggerType by remember { mutableStateOf<StylusHardwareTrigger?>(null) }
+    var lastStylusTriggerAtMs by remember { mutableLongStateOf(0L) }
+    var lastUndoActionAtMs by remember { mutableLongStateOf(0L) }
+    var lastRedoActionAtMs by remember { mutableLongStateOf(0L) }
 
     // Keep liveDrawingState synced with active shape mode & clear optimistic buffer when switching PDFs
     LaunchedEffect(activeShapeKind) {
@@ -345,29 +352,60 @@ fun PdfViewerPane(
         }
     }
 
+    val performSingleUndo: () -> Unit = {
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastUndoActionAtMs >= 140L) {
+            lastUndoActionAtMs = nowMs
+            liveDrawingState.cancelAllActive()
+            liveDrawingState.clearOptimisticBufferForDocument()
+            lassoSelection = null
+            onUndoAnnotation()
+        }
+    }
+    val performSingleRedo: () -> Unit = {
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastRedoActionAtMs >= 140L) {
+            lastRedoActionAtMs = nowMs
+            liveDrawingState.cancelAllActive()
+            liveDrawingState.clearOptimisticBufferForDocument()
+            lassoSelection = null
+            onRedoAnnotation()
+        }
+    }
+
     // Execute user-configured Stylus Shortcut Action (Double Tap, Barrel Button, Long Press, Swipe)
     val executeStylusTrigger: (StylusHardwareTrigger) -> Unit = { trigger ->
-        val action = handwritingSettings.actionForTrigger(trigger)
-        if (action != StylusShortcutAction.NONE) {
-            // If an on-canvas double-tap left a stray 1-2 point dot < 480ms ago, remove it cleanly first
-            val nowMs = System.currentTimeMillis()
-            if (trigger == StylusHardwareTrigger.DOUBLE_TAP &&
-                nowMs - lastTinyDotAddedAtMs in 1..480L
-            ) {
-                lastTinyDotAddedAtMs = 0L
-                onUndoAnnotation()
-            }
+        val nowMs = System.currentTimeMillis()
+        // Deduplicate duplicate hardware dispatches (e.g., Activity MotionEvent + Compose pointerInput)
+        val isDuplicateHardwareDispatch =
+            lastStylusTriggerType == trigger && (nowMs - lastStylusTriggerAtMs) in 0L..320L
+        if (!isDuplicateHardwareDispatch) {
+            lastStylusTriggerType = trigger
+            lastStylusTriggerAtMs = nowMs
+            val action = handwritingSettings.actionForTrigger(trigger)
+            if (action != StylusShortcutAction.NONE) {
+                // If an on-canvas double-tap left a stray 1-2 point dot < 480ms ago for a NON-undo/redo
+                // shortcut (e.g. toggling eraser), remove that stray dot cleanly without double-undoing!
+                if (action != StylusShortcutAction.UNDO &&
+                    action != StylusShortcutAction.REDO &&
+                    trigger == StylusHardwareTrigger.DOUBLE_TAP &&
+                    nowMs - lastTinyDotAddedAtMs in 1..480L
+                ) {
+                    lastTinyDotAddedAtMs = 0L
+                    performSingleUndo()
+                }
 
-            when (action) {
-                StylusShortcutAction.NONE -> Unit
-                StylusShortcutAction.UNDO -> {
-                    onUndoAnnotation()
-                    stylusToastMessage = if (isAr) "تراجع (Undo)" else "Undo"
-                }
-                StylusShortcutAction.REDO -> {
-                    onRedoAnnotation()
-                    stylusToastMessage = if (isAr) "إعادة (Redo)" else "Redo"
-                }
+                when (action) {
+                    StylusShortcutAction.NONE -> Unit
+                    StylusShortcutAction.UNDO -> {
+                        lastTinyDotAddedAtMs = 0L
+                        performSingleUndo()
+                        stylusToastMessage = if (isAr) "تراجع (Undo)" else "Undo"
+                    }
+                    StylusShortcutAction.REDO -> {
+                        performSingleRedo()
+                        stylusToastMessage = if (isAr) "إعادة (Redo)" else "Redo"
+                    }
                 StylusShortcutAction.TOGGLE_ERASER -> {
                     if (gestureState.interactionMode != PdfInteractionMode.PEN) {
                         gestureState.interactionMode = PdfInteractionMode.PEN
@@ -444,6 +482,7 @@ fun PdfViewerPane(
                     stylusToastMessage = if (isAr) "الأداة: ${prev.titleAr}" else prev.titleEn
                 }
             }
+        }
         }
     }
     val latestExecuteStylusTrigger by rememberUpdatedState(executeStylusTrigger)
@@ -1652,8 +1691,8 @@ fun PdfViewerPane(
                                 onClearLassoSelection = {
                                     lassoSelection = null
                                 },
-                                onUndo = onUndoAnnotation,
-                                onRedo = onRedoAnnotation,
+                                onUndo = performSingleUndo,
+                                onRedo = performSingleRedo,
                                 onOpenStylusSettings = { showStylusSettingsDialog = true },
                                 activeShapeKind = activeShapeKind,
                                 onSelectShapeKind = { activeShapeKind = it },
@@ -1773,6 +1812,68 @@ fun PdfViewerPane(
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Compact Floating Undo / Redo Overlay Pill over the PDF (0dp layout shrinkage!)
+                if (selectedFile != null &&
+                    (gestureState.interactionMode != PdfInteractionMode.READ || canUndoAnnotation || canRedoAnnotation)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(10.dp)
+                            .testTag("pdf_floating_undo_redo_pill")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp)
+                        ) {
+                            IconButton(
+                                onClick = performSingleUndo,
+                                enabled = canUndoAnnotation,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("pdf_floating_undo_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Undo,
+                                    contentDescription = if (isAr) "تراجع خطوة واحدة" else "Undo one step",
+                                    tint = if (canUndoAnnotation) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.34f)
+                                    },
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            VerticalDivider(
+                                modifier = Modifier.height(18.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                            )
+                            IconButton(
+                                onClick = performSingleRedo,
+                                enabled = canRedoAnnotation,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("pdf_floating_redo_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Redo,
+                                    contentDescription = if (isAr) "إعادة خطوة واحدة" else "Redo one step",
+                                    tint = if (canRedoAnnotation) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.34f)
+                                    },
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }

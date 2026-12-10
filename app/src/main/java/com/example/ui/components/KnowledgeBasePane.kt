@@ -71,6 +71,14 @@ import com.example.ui.viewmodel.DocumentIntelligenceUiState
 
 private enum class KnowledgeSubTab { MAP, CONNECTED_IDEAS, COVERAGE, SUMMARY }
 
+private data class QuadNextNav(
+    val nextTitle: String?,
+    val hasSaved: Boolean,
+    val currentPos: Int?,
+    val totalCount: Int?,
+    val action: (() -> Unit)?
+)
+
 /**
  * Deterministic cross-file shared concept cluster extracted across multiple indexed files
  * inside the same subject. Rendered EXCLUSIVELY inside [KnowledgeSubTab.CONNECTED_IDEAS].
@@ -251,6 +259,101 @@ fun KnowledgeBasePane(
     val activeExp = documentIntelligenceState.displayedActiveExplanation()
     if (activeExp != null) {
         BackHandler(onBack = onDismissActiveExplanation)
+        val nextNavInfo = remember(
+            activeExp.explanationId,
+            activeExp.documentId,
+            activeExp.topicId,
+            activeExp.title,
+            activeExp.topicQuery,
+            activeExp.workflowType,
+            activeExp.pageNumber,
+            documentIntelligenceState.knowledgeTopics,
+            documentIntelligenceState.knowledgeMaps,
+            documentIntelligenceState.cachedExplanations,
+            pdfFiles,
+            isAr
+        ) {
+            if (activeExp.workflowType == "PAGE") {
+                val doc = pdfFiles.firstOrNull { it.id == activeExp.documentId }
+                val totalPages = doc?.pageCount ?: 0
+                if (doc != null && activeExp.pageNumber in 1 until totalPages) {
+                    val nextPage = activeExp.pageNumber + 1
+                    val savedNextPage = documentIntelligenceState.explanationsForDocument(activeExp.documentId)
+                        .firstOrNull { it.workflowType == "PAGE" && it.pageNumber == nextPage && it.fullMarkdown.isNotBlank() }
+                    QuadNextNav(
+                        nextTitle = if (isAr) "الصفحة $nextPage" else "Page $nextPage",
+                        hasSaved = savedNextPage != null,
+                        currentPos = activeExp.pageNumber,
+                        totalCount = totalPages,
+                        action = {
+                            if (savedNextPage != null) {
+                                onOpenCachedExplanation(savedNextPage.explanationId)
+                            } else {
+                                onExplainPageCompletely(nextPage, activeExp.documentId, false)
+                            }
+                        }
+                    )
+                } else {
+                    QuadNextNav(
+                        nextTitle = null,
+                        hasSaved = false,
+                        currentPos = activeExp.pageNumber.takeIf { it > 0 },
+                        totalCount = totalPages.takeIf { it > 0 },
+                        action = null
+                    )
+                }
+            } else {
+                val scopedTopics = documentIntelligenceState.topicsForDocument(activeExp.documentId)
+                val rootTopics = scopedTopics.filter { it.level == 0 || it.parentTopicId.isBlank() }
+                val orderedTopics = (if (rootTopics.isNotEmpty()) rootTopics else scopedTopics)
+                    .sortedBy { it.orderIndex }
+
+                val cleanTitle = activeExp.title.trim()
+                val cleanQuery = activeExp.topicQuery.trim()
+                var currentIdx = orderedTopics.indexOfFirst { topic ->
+                    (activeExp.topicId.isNotBlank() && topic.topicId == activeExp.topicId) ||
+                        (cleanTitle.isNotBlank() && topic.title.trim().equals(cleanTitle, ignoreCase = true)) ||
+                        (cleanQuery.isNotBlank() && topic.title.trim().equals(cleanQuery, ignoreCase = true))
+                }
+                // If active topic is a nested subtopic, locate it in the full scoped list
+                val effectiveList = if (currentIdx < 0 && scopedTopics.size > orderedTopics.size) {
+                    val flatSorted = scopedTopics.sortedBy { it.orderIndex }
+                    currentIdx = flatSorted.indexOfFirst { topic ->
+                        (activeExp.topicId.isNotBlank() && topic.topicId == activeExp.topicId) ||
+                            (cleanTitle.isNotBlank() && topic.title.trim().equals(cleanTitle, ignoreCase = true)) ||
+                            (cleanQuery.isNotBlank() && topic.title.trim().equals(cleanQuery, ignoreCase = true))
+                    }
+                    flatSorted
+                } else {
+                    orderedTopics
+                }
+
+                val nextTopic = if (currentIdx in effectiveList.indices && currentIdx + 1 < effectiveList.size) {
+                    effectiveList[currentIdx + 1]
+                } else {
+                    null
+                }
+                val savedNext = nextTopic?.let { nt ->
+                    documentIntelligenceState.savedExplanationForTopic(activeExp.documentId, nt.topicId, nt.title)
+                }
+                val targetDocId = activeExp.documentId.takeIf { it.isNotBlank() && !it.startsWith("SUBJECT::") }
+                QuadNextNav(
+                    nextTitle = nextTopic?.title,
+                    hasSaved = savedNext != null,
+                    currentPos = if (currentIdx >= 0) currentIdx + 1 else null,
+                    totalCount = effectiveList.size.takeIf { it > 0 },
+                    action = nextTopic?.let { nt ->
+                        {
+                            if (savedNext != null) {
+                                onOpenCachedExplanation(savedNext.explanationId)
+                            } else {
+                                onTeachTopicDeeply(nt.title, nt.topicId, targetDocId, false)
+                            }
+                        }
+                    }
+                )
+            }
+        }
         DeepTopicExplanationReaderView(
             explanation = activeExp,
             language = language,
@@ -302,6 +405,11 @@ fun KnowledgeBasePane(
             versions = documentIntelligenceState.activeExplanationVersions,
             selectedVersionNumber = documentIntelligenceState.selectedVersionNumber,
             onSelectVersion = onSelectExplanationVersion,
+            nextTopicTitle = nextNavInfo.nextTitle,
+            nextTopicHasSavedExplanation = nextNavInfo.hasSaved,
+            currentTopicPosition = nextNavInfo.currentPos,
+            totalTopicsCount = nextNavInfo.totalCount,
+            onOpenNextTopic = nextNavInfo.action,
             modifier = modifier
         )
         return

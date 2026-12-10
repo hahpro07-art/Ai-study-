@@ -254,11 +254,30 @@ class MainActivity : ComponentActivity() {
         }
     )
 
+    private var appWentToBackground: Boolean = false
+    private var lastForegroundUpdateCheckMs: Long = 0L
+
     override fun onResume() {
         super.onResume()
         registerOemStylusBroadcastReceiver(forceRebind = false)
         scanConnectedStylusDevices()
-        com.example.data.update.AppUpdateManager.getInstance(this).onActivityResumed(this)
+        val updateMgr = com.example.data.update.AppUpdateManager.getInstance(this)
+        updateMgr.onActivityResumed(this)
+        if (appWentToBackground) {
+            appWentToBackground = false
+            val nowMs = System.currentTimeMillis()
+            if (nowMs - lastForegroundUpdateCheckMs >= 5_000L) {
+                lastForegroundUpdateCheckMs = nowMs
+                lifecycleScope.launch {
+                    updateMgr.checkForUpdates(isManual = false, bypassThrottle = true)
+                }
+            }
+        }
+    }
+
+    override fun onStop() {
+        appWentToBackground = true
+        super.onStop()
     }
 
     override fun onPause() {
@@ -998,10 +1017,14 @@ private fun StudyAppShell(
         appUpdateManager.setStudySessionActive(isStudyingNow)
     }
 
-    // Throttled startup update check when online
+    // Automatic update checks: immediately on app launch + every 30 minutes while app stays open
+    // (foreground return after leaving the app is handled in MainActivity.onStop/onResume)
     LaunchedEffect(sessionKey, isOnline) {
-        if (isOnline) {
-            appUpdateManager.checkForUpdates(isManual = false)
+        if (!isOnline) return@LaunchedEffect
+        appUpdateManager.checkForUpdates(isManual = false, bypassThrottle = true)
+        while (true) {
+            kotlinx.coroutines.delay(com.example.data.update.AppUpdateManager.DEFAULT_AUTO_CHECK_INTERVAL_MS)
+            appUpdateManager.checkForUpdates(isManual = false, bypassThrottle = true)
         }
     }
 

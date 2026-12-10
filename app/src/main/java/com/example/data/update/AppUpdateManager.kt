@@ -147,7 +147,10 @@ class AppUpdateManager(
      *
      * @param isManual `true` when triggered explicitly by the user in Settings; `false` on automatic app startup.
      */
-    suspend fun checkForUpdates(isManual: Boolean = false): UpdateCheckOutcome {
+    suspend fun checkForUpdates(
+        isManual: Boolean = false,
+        bypassThrottle: Boolean = false
+    ): UpdateCheckOutcome {
         val currentStage = _uiState.value.stage
         if (currentStage == UpdateProcessStage.CHECKING ||
             currentStage == UpdateProcessStage.DOWNLOADING ||
@@ -163,7 +166,7 @@ class AppUpdateManager(
         try {
             val now = clockMillis()
             val lastChecked = prefs.getLong(KEY_LAST_CHECKED_AT_MS, 0L)
-            if (!isManual && lastChecked > 0L && (now - lastChecked) < autoCheckIntervalMs) {
+            if (!isManual && !bypassThrottle && lastChecked > 0L && (now - lastChecked) < autoCheckIntervalMs) {
                 return UpdateCheckOutcome.SkippedThrottled(lastChecked)
             }
 
@@ -1014,7 +1017,7 @@ class AppUpdateManager(
     companion object {
         const val PREFS_NAME = "scholarai_app_update_prefs"
         const val APK_UPDATES_DIR_NAME = "apk_updates"
-        const val DEFAULT_AUTO_CHECK_INTERVAL_MS = 6L * 60L * 60L * 1000L // 6 hours
+        const val DEFAULT_AUTO_CHECK_INTERVAL_MS = 30L * 60L * 1000L // 30 minutes
 
         private const val KEY_LAST_CHECKED_AT_MS = "last_checked_at_ms"
         private const val KEY_CUSTOM_MANIFEST_ENDPOINT = "custom_manifest_endpoint"
