@@ -16,8 +16,12 @@ android {
     applicationId = "com.aistudio.studycompanion.kxmvrt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    val ciVersionCode = System.getenv("SCHOLARAI_VERSION_CODE")?.trim()?.toIntOrNull()
+      ?: (project.findProperty("SCHOLARAI_VERSION_CODE") as? String)?.trim()?.toIntOrNull()
+    val ciVersionName = System.getenv("SCHOLARAI_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
+      ?: (project.findProperty("SCHOLARAI_VERSION_NAME") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+    versionCode = ciVersionCode ?: 1
+    versionName = ciVersionName ?: "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

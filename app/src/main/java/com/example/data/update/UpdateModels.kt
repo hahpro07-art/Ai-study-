@@ -17,7 +17,9 @@ data class UpdateManifest(
     val releaseNotes: String = "",
     val minimumSupportedVersion: Int = 1,
     val publishedAt: String = "",
-    val signature: String = ""
+    val signature: String = "",
+    val buildType: String = "",
+    val signingCertSha256: String = ""
 ) {
     /**
      * An update is effectively mandatory if either `mandatory == true` OR the currently
@@ -28,29 +30,40 @@ data class UpdateManifest(
     }
 
     /**
-     * Canonical payload used for optional asymmetric signature verification.
+     * Full canonical payload used for asymmetric signature verification (`SHA256withRSA` or `SHA256withECDSA`).
+     * Includes all security-critical manifest fields so none can be tampered with in transit.
      */
     fun canonicalSigningPayload(): String {
-        return "v1:$versionCode:$versionName:$apkFileId:${sha256.lowercase()}"
+        return "v1|versionCode=$versionCode|versionName=$versionName|apkFileId=$apkFileId|apkFileName=$apkFileName|sha256=${sha256.lowercase()}|fileSizeBytes=$fileSizeBytes|mandatory=$mandatory|minimumSupportedVersion=$minimumSupportedVersion|publishedAt=$publishedAt"
     }
 
     /**
      * Resolves the controlled download URL for the APK.
      * Priority:
-     * 1. Controlled gateway proxy endpoint (`/v1/update/download?fileId=...`) if a gateway base URL is configured.
+     * 1. If the manifest was fetched from a Cloudflare Worker `/v1/update/manifest` endpoint (or an explicit gateway base URL is provided),
+     *    routes the download through `/v1/update/download?fileId=<apkFileId>` on that worker so private Google Drive files work seamlessly.
      * 2. Explicit HTTPS `downloadUrl` in the manifest.
-     * 3. Direct Google Drive download URL constructed from `apkFileId`.
+     * 3. Direct Google Drive usercontent download URL constructed from `apkFileId`.
      */
-    fun resolveDownloadUrl(gatewayBaseUrl: String = ""): String {
-        val cleanGateway = gatewayBaseUrl.trim().trimEnd('/')
-        if (cleanGateway.startsWith("https://", ignoreCase = true) && apkFileId.isNotBlank()) {
-            return "$cleanGateway/v1/update/download?fileId=$apkFileId"
+    fun resolveDownloadUrl(configuredManifestOrGatewayUrl: String = ""): String {
+        val cleanConfigured = configuredManifestOrGatewayUrl.trim()
+        if (cleanConfigured.startsWith("https://", ignoreCase = true) && apkFileId.isNotBlank()) {
+            if (cleanConfigured.contains("/v1/update/manifest", ignoreCase = true)) {
+                val gatewayOrigin = cleanConfigured.substringBefore("/v1/update/manifest").trimEnd('/')
+                return "$gatewayOrigin/v1/update/download?fileId=${apkFileId.trim()}"
+            }
+            if (!cleanConfigured.endsWith(".json", ignoreCase = true) &&
+                !cleanConfigured.contains("drive.google.com", ignoreCase = true) &&
+                !cleanConfigured.contains("googleusercontent.com", ignoreCase = true)
+            ) {
+                return "${cleanConfigured.trimEnd('/')}/v1/update/download?fileId=${apkFileId.trim()}"
+            }
         }
         val explicitUrl = downloadUrl.trim()
         if (explicitUrl.startsWith("https://", ignoreCase = true)) {
             return explicitUrl
         }
-        return "https://drive.google.com/uc?export=download&confirm=t&id=${apkFileId.trim()}"
+        return "https://drive.usercontent.google.com/download?id=${apkFileId.trim()}&export=download&confirm=t"
     }
 }
 
@@ -242,12 +255,21 @@ object UpdateManifestValidator {
             )
         }
 
+        val signingCertSha256 = obj.optString("signingCertSha256", "").trim().lowercase()
+        if (signingCertSha256.isNotEmpty() && !isValidSha256Hex(signingCertSha256)) {
+            return ManifestParseResult.Invalid(
+                category = UpdateErrorCategory.INVALID_MANIFEST,
+                reason = "Manifest 'signingCertSha256' must be a valid 64-character hex SHA-256 digest when present."
+            )
+        }
+
         val fileSizeBytes = obj.optLong("fileSizeBytes", 0L).coerceAtLeast(0L)
         val mandatory = obj.optBoolean("mandatory", false)
         val releaseNotes = obj.optString("releaseNotes", "").trim()
         val minimumSupportedVersion = obj.optInt("minimumSupportedVersion", 1).coerceAtLeast(1)
         val publishedAt = obj.optString("publishedAt", "").trim()
         val signature = obj.optString("signature", "").trim()
+        val buildType = obj.optString("buildType", "").trim().lowercase()
 
         return ManifestParseResult.Valid(
             UpdateManifest(
@@ -262,14 +284,18 @@ object UpdateManifestValidator {
                 releaseNotes = releaseNotes,
                 minimumSupportedVersion = minimumSupportedVersion,
                 publishedAt = publishedAt,
-                signature = signature
+                signature = signature,
+                buildType = buildType,
+                signingCertSha256 = signingCertSha256
             )
         )
     }
 
     /**
      * Validates CI/CD GitHub Actions publish preconditions before generating or uploading `update.json`.
-     * Ensures a failed build or failed rclone upload can never publish an update manifest.
+     * Ensures:
+     * 1. A failed build or failed rclone upload can never publish an update manifest.
+     * 2. The new `versionCode` is strictly greater than `previousPublishedVersionCode` (monotonic guard).
      */
     fun validateCiPublishGuard(
         buildSucceeded: Boolean,
@@ -277,7 +303,8 @@ object UpdateManifestValidator {
         resolvedDriveApkFileId: String,
         calculatedSha256: String,
         versionCode: Int,
-        versionName: String
+        versionName: String,
+        previousPublishedVersionCode: Int = 0
     ): ManifestParseResult {
         if (!buildSucceeded) {
             return ManifestParseResult.Invalid(
@@ -289,6 +316,12 @@ object UpdateManifestValidator {
             return ManifestParseResult.Invalid(
                 category = UpdateErrorCategory.PUBLISH_GUARD_BLOCKED,
                 reason = "Google Drive APK upload failed; aborting update.json publish."
+            )
+        }
+        if (versionCode <= previousPublishedVersionCode) {
+            return ManifestParseResult.Invalid(
+                category = UpdateErrorCategory.PUBLISH_GUARD_BLOCKED,
+                reason = "Monotonic versionCode guard failed: new versionCode ($versionCode) must be strictly greater than previously published versionCode ($previousPublishedVersionCode)."
             )
         }
         if (!isValidDriveFileId(resolvedDriveApkFileId)) {

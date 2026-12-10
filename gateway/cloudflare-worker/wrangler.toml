@@ -2,9 +2,15 @@ name = "scholarai-hybrid-gateway"
 main = "index.js"
 compatibility_date = "2025-01-01"
 
-# NEVER place real API keys in this file!
+# NEVER place real API keys or OAuth credentials in this file!
 # Store secrets securely in Cloudflare Worker Secrets:
 #   wrangler secret put GEMINI_API_KEY
 #   wrangler secret put GROQ_API_KEY
 #   wrangler secret put OPENROUTER_API_KEY
 #   wrangler secret put GATEWAY_CLIENT_TOKEN
+#
+# For private Google Drive In-App Auto-Update streaming (from your existing rclone.conf):
+#   wrangler secret put GOOGLE_DRIVE_CLIENT_ID
+#   wrangler secret put GOOGLE_DRIVE_CLIENT_SECRET
+#   wrangler secret put GOOGLE_DRIVE_REFRESH_TOKEN
+#   wrangler secret put UPDATE_MANIFEST_DRIVE_FILE_ID

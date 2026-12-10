@@ -657,10 +657,10 @@ class AppUpdateManagerTest {
     }
 
     // -------------------------------------------------------------------------
-    // Scenario 14: Failed GitHub upload / CI publish guard validation
+    // Scenario 14: Failed GitHub upload / CI publish guard & monotonic versionCode validation
     // -------------------------------------------------------------------------
     @Test
-    fun scenario14_failedGitHubUpload_blocksManifestPublishing() {
+    fun scenario14_failedGitHubUploadAndMonotonicVersionCodeGuard_blocksManifestPublishing() {
         // 1. When APK build fails -> blocked
         val buildFailedRes = UpdateManifestValidator.validateCiPublishGuard(
             buildSucceeded = false,
@@ -668,7 +668,8 @@ class AppUpdateManagerTest {
             resolvedDriveApkFileId = validDriveFileId,
             calculatedSha256 = validApkSha256,
             versionCode = 25,
-            versionName = "2.5.0"
+            versionName = "2.5.0",
+            previousPublishedVersionCode = 24
         )
         assertTrue(buildFailedRes is ManifestParseResult.Invalid)
         assertEquals(
@@ -683,7 +684,8 @@ class AppUpdateManagerTest {
             resolvedDriveApkFileId = validDriveFileId,
             calculatedSha256 = validApkSha256,
             versionCode = 25,
-            versionName = "2.5.0"
+            versionName = "2.5.0",
+            previousPublishedVersionCode = 24
         )
         assertTrue(uploadFailedRes is ManifestParseResult.Invalid)
         assertEquals(
@@ -691,23 +693,40 @@ class AppUpdateManagerTest {
             (uploadFailedRes as ManifestParseResult.Invalid).category
         )
 
-        // 3. When both build and upload succeed with valid Drive ID & SHA-256 -> allowed
+        // 3. When new versionCode <= previousPublishedVersionCode -> blocked by monotonic guard
+        val nonMonotonicRes = UpdateManifestValidator.validateCiPublishGuard(
+            buildSucceeded = true,
+            apkUploadSucceeded = true,
+            resolvedDriveApkFileId = validDriveFileId,
+            calculatedSha256 = validApkSha256,
+            versionCode = 25,
+            versionName = "2.5.0",
+            previousPublishedVersionCode = 25
+        )
+        assertTrue(nonMonotonicRes is ManifestParseResult.Invalid)
+        assertEquals(
+            UpdateErrorCategory.PUBLISH_GUARD_BLOCKED,
+            (nonMonotonicRes as ManifestParseResult.Invalid).category
+        )
+
+        // 4. When both build and upload succeed and versionCode > previousPublishedVersionCode -> allowed
         val validPublishRes = UpdateManifestValidator.validateCiPublishGuard(
             buildSucceeded = true,
             apkUploadSucceeded = true,
             resolvedDriveApkFileId = validDriveFileId,
             calculatedSha256 = validApkSha256,
             versionCode = 25,
-            versionName = "2.5.0"
+            versionName = "2.5.0",
+            previousPublishedVersionCode = 24
         )
         assertTrue(validPublishRes is ManifestParseResult.Valid)
     }
 
     // -------------------------------------------------------------------------
-    // Scenario 15: Invalid or missing Drive APK ID (and optional asymmetric signature check)
+    // Scenario 15: Invalid or missing Drive APK ID, Full-Field Asymmetric Signature, & Gateway URL routing
     // -------------------------------------------------------------------------
     @Test
-    fun scenario15_invalidOrMissingDriveApkId_andAsymmetricManifestSignatureCheck() = runBlocking {
+    fun scenario15_invalidOrMissingDriveApkId_andFullFieldAsymmetricManifestSignatureCheck() = runBlocking {
         // 1. Missing apkFileId
         val missingIdRes = UpdateManifestValidator.parseAndValidate(
             buildValidManifestJson(apkFileId = "")
@@ -728,10 +747,12 @@ class AppUpdateManagerTest {
             (placeholderIdRes as ManifestParseResult.Invalid).category
         )
 
-        // 3. Asymmetric RSA manifest signature verification
+        // 3. Asymmetric SHA256withRSA manifest signature verification over ALL security-critical fields
         val keyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
         val pubKeyBase64 = Base64.getEncoder().encodeToString(keyPair.public.encoded)
-        val canonicalPayload = "v1:25:2.5.0:$validDriveFileId:$validApkSha256"
+        val fileSize = validApkBytes.size.toLong()
+        val canonicalPayload =
+            "v1|versionCode=25|versionName=2.5.0|apkFileId=$validDriveFileId|apkFileName=ScholarAI-2.5.0.apk|sha256=$validApkSha256|fileSizeBytes=$fileSize|mandatory=false|minimumSupportedVersion=1|publishedAt=2026-12-09T16:00:00Z"
         val sigBytes = Signature.getInstance("SHA256withRSA").run {
             initSign(keyPair.private)
             update(canonicalPayload.toByteArray(Charsets.UTF_8))
@@ -745,18 +766,23 @@ class AppUpdateManagerTest {
             transport = FakeUpdateTransport(ManifestTransportResult.Success(signedJson)),
             verifier = createMatchingVerifier(archiveVersionCode = 25),
             installedVersionCodeOverride = 1,
-            defaultManifestEndpointOverride = testEndpointUrl,
+            defaultManifestEndpointOverride = "https://scholarai-gateway.example.workers.dev/v1/update/manifest",
             signingPublicKeyBase64Override = pubKeyBase64
         )
         val signedOutcome = managerSigned.checkForUpdates(isManual = true)
         assertTrue(signedOutcome is UpdateCheckOutcome.UpdateAvailable)
+        val resolvedManifest = (signedOutcome as UpdateCheckOutcome.UpdateAvailable).manifest
+        assertEquals(
+            "https://scholarai-gateway.example.workers.dev/v1/update/download?fileId=$validDriveFileId",
+            resolvedManifest.resolveDownloadUrl("https://scholarai-gateway.example.workers.dev/v1/update/manifest")
+        )
 
-        // Tampered manifest signature rejected
-        val tamperedJson = buildValidManifestJson(versionCode = 26, signature = sigBase64)
+        // Tampering with mandatory flag (or versionCode) invalidates the full-field signature
+        val tamperedMandatoryJson = buildValidManifestJson(mandatory = true, signature = sigBase64)
         val managerTampered = AppUpdateManager(
             appContext = context,
-            transport = FakeUpdateTransport(ManifestTransportResult.Success(tamperedJson)),
-            verifier = createMatchingVerifier(archiveVersionCode = 26),
+            transport = FakeUpdateTransport(ManifestTransportResult.Success(tamperedMandatoryJson)),
+            verifier = createMatchingVerifier(archiveVersionCode = 25),
             installedVersionCodeOverride = 1,
             defaultManifestEndpointOverride = testEndpointUrl,
             signingPublicKeyBase64Override = pubKeyBase64

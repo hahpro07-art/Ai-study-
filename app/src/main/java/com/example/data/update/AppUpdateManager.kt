@@ -265,6 +265,22 @@ class AppUpdateManager(
                         }
                     }
 
+                    // Pre-download APK signing certificate compatibility check (prevents Debug vs Release channel mismatch)
+                    val certCompat = verifier.verifyManifestSigningCertCompatibility(appContext, manifest)
+                    if (certCompat is ApkVerificationOutcome.Failed) {
+                        _uiState.update {
+                            it.copy(
+                                stage = UpdateProcessStage.ERROR,
+                                errorCategory = certCompat.category,
+                                errorMessage = certCompat.reason
+                            )
+                        }
+                        return UpdateCheckOutcome.Failed(
+                            category = certCompat.category,
+                            message = certCompat.reason
+                        )
+                    }
+
                     prefs.edit().putLong(KEY_LAST_CHECKED_AT_MS, now).apply()
 
                     // Primary update decision strictly compares versionCode (NEVER versionName)
@@ -467,7 +483,7 @@ class AppUpdateManager(
                 )
             }
 
-            val downloadUrl = manifest.resolveDownloadUrl()
+            val downloadUrl = manifest.resolveDownloadUrl(resolveConfiguredManifestUrl())
             val downloadResult = transport.downloadApk(
                 url = downloadUrl,
                 destinationFile = partialFile,

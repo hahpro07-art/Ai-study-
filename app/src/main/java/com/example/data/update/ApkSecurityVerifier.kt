@@ -29,9 +29,9 @@ sealed class ApkVerificationOutcome {
 /**
  * Cryptographic and package-identity verifier for ScholarAI in-app updates:
  * 1. Streaming SHA-256 digest computation and constant-time comparison against `update.json`.
- * 2. APK Signing Certificate verification against the currently installed application's signing key.
- * 3. Package name and downgrade protection check (`archive.versionCode >= installedVersionCode`).
- * 4. Optional asymmetric manifest signature verification (RSA / ECDSA SHA-256).
+ * 2. Pre-download and post-download APK Signing Certificate verification against the currently installed application's signing key.
+ * 3. Package name and downgrade protection check (`archive.versionCode > installedVersionCode`).
+ * 4. Asymmetric manifest digital signature verification (`SHA256withRSA` / `SHA256withECDSA`) over all security-critical manifest fields.
  */
 class ApkSecurityVerifier(
     private val installedCertDigestsProvider: ((Context) -> Set<String>)? = null,
@@ -88,6 +88,35 @@ class ApkSecurityVerifier(
             ApkVerificationOutcome.Failed(
                 category = UpdateErrorCategory.SHA256_MISMATCH,
                 reason = "SHA-256 mismatch: expected $cleanExpected, got $actualSha256."
+            )
+        }
+    }
+
+    /**
+     * Pre-download check: if `update.json` includes `signingCertSha256` (extracted by `apksigner` in GitHub Actions),
+     * verifies that it matches the currently installed application's signing certificate BEFORE downloading the APK.
+     * Prevents a Debug install from downloading an incompatible Release APK (or vice-versa).
+     */
+    fun verifyManifestSigningCertCompatibility(
+        context: Context,
+        manifest: UpdateManifest
+    ): ApkVerificationOutcome {
+        val manifestCert = manifest.signingCertSha256.trim().lowercase()
+        if (manifestCert.isEmpty()) {
+            // Post-download package archive verification will still enforce certificate match
+            return ApkVerificationOutcome.Verified
+        }
+        val installedDigests = installedCertDigestsProvider?.invoke(context)
+            ?: extractInstalledSigningCertDigests(context)
+        if (installedDigests.isEmpty()) {
+            return ApkVerificationOutcome.Verified
+        }
+        return if (manifestCert in installedDigests) {
+            ApkVerificationOutcome.Verified
+        } else {
+            ApkVerificationOutcome.Failed(
+                category = UpdateErrorCategory.APK_SIGNATURE_MISMATCH,
+                reason = "Update APK signing certificate ($manifestCert) is incompatible with the installed build (${manifest.buildType.ifEmpty { "channel mismatch" }})."
             )
         }
     }
@@ -161,8 +190,9 @@ class ApkSecurityVerifier(
     }
 
     /**
-     * Verifies optional asymmetric signature on `update.json` if a public key is configured.
-     * Supports standard X.509 SubjectPublicKeyInfo (RSA or EC) encoded in Base64.
+     * Verifies asymmetric digital signature (`SHA256withRSA` or `SHA256withECDSA`) on `update.json`
+     * over the full canonical manifest payload (`manifest.canonicalSigningPayload()`) when a
+     * public key (X.509 SubjectPublicKeyInfo in Base64) is configured.
      */
     fun verifyManifestSignature(
         manifest: UpdateManifest,
@@ -173,7 +203,7 @@ class ApkSecurityVerifier(
             .replace("-----END PUBLIC KEY-----", "")
             .replace("\\s+".toRegex(), "")
         if (cleanKey.isEmpty()) {
-            // No public key configured -> asymmetric manifest verification is optional
+            // No public key configured -> asymmetric manifest verification is not enabled
             return ApkVerificationOutcome.Verified
         }
         val sigBase64 = manifest.signature.trim()
