@@ -54,7 +54,6 @@ jobs:
       INPUT_RELEASE_NOTES: ${{ inputs.release_notes || '' }}
 
     steps:
-
       # 1. Checkout
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -165,7 +164,6 @@ jobs:
           fi
 
           mkdir -p "$HOME/.android"
-
           cp ./debug.keystore "$HOME/.android/debug.keystore"
 
           echo "Debug certificate:"
@@ -330,7 +328,6 @@ jobs:
           chmod 600 "$HOME/.config/rclone/rclone.conf"
 
           echo "Checking Google Drive connection..."
-
           rclone lsd gdrive:
 
       # 17. Upload APK to Google Drive
@@ -342,9 +339,7 @@ jobs:
           DRIVE_DIR="gdrive:ScholarAI Builds"
 
           ROLLBACK_APK_NAME="ScholarAI-${BUILD_TYPE}-run-${GITHUB_RUN_NUMBER}-${GITHUB_SHA:0:7}.apk"
-
           VERSIONED_APK_NAME="ScholarAI-${APK_VERSION_NAME}.apk"
-
           LATEST_NAME="ScholarAI-${BUILD_TYPE}-latest.apk"
 
           echo "Creating Drive folder..."
@@ -458,63 +453,71 @@ print(file_id)
           export MANIFEST_SIGNATURE
 
           python3 - <<'PY'
-import json
-import os
-import re
-import sys
+          import json
+          import os
+          import re
+          import sys
 
-version_code = int(os.environ["APK_VERSION_CODE"])
-version_name = os.environ["APK_VERSION_NAME"].strip()
-apk_file_id = os.environ["UPLOADED_APK_FILE_ID"].strip()
-apk_file_name = os.environ["UPLOADED_APK_FILE_NAME"].strip()
-sha256 = os.environ["APK_SHA256"].strip().lower()
-size_bytes = int(os.environ.get("APK_SIZE_BYTES", "0"))
+          version_code = int(os.environ["APK_VERSION_CODE"])
+          version_name = os.environ["APK_VERSION_NAME"].strip()
+          apk_file_id = os.environ["UPLOADED_APK_FILE_ID"].strip()
+          apk_file_name = os.environ["UPLOADED_APK_FILE_NAME"].strip()
+          sha256 = os.environ["APK_SHA256"].strip().lower()
+          size_bytes = int(os.environ.get("APK_SIZE_BYTES", "0"))
 
-mandatory_raw = os.environ.get("MANDATORY_UPDATE", "false").strip().lower()
-mandatory = mandatory_raw in ("true", "1", "yes")
+          mandatory_raw = os.environ.get("MANDATORY_UPDATE", "false").strip().lower()
+          mandatory = mandatory_raw in ("true", "1", "yes")
 
-min_supported = int(os.environ.get("MIN_SUPPORTED_VERSION", "1") or "1")
+          min_supported_raw = os.environ.get("MIN_SUPPORTED_VERSION", "1").strip()
 
-release_notes = os.environ.get("RELEASE_NOTES", "").strip()
-published_at = os.environ["PUBLISHED_AT"].strip()
-signature = os.environ.get("MANIFEST_SIGNATURE", "").strip()
+          if not min_supported_raw.isdigit():
+              sys.exit("Invalid minimum supported version.")
 
-if version_code < 1:
-    sys.exit("Invalid versionCode.")
+          min_supported = int(min_supported_raw)
 
-if not re.fullmatch(r"[0-9a-f]{64}", sha256):
-    sys.exit("Invalid SHA256.")
+          release_notes = os.environ.get("RELEASE_NOTES", "").strip()
+          published_at = os.environ["PUBLISHED_AT"].strip()
+          signature = os.environ.get("MANIFEST_SIGNATURE", "").strip()
 
-if not apk_file_id or not apk_file_name:
-    sys.exit("Missing APK Drive metadata.")
+          if version_code < 1:
+              sys.exit("Invalid versionCode.")
 
-if min_supported < 1:
-    sys.exit("Invalid minimum supported version.")
+          if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+              sys.exit("Invalid SHA256.")
 
-manifest = {
-    "versionCode": version_code,
-    "versionName": version_name,
-    "apkFileId": apk_file_id,
-    "apkFileName": apk_file_name,
-    "sha256": sha256,
-    "fileSizeBytes": size_bytes,
-    "downloadUrl": f"https://drive.google.com/uc?export=download&id={apk_file_id}",
-    "mandatory": mandatory,
-    "releaseNotes": release_notes,
-    "minimumSupportedVersion": min_supported,
-    "publishedAt": published_at
-}
+          if not apk_file_id or not apk_file_name:
+              sys.exit("Missing APK Drive metadata.")
 
-if signature:
-    manifest["signature"] = signature
+          if min_supported < 1:
+              sys.exit("Invalid minimum supported version.")
 
-with open("update.json", "w", encoding="utf-8") as f:
-    json.dump(manifest, f, ensure_ascii=False, indent=2)
-    f.write("\n")
+          if min_supported > version_code:
+              sys.exit("Minimum supported version cannot exceed this APK versionCode.")
 
-print("Manifest generated successfully.")
-print(json.dumps(manifest, ensure_ascii=False, indent=2))
-PY
+          manifest = {
+              "versionCode": version_code,
+              "versionName": version_name,
+              "apkFileId": apk_file_id,
+              "apkFileName": apk_file_name,
+              "sha256": sha256,
+              "fileSizeBytes": size_bytes,
+              "downloadUrl": f"https://drive.google.com/uc?export=download&id={apk_file_id}",
+              "mandatory": mandatory,
+              "releaseNotes": release_notes,
+              "minimumSupportedVersion": min_supported,
+              "publishedAt": published_at
+          }
+
+          if signature:
+              manifest["signature"] = signature
+
+          with open("update.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+
+          print("Manifest generated successfully.")
+          print(json.dumps(manifest, ensure_ascii=False, indent=2))
+          PY
 
           echo "Validating update.json..."
           python3 -m json.tool update.json > /dev/null
@@ -522,19 +525,12 @@ PY
           DRIVE_DIR="gdrive:ScholarAI Builds"
 
           echo "Uploading update.json..."
-
-          rclone copyto \
-            "update.json" \
-            "$DRIVE_DIR/update.json"
+          rclone copyto "update.json" "$DRIVE_DIR/update.json"
 
           echo "Uploading channel manifest..."
-
-          rclone copyto \
-            "update.json" \
-            "$DRIVE_DIR/update-${BUILD_TYPE}.json"
+          rclone copyto "update.json" "$DRIVE_DIR/update-${BUILD_TYPE}.json"
 
           echo "Verifying published manifest..."
-
           rclone cat "$DRIVE_DIR/update.json" \
             | python3 -m json.tool > /dev/null
 
