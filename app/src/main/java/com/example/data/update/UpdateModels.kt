@@ -136,6 +136,8 @@ data class UpdateUiState(
     val errorMessage: String? = null,
     val errorCategory: UpdateErrorCategory? = null,
     val lastCheckedAtMillis: Long = 0L,
+    val lastRemoteVersionCode: Int? = null,
+    val lastRemoteVersionName: String? = null,
     val configuredManifestEndpoint: String = "",
     val isDialogVisible: Boolean = false,
     val hasPartialResumableDownload: Boolean = false

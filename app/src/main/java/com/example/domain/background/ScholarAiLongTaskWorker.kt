@@ -170,6 +170,16 @@ class ScholarAiLongTaskWorker(
                         emitProgress(stage, frac, done, total)
                     }
                 )
+                BackgroundTaskType.DEEP_TEACH_ALL_FILE_TOPICS -> executeDeepTeachAllFileTopics(
+                    runtime = runtime,
+                    task = task,
+                    payload = payload,
+                    language = lang,
+                    selectedModel = selectedModel,
+                    onProgress = { stage, frac, done, total, force ->
+                        emitProgress(stage, frac, done, total, force = force)
+                    }
+                )
                 BackgroundTaskType.COMPLETE_PAGE_EXPLANATION -> executeCompletePageExplanation(
                     runtime = runtime,
                     task = task,
@@ -731,6 +741,171 @@ class ScholarAiLongTaskWorker(
             totalItems = 1,
             resultReferenceId = explanation.explanationId,
             preview = explanation.fullMarkdown.take(320)
+        )
+    }
+
+    private suspend fun executeDeepTeachAllFileTopics(
+        runtime: ScholarAiBackgroundRuntime,
+        task: BackgroundTaskEntity,
+        payload: JSONObject,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption,
+        onProgress: suspend (String, Float, Int, Int, Boolean) -> Unit
+    ): TaskCompletion {
+        val pdf = runtime.localDao.getPdfFileById(task.documentId)
+            ?: throw IllegalStateException(
+                if (language == AppLanguage.AR) "لم يتم العثور على الملف على الجهاز."
+                else "Document not found on disk."
+            )
+        val includeExternal = payload.optBoolean("includeExternalKnowledge", false)
+        val forceRegenerate = payload.optBoolean("forceRegenerate", false)
+
+        val filePages = runtime.localDao.getPagesForSubject(task.subjectId)
+            .filter { it.pdfFileId == pdf.id }
+            .sortedBy { it.pageNumber }
+
+        val activeMap = runtime.docIntelligenceDao.getKnowledgeMapForDocument(pdf.id)
+        val allDocTopics = if (activeMap != null) {
+            runtime.docIntelligenceDao.getTopicsForMap(activeMap.mapId)
+        } else {
+            runtime.docIntelligenceDao.getTopicsForDocument(pdf.id)
+        }
+        if (allDocTopics.isEmpty()) {
+            throw IllegalStateException(
+                if (language == AppLanguage.AR) {
+                    "لا توجد مواضيع مستخرجة لهذا الملف بعد. قم ببناء خريطة المعرفة أولاً."
+                } else {
+                    "No extracted topics found for this file yet. Build the Knowledge Map first."
+                }
+            )
+        }
+
+        val rootTopics = allDocTopics.filter { it.level == 0 || it.parentTopicId.isBlank() }
+        val targetTopics = (if (rootTopics.isNotEmpty()) rootTopics else allDocTopics)
+            .sortedBy { it.orderIndex }
+
+        val existingExplanations = runtime.docIntelligenceDao.getTopicExplanationsForDocument(pdf.id)
+            .filter { it.workflowType == "TOPIC" && it.fullMarkdown.isNotBlank() && it.modelUsed.isNotBlank() }
+
+        val pendingTopics = if (forceRegenerate) {
+            targetTopics
+        } else {
+            targetTopics.filterNot { topic ->
+                val cleanTitle = topic.title.trim()
+                existingExplanations.any { exp ->
+                    exp.topicId == topic.topicId ||
+                        (cleanTitle.isNotBlank() && exp.title.trim().equals(cleanTitle, ignoreCase = true))
+                }
+            }
+        }
+
+        if (pendingTopics.isEmpty()) {
+            val latestExpId = existingExplanations.firstOrNull()?.explanationId.orEmpty()
+            val summary = if (language == AppLanguage.AR) {
+                "جميع مواضيع الملف (${targetTopics.size}) مشروحة بالفعل بعمق."
+            } else {
+                "All ${targetTopics.size} topic(s) in this file already have deep explanations."
+            }
+            return TaskCompletion(
+                summaryStage = summary,
+                completedItems = targetTopics.size,
+                totalItems = targetTopics.size,
+                resultReferenceId = latestExpId
+            )
+        }
+
+        val total = pendingTopics.size
+        var succeededCount = 0
+        var failedCount = 0
+        var lastError: Exception? = null
+        var lastExplanation: com.example.data.local.TopicExplanationEntity? = null
+
+        for ((index, topic) in pendingTopics.withIndex()) {
+            currentCoroutineContext().ensureActive()
+            val latestTask = runtime.backgroundTaskDao.getTaskById(task.taskId)
+            if (latestTask?.status == BackgroundTaskStatus.CANCELLED || isStopped) {
+                throw CancellationException("Batch deep teaching cancelled by user")
+            }
+
+            val topicNumber = index + 1
+            val topicLabel = topic.title.trim().ifBlank {
+                if (language == AppLanguage.AR) "موضوع $topicNumber" else "Topic $topicNumber"
+            }
+            val startFrac = (0.04f + (index.toFloat() / total) * 0.94f).coerceIn(0.04f, 0.96f)
+            onProgress(
+                if (language == AppLanguage.AR) {
+                    "موضوع $topicNumber/$total: $topicLabel — جارٍ الشرح العميق..."
+                } else {
+                    "Topic $topicNumber/$total: $topicLabel — deep teaching..."
+                },
+                startFrac,
+                index,
+                total,
+                true
+            )
+
+            try {
+                val explanation = runtime.deepTopicTeachingEngine.teachTopicInExtremeDetail(
+                    pdfFile = pdf,
+                    pages = filePages,
+                    topicQuery = topicLabel,
+                    topicId = topic.topicId,
+                    language = language,
+                    userSelectedModel = selectedModel,
+                    includeExternalKnowledge = includeExternal,
+                    forceRegenerate = forceRegenerate,
+                    regenerationReason = "",
+                    onProgress = { p ->
+                        val innerFrac = (p.currentSection.toFloat() / p.totalSections.coerceAtLeast(1))
+                            .coerceIn(0f, 1f)
+                        val combinedFrac = (0.04f + ((index + innerFrac) / total) * 0.94f)
+                            .coerceIn(0.05f, 0.98f)
+                        val stage = if (language == AppLanguage.AR) {
+                            "موضوع $topicNumber/$total (${topicLabel.take(26)}): ${p.statusLabel}"
+                        } else {
+                            "Topic $topicNumber/$total (${topicLabel.take(26)}): ${p.statusLabel}"
+                        }
+                        kotlinx.coroutines.runBlocking {
+                            onProgress(stage, combinedFrac, topicNumber, total, false)
+                        }
+                    }
+                )
+                runCatching { runtime.hybridRepo.syncTopicExplanation(explanation) }
+                succeededCount++
+                lastExplanation = explanation
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Log.w(WORKER_TAG, "Batch deep teach failed on topic '${topic.title}' ($topicNumber/$total)", e)
+                failedCount++
+                lastError = e
+            }
+        }
+
+        if (succeededCount == 0 && lastError != null) {
+            throw lastError
+        }
+
+        val summary = if (language == AppLanguage.AR) {
+            if (failedCount == 0) {
+                "اكتمل الشرح العميق لجميع المواضيع ($succeededCount/$total) في ${pdf.displayName}"
+            } else {
+                "اكتمل شرح $succeededCount من $total موضوع (تعذر شرح $failedCount)"
+            }
+        } else {
+            if (failedCount == 0) {
+                "Deeply explained all $succeededCount/$total topics in ${pdf.displayName}"
+            } else {
+                "Explained $succeededCount of $total topics ($failedCount failed)"
+            }
+        }
+
+        return TaskCompletion(
+            summaryStage = summary,
+            completedItems = succeededCount,
+            totalItems = total,
+            resultReferenceId = lastExplanation?.explanationId.orEmpty(),
+            preview = lastExplanation?.fullMarkdown?.take(320).orEmpty()
         )
     }
 

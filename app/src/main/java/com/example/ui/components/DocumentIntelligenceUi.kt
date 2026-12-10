@@ -153,6 +153,7 @@ fun InteractiveKnowledgeMapSection(
     onCancelIndexing: () -> Unit,
     onCancelTeaching: () -> Unit = {},
     onTeachTopic: (topicQuery: String, topicId: String?, pdfFileId: String?, forceRegenerate: Boolean) -> Unit,
+    onTeachAllFileTopics: (pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _ -> },
     onExplainCurrentPage: (pageNumber: Int, pdfFileId: String?) -> Unit,
     onOpenCachedExplanation: (String) -> Unit,
     onJumpToPage: (documentId: String, pageNumber: Int) -> Unit,
@@ -162,6 +163,7 @@ fun InteractiveKnowledgeMapSection(
 ) {
     val isAr = language == AppLanguage.AR
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var showAllSavedExplanations by rememberSaveable { mutableStateOf(false) }
     val expandedTopicIds = remember { mutableStateMapOf<String, Boolean>() }
     var localSelectedFileId by rememberSaveable(selectedPdfFileId) { mutableStateOf(selectedPdfFileId) }
 
@@ -199,6 +201,17 @@ fun InteractiveKnowledgeMapSection(
     val rootTopics = remember(activeTopics, searchQuery) {
         if (searchQuery.isNotBlank()) activeTopics
         else activeTopics.filter { it.level == 0 || it.parentTopicId.isBlank() }
+    }
+    val allFileBatchTopics = remember(state.knowledgeTopics, state.knowledgeMaps, activeFile?.id) {
+        val scoped = state.topicsForDocument(activeFile?.id)
+        val roots = scoped.filter { it.level == 0 || it.parentTopicId.isBlank() }
+        (if (roots.isNotEmpty()) roots else scoped).sortedBy { it.orderIndex }
+    }
+    val unexplainedBatchTopicCount = remember(allFileBatchTopics, activeDocExplanations, activeFile?.id) {
+        val docId = activeFile?.id ?: return@remember 0
+        allFileBatchTopics.count { topic ->
+            state.savedExplanationForTopic(docId, topic.topicId, topic.title) == null
+        }
     }
 
     LazyColumn(
@@ -336,10 +349,22 @@ fun InteractiveKnowledgeMapSection(
                             }
                         }
                         if (prog != null && prog.totalSections > 1) {
-                            LinearProgressIndicator(
-                                progress = { (prog.currentSection.toFloat() / prog.totalSections.coerceAtLeast(1)).coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                LinearProgressIndicator(
+                                    progress = { (prog.currentSection.toFloat() / prog.totalSections.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "${prog.currentSection}/${prog.totalSections}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
                         }
                     }
                 }
@@ -408,6 +433,50 @@ fun InteractiveKnowledgeMapSection(
                                     )
                                 }
                             }
+                            if (activeFile != null && allFileBatchTopics.isNotEmpty()) {
+                                val totalTopicsCount = allFileBatchTopics.size
+                                val alreadyExplainedCount = (totalTopicsCount - unexplainedBatchTopicCount).coerceAtLeast(0)
+                                if (unexplainedBatchTopicCount > 0) {
+                                    Button(
+                                        onClick = { onTeachAllFileTopics(activeFile.id, false) },
+                                        enabled = !state.isTeachingTopic && !state.isIndexing,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.testTag("teach_all_file_topics_button")
+                                    ) {
+                                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            if (isAr) {
+                                                if (alreadyExplainedCount == 0) {
+                                                    "شرح كل مواضيع الملف بعمق ($totalTopicsCount)"
+                                                } else {
+                                                    "إكمال شرح باقي المواضيع ($unexplainedBatchTopicCount/$totalTopicsCount)"
+                                                }
+                                            } else {
+                                                if (alreadyExplainedCount == 0) {
+                                                    "Deep Explain All Topics ($totalTopicsCount)"
+                                                } else {
+                                                    "Explain Remaining Topics ($unexplainedBatchTopicCount/$totalTopicsCount)"
+                                                }
+                                            }
+                                        )
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = { onTeachAllFileTopics(activeFile.id, true) },
+                                        enabled = !state.isTeachingTopic && !state.isIndexing,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.testTag("reexplain_all_file_topics_button")
+                                    ) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            if (isAr) "إعادة شرح كل المواضيع ($totalTopicsCount)"
+                                            else "Re-explain All Topics ($totalTopicsCount)"
+                                        )
+                                    }
+                                }
+                            }
                             if (activeFile != null) {
                                 FilledTonalButton(
                                     onClick = { onExplainCurrentPage(currentPageNumber, activeFile.id) },
@@ -466,11 +535,16 @@ fun InteractiveKnowledgeMapSection(
                             fontWeight = FontWeight.Bold
                         )
                     }
+                    val displayedExplanations = if (showAllSavedExplanations || activeDocExplanations.size <= 10) {
+                        activeDocExplanations
+                    } else {
+                        activeDocExplanations.take(10)
+                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        activeDocExplanations.take(10).forEach { exp ->
+                        displayedExplanations.forEach { exp ->
                             val hasStopPoint = state.learningProgressByExplanationId.containsKey(exp.explanationId)
                             val versionTag = if (exp.totalVersions > 1) " • v${exp.versionNumber}" else ""
                             FilterChip(
@@ -493,6 +567,21 @@ fun InteractiveKnowledgeMapSection(
                                     )
                                 },
                                 modifier = Modifier.testTag("cached_explanation_chip_${exp.explanationId}")
+                            )
+                        }
+                    }
+                    if (activeDocExplanations.size > 10) {
+                        TextButton(
+                            onClick = { showAllSavedExplanations = !showAllSavedExplanations },
+                            modifier = Modifier.testTag("toggle_all_saved_explanations_button")
+                        ) {
+                            Text(
+                                if (showAllSavedExplanations) {
+                                    if (isAr) "عرض أقل" else "Show less"
+                                } else {
+                                    if (isAr) "عرض جميع الشروحات (${activeDocExplanations.size})"
+                                    else "Show all explanations (${activeDocExplanations.size})"
+                                }
                             )
                         }
                     }

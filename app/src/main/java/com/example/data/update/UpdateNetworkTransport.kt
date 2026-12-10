@@ -82,7 +82,13 @@ class DefaultHttpUpdateNetworkTransport(
             )
         }
 
-        executeFetchManifest(cleanUrl, allowDriveConfirmationRetry = true)
+        val cacheBustedUrl = appendCacheBuster(cleanUrl)
+        executeFetchManifest(cacheBustedUrl, allowDriveConfirmationRetry = true)
+    }
+
+    private fun appendCacheBuster(rawUrl: String): String {
+        val separator = if (rawUrl.contains("?")) "&" else "?"
+        return "${rawUrl}${separator}_ts=${System.currentTimeMillis()}"
     }
 
     private suspend fun executeFetchManifest(
@@ -355,6 +361,8 @@ class DefaultHttpUpdateNetworkTransport(
         conn.readTimeout = readTimeoutMs
         conn.instanceFollowRedirects = true
         conn.useCaches = false
+        conn.setRequestProperty("Cache-Control", "no-cache, no-store, max-age=0")
+        conn.setRequestProperty("Pragma", "no-cache")
         conn.setRequestProperty("User-Agent", "ScholarAI-Android-AutoUpdater/1.0")
         return conn
     }

@@ -607,6 +607,7 @@ class StudyAppViewModel(
                 }
                 val activeTeachTask = subjectActiveTasks.firstOrNull {
                     it.taskType == com.example.data.local.BackgroundTaskType.DEEP_TOPIC_TEACHING ||
+                        it.taskType == com.example.data.local.BackgroundTaskType.DEEP_TEACH_ALL_FILE_TOPICS ||
                         it.taskType == com.example.data.local.BackgroundTaskType.COMPLETE_PAGE_EXPLANATION
                 }
                 val effectiveIndexProgress = state.indexingProgress ?: (activeIndexTask ?: activeIncrementalTask)?.let { t ->
@@ -7534,6 +7535,7 @@ class StudyAppViewModel(
             val activeTeachTasks = backgroundTasks.value.filter {
                 it.isActive && (
                     it.taskType == com.example.data.local.BackgroundTaskType.DEEP_TOPIC_TEACHING ||
+                        it.taskType == com.example.data.local.BackgroundTaskType.DEEP_TEACH_ALL_FILE_TOPICS ||
                         it.taskType == com.example.data.local.BackgroundTaskType.COMPLETE_PAGE_EXPLANATION
                     )
             }
@@ -7709,6 +7711,199 @@ class StudyAppViewModel(
                             e,
                             fallbackAr = "تعذّر توليد الشرح الأكاديمي العميق للموضوع.",
                             fallbackEn = "Could not generate the deep academic topic explanation."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Batch Deep Teaching: sequentially explains EVERY extracted topic of the target file in
+     * extreme detail, skipping already-explained topics unless [forceRegenerate] is true so
+     * students can press one button instead of clicking each topic manually.
+     */
+    fun teachAllTopicsInFileDeeply(
+        pdfFileId: String? = null,
+        forceRegenerate: Boolean = false
+    ) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val engine = deepTopicTeachingEngine ?: return
+        val lang = preferences.value.language
+
+        val bgCtx = appContext
+        if (bgCtx != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                val allFiles = localDao.getPdfFiles(subjectId)
+                val targetFile = allFiles.firstOrNull { it.id == (pdfFileId ?: _workspace.value.scopeFileId ?: _workspace.value.selectedPdfFileId) }
+                    ?: allFiles.firstOrNull()
+                    ?: return@launch
+
+                val activeMap = docIntelligenceDao?.getKnowledgeMapForDocument(targetFile.id)
+                val allTopics = if (activeMap != null) {
+                    docIntelligenceDao?.getTopicsForMap(activeMap.mapId).orEmpty()
+                } else {
+                    docIntelligenceDao?.getTopicsForDocument(targetFile.id).orEmpty()
+                }
+                if (allTopics.isEmpty()) {
+                    _docIntelControl.update {
+                        it.copy(
+                            teachingError = if (lang == AppLanguage.AR) {
+                                "لا توجد مواضيع مستخرجة لهذا الملف بعد. اضغط «بناء خريطة المعرفة» أولاً."
+                            } else {
+                                "No extracted topics found yet. Build the Knowledge Map first."
+                            }
+                        )
+                    }
+                    return@launch
+                }
+
+                val rootTopics = allTopics.filter { it.level == 0 || it.parentTopicId.isBlank() }
+                val targetTopics = (if (rootTopics.isNotEmpty()) rootTopics else allTopics)
+                    .sortedBy { it.orderIndex }
+                val existing = docIntelligenceDao?.getTopicExplanationsForDocument(targetFile.id)
+                    .orEmpty()
+                    .filter { it.workflowType == "TOPIC" && it.fullMarkdown.isNotBlank() && it.modelUsed.isNotBlank() }
+                val pendingCount = if (forceRegenerate) {
+                    targetTopics.size
+                } else {
+                    targetTopics.count { topic ->
+                        val cleanTitle = topic.title.trim()
+                        existing.none { exp ->
+                            exp.topicId == topic.topicId ||
+                                (cleanTitle.isNotBlank() && exp.title.trim().equals(cleanTitle, ignoreCase = true))
+                        }
+                    }
+                }
+                val effectiveTotal = pendingCount.coerceAtLeast(1)
+
+                _docIntelControl.update { it.copy(teachingError = null, selectedVersionNumber = null) }
+                val payload = org.json.JSONObject().apply {
+                    put("languageCode", lang.code)
+                    put("modelId", preferences.value.selectedModel.modelId)
+                    put("includeExternalKnowledge", _docIntelControl.value.includeExternalKnowledge)
+                    put("forceRegenerate", forceRegenerate)
+                }
+                com.example.domain.background.BackgroundTaskCoordinator.enqueueOrAttachTask(
+                    context = bgCtx,
+                    request = com.example.domain.background.BackgroundTaskRequest(
+                        ownerUserId = backgroundOwnerUserId,
+                        taskType = com.example.data.local.BackgroundTaskType.DEEP_TEACH_ALL_FILE_TOPICS,
+                        subjectId = subjectId,
+                        documentId = targetFile.id,
+                        documentName = targetFile.displayName,
+                        scopeKey = "all_topics_${targetFile.id}",
+                        titleAr = if (forceRegenerate) {
+                            "إعادة شرح كل مواضيع: ${targetFile.displayName}"
+                        } else {
+                            "شرح كل مواضيع الملف بعمق ($effectiveTotal)"
+                        },
+                        titleEn = if (forceRegenerate) {
+                            "Re-explain all topics: ${targetFile.displayName}"
+                        } else {
+                            "Deep Explain All Topics ($effectiveTotal)"
+                        },
+                        initialStageAr = "جارٍ التحضير لشرح $effectiveTotal موضوعاً على حدة بعمق...",
+                        initialStageEn = "Preparing to deeply explain $effectiveTotal topic(s) individually...",
+                        payloadJson = payload.toString(),
+                        totalItems = effectiveTotal,
+                        requiresNetwork = true
+                    ),
+                    language = lang
+                )
+            }
+            return
+        }
+
+        // Fallback path when appContext == null (unit tests)
+        deepTopicTeachingJob?.cancel()
+        deepTopicTeachingJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val allFiles = localDao.getPdfFiles(subjectId)
+                val targetFile = allFiles.firstOrNull { it.id == (pdfFileId ?: _workspace.value.scopeFileId ?: _workspace.value.selectedPdfFileId) }
+                    ?: allFiles.firstOrNull()
+                    ?: return@launch
+                val filePages = localDao.getPagesForSubject(subjectId).filter { it.pdfFileId == targetFile.id }
+                val activeMap = docIntelligenceDao?.getKnowledgeMapForDocument(targetFile.id)
+                val allTopics = if (activeMap != null) {
+                    docIntelligenceDao?.getTopicsForMap(activeMap.mapId).orEmpty()
+                } else {
+                    docIntelligenceDao?.getTopicsForDocument(targetFile.id).orEmpty()
+                }
+                val rootTopics = allTopics.filter { it.level == 0 || it.parentTopicId.isBlank() }
+                val targetTopics = (if (rootTopics.isNotEmpty()) rootTopics else allTopics).sortedBy { it.orderIndex }
+                if (targetTopics.isEmpty()) return@launch
+
+                val existing = docIntelligenceDao?.getTopicExplanationsForDocument(targetFile.id)
+                    .orEmpty()
+                    .filter { it.workflowType == "TOPIC" && it.fullMarkdown.isNotBlank() && it.modelUsed.isNotBlank() }
+                val pendingTopics = if (forceRegenerate) {
+                    targetTopics
+                } else {
+                    targetTopics.filterNot { topic ->
+                        existing.any { exp ->
+                            exp.topicId == topic.topicId ||
+                                exp.title.trim().equals(topic.title.trim(), ignoreCase = true)
+                        }
+                    }
+                }
+                if (pendingTopics.isEmpty()) return@launch
+
+                _docIntelControl.update {
+                    it.copy(isTeachingTopic = true, teachingError = null, selectedVersionNumber = null)
+                }
+
+                var lastExplanation: com.example.data.local.TopicExplanationEntity? = null
+                pendingTopics.forEachIndexed { idx, topic ->
+                    _docIntelControl.update {
+                        it.copy(
+                            teachingProgress = com.example.domain.intelligence.DeepTeachingProgress(
+                                topicTitle = topic.title,
+                                currentSection = idx + 1,
+                                totalSections = pendingTopics.size,
+                                statusLabel = if (lang == AppLanguage.AR) {
+                                    "موضوع ${idx + 1}/${pendingTopics.size}: ${topic.title}"
+                                } else {
+                                    "Topic ${idx + 1}/${pendingTopics.size}: ${topic.title}"
+                                }
+                            )
+                        )
+                    }
+                    val explanation = engine.teachTopicInExtremeDetail(
+                        pdfFile = targetFile,
+                        pages = filePages,
+                        topicQuery = topic.title,
+                        topicId = topic.topicId,
+                        language = lang,
+                        userSelectedModel = preferences.value.selectedModel,
+                        includeExternalKnowledge = _docIntelControl.value.includeExternalKnowledge,
+                        forceRegenerate = forceRegenerate
+                    )
+                    runCatching { cloudRepo.syncTopicExplanation(explanation) }
+                    lastExplanation = explanation
+                }
+
+                _docIntelControl.update {
+                    it.copy(
+                        isTeachingTopic = false,
+                        teachingProgress = null,
+                        activeExplanationId = lastExplanation?.explanationId ?: it.activeExplanationId,
+                        activeExplanationOverride = lastExplanation ?: it.activeExplanationOverride
+                    )
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                _docIntelControl.update { it.copy(isTeachingTopic = false, teachingProgress = null) }
+                throw ce
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Batch Deep Topic Teaching failed", e)
+                _docIntelControl.update {
+                    it.copy(
+                        isTeachingTopic = false,
+                        teachingProgress = null,
+                        teachingError = formatDetailedError(
+                            e,
+                            fallbackAr = "تعذّر إكمال الشرح العميق لجميع مواضيع الملف.",
+                            fallbackEn = "Could not complete deep explanation for all file topics."
                         )
                     )
                 }
@@ -8178,6 +8373,7 @@ class StudyAppViewModel(
             selectStudyMode(StudyMode.fromKey(resultReferenceId))
         } else if (resultReferenceId.isNotBlank() &&
             (taskType == com.example.data.local.BackgroundTaskType.DEEP_TOPIC_TEACHING ||
+                taskType == com.example.data.local.BackgroundTaskType.DEEP_TEACH_ALL_FILE_TOPICS ||
                 taskType == com.example.data.local.BackgroundTaskType.COMPLETE_PAGE_EXPLANATION ||
                 taskType == com.example.data.local.BackgroundTaskType.INCREMENTAL_KB_PAGES)
         ) {

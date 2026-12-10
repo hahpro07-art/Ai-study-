@@ -402,12 +402,23 @@ fun SettingsScreen(
                             // Status or Error Feedback Line
                             when (updateUiState.stage) {
                                 UpdateProcessStage.UP_TO_DATE -> {
-                                    Text(
-                                        text = if (isAr) {
+                                    val remoteVc = updateUiState.lastRemoteVersionCode
+                                    val remoteVn = updateUiState.lastRemoteVersionName
+                                    val upToDateMsg = if (remoteVc != null && !remoteVn.isNullOrBlank()) {
+                                        if (isAr) {
+                                            "أنت تستخدم أحدث إصدار (المثبت: v${updateUiState.installedVersionName} #${updateUiState.installedVersionCode} • المتاح في الرابط: v$remoteVn #$remoteVc)."
+                                        } else {
+                                            "You are running the latest version (Installed: v${updateUiState.installedVersionName} #${updateUiState.installedVersionCode} • Remote: v$remoteVn #$remoteVc)."
+                                        }
+                                    } else {
+                                        if (isAr) {
                                             "أنت تستخدم أحدث إصدار من ScholarAI."
                                         } else {
                                             "You are running the latest version of ScholarAI."
-                                        },
+                                        }
+                                    }
+                                    Text(
+                                        text = upToDateMsg,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )

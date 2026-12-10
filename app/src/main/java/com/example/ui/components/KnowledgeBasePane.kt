@@ -224,6 +224,7 @@ fun KnowledgeBasePane(
     onCancelKnowledgeMapIndexing: () -> Unit = {},
     onCancelTopicTeaching: () -> Unit = {},
     onTeachTopicDeeply: (topicQuery: String, topicId: String?, pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _, _, _ -> },
+    onTeachAllFileTopics: (pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _ -> },
     onExplainPageCompletely: (pageNumber: Int, pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _, _ -> },
     onOpenCachedExplanation: (String) -> Unit = {},
     onDismissActiveExplanation: () -> Unit = {},
@@ -383,6 +384,7 @@ fun KnowledgeBasePane(
                 onCancelIndexing = onCancelKnowledgeMapIndexing,
                 onCancelTeaching = onCancelTopicTeaching,
                 onTeachTopic = onTeachTopicDeeply,
+                onTeachAllFileTopics = onTeachAllFileTopics,
                 onExplainCurrentPage = { page, fileId -> onExplainPageCompletely(page, fileId, false) },
                 onOpenCachedExplanation = onOpenCachedExplanation,
                 onJumpToPage = { docId, page ->

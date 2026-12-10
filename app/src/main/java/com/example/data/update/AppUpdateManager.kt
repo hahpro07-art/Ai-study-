@@ -291,6 +291,8 @@ class AppUpdateManager(
                                 availableManifest = null,
                                 isMandatory = false,
                                 lastCheckedAtMillis = now,
+                                lastRemoteVersionCode = manifest.versionCode,
+                                lastRemoteVersionName = manifest.versionName,
                                 isDialogVisible = false,
                                 errorMessage = null,
                                 errorCategory = null
@@ -329,6 +331,8 @@ class AppUpdateManager(
                                 totalBytes = manifest.fileSizeBytes,
                                 hasPartialResumableDownload = hasPartial,
                                 lastCheckedAtMillis = now,
+                                lastRemoteVersionCode = manifest.versionCode,
+                                lastRemoteVersionName = manifest.versionName,
                                 isDialogVisible = false
                             )
                         }
@@ -350,6 +354,8 @@ class AppUpdateManager(
                             totalBytes = manifest.fileSizeBytes,
                             hasPartialResumableDownload = hasPartial,
                             lastCheckedAtMillis = now,
+                            lastRemoteVersionCode = manifest.versionCode,
+                            lastRemoteVersionName = manifest.versionName,
                             isDialogVisible = !suppressAutoDialog,
                             errorMessage = null,
                             errorCategory = null

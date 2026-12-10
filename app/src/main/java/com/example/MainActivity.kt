@@ -1250,6 +1250,12 @@ private fun StudyAppShell(
                     forceRegenerate = force
                 )
             },
+            onTeachAllFileTopics = { fileId, force ->
+                viewModel.teachAllTopicsInFileDeeply(
+                    pdfFileId = fileId,
+                    forceRegenerate = force
+                )
+            },
             onExplainPageCompletely = { pageNum, fileId, force ->
                 viewModel.explainPageCompletely(
                     pageNumber = pageNum,
