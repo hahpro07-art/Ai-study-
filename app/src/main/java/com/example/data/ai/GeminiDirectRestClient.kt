@@ -414,7 +414,7 @@ object GeminiDirectRestClient {
             }
         }
 
-        return Result.failure(studioFailure ?: IllegalStateException("API key verification failed"))
+        return Result.failure(studioFailure)
     }
 
     private val VERTEX_EXPRESS_EXTRA_PROBE_MODELS = listOf(

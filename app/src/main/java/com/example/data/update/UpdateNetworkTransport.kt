@@ -64,6 +64,14 @@ class DefaultHttpUpdateNetworkTransport(
 
     override suspend fun fetchManifest(url: String): ManifestTransportResult = withContext(Dispatchers.IO) {
         val cleanUrl = url.trim()
+        if (cleanUrl.contains("drive.google.com/drive/", ignoreCase = true) &&
+            cleanUrl.contains("/folders/", ignoreCase = true)
+        ) {
+            return@withContext ManifestTransportResult.Failure(
+                category = UpdateErrorCategory.INVALID_DRIVE_FILE_ID,
+                message = "هذا رابط مجلد Google Drive وليس رابط ملف update.json. افتح المجلد، انسخ رابط مشاركة ملف update.json نفسه (مع صلاحية أي شخص لديه الرابط: عارض) والصقه هنا. / Folder links cannot be read directly; paste the share link of the update.json file itself."
+            )
+        }
         if (!cleanUrl.startsWith("https://", ignoreCase = true) &&
             !cleanUrl.startsWith("http://127.0.0.1") &&
             !cleanUrl.startsWith("http://localhost")
@@ -74,13 +82,56 @@ class DefaultHttpUpdateNetworkTransport(
             )
         }
 
+        executeFetchManifest(cleanUrl, allowDriveConfirmationRetry = true)
+    }
+
+    private suspend fun executeFetchManifest(
+        targetUrl: String,
+        allowDriveConfirmationRetry: Boolean
+    ): ManifestTransportResult {
         var conn: HttpURLConnection? = null
-        try {
-            conn = openConfiguredConnection(cleanUrl)
+        return try {
+            conn = openConfiguredConnection(targetUrl)
             conn.setRequestProperty("Accept", "application/json, text/plain, */*")
             val code = conn.responseCode
+            val finalUrl = runCatching { conn.url?.toString().orEmpty() }.getOrDefault("")
+            val contentType = conn.contentType.orEmpty().lowercase()
+
             if (code in 200..299) {
                 val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val trimmedBody = body.trimStart()
+                val looksLikeHtml = contentType.contains("text/html") ||
+                    trimmedBody.startsWith("<!DOCTYPE", ignoreCase = true) ||
+                    trimmedBody.startsWith("<html", ignoreCase = true)
+
+                if (looksLikeHtml) {
+                    if (allowDriveConfirmationRetry) {
+                        val confirmedUrl = extractGoogleDriveConfirmedDownloadUrl(body, targetUrl)
+                        if (!confirmedUrl.isNullOrBlank() && confirmedUrl != targetUrl) {
+                            conn.disconnect()
+                            conn = null
+                            return executeFetchManifest(confirmedUrl, allowDriveConfirmationRetry = false)
+                        }
+                    }
+
+                    val isGoogleLoginPage = finalUrl.contains("accounts.google.com", ignoreCase = true) ||
+                        body.contains("accounts.google.com/ServiceLogin", ignoreCase = true) ||
+                        body.contains("Sign in - Google Accounts", ignoreCase = true) ||
+                        body.contains("تسجيل الدخول", ignoreCase = true)
+
+                    val diagnosticMsg = if (isGoogleLoginPage) {
+                        "ملف update.json على Google Drive خاص ويتطلب تسجيل الدخول. افتح إعدادات مشاركة الملف في Drive واجعله «أي شخص لديه الرابط ← عارض» (Anyone with the link - Viewer)، أو استخدم رابط Cloudflare Worker. / Google Drive file is private (returned sign-in page)."
+                    } else {
+                        "الرابط أعاد صفحة ويب HTML بدلاً من ملف update.json الخام. تأكد من لصق رابط ملف update.json نفسه (وليس رابط المجلد) ومن مشاركته كـ «أي شخص لديه الرابط». / Endpoint returned an HTML page instead of raw JSON."
+                    }
+
+                    return ManifestTransportResult.Failure(
+                        category = UpdateErrorCategory.INVALID_MANIFEST,
+                        message = diagnosticMsg,
+                        httpStatusCode = code
+                    )
+                }
+
                 ManifestTransportResult.Success(rawJson = body, httpStatusCode = code)
             } else {
                 val errCategory = classifyHttpStatus(code)

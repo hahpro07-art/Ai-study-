@@ -939,18 +939,61 @@ class AppUpdateManager(
         }
     }
 
-    private fun normalizeEndpointOrDriveIdToUrl(input: String): String {
+    internal fun normalizeEndpointOrDriveIdToUrl(input: String): String {
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return ""
+
+        // Detect Google Drive folder links (cannot be read directly as update.json)
+        if (trimmed.contains("drive.google.com/drive/", ignoreCase = true) &&
+            trimmed.contains("/folders/", ignoreCase = true)
+        ) {
+            return trimmed
+        }
+
+        // Convert Google Drive file viewer/share links to direct raw download URL:
+        // e.g. https://drive.google.com/file/d/<FILE_ID>/view?usp=sharing
+        val driveFilePathMatch = Regex(
+            """https?://drive\.google\.com/file/d/([A-Za-z0-9_\-]{10,128})(?:/[^?\s]*)?(?:\?.*)?$""",
+            RegexOption.IGNORE_CASE
+        ).find(trimmed)
+        if (driveFilePathMatch != null) {
+            val fileId = driveFilePathMatch.groupValues[1]
+            return "https://drive.usercontent.google.com/download?id=$fileId&export=download&confirm=t"
+        }
+
+        // Convert Google Drive open/uc query links to direct raw download URL:
+        // e.g. https://drive.google.com/open?id=<FILE_ID> or https://drive.google.com/uc?export=download&id=<FILE_ID>
+        if (trimmed.contains("drive.google.com/", ignoreCase = true)) {
+            val idParamMatch = Regex("""[?&]id=([A-Za-z0-9_\-]{10,128})""").find(trimmed)
+            if (idParamMatch != null) {
+                val fileId = idParamMatch.groupValues[1]
+                return "https://drive.usercontent.google.com/download?id=$fileId&export=download&confirm=t"
+            }
+        }
+
+        // Convert GitHub blob links to raw.githubusercontent.com
+        val githubBlobMatch = Regex(
+            """^https://github\.com/([^/]+)/([^/]+)/blob/(.+)$""",
+            RegexOption.IGNORE_CASE
+        ).find(trimmed)
+        if (githubBlobMatch != null) {
+            val owner = githubBlobMatch.groupValues[1]
+            val repo = githubBlobMatch.groupValues[2]
+            val rest = githubBlobMatch.groupValues[3]
+            return "https://raw.githubusercontent.com/$owner/$repo/$rest"
+        }
+
         if (trimmed.startsWith("https://", ignoreCase = true) ||
             trimmed.startsWith("http://127.0.0.1") ||
             trimmed.startsWith("http://localhost")
         ) {
             return trimmed
         }
+
         if (UpdateManifestValidator.isValidDriveFileId(trimmed)) {
-            return "https://drive.google.com/uc?export=download&confirm=t&id=$trimmed"
+            return "https://drive.usercontent.google.com/download?id=$trimmed&export=download&confirm=t"
         }
+
         return ""
     }
 

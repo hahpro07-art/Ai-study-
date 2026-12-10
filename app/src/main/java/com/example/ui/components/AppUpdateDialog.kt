@@ -671,11 +671,14 @@ fun ConfigureUpdateEndpointDialog(
                     )
                 }
 
+                val isDriveFolderLink = inputText.contains("drive.google.com/drive/", ignoreCase = true) &&
+                    inputText.contains("/folders/", ignoreCase = true)
+
                 Text(
                     text = if (isAr) {
-                        "أدخل رابط HTTPS لملف update.json أو معرّف الملف (Google Drive File ID) لملف update.json الذي ينشئه GitHub Actions في مجلد ScholarAI Builds."
+                        "الصق رابط مشاركة ملف update.json من Google Drive (مثل drive.google.com/file/d/.../view) أو معرّف الملف (File ID) أو رابط Cloudflare Worker. سيتم تحويل رابط Drive تلقائياً للتنزيل المباشر — تأكد من مشاركة الملف كـ «أي شخص لديه الرابط ← عارض» وليس رابط المجلد."
                     } else {
-                        "Enter the HTTPS URL for update.json or the Google Drive File ID of update.json published by GitHub Actions in 'ScholarAI Builds'."
+                        "Paste the Google Drive share link of the update.json file (e.g. drive.google.com/file/d/.../view), its Drive File ID, or your Cloudflare Worker /v1/update/manifest URL. Drive file links are auto-converted for raw download — ensure the file (not a folder) is shared as 'Anyone with the link (Viewer)'."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -684,11 +687,24 @@ fun ConfigureUpdateEndpointDialog(
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
+                    isError = isDriveFolderLink,
                     label = {
                         Text(
-                            if (isAr) "رابط HTTPS أو Google Drive File ID" else "HTTPS URL or Drive File ID"
+                            if (isAr) "رابط ملف update.json أو File ID" else "update.json URL or Drive File ID"
                         )
                     },
+                    supportingText = if (isDriveFolderLink) {
+                        {
+                            Text(
+                                text = if (isAr) {
+                                    "هذا رابط مجلد Drive وليس رابط ملف update.json. افتح المجلد وانسخ رابط ملف update.json نفسه."
+                                } else {
+                                    "This is a Drive folder link. Open the folder and copy the share link of update.json itself."
+                                },
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    } else null,
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -709,6 +725,7 @@ fun ConfigureUpdateEndpointDialog(
                             onSaveEndpoint(inputText.trim())
                             onDismiss()
                         },
+                        enabled = !isDriveFolderLink,
                         modifier = Modifier.testTag("save_update_endpoint_button")
                     ) {
                         Text(if (isAr) "حفظ" else "Save")

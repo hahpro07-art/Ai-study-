@@ -742,8 +742,8 @@ object ExternalAiProvidersClient {
                             }
                         }
 
-                        if (streamEmbeddedError != null) {
-                            val embedded = streamEmbeddedError!!
+                        val embedded = streamEmbeddedError
+                        if (embedded != null) {
                             if (emittedAny && accumulated.isNotBlank()) {
                                 throw AiStreamingInterruptedException(
                                     partialText = accumulated.toString(),

@@ -188,6 +188,14 @@ object UpdateManifestValidator {
                 reason = "Update manifest JSON is empty."
             )
         }
+        if (trimmed.startsWith("<!DOCTYPE", ignoreCase = true) ||
+            trimmed.startsWith("<html", ignoreCase = true)
+        ) {
+            return ManifestParseResult.Invalid(
+                category = UpdateErrorCategory.INVALID_MANIFEST,
+                reason = "الرابط أعاد صفحة HTML بدلاً من ملف update.json الخام. تأكد من استخدام رابط ملف update.json المباشر (وليس رابط المجلد) وجعل صلاحيته «أي شخص لديه الرابط ← عارض». / Endpoint returned an HTML page instead of raw update.json."
+            )
+        }
         val obj = try {
             JSONObject(trimmed)
         } catch (e: Exception) {

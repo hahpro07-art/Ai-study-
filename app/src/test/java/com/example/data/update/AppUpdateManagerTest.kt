@@ -795,6 +795,45 @@ class AppUpdateManagerTest {
         )
     }
 
+    // -------------------------------------------------------------------------
+    // Scenario 16: Google Drive share link auto-conversion (/file/d/<ID>/view -> raw download) & HTML detection
+    // -------------------------------------------------------------------------
+    @Test
+    fun scenario16_googleDriveShareLinkNormalizationAndHtmlDetection() = runBlocking {
+        val manager = AppUpdateManager(
+            appContext = context,
+            transport = FakeUpdateTransport(ManifestTransportResult.Success(buildValidManifestJson())),
+            installedVersionCodeOverride = 1
+        )
+
+        val expectedRaw = "https://drive.usercontent.google.com/download?id=$validDriveFileId&export=download&confirm=t"
+
+        // 1. Standard Drive share link (/file/d/<ID>/view?usp=sharing) -> converted automatically
+        assertEquals(
+            expectedRaw,
+            manager.normalizeEndpointOrDriveIdToUrl("https://drive.google.com/file/d/$validDriveFileId/view?usp=sharing")
+        )
+        // 2. Drive open?id= link -> converted automatically
+        assertEquals(
+            expectedRaw,
+            manager.normalizeEndpointOrDriveIdToUrl("https://drive.google.com/open?id=$validDriveFileId")
+        )
+        // 3. Drive uc?export=download&id= link -> converted automatically
+        assertEquals(
+            expectedRaw,
+            manager.normalizeEndpointOrDriveIdToUrl("https://drive.google.com/uc?export=download&id=$validDriveFileId")
+        )
+        // 4. Raw Drive File ID -> converted automatically
+        assertEquals(
+            expectedRaw,
+            manager.normalizeEndpointOrDriveIdToUrl(validDriveFileId)
+        )
+        // 5. HTML <!DOCTYPE response -> detected clearly instead of raw JSONObject crash
+        val htmlRes = UpdateManifestValidator.parseAndValidate("<!DOCTYPE html><html><body>Sign in</body></html>")
+        assertTrue(htmlRes is ManifestParseResult.Invalid)
+        assertTrue((htmlRes as ManifestParseResult.Invalid).reason.contains("HTML"))
+    }
+
     private class FakeUpdateTransport(
         private val manifestResult: ManifestTransportResult,
         private val onBeforeManifestReturn: (suspend () -> Unit)? = null,

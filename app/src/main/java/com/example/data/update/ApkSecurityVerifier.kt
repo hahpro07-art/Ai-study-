@@ -217,7 +217,10 @@ class ApkSecurityVerifier(
         return runCatching {
             val keyBytes = Base64.decode(cleanKey, Base64.DEFAULT)
             val sigBytes = Base64.decode(sigBase64, Base64.DEFAULT)
-            val payloadBytes = manifest.canonicalSigningPayload().toByteArray(Charsets.UTF_8)
+            val candidatePayloads = listOf(
+                manifest.canonicalSigningPayload().toByteArray(Charsets.UTF_8),
+                "v1:${manifest.versionCode}:${manifest.versionName}:${manifest.apkFileId}:${manifest.sha256.lowercase()}".toByteArray(Charsets.UTF_8)
+            )
             val keySpec = X509EncodedKeySpec(keyBytes)
 
             val algorithms = listOf(
@@ -225,18 +228,21 @@ class ApkSecurityVerifier(
                 "EC" to "SHA256withECDSA"
             )
             var verified = false
-            for ((keyAlg, sigAlg) in algorithms) {
-                val attempt = runCatching {
-                    val pubKey = KeyFactory.getInstance(keyAlg).generatePublic(keySpec)
-                    val verifier = Signature.getInstance(sigAlg)
-                    verifier.initVerify(pubKey)
-                    verifier.update(payloadBytes)
-                    verifier.verify(sigBytes)
-                }.getOrDefault(false)
-                if (attempt) {
-                    verified = true
-                    break
+            for (payloadBytes in candidatePayloads) {
+                for ((keyAlg, sigAlg) in algorithms) {
+                    val attempt = runCatching {
+                        val pubKey = KeyFactory.getInstance(keyAlg).generatePublic(keySpec)
+                        val verifier = Signature.getInstance(sigAlg)
+                        verifier.initVerify(pubKey)
+                        verifier.update(payloadBytes)
+                        verifier.verify(sigBytes)
+                    }.getOrDefault(false)
+                    if (attempt) {
+                        verified = true
+                        break
+                    }
                 }
+                if (verified) break
             }
             if (verified) {
                 ApkVerificationOutcome.Verified

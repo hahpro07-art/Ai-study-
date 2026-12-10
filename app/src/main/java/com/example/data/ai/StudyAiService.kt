@@ -1365,7 +1365,7 @@ class StudyAiService(
                         if (altJson != null) return@withContext altJson
                     }
                 }
-                throw customKeyError ?: IllegalStateException("Gemini API request failed for $taskLabel.")
+                throw customKeyError
             }
         }
 
@@ -3021,7 +3021,7 @@ class StudyAiService(
             }
             customKeyPrimaryError = firstError
 
-            if (!isOnlineProvider()) throw firstError ?: java.io.IOException("Device is offline.")
+            if (!isOnlineProvider()) throw firstError
             val firstHttpCode = (firstError as? GeminiApiHttpException)?.statusCode
             val retryPart = if (firstHttpCode == 400 && primaryInlinePart.mimeType == "image/jpeg") {
                 if (pngFallbackPart.bytes.isNotEmpty()) pngFallbackPart else compactInlinePart
@@ -3093,7 +3093,7 @@ class StudyAiService(
                 return@withContext compactParsed
             }
             if (!com.example.core.isFirebaseAppCheckReadyForFallback()) {
-                throw customKeyPrimaryError ?: IllegalStateException("Vision OCR failed for $fileName p.$pageNumber")
+                throw customKeyPrimaryError
             }
         }
 

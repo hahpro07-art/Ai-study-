@@ -723,7 +723,7 @@ fun onGoogleSignInClicked(
             }
 
             // Stage 4: Parse & validate Google ID Token (NEVER log token value)
-            val googleIdCredential = GoogleIdTokenCredential.createFrom((cred as CustomCredential).data)
+            val googleIdCredential = GoogleIdTokenCredential.createFrom(cred.data)
             val idToken = googleIdCredential.idToken
             val tokenValidation = validateGoogleIdTokenStructure(idToken)
             if (!tokenValidation.isValid) {
