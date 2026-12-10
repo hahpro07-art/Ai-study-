@@ -834,6 +834,45 @@ class AppUpdateManagerTest {
         assertTrue((htmlRes as ManifestParseResult.Invalid).reason.contains("HTML"))
     }
 
+    // -------------------------------------------------------------------------
+    // Scenario 17: Google Drive manifest URL must resolve APK downloadUrl cleanly
+    // -------------------------------------------------------------------------
+    @Test
+    fun scenario17_googleDriveManifestEndpointResolvesToApkDownloadUrl_neverCorruptsWithWorkerPath() {
+        val manifestFileId = "1ManifestJsonDriveFileId9999"
+        val apkFileId = "1ApkBinaryDriveFileId8888"
+        val normalizedManifestUrl =
+            "https://drive.usercontent.google.com/download?id=$manifestFileId&export=download&confirm=t"
+        val expectedApkUrl =
+            "https://drive.usercontent.google.com/download?id=$apkFileId&export=download&confirm=t"
+
+        val manifest = UpdateManifest(
+            versionCode = 136,
+            versionName = "1.0.136",
+            apkFileId = apkFileId,
+            apkFileName = "ScholarAI-1.0.136.apk",
+            sha256 = validApkSha256,
+            fileSizeBytes = 43_300_000L,
+            downloadUrl = expectedApkUrl
+        )
+
+        // Direct Google Drive manifest endpoint must resolve to the APK's own download URL
+        assertEquals(expectedApkUrl, manifest.resolveDownloadUrl(normalizedManifestUrl))
+        assertEquals(
+            expectedApkUrl,
+            manifest.resolveDownloadUrl("https://drive.google.com/file/d/$manifestFileId/view?usp=sharing")
+        )
+        // Cloudflare Worker endpoints still route through /v1/update/download?fileId=<apkFileId>
+        assertEquals(
+            "https://updates.scholarai.workers.dev/v1/update/download?fileId=$apkFileId",
+            manifest.resolveDownloadUrl("https://updates.scholarai.workers.dev/v1/update/manifest")
+        )
+        assertEquals(
+            "https://updates.scholarai.workers.dev/v1/update/download?fileId=$apkFileId",
+            manifest.resolveDownloadUrl("https://updates.scholarai.workers.dev")
+        )
+    }
+
     private class FakeUpdateTransport(
         private val manifestResult: ManifestTransportResult,
         private val onBeforeManifestReturn: (suspend () -> Unit)? = null,

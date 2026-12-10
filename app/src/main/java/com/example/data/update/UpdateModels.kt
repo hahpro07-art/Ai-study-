@@ -52,10 +52,13 @@ data class UpdateManifest(
                 val gatewayOrigin = cleanConfigured.substringBefore("/v1/update/manifest").trimEnd('/')
                 return "$gatewayOrigin/v1/update/download?fileId=${apkFileId.trim()}"
             }
-            if (!cleanConfigured.endsWith(".json", ignoreCase = true) &&
-                !cleanConfigured.contains("drive.google.com", ignoreCase = true) &&
-                !cleanConfigured.contains("googleusercontent.com", ignoreCase = true)
-            ) {
+            val looksLikeDirectFileOrDriveUrl = cleanConfigured.contains("?") ||
+                cleanConfigured.endsWith(".json", ignoreCase = true) ||
+                cleanConfigured.contains("google.com", ignoreCase = true) ||
+                cleanConfigured.contains("googleusercontent.com", ignoreCase = true) ||
+                cleanConfigured.contains("github.com", ignoreCase = true) ||
+                cleanConfigured.contains("githubusercontent.com", ignoreCase = true)
+            if (!looksLikeDirectFileOrDriveUrl) {
                 return "${cleanConfigured.trimEnd('/')}/v1/update/download?fileId=${apkFileId.trim()}"
             }
         }

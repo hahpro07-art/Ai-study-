@@ -427,6 +427,9 @@ jobs:
           echo "Uploading versioned APK..."
           rclone copyto "$APK_PATH" "$DRIVE_DIR/$VERSIONED_APK_NAME"
 
+          echo "Ensuring public link sharing on versioned APK (best-effort)..."
+          rclone link "$DRIVE_DIR/$VERSIONED_APK_NAME" >/dev/null 2>&1 || true
+
           echo "Updating latest APK..."
           rclone copyto "$APK_PATH" "$DRIVE_DIR/$LATEST_NAME"
 

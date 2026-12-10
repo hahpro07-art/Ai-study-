@@ -218,6 +218,7 @@ class DefaultHttpUpdateNetworkTransport(
         destinationFile: File,
         resumeFromBytes: Long,
         allowDriveConfirmationRetry: Boolean,
+        cookieHeader: String? = null,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): ApkDownloadTransportResult {
         var conn: HttpURLConnection? = null
@@ -225,11 +226,17 @@ class DefaultHttpUpdateNetworkTransport(
         return try {
             conn = openConfiguredConnection(targetUrl)
             conn.setRequestProperty("Accept", "application/vnd.android.package-archive, application/octet-stream, */*")
+            if (!cookieHeader.isNullOrBlank()) {
+                conn.setRequestProperty("Cookie", cookieHeader)
+            }
             if (resumeFromBytes > 0L) {
                 conn.setRequestProperty("Range", "bytes=$resumeFromBytes-")
             }
 
             val code = conn.responseCode
+            val responseCookies = extractCookieHeader(conn)
+            val mergedCookies = mergeCookieHeaders(cookieHeader, responseCookies)
+            val finalUrl = runCatching { conn.url?.toString().orEmpty() }.getOrDefault("")
             if (code !in listOf(HttpURLConnection.HTTP_OK, HttpURLConnection.HTTP_PARTIAL)) {
                 return ApkDownloadTransportResult.Failure(
                     category = classifyHttpStatus(code),
@@ -241,7 +248,7 @@ class DefaultHttpUpdateNetworkTransport(
 
             val contentType = conn.contentType.orEmpty().lowercase()
             // Google Drive sometimes returns an HTML virus-scan warning page for APKs > 25MB
-            if (contentType.contains("text/html")) {
+            if (contentType.contains("text/html") || contentType.contains("application/xhtml")) {
                 val htmlBody = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
                 conn.disconnect()
                 conn = null
@@ -254,14 +261,22 @@ class DefaultHttpUpdateNetworkTransport(
                             destinationFile = destinationFile,
                             resumeFromBytes = resumeFromBytes,
                             allowDriveConfirmationRetry = false,
+                            cookieHeader = mergedCookies,
                             onProgress = onProgress
                         )
                     }
                 }
 
+                val isSignIn = finalUrl.contains("accounts.google.com", ignoreCase = true) ||
+                    htmlBody.contains("accounts.google.com/ServiceLogin", ignoreCase = true) ||
+                    htmlBody.contains("Sign in - Google Accounts", ignoreCase = true)
                 return ApkDownloadTransportResult.Failure(
                     category = UpdateErrorCategory.INVALID_DRIVE_FILE_ID,
-                    message = "Server returned an HTML page instead of an APK binary. Check Google Drive file sharing permissions or file ID.",
+                    message = if (isSignIn) {
+                        "ملف التحديث APK على Google Drive خاص ويتطلب تسجيل الدخول. اجعل مجلد «ScholarAI Builds» أو ملف الـ APK مشتركاً كـ «أي شخص لديه الرابط ← عارض». / APK file on Google Drive is private (returned sign-in page)."
+                    } else {
+                        "Server returned an HTML page instead of an APK binary. Check Google Drive file sharing permissions or file ID."
+                    },
                     bytesWrittenBeforeFailure = currentBytesOnDisk,
                     httpStatusCode = code
                 )
@@ -278,41 +293,109 @@ class DefaultHttpUpdateNetworkTransport(
                 0L
             }
 
-            conn.inputStream.use { input ->
-                FileOutputStream(destinationFile, isPartialAppend).use { output ->
-                    val buffer = ByteArray(32 * 1024)
-                    var firstChunkChecked = isPartialAppend
-                    while (true) {
-                        coroutineContext.ensureActive()
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        if (read == 0) continue
+            var htmlFallbackBody: String? = null
+            var nonZipDiagnostic: String? = null
 
-                        if (!firstChunkChecked && read >= 4) {
-                            firstChunkChecked = true
-                            // Verify standard ZIP/APK magic header PK\x03\x04 (0x50 0x4B 0x03 0x04)
-                            val isZipHeader = buffer[0] == 0x50.toByte() &&
-                                buffer[1] == 0x4B.toByte() &&
-                                buffer[2] == 0x03.toByte() &&
-                                buffer[3] == 0x04.toByte()
-                            if (!isZipHeader) {
-                                output.close()
-                                destinationFile.delete()
-                                return ApkDownloadTransportResult.Failure(
-                                    category = UpdateErrorCategory.INVALID_DRIVE_FILE_ID,
-                                    message = "Downloaded stream does not have a valid APK/ZIP header (PK\\x03\\x04).",
-                                    bytesWrittenBeforeFailure = 0L
-                                )
+            conn.inputStream.use { input ->
+                val headerBuf = ByteArray(4)
+                var headerBytesRead = 0
+                if (!isPartialAppend) {
+                    while (headerBytesRead < 4) {
+                        coroutineContext.ensureActive()
+                        val r = input.read(headerBuf, headerBytesRead, 4 - headerBytesRead)
+                        if (r < 0) break
+                        if (r > 0) headerBytesRead += r
+                    }
+                    val isZipHeader = headerBytesRead == 4 &&
+                        headerBuf[0] == 0x50.toByte() &&
+                        headerBuf[1] == 0x4B.toByte() &&
+                        headerBuf[2] == 0x03.toByte() &&
+                        headerBuf[3] == 0x04.toByte()
+                    if (!isZipHeader) {
+                        val restPreview = ByteArray(64 * 1024)
+                        var restRead = 0
+                        while (restRead < restPreview.size) {
+                            val r = input.read(restPreview, restRead, restPreview.size - restRead)
+                            if (r <= 0) break
+                            restRead += r
+                        }
+                        val combined = ByteArray(headerBytesRead + restRead)
+                        System.arraycopy(headerBuf, 0, combined, 0, headerBytesRead)
+                        System.arraycopy(restPreview, 0, combined, headerBytesRead, restRead)
+                        val textPreview = String(combined, Charsets.UTF_8).trimStart()
+                        val looksLikeHtml = textPreview.startsWith("<!DOCTYPE", ignoreCase = true) ||
+                            textPreview.startsWith("<html", ignoreCase = true) ||
+                            textPreview.contains("drive.usercontent.google.com/download", ignoreCase = true)
+                        if (looksLikeHtml) {
+                            htmlFallbackBody = textPreview
+                        } else {
+                            val looksLikeJson = textPreview.startsWith("{")
+                            nonZipDiagnostic = if (looksLikeJson) {
+                                "رابط التنزيل أعاد ملف JSON بدلاً من ملف APK (Content-Type: ${contentType.ifBlank { "unknown" }}). / Download URL returned JSON instead of an APK binary."
+                            } else {
+                                "Downloaded stream does not have a valid APK/ZIP header (PK\\x03\\x04) [HTTP $code, ${contentType.ifBlank { "unknown" }}]."
                             }
                         }
-
-                        output.write(buffer, 0, read)
-                        currentBytesOnDisk += read
-                        onProgress(currentBytesOnDisk, expectedTotalBytes)
                     }
-                    output.flush()
-                    runCatching { output.fd.sync() }
                 }
+
+                if (htmlFallbackBody == null && nonZipDiagnostic == null) {
+                    FileOutputStream(destinationFile, isPartialAppend).use { output ->
+                        if (!isPartialAppend && headerBytesRead > 0) {
+                            output.write(headerBuf, 0, headerBytesRead)
+                            currentBytesOnDisk += headerBytesRead
+                            onProgress(currentBytesOnDisk, expectedTotalBytes)
+                        }
+                        val buffer = ByteArray(32 * 1024)
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            if (read == 0) continue
+
+                            output.write(buffer, 0, read)
+                            currentBytesOnDisk += read
+                            onProgress(currentBytesOnDisk, expectedTotalBytes)
+                        }
+                        output.flush()
+                        runCatching { output.fd.sync() }
+                    }
+                }
+            }
+
+            if (htmlFallbackBody != null) {
+                conn.disconnect()
+                conn = null
+                if (allowDriveConfirmationRetry) {
+                    val confirmedUrl = extractGoogleDriveConfirmedDownloadUrl(htmlFallbackBody!!, targetUrl)
+                    if (!confirmedUrl.isNullOrBlank() && confirmedUrl != targetUrl) {
+                        return executeDownloadWithDriveConfirmSupport(
+                            targetUrl = confirmedUrl,
+                            destinationFile = destinationFile,
+                            resumeFromBytes = resumeFromBytes,
+                            allowDriveConfirmationRetry = false,
+                            cookieHeader = mergedCookies,
+                            onProgress = onProgress
+                        )
+                    }
+                }
+                destinationFile.delete()
+                return ApkDownloadTransportResult.Failure(
+                    category = UpdateErrorCategory.INVALID_DRIVE_FILE_ID,
+                    message = "ملف الـ APK أعاد صفحة ويب HTML بدلاً من ملف التثبيت. تأكد من مشاركة ملف الـ APK أو مجلد التحديثات كـ «أي شخص لديه الرابط ← عارض». / Server returned HTML instead of an APK binary.",
+                    bytesWrittenBeforeFailure = 0L,
+                    httpStatusCode = code
+                )
+            }
+
+            if (nonZipDiagnostic != null) {
+                destinationFile.delete()
+                return ApkDownloadTransportResult.Failure(
+                    category = UpdateErrorCategory.INVALID_DRIVE_FILE_ID,
+                    message = nonZipDiagnostic!!,
+                    bytesWrittenBeforeFailure = 0L,
+                    httpStatusCode = code
+                )
             }
 
             if (currentBytesOnDisk <= 0L) {
@@ -365,6 +448,34 @@ class DefaultHttpUpdateNetworkTransport(
         conn.setRequestProperty("Pragma", "no-cache")
         conn.setRequestProperty("User-Agent", "ScholarAI-Android-AutoUpdater/1.0")
         return conn
+    }
+
+    private fun extractCookieHeader(conn: HttpURLConnection): String? {
+        val setCookies = conn.headerFields
+            ?.entries
+            ?.filter { (key, _) -> key != null && key.equals("Set-Cookie", ignoreCase = true) }
+            ?.flatMap { it.value.orEmpty() }
+            .orEmpty()
+        if (setCookies.isEmpty()) return null
+        val pairs = setCookies.mapNotNull { raw ->
+            val pair = raw.substringBefore(";").trim()
+            pair.takeIf { it.contains("=") }
+        }
+        return pairs.takeIf { it.isNotEmpty() }?.joinToString("; ")
+    }
+
+    private fun mergeCookieHeaders(existing: String?, incoming: String?): String? {
+        if (existing.isNullOrBlank()) return incoming
+        if (incoming.isNullOrBlank()) return existing
+        val map = linkedMapOf<String, String>()
+        (existing.split(";") + incoming.split(";")).forEach { part ->
+            val trimmed = part.trim()
+            val eqIdx = trimmed.indexOf('=')
+            if (eqIdx > 0) {
+                map[trimmed.substring(0, eqIdx).trim()] = trimmed.substring(eqIdx + 1).trim()
+            }
+        }
+        return map.entries.joinToString("; ") { "${it.key}=${it.value}" }.ifBlank { null }
     }
 
     companion object {
