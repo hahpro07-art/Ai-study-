@@ -234,13 +234,17 @@ fun Explanation3DSceneCard(
     val smoothPitch by animateFloatAsState(targetValue = controller.targetPitch, animationSpec = tween(420), label = "pitch3d")
     val smoothCutaway by animateFloatAsState(targetValue = controller.crossSectionRatio, animationSpec = tween(360), label = "cutaway3d")
 
-    val infiniteTransition = rememberInfiniteTransition(label = "adaptive3dMotion")
-    val animPhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
-        label = "animPhase3d"
-    )
+    val animPhase = if (!prefer2DView && controller.animateMotion) {
+        val infiniteTransition = rememberInfiniteTransition(label = "adaptive3dMotion")
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(2600, easing = LinearEasing), RepeatMode.Restart),
+            label = "animPhase3d"
+        ).value
+    } else {
+        0f
+    }
 
     val activeStep = scene.guidedSteps.getOrNull(controller.activeStepIdx)
     val selectedNode = scene.nodes.firstOrNull { it.id == controller.selectedNodeId } ?: scene.nodes.firstOrNull()

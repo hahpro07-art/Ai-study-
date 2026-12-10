@@ -11,7 +11,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -85,6 +87,7 @@ class PdfPageRenderer(
     private val sessionPool = LinkedHashMap<String, OpenPdfSession>(8, 0.75f, true)
     private val inFlightRenders = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
     private val activeForegroundRenders = AtomicInteger(0)
+    private val thumbnailSemaphore = Semaphore(permits = 2)
 
     private fun fileSessionKey(file: File): String =
         runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
@@ -355,6 +358,50 @@ class PdfPageRenderer(
             if (ownDeferred != null) {
                 ownDeferred.complete(rendered)
                 inFlightRenders.remove(renderKey, ownDeferred)
+            }
+        }
+    }
+
+    /**
+     * Lightweight, concurrency-throttled page-1 thumbnail renderer for document library grids.
+     * Renders directly at [maxWidthPx] (default 280px) in RGB_565 without evicting active reading
+     * sessions or inflating [PdfRenderCache] with oversized 720px bitmaps.
+     */
+    suspend fun renderThumbnailBitmap(
+        file: File,
+        maxWidthPx: Int = 280
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        currentCoroutineContext().ensureActive()
+        if (!file.exists() || file.length() < 16L) return@withContext null
+        thumbnailSemaphore.withPermit {
+            currentCoroutineContext().ensureActive()
+            var pfd: ParcelFileDescriptor? = null
+            var renderer: PdfRenderer? = null
+            var scratch: Bitmap? = null
+            try {
+                pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                renderer = PdfRenderer(pfd)
+                if (renderer.pageCount <= 0) return@withPermit null
+                renderer.openPage(0).use { page ->
+                    val rawW = page.width.coerceAtLeast(1)
+                    val rawH = page.height.coerceAtLeast(1)
+                    val aspect = rawH.toFloat() / rawW.toFloat()
+                    val width = maxWidthPx.coerceIn(120, 400)
+                    val height = (width * aspect).toInt().coerceIn(120, 560)
+                    scratch = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(scratch!!)
+                    canvas.drawColor(Color.WHITE)
+                    page.render(scratch!!, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    runCatching {
+                        scratch!!.copy(Bitmap.Config.RGB_565, false)
+                    }.getOrNull() ?: scratch!!.copy(Bitmap.Config.ARGB_8888, false)
+                }
+            } catch (_: Exception) {
+                null
+            } finally {
+                scratch?.let { if (!it.isRecycled) runCatching { it.recycle() } }
+                runCatching { renderer?.close() }
+                runCatching { pfd?.close() }
             }
         }
     }

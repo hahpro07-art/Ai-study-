@@ -10,8 +10,11 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.ai.AiUsageEvent
 import com.example.data.ai.AiUsageStats
 import com.example.data.ai.GeminiModelOption
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 private val Context.studyPrefsDataStore by preferencesDataStore(name = "study_companion_prefs")
@@ -36,6 +39,15 @@ data class AccountIdentityPreferences(
     val lastAccountEmail: String = "",
     val lastAccountDisplayName: String = "",
     val lastAccountPhotoUrl: String = ""
+)
+
+data class RootShellPreferences(
+    val language: AppLanguage = AppLanguage.AR,
+    val theme: ThemePreference = ThemePreference.SYSTEM,
+    val keepScreenOn: Boolean = false,
+    val handwritingSettings: com.example.domain.pdf.HandwritingToolSettings =
+        com.example.domain.pdf.HandwritingToolSettings(),
+    val accountIdentity: AccountIdentityPreferences = AccountIdentityPreferences()
 )
 
 data class CloudBackupPreferences(
@@ -225,6 +237,87 @@ class PreferencesRepository(private val context: Context) {
         val BACKUP_ONEDRIVE_ROOT_ID = stringPreferencesKey("backup_onedrive_root_id")
     }
 
+    /**
+     * Lightweight DataStore slice for [com.example.StudyCompanionRoot].
+     * Emits ONLY when theme, language, keepScreenOn, handwriting shortcuts, or account identity change —
+     * avoiding API key decryption and preventing full-app root recompositions on AI token/layout writes.
+     */
+    val rootShellPrefsFlow: Flow<RootShellPreferences> = context.studyPrefsDataStore.data.map { prefs ->
+        val lang = AppLanguage.entries.firstOrNull { it.code == prefs[Keys.LANGUAGE] }
+            ?: AppLanguage.AR
+        val theme = ThemePreference.entries.firstOrNull { it.key == prefs[Keys.THEME] }
+            ?: ThemePreference.SYSTEM
+        val keepOn = prefs[Keys.KEEP_SCREEN_ON] ?: false
+        val hwSettings = com.example.domain.pdf.HandwritingToolSettings(
+            penSensitivity = (prefs[Keys.PEN_SENSITIVITY] ?: 1.0f).coerceIn(
+                com.example.domain.pdf.HandwritingToolSettings.MIN_PEN_SENSITIVITY,
+                com.example.domain.pdf.HandwritingToolSettings.MAX_PEN_SENSITIVITY
+            ),
+            eraserSensitivity = (prefs[Keys.ERASER_SENSITIVITY] ?: 1.0f).coerceIn(
+                com.example.domain.pdf.HandwritingToolSettings.MIN_ERASER_SENSITIVITY,
+                com.example.domain.pdf.HandwritingToolSettings.MAX_ERASER_SENSITIVITY
+            ),
+            stylusDoubleTapAction = com.example.domain.pdf.StylusShortcutAction.fromKey(
+                prefs[Keys.STYLUS_DOUBLE_TAP],
+                com.example.domain.pdf.StylusShortcutAction.TOGGLE_ERASER
+            ),
+            stylusButtonLongPressAction = com.example.domain.pdf.StylusShortcutAction.fromKey(
+                prefs[Keys.STYLUS_LONG_PRESS],
+                com.example.domain.pdf.StylusShortcutAction.NONE
+            ),
+            stylusMainButtonAction = com.example.domain.pdf.StylusShortcutAction.fromKey(
+                prefs[Keys.STYLUS_MAIN_BTN],
+                com.example.domain.pdf.StylusShortcutAction.TOGGLE_ERASER
+            ),
+            stylusSecondaryButtonAction = com.example.domain.pdf.StylusShortcutAction.fromKey(
+                prefs[Keys.STYLUS_SECONDARY_BTN],
+                com.example.domain.pdf.StylusShortcutAction.NONE
+            ),
+            stylusSwipeAction = com.example.domain.pdf.StylusShortcutAction.fromKey(
+                prefs[Keys.STYLUS_SWIPE],
+                com.example.domain.pdf.StylusShortcutAction.NONE
+            ),
+            enableCanvasStylusDoubleTap = prefs[Keys.STYLUS_CANVAS_DOUBLE_TAP] ?: false,
+            palmRejectionStylusOnly = prefs[Keys.PALM_REJECTION_STYLUS_ONLY] ?: false,
+            customDoubleTapKeyCode = prefs[Keys.STYLUS_CUSTOM_DOUBLE_TAP_KEYCODE] ?: 0,
+            smoothingLevel = com.example.domain.pdf.InkSmoothingLevel.fromKey(prefs[Keys.INK_SMOOTHING_LEVEL]),
+            beautification = com.example.domain.pdf.HandwritingBeautificationSettings(
+                enabled = prefs[Keys.BEAUTIFY_ENABLED] ?: false,
+                writingFont = com.example.domain.pdf.HandwritingStylePreset.fromKey(prefs[Keys.BEAUTIFY_FONT]),
+                dynamicBold = prefs[Keys.BEAUTIFY_DYNAMIC_BOLD] ?: false,
+                writingLanguage = com.example.domain.pdf.HandwritingLanguageMode.fromKey(prefs[Keys.BEAUTIFY_LANGUAGE]),
+                unifySizeAndSpacing = prefs[Keys.BEAUTIFY_UNIFY_SIZE] ?: false,
+                snappingIntensity = (prefs[Keys.BEAUTIFY_SNAPPING]
+                    ?: com.example.domain.pdf.HandwritingBeautificationSettings.SNAP_STANDARD).coerceIn(
+                    com.example.domain.pdf.HandwritingBeautificationSettings.MIN_SNAPPING,
+                    com.example.domain.pdf.HandwritingBeautificationSettings.MAX_SNAPPING
+                )
+            ),
+            pressureEraserEnabled = prefs[Keys.PRESSURE_ERASER_ENABLED] ?: false,
+            pressureEraserThreshold = (prefs[Keys.PRESSURE_ERASER_THRESHOLD]
+                ?: com.example.domain.pdf.HandwritingToolSettings.DEFAULT_PRESSURE_ERASER_THRESHOLD).coerceIn(
+                com.example.domain.pdf.HandwritingToolSettings.MIN_PRESSURE_ERASER_THRESHOLD,
+                com.example.domain.pdf.HandwritingToolSettings.MAX_PRESSURE_ERASER_THRESHOLD
+            ),
+            pressureEraserReturnToPen = prefs[Keys.PRESSURE_ERASER_RETURN_TO_PEN] ?: true
+        )
+        val identityPrefs = AccountIdentityPreferences(
+            lastAuthenticatedUid = prefs[Keys.LAST_AUTH_UID].orEmpty(),
+            localDataOwnerUid = prefs[Keys.LOCAL_OWNER_UID].orEmpty(),
+            explicitlySignedOut = prefs[Keys.EXPLICITLY_SIGNED_OUT] ?: false,
+            lastAccountEmail = prefs[Keys.LAST_ACCOUNT_EMAIL].orEmpty(),
+            lastAccountDisplayName = prefs[Keys.LAST_ACCOUNT_DISPLAY_NAME].orEmpty(),
+            lastAccountPhotoUrl = prefs[Keys.LAST_ACCOUNT_PHOTO_URL].orEmpty()
+        )
+        RootShellPreferences(
+            language = lang,
+            theme = theme,
+            keepScreenOn = keepOn,
+            handwritingSettings = hwSettings,
+            accountIdentity = identityPrefs
+        )
+    }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
     val preferencesFlow: Flow<AppPreferences> = context.studyPrefsDataStore.data.map { prefs ->
         val lang = AppLanguage.entries.firstOrNull { it.code == prefs[Keys.LANGUAGE] }
             ?: AppLanguage.AR
@@ -363,7 +456,7 @@ class PreferencesRepository(private val context: Context) {
             accountIdentity = identityPrefs,
             cloudBackup = cloudBackupPrefs
         )
-    }
+    }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     val usageStatsFlow: Flow<AiUsageStats> = context.studyPrefsDataStore.data.map { prefs ->
         val perModelTokens = buildMap {
@@ -406,7 +499,7 @@ class PreferencesRepository(private val context: Context) {
             perModelTokens = perModelTokens,
             perModelRequests = perModelRequests
         )
-    }
+    }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     suspend fun setLanguage(language: AppLanguage) {
         context.studyPrefsDataStore.edit { it[Keys.LANGUAGE] = language.code }

@@ -645,16 +645,20 @@ fun LiveAudioWaveformBar(
         animationSpec = tween(durationMillis = 70, easing = LinearEasing),
         label = "waveform_level"
     )
-    val infinite = rememberInfiniteTransition(label = "waveform_phase")
-    val phase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1250, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "wave_phase"
-    )
+    val phase = if (isActive) {
+        val infinite = rememberInfiniteTransition(label = "waveform_phase")
+        infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1250, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "wave_phase"
+        ).value
+    } else {
+        0f
+    }
 
     Canvas(
         modifier = modifier.height(barHeight)
@@ -710,19 +714,29 @@ private fun AnimatedProfessorAvatarCanvas(
     pointTowardLeft: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val infinite = rememberInfiniteTransition(label = "professor_idle")
-    val breathPhase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(3400, easing = LinearEasing), RepeatMode.Restart),
-        label = "breath"
-    )
-    val gesturePhase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(1900, easing = LinearEasing), RepeatMode.Restart),
-        label = "gesture"
-    )
+    val isProfessorActive = isSpeaking || isListening || isThinking
+    val breathPhase = if (isProfessorActive) {
+        val infinite = rememberInfiniteTransition(label = "professor_idle")
+        infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(tween(3400, easing = LinearEasing), RepeatMode.Restart),
+            label = "breath"
+        ).value
+    } else {
+        0f
+    }
+    val gesturePhase = if (isProfessorActive) {
+        val infiniteGesture = rememberInfiniteTransition(label = "professor_gesture")
+        infiniteGesture.animateFloat(
+            initialValue = 0f,
+            targetValue = (2.0 * PI).toFloat(),
+            animationSpec = infiniteRepeatable(tween(1900, easing = LinearEasing), RepeatMode.Restart),
+            label = "gesture"
+        ).value
+    } else {
+        0f
+    }
 
     // Natural organic eye blink timer
     var blinkTarget by remember { mutableFloatStateOf(0f) }

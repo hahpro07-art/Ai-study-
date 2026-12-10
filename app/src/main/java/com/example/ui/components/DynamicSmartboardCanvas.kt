@@ -974,13 +974,17 @@ private fun SvgFreeformChalkCanvas(
 
     val effectiveProgress = syncedProgress?.coerceIn(0.04f, 1f) ?: progressAnim.value
 
-    val pulseTransition = rememberInfiniteTransition(label = "svg_stylus_pulse")
-    val pulse by pulseTransition.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(tween(420), RepeatMode.Reverse),
-        label = "svg_pulse"
-    )
+    val pulse = if (isActivelyDrawing || effectiveProgress < 0.99f) {
+        val pulseTransition = rememberInfiniteTransition(label = "svg_stylus_pulse")
+        pulseTransition.animateFloat(
+            initialValue = 0.85f,
+            targetValue = 1.35f,
+            animationSpec = infiniteRepeatable(tween(420), RepeatMode.Reverse),
+            label = "svg_pulse"
+        ).value
+    } else {
+        1f
+    }
 
     val parsedStrokes = remember(strokes) {
         strokes.map { s -> s to SmartboardValidator.parseSvgPathOps(s.d) }

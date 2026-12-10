@@ -89,6 +89,11 @@ data class AutoCrossFileIdeaLink(
     val occurrences: List<AutoCrossFileIdeaOccurrence>
 )
 
+private val KbDiacriticsRegex = Regex("[\\u064B-\\u065F\\u0670]")
+private val KbNonWordRegex = Regex("[^\\p{L}\\p{N}\\s]")
+private val KbMultiSpaceRegex = Regex("\\s+")
+private val KbFirstDigitRegex = Regex("\\d+")
+
 internal fun buildAutomaticCrossFileIdeaLinks(
     topics: List<KnowledgeTopicEntity>,
     pdfFiles: List<PdfFileEntity>
@@ -98,13 +103,13 @@ internal fun buildAutomaticCrossFileIdeaLinks(
 
     fun normalizeConceptKey(raw: String): String =
         raw.lowercase()
-            .replace(Regex("[\\u064B-\\u065F\\u0670]"), "")
-            .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
-            .replace(Regex("\\s+"), " ")
+            .replace(KbDiacriticsRegex, "")
+            .replace(KbNonWordRegex, " ")
+            .replace(KbMultiSpaceRegex, " ")
             .trim()
 
     fun firstPageFromJson(pagesJson: String): Int {
-        val match = Regex("\\d+").find(pagesJson)
+        val match = KbFirstDigitRegex.find(pagesJson)
         return match?.value?.toIntOrNull()?.coerceAtLeast(1) ?: 1
     }
 
@@ -622,7 +627,7 @@ fun KnowledgeBasePane(
                         ) {
                             item { SectionHeader(Icons.Rounded.MenuBook, "${strings.unitsAndChapters} (${knowledgeBase.units.size})") }
                             items(knowledgeBase.units) { unit ->
-                                val anchor = remember(unit, pdfFiles, pdfPages, pdfChunks) {
+                                val anchor = remember(unit, pdfFiles) {
                                     if (unit.fileName.isBlank()) null
                                     else PdfSourceNavigator.resolveAnchorAgainstMaterial(
                                         anchor = PdfSourceAnchor(
@@ -632,8 +637,8 @@ fun KnowledgeBasePane(
                                             extractedText = unit.summary
                                         ),
                                         files = pdfFiles,
-                                        pages = pdfPages,
-                                        chunks = pdfChunks
+                                        pages = emptyList(),
+                                        chunks = emptyList()
                                     )
                                 }
                                 Card(
@@ -699,7 +704,7 @@ fun KnowledgeBasePane(
                         ) {
                             item { SectionHeader(Icons.Rounded.Bookmark, "${strings.keyConcepts} (${knowledgeBase.concepts.size})") }
                             items(knowledgeBase.concepts) { concept ->
-                                val anchor = remember(concept, pdfFiles, pdfPages, pdfChunks) {
+                                val anchor = remember(concept, pdfFiles) {
                                     if (concept.fileName.isBlank()) null
                                     else PdfSourceNavigator.resolveAnchorAgainstMaterial(
                                         anchor = PdfSourceAnchor(
@@ -709,8 +714,8 @@ fun KnowledgeBasePane(
                                             extractedText = concept.definition
                                         ),
                                         files = pdfFiles,
-                                        pages = pdfPages,
-                                        chunks = pdfChunks
+                                        pages = emptyList(),
+                                        chunks = emptyList()
                                     )
                                 }
                                 Card(
@@ -791,7 +796,7 @@ fun KnowledgeBasePane(
                         ) {
                             item { SectionHeader(Icons.Rounded.Translate, "${strings.scientificGlossary} (${knowledgeBase.glossary.size})") }
                             items(knowledgeBase.glossary) { term ->
-                                val anchor = remember(term, pdfFiles, pdfPages, pdfChunks) {
+                                val anchor = remember(term, pdfFiles) {
                                     if (term.fileName.isBlank()) null
                                     else PdfSourceNavigator.resolveAnchorAgainstMaterial(
                                         anchor = PdfSourceAnchor(
@@ -801,8 +806,8 @@ fun KnowledgeBasePane(
                                             extractedText = term.meaning
                                         ),
                                         files = pdfFiles,
-                                        pages = pdfPages,
-                                        chunks = pdfChunks
+                                        pages = emptyList(),
+                                        chunks = emptyList()
                                     )
                                 }
                                 Card(
@@ -1031,7 +1036,7 @@ private fun CrossFileConnectedIdeasSection(
                 )
             }
             items(aiCrossFileRelations) { rel ->
-                val anchors = remember(rel.sourceFiles, pdfFiles, pdfPages, pdfChunks) {
+                val anchors = remember(rel.sourceFiles, pdfFiles) {
                     rel.sourceFiles.map { sf ->
                         PdfSourceNavigator.resolveAnchorAgainstMaterial(
                             anchor = PdfSourceAnchor(
@@ -1041,8 +1046,8 @@ private fun CrossFileConnectedIdeasSection(
                                 extractedText = rel.explanation
                             ),
                             files = pdfFiles,
-                            pages = pdfPages,
-                            chunks = pdfChunks
+                            pages = emptyList(),
+                            chunks = emptyList()
                         )
                     }
                 }

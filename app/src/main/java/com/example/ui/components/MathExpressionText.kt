@@ -214,6 +214,31 @@ object MathExpressionParser {
      * (`\frac`, `\sqrt`, `\begin{...}`, `^{...}`, `_{...}`) for the AST builder.
      */
     private val inlineSrcDotStripRegex = Regex("""⟪\u2066?SRC_DOT:\d+\u2069?⟫""")
+    private val latexTextWrapperRegex = Regex("""\\(?:text|mathrm|mathbf|mathit|operatorname)\{([^{}]*)\}""")
+    private val funcSqrtRegex = Regex("""\bsqrt\(([^()]+)\)""")
+    private val chemFormulaSubscriptRegex = Regex("""(?<![\\^a-z])([A-Z][a-z]?)(\d{1,2})(?![0-9.])""")
+    private val multiHorizSpaceRegex = Regex("""[ \t]{2,}""")
+    private val plainFracRegex = Regex("""\\frac\{([^{}]+)\}\{([^{}]+)\}""")
+    private val plainSqrtIndexRegex = Regex("""\\sqrt\[([^\[\]]+)\]\{([^{}]+)\}""")
+    private val plainSqrtRegex = Regex("""\\sqrt\{([^{}]+)\}""")
+    private val plainSupBraceRegex = Regex("""\^\{([^{}]+)\}""")
+    private val plainSupSingleRegex = Regex("""\^([0-9+\-nxyz])""")
+    private val plainSubBraceRegex = Regex("""_\{([^{}]+)\}""")
+    private val plainSubSingleRegex = Regex("""_([0-9+\-a-z])""")
+    private val strayLatexCmdRegex = Regex("""\\[A-Za-z]+""")
+    private val multiWhitespaceRegex = Regex("""\s{2,}""")
+
+    private const val MAX_CACHE_ENTRIES = 192
+    private val cacheLock = Any()
+    private val readableUnicodeCache = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+            size > MAX_CACHE_ENTRIES
+    }
+    private val parsedEquationLinesCache = object : LinkedHashMap<String, List<List<MathAstNode>>>(64, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, List<List<MathAstNode>>>?
+        ): Boolean = size > MAX_CACHE_ENTRIES
+    }
 
     fun normalizeForMathAst(raw: String): String {
         if (raw.isBlank()) return ""
@@ -229,7 +254,7 @@ object MathExpressionParser {
         }
 
         // Convert \text{...} or \mathrm{...} or \mathbf{...} into their inner content
-        text = Regex("""\\(?:text|mathrm|mathbf|mathit|operatorname)\{([^{}]*)\}""").replace(text) {
+        text = latexTextWrapperRegex.replace(text) {
             it.groupValues[1]
         }
 
@@ -261,17 +286,17 @@ object MathExpressionParser {
             .replace("+-", " ± ")
 
         // Convert function-style sqrt(...) into \sqrt{...}
-        text = Regex("""\bsqrt\(([^()]+)\)""").replace(text) { m ->
+        text = funcSqrtRegex.replace(text) { m ->
             "\\sqrt{${m.groupValues[1]}}"
         }
 
         // Convert chemical formula numbers (e.g., H2SO4, CO2, O2, C6H12O6, Fe2O3) into Unicode subscripts (CO₂, H₂O)
         // when following a chemical element symbol (Capital + optional lowercase) not preceded by \, ^, or lowercase
-        text = Regex("""(?<![\\^a-z])([A-Z][a-z]?)(\d{1,2})(?![0-9.])""").replace(text) { m ->
+        text = chemFormulaSubscriptRegex.replace(text) { m ->
             "${m.groupValues[1]}${toSubscriptUnicode(m.groupValues[2])}"
         }
 
-        return text.replace(Regex("""[ \t]{2,}"""), " ").trim()
+        return text.replace(multiHorizSpaceRegex, " ").trim()
     }
 
     /**
@@ -279,12 +304,15 @@ object MathExpressionParser {
      * (useful for accessibility content descriptions, clipboard copy, or fallback single-line display).
      */
     fun toPlainReadableUnicode(raw: String): String {
+        if (raw.isBlank()) return ""
+        synchronized(cacheLock) {
+            readableUnicodeCache[raw]?.let { return it }
+        }
         var text = normalizeForMathAst(raw)
         // Convert \frac{a}{b} to (a)/(b) or a/b
-        val fracRegex = Regex("""\\frac\{([^{}]+)\}\{([^{}]+)\}""")
         var guard = 0
-        while (fracRegex.containsMatchIn(text) && guard < 6) {
-            text = fracRegex.replace(text) { m ->
+        while (plainFracRegex.containsMatchIn(text) && guard < 6) {
+            text = plainFracRegex.replace(text) { m ->
                 val num = m.groupValues[1].trim()
                 val den = m.groupValues[2].trim()
                 val numStr = if (num.length > 2 && (num.contains("+") || num.contains("-") || num.contains(" "))) "($num)" else num
@@ -294,29 +322,35 @@ object MathExpressionParser {
             guard++
         }
         // Convert \sqrt[n]{x} and \sqrt{x}
-        text = Regex("""\\sqrt\[([^\[\]]+)\]\{([^{}]+)\}""").replace(text) { m ->
+        text = plainSqrtIndexRegex.replace(text) { m ->
             "${toSuperscriptUnicode(m.groupValues[1])}√(${m.groupValues[2]})"
         }
-        text = Regex("""\\sqrt\{([^{}]+)\}""").replace(text) { m ->
+        text = plainSqrtRegex.replace(text) { m ->
             "√(${m.groupValues[1]})"
         }
         // Superscripts ^{...} and ^x
-        text = Regex("""\^\{([^{}]+)\}""").replace(text) { m ->
+        text = plainSupBraceRegex.replace(text) { m ->
             toSuperscriptUnicode(m.groupValues[1])
         }
-        text = Regex("""\^([0-9+\-nxyz])""").replace(text) { m ->
+        text = plainSupSingleRegex.replace(text) { m ->
             toSuperscriptUnicode(m.groupValues[1])
         }
         // Subscripts _{...} and _x
-        text = Regex("""_\{([^{}]+)\}""").replace(text) { m ->
+        text = plainSubBraceRegex.replace(text) { m ->
             toSubscriptUnicode(m.groupValues[1])
         }
-        text = Regex("""_([0-9+\-a-z])""").replace(text) { m ->
+        text = plainSubSingleRegex.replace(text) { m ->
             toSubscriptUnicode(m.groupValues[1])
         }
         // Strip remaining stray LaTeX commands
-        text = Regex("""\\[A-Za-z]+""").replace(text, "")
-        return text.replace(Regex("""\s{2,}"""), " ").trim()
+        text = strayLatexCmdRegex.replace(text, "")
+        val result = text.replace(multiWhitespaceRegex, " ").trim()
+        if (raw.length <= 1024) {
+            synchronized(cacheLock) {
+                readableUnicodeCache[raw] = result
+            }
+        }
+        return result
     }
 
     /**
@@ -324,14 +358,24 @@ object MathExpressionParser {
      * and parses each line into a list of [MathAstNode] items.
      */
     fun parseEquationLines(raw: String): List<List<MathAstNode>> {
+        if (raw.isBlank()) return emptyList()
+        synchronized(cacheLock) {
+            parsedEquationLinesCache[raw]?.let { return it }
+        }
         val normalized = normalizeForMathAst(raw)
         if (normalized.isBlank()) return emptyList()
 
         val rawLines = splitTopLevelLines(normalized)
-        return rawLines.mapNotNull { line ->
+        val parsed = rawLines.mapNotNull { line ->
             val nodes = parseNodes(line.trim())
             nodes.takeIf { it.isNotEmpty() }
         }
+        if (raw.length <= 1024) {
+            synchronized(cacheLock) {
+                parsedEquationLinesCache[raw] = parsed
+            }
+        }
+        return parsed
     }
 
     private fun splitTopLevelLines(input: String): List<String> {

@@ -303,7 +303,10 @@ fun SubjectWorkspaceScreen(
         onPersistSplitLayout(nextMode, splitRatio)
     }
     val updateSplitRatio: (Float) -> Unit = { nextRatio ->
-        val clamped = nextRatio.coerceIn(0.25f, 0.75f)
+        splitRatio = nextRatio.coerceIn(0.25f, 0.75f)
+    }
+    val commitSplitRatio: (Float) -> Unit = { finalRatio ->
+        val clamped = finalRatio.coerceIn(0.25f, 0.75f)
         splitRatio = clamped
         onPersistSplitLayout(splitDisplayMode, clamped)
     }
@@ -1167,6 +1170,7 @@ fun SubjectWorkspaceScreen(
                             splitRatio = splitRatio,
                             onSplitDisplayModeChange = updateSplitMode,
                             onSplitRatioChange = updateSplitRatio,
+                            onSplitRatioCommit = commitSplitRatio,
                             pdfPanelContent = pdfPanelComposable,
                             aiPanelContent = aiPanelComposable,
                             showTopControlBar = false,
@@ -1213,6 +1217,7 @@ fun SubjectWorkspaceScreen(
                                         }
                                     },
                                     onSplitRatioChange = updateSplitRatio,
+                                    onSplitRatioCommit = commitSplitRatio,
                                     pdfPanelContent = pdfPanelComposable,
                                     aiPanelContent = aiPanelComposable,
                                     showTopControlBar = false,

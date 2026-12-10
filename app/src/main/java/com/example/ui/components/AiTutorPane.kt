@@ -1152,7 +1152,7 @@ private fun TutorMessageBubble(
     onNavigateToSourceAnchor: (PdfSourceAnchor) -> Unit
 ) {
     val isUser = message.senderRole == "USER"
-    val parsedAnchors = remember(message.id, message.citations, pdfFiles, pdfPages, pdfChunks) {
+    val parsedAnchors = remember(message.id, message.citations, pdfFiles) {
         if (isUser || message.citations.isEmpty()) {
             emptyList()
         } else {
@@ -1162,8 +1162,8 @@ private fun TutorMessageBubble(
                     PdfSourceNavigator.resolveAnchorAgainstMaterial(
                         anchor = rawAnchor,
                         files = pdfFiles,
-                        pages = pdfPages,
-                        chunks = pdfChunks
+                        pages = emptyList(),
+                        chunks = emptyList()
                     )
                 }
                 .distinctBy { "${it.documentId.ifBlank { it.documentName }}_${it.pageNumber}_${it.exactQuote.take(30)}" }

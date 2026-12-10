@@ -1148,7 +1148,7 @@ private fun ExpandableQaCard(
     onNavigateToSourceAnchor: (PdfSourceAnchor) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val qaAnchor = remember(qa, pdfFiles, pdfPages, pdfChunks) {
+    val qaAnchor = remember(qa, pdfFiles) {
         if (qa.fileName.isBlank()) null
         else PdfSourceNavigator.resolveAnchorAgainstMaterial(
             anchor = PdfSourceAnchor(
@@ -1158,8 +1158,8 @@ private fun ExpandableQaCard(
                 extractedText = qa.answer
             ),
             files = pdfFiles,
-            pages = pdfPages,
-            chunks = pdfChunks
+            pages = emptyList(),
+            chunks = emptyList()
         )
     }
 
@@ -1221,15 +1221,15 @@ private fun ComparisonTableCard(
     pdfChunks: List<PdfChunkEntity> = emptyList(),
     onNavigateToSourceAnchor: (PdfSourceAnchor) -> Unit
 ) {
-    val resolvedAnchors = remember(table.citations, pdfFiles, pdfPages, pdfChunks) {
+    val resolvedAnchors = remember(table.citations, pdfFiles) {
         table.citations
             .mapNotNull { PdfSourceAnchor.fromStorageString(it) }
             .map { raw ->
                 PdfSourceNavigator.resolveAnchorAgainstMaterial(
                     anchor = raw,
                     files = pdfFiles,
-                    pages = pdfPages,
-                    chunks = pdfChunks
+                    pages = emptyList(),
+                    chunks = emptyList()
                 )
             }
     }

@@ -116,7 +116,7 @@ private enum class LibraryFilterSection {
 }
 
 private object DocumentThumbnailMemoryCache {
-    private val cache = object : LruCache<String, Bitmap>(40) {
+    private val cache = object : LruCache<String, Bitmap>(28) {
         override fun sizeOf(key: String, value: Bitmap): Int = 1
     }
 
@@ -125,6 +125,14 @@ private object DocumentThumbnailMemoryCache {
         if (!bmp.isRecycled) cache.put(key, bmp)
     }
 }
+
+private val libraryDateFormatThreadLocal = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US)
+}
+
+private fun formatLibraryTimestamp(timestampMillis: Long): String =
+    libraryDateFormatThreadLocal.get()?.format(Date(timestampMillis))
+        ?: SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US).format(Date(timestampMillis))
 
 /**
  * Reusable Freenotes-inspired `+` Creation Dropdown Menu available in both the Materials Library
@@ -1169,11 +1177,11 @@ private fun LibraryDocumentGridCard(
 
     LaunchedEffect(doc.id, doc.localPath) {
         if (thumbnail != null) return@LaunchedEffect
-        val file = File(doc.localPath)
-        if (!file.exists()) return@LaunchedEffect
         val loaded = withContext(Dispatchers.IO) {
+            val file = File(doc.localPath)
+            if (!file.exists()) return@withContext null
             when (DocumentFormat.fromStored(doc.docFormat)) {
-                DocumentFormat.PDF -> pdfPageRenderer.renderPageBitmap(file, pageIndexZeroBased = 0, targetWidthPx = 280)
+                DocumentFormat.PDF -> pdfPageRenderer.renderThumbnailBitmap(file, maxWidthPx = 280)
                 DocumentFormat.IMAGE -> MultiFormatDocumentExtractor.decodeSampledImageBitmap(file, maxDimensionPx = 280)
                 else -> null
             }
@@ -1186,7 +1194,7 @@ private fun LibraryDocumentGridCard(
 
     val dateStr = remember(doc.addedAtMillis, doc.trashedAtMillis, isTrashView) {
         val ts = if (isTrashView && doc.trashedAtMillis > 0L) doc.trashedAtMillis else doc.addedAtMillis
-        SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US).format(Date(ts))
+        formatLibraryTimestamp(ts)
     }
     val kindBadge = documentKindBadge(doc, isAr)
 
@@ -1211,9 +1219,10 @@ private fun LibraryDocumentGridCard(
                 contentAlignment = Alignment.Center
             ) {
                 val bmp = thumbnail?.takeIf { !it.isRecycled }
-                if (bmp != null) {
+                val imageBitmap = remember(bmp) { bmp?.asImageBitmap() }
+                if (imageBitmap != null) {
                     Image(
-                        bitmap = bmp.asImageBitmap(),
+                        bitmap = imageBitmap,
                         contentDescription = doc.displayName,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

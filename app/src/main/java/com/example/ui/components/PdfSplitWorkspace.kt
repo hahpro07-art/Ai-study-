@@ -81,6 +81,7 @@ fun PdfSplitWorkspace(
     aiPanelContent: @Composable (Modifier) -> Unit,
     showTopControlBar: Boolean = true,
     onResizingChanged: (Boolean) -> Unit = {},
+    onSplitRatioCommit: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -90,6 +91,7 @@ fun PdfSplitWorkspace(
     // Keep live references so divider gestures NEVER read stale closures
     val currentSplitRatio by rememberUpdatedState(splitRatio)
     val currentOnSplitRatioChange by rememberUpdatedState(onSplitRatioChange)
+    val currentOnSplitRatioCommit by rememberUpdatedState(onSplitRatioCommit)
     val currentOnResizingChanged by rememberUpdatedState(onResizingChanged)
     val currentIsRtl by rememberUpdatedState(isRtl)
 
@@ -280,6 +282,7 @@ fun PdfSplitWorkspace(
                                         detectTapGestures(
                                             onDoubleTap = {
                                                 currentOnSplitRatioChange(0.50f)
+                                                currentOnSplitRatioCommit?.invoke(0.50f)
                                             }
                                         )
                                     }
@@ -292,10 +295,12 @@ fun PdfSplitWorkspace(
                                             onDragEnd = {
                                                 isDraggingDivider = false
                                                 currentOnResizingChanged(false)
+                                                currentOnSplitRatioCommit?.invoke(currentSplitRatio)
                                             },
                                             onDragCancel = {
                                                 isDraggingDivider = false
                                                 currentOnResizingChanged(false)
+                                                currentOnSplitRatioCommit?.invoke(currentSplitRatio)
                                             },
                                             onHorizontalDrag = { change, dragAmount ->
                                                 change.consume()
@@ -386,7 +391,10 @@ fun PdfSplitWorkspace(
                                     .height(22.dp)
                                     .pointerInput(Unit) {
                                         detectTapGestures(
-                                            onDoubleTap = { currentOnSplitRatioChange(0.50f) }
+                                            onDoubleTap = {
+                                                currentOnSplitRatioChange(0.50f)
+                                                currentOnSplitRatioCommit?.invoke(0.50f)
+                                            }
                                         )
                                     }
                                     .pointerInput(totalHeightPx) {
@@ -398,10 +406,12 @@ fun PdfSplitWorkspace(
                                             onDragEnd = {
                                                 isDraggingDivider = false
                                                 currentOnResizingChanged(false)
+                                                currentOnSplitRatioCommit?.invoke(currentSplitRatio)
                                             },
                                             onDragCancel = {
                                                 isDraggingDivider = false
                                                 currentOnResizingChanged(false)
+                                                currentOnSplitRatioCommit?.invoke(currentSplitRatio)
                                             },
                                             onVerticalDrag = { change, dragAmount ->
                                                 change.consume()

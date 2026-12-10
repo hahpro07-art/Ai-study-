@@ -646,7 +646,9 @@ private fun StudyCompanionRoot() {
     val context = LocalContext.current
     val activity = context as? ComponentActivity
     val prefsRepo = remember { PreferencesRepository(context.applicationContext) }
-    val prefs by prefsRepo.preferencesFlow.collectAsStateWithLifecycle(initialValue = AppPreferences())
+    val prefs by prefsRepo.rootShellPrefsFlow.collectAsStateWithLifecycle(
+        initialValue = com.example.core.RootShellPreferences()
+    )
 
     // Sync live stylus double-tap / secondary button / learned custom keyCode to MainActivity
     DisposableEffect(activity, prefs.handwritingSettings) {
@@ -1104,7 +1106,6 @@ private fun StudyAppShell(
         // Scoped workspace collections — unsubscribed automatically when outside SubjectWorkspaceScreen!
         val subjectPdfFiles by viewModel.subjectPdfFiles.collectAsStateWithLifecycle()
         val subjectPdfPages by viewModel.subjectPdfPages.collectAsStateWithLifecycle()
-        val subjectPdfChunks by viewModel.subjectPdfChunks.collectAsStateWithLifecycle()
         val activeFileAnnotations by viewModel.activeFileAnnotations.collectAsStateWithLifecycle()
         val activeDocumentAiMemory by viewModel.activeDocumentAiMemory.collectAsStateWithLifecycle()
         val documentIntelligenceState by viewModel.documentIntelligenceState.collectAsStateWithLifecycle()
@@ -1134,6 +1135,74 @@ private fun StudyAppShell(
             }
         }
         val currentHistoryState = workspace.selectedPdfFileId?.let { annotationHistoryByFile[it] }
+        val memoizedDeepTeachingReaderActions = remember(viewModel) {
+            com.example.ui.components.DeepTeachingReaderActions(
+                onMarkStoppingPoint = { explanation, sectionId, sectionTitle, sectionIndex, subsectionId, subsectionTitle, contentBlockId, positionLabel, positionIndex ->
+                    viewModel.markTeachingStoppingPoint(
+                        explanation = explanation,
+                        sectionId = sectionId,
+                        sectionTitle = sectionTitle,
+                        sectionIndex = sectionIndex,
+                        subsectionId = subsectionId,
+                        subsectionTitle = subsectionTitle,
+                        contentBlockId = contentBlockId,
+                        positionLabel = positionLabel,
+                        positionIndex = positionIndex
+                    )
+                },
+                onToggleSectionCompleted = { explanation, sectionId, sectionTitle, sectionIndex, completed ->
+                    viewModel.toggleTeachingSectionCompleted(
+                        explanation = explanation,
+                        sectionId = sectionId,
+                        sectionTitle = sectionTitle,
+                        sectionIndex = sectionIndex,
+                        completed = completed
+                    )
+                },
+                onMarkSectionVisited = { explanation, sectionId, sectionTitle, sectionIndex ->
+                    viewModel.markTeachingSectionVisited(
+                        explanation = explanation,
+                        sectionId = sectionId,
+                        sectionTitle = sectionTitle,
+                        sectionIndex = sectionIndex
+                    )
+                },
+                onToggleHideRepeatedInformation = { hide ->
+                    viewModel.setHideRepeatedInformation(hide)
+                }
+            )
+        }
+        val memoizedClassroomActions = remember(viewModel) {
+            com.example.ui.components.ClassroomActions(
+                onPrepareFullLesson = { force -> viewModel.prepareFullLessonForActiveTopic(force) },
+                onSwitchBoard = { boardId, speak -> viewModel.switchClassroomBoard(boardId, speak) },
+                onJumpToOutlineIdea = { idx -> viewModel.jumpToOutlineIdea(idx) },
+                onToggleProfessorInBoard = { viewModel.toggleProfessorInBoard() },
+                onFlipProfessorSide = { viewModel.flipProfessorDockSide() },
+                onOpenVoicePicker = { viewModel.setVoicePickerSheetVisible(true) },
+                onRedrawActiveDiagram = { viewModel.redrawActiveBoardDiagrams() },
+                onSetBoardFullscreen = { full -> viewModel.setBoardFullscreen(full) },
+                onSetOutlineVisible = { visible -> viewModel.setLessonOutlineSheetVisible(visible) },
+                onRecordSegmentPosition = { boardId, segIdx -> viewModel.recordActiveBoardSegmentPosition(boardId, segIdx) },
+                onMarkSegmentCompleted = { boardId, segIdx -> viewModel.markClassroomSegmentCompleted(boardId, segIdx) },
+                onConfirmForceNextIdea = { viewModel.confirmForceAdvanceToNextIdea() },
+                onDismissIncompleteGuard = { viewModel.dismissIncompleteGuard() },
+                onCompleteRemainingPoints = { viewModel.completeRemainingPointsForActiveIdea() },
+                onProfessorControlAction = { act, segText -> viewModel.runProfessorControlAction(act, segText) },
+                onSubmitBoardQuestionAnswer = { boardId, qId, ans -> viewModel.submitInBoardQuestionAnswer(boardId, qId, ans) },
+                onRevealBoardQuestionHint = { boardId, qId -> viewModel.revealInBoardQuestionHint(boardId, qId) },
+                onRetryBoardQuestion = { boardId, qId -> viewModel.retryInBoardQuestion(boardId, qId) },
+                onUpdateQuizConfig = { cnt, diff, ids -> viewModel.updateInBoardQuizConfig(cnt, diff, ids) },
+                onGenerateMultiQuiz = { viewModel.generateInBoardMultiQuiz() },
+                onSelectQuizQuestion = { idx -> viewModel.selectInBoardQuizQuestion(idx) },
+                onSelectPendingQuizOption = { qId, opt -> viewModel.selectPendingInBoardQuizOption(qId, opt) },
+                onSubmitQuizAnswer = { qId, ans -> viewModel.submitInBoardQuizAnswer(qId, ans) },
+                onRevealQuizHint = { qId -> viewModel.revealInBoardQuizHint(qId) },
+                onFinishMultiQuiz = { viewModel.finishInBoardMultiQuiz() },
+                onResetMultiQuiz = { viewModel.resetInBoardMultiQuiz() },
+                onRetestWeakQuizIdeas = { viewModel.retestWeakInBoardQuizIdeas() }
+            )
+        }
         SubjectWorkspaceScreen(
             subject = activeSubject,
             strings = strings,
@@ -1143,7 +1212,7 @@ private fun StudyAppShell(
             documentIntelligenceState = documentIntelligenceState,
             pdfFiles = subjectPdfFiles,
             pdfPages = subjectPdfPages,
-            pdfChunks = subjectPdfChunks,
+            pdfChunks = emptyList(),
             pdfPageRenderer = viewModel.pageRenderer,
             fileAnnotations = activeFileAnnotations,
             penToolSettingsMap = penToolSettingsMap,
@@ -1201,41 +1270,7 @@ private fun StudyAppShell(
                     regenerationReason = reason
                 )
             },
-            deepTeachingReaderActions = com.example.ui.components.DeepTeachingReaderActions(
-                onMarkStoppingPoint = { explanation, sectionId, sectionTitle, sectionIndex, subsectionId, subsectionTitle, contentBlockId, positionLabel, positionIndex ->
-                    viewModel.markTeachingStoppingPoint(
-                        explanation = explanation,
-                        sectionId = sectionId,
-                        sectionTitle = sectionTitle,
-                        sectionIndex = sectionIndex,
-                        subsectionId = subsectionId,
-                        subsectionTitle = subsectionTitle,
-                        contentBlockId = contentBlockId,
-                        positionLabel = positionLabel,
-                        positionIndex = positionIndex
-                    )
-                },
-                onToggleSectionCompleted = { explanation, sectionId, sectionTitle, sectionIndex, completed ->
-                    viewModel.toggleTeachingSectionCompleted(
-                        explanation = explanation,
-                        sectionId = sectionId,
-                        sectionTitle = sectionTitle,
-                        sectionIndex = sectionIndex,
-                        completed = completed
-                    )
-                },
-                onMarkSectionVisited = { explanation, sectionId, sectionTitle, sectionIndex ->
-                    viewModel.markTeachingSectionVisited(
-                        explanation = explanation,
-                        sectionId = sectionId,
-                        sectionTitle = sectionTitle,
-                        sectionIndex = sectionIndex
-                    )
-                },
-                onToggleHideRepeatedInformation = { hide ->
-                    viewModel.setHideRepeatedInformation(hide)
-                }
-            ),
+            deepTeachingReaderActions = memoizedDeepTeachingReaderActions,
             onToggleKeepScreenOn = { viewModel.toggleKeepScreenOn() },
             onUpdateHandwritingSettings = { viewModel.updateHandwritingSettings(it) },
             onOpenAiEngineClick = { showAiEngineDialog = true },
@@ -1385,35 +1420,7 @@ private fun StudyAppShell(
             onSaveCustomPenPreset = { viewModel.saveCustomPenPreset(it) },
             onDeleteCustomPenPreset = { viewModel.deleteCustomPenPreset(it) },
             onToggleFavoritePenColor = { viewModel.toggleFavoritePenColor(it) },
-            classroomActions = com.example.ui.components.ClassroomActions(
-                onPrepareFullLesson = { force -> viewModel.prepareFullLessonForActiveTopic(force) },
-                onSwitchBoard = { boardId, speak -> viewModel.switchClassroomBoard(boardId, speak) },
-                onJumpToOutlineIdea = { idx -> viewModel.jumpToOutlineIdea(idx) },
-                onToggleProfessorInBoard = { viewModel.toggleProfessorInBoard() },
-                onFlipProfessorSide = { viewModel.flipProfessorDockSide() },
-                onOpenVoicePicker = { viewModel.setVoicePickerSheetVisible(true) },
-                onRedrawActiveDiagram = { viewModel.redrawActiveBoardDiagrams() },
-                onSetBoardFullscreen = { full -> viewModel.setBoardFullscreen(full) },
-                onSetOutlineVisible = { visible -> viewModel.setLessonOutlineSheetVisible(visible) },
-                onRecordSegmentPosition = { boardId, segIdx -> viewModel.recordActiveBoardSegmentPosition(boardId, segIdx) },
-                onMarkSegmentCompleted = { boardId, segIdx -> viewModel.markClassroomSegmentCompleted(boardId, segIdx) },
-                onConfirmForceNextIdea = { viewModel.confirmForceAdvanceToNextIdea() },
-                onDismissIncompleteGuard = { viewModel.dismissIncompleteGuard() },
-                onCompleteRemainingPoints = { viewModel.completeRemainingPointsForActiveIdea() },
-                onProfessorControlAction = { act, segText -> viewModel.runProfessorControlAction(act, segText) },
-                onSubmitBoardQuestionAnswer = { boardId, qId, ans -> viewModel.submitInBoardQuestionAnswer(boardId, qId, ans) },
-                onRevealBoardQuestionHint = { boardId, qId -> viewModel.revealInBoardQuestionHint(boardId, qId) },
-                onRetryBoardQuestion = { boardId, qId -> viewModel.retryInBoardQuestion(boardId, qId) },
-                onUpdateQuizConfig = { cnt, diff, ids -> viewModel.updateInBoardQuizConfig(cnt, diff, ids) },
-                onGenerateMultiQuiz = { viewModel.generateInBoardMultiQuiz() },
-                onSelectQuizQuestion = { idx -> viewModel.selectInBoardQuizQuestion(idx) },
-                onSelectPendingQuizOption = { qId, opt -> viewModel.selectPendingInBoardQuizOption(qId, opt) },
-                onSubmitQuizAnswer = { qId, ans -> viewModel.submitInBoardQuizAnswer(qId, ans) },
-                onRevealQuizHint = { qId -> viewModel.revealInBoardQuizHint(qId) },
-                onFinishMultiQuiz = { viewModel.finishInBoardMultiQuiz() },
-                onResetMultiQuiz = { viewModel.resetInBoardMultiQuiz() },
-                onRetestWeakQuizIdeas = { viewModel.retestWeakInBoardQuizIdeas() }
-            )
+            classroomActions = memoizedClassroomActions
         )
     } else {
         BackHandler(enabled = activeNavTab != AppNavTab.HOME) {

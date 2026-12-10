@@ -100,16 +100,20 @@ fun WhiteboardVectorCanvas(
 ) {
     if (primitives.isEmpty() && additionPrimitives.isEmpty()) return
 
-    val pulseTransition = rememberInfiniteTransition(label = "chalk_tip_pulse")
-    val tipRadiusPulse by pulseTransition.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(420, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "chalk_tip_radius"
-    )
+    val tipRadiusPulse = if (isActivelyDrawing) {
+        val pulseTransition = rememberInfiniteTransition(label = "chalk_tip_pulse")
+        pulseTransition.animateFloat(
+            initialValue = 0.85f,
+            targetValue = 1.35f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(420, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "chalk_tip_radius"
+        ).value
+    } else {
+        1f
+    }
 
     val labelPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {

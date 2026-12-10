@@ -88,7 +88,7 @@ fun ScholarAtelierMonogram(
         modifier = modifier.size(size)
     ) {
         Image(
-            painter = painterResource(id = R.drawable.img_scholar_atelier_icon_1796856356581),
+            painter = painterResource(id = R.drawable.img_scholar_atelier_monogram),
             contentDescription = "ScholarAI",
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()

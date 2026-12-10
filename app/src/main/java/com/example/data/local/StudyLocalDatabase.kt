@@ -1007,6 +1007,7 @@ abstract class StudyLocalDatabase : RoomDatabase() {
                     MIGRATION_12_13,
                     MIGRATION_13_14
                 )
+                    .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                     .build()
                     .also { INSTANCE = it }
             }

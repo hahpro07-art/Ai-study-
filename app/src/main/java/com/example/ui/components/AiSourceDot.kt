@@ -1,11 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -48,7 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -94,17 +87,6 @@ fun AiSourceDot(
         MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f)
     }
 
-    val pulseTransition = rememberInfiniteTransition(label = "source_dot_pulse")
-    val dotScale by pulseTransition.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "dot_scale"
-    )
-
     val a11yDescription = if (language == AppLanguage.AR) {
         "مرجع المصدر: ${anchor.documentName} صفحة ${anchor.pageNumber}"
     } else {
@@ -137,7 +119,6 @@ fun AiSourceDot(
                 Box(
                     modifier = Modifier
                         .size(8.dp)
-                        .scale(dotScale)
                         .clip(CircleShape)
                         .background(dotColor)
                 )

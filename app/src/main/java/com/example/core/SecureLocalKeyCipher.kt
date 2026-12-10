@@ -61,8 +61,32 @@ object SecureLocalKeyCipher {
     @Volatile
     private var keyProvider: SecretKeyProvider = defaultKeyProvider
 
+    @Volatile
+    private var cachedSecretKey: SecretKey? = null
+
+    private const val MAX_DECRYPT_CACHE_ENTRIES = 32
+    private val decryptCacheLock = Any()
+    private val decryptedCache = object : LinkedHashMap<String, String>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+            size > MAX_DECRYPT_CACHE_ENTRIES
+    }
+
+    private fun getCachedOrCreateSecretKey(): SecretKey {
+        cachedSecretKey?.let { return it }
+        synchronized(decryptCacheLock) {
+            cachedSecretKey?.let { return it }
+            val created = keyProvider.getOrCreateSecretKey()
+            cachedSecretKey = created
+            return created
+        }
+    }
+
     internal fun setKeyProviderForTesting(provider: SecretKeyProvider?) {
-        keyProvider = provider ?: defaultKeyProvider
+        synchronized(decryptCacheLock) {
+            keyProvider = provider ?: defaultKeyProvider
+            cachedSecretKey = null
+            decryptedCache.clear()
+        }
     }
 
     fun isEncrypted(storedValue: String): Boolean =
@@ -73,14 +97,18 @@ object SecureLocalKeyCipher {
         if (clean.isEmpty()) return ""
         if (isEncrypted(clean)) return clean
         return runCatching {
-            val secretKey = keyProvider.getOrCreateSecretKey()
+            val secretKey = getCachedOrCreateSecretKey()
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, secretKey)
             val iv = cipher.iv
             val cipherBytes = cipher.doFinal(clean.toByteArray(Charsets.UTF_8))
             val ivB64 = encodeBase64(iv)
             val ctB64 = encodeBase64(cipherBytes)
-            "$ENCRYPTED_PREFIX$ivB64:$ctB64"
+            val encoded = "$ENCRYPTED_PREFIX$ivB64:$ctB64"
+            synchronized(decryptCacheLock) {
+                decryptedCache[encoded] = clean
+            }
+            encoded
         }.getOrElse {
             // If AndroidKeyStore is genuinely unavailable on an unusual ROM, do not crash or drop user's key.
             clean
@@ -108,10 +136,19 @@ object SecureLocalKeyCipher {
             // Legacy plaintext value — return intact so caller can use and transparently migrate it.
             return trimmed
         }
-        return runCatching {
-            val secretKey = keyProvider.getOrCreateSecretKey()
+        synchronized(decryptCacheLock) {
+            decryptedCache[trimmed]?.let { return it }
+        }
+        val decrypted = runCatching {
+            val secretKey = getCachedOrCreateSecretKey()
             decryptWithKey(trimmed, secretKey)
         }.getOrDefault("")
+        if (decrypted.isNotEmpty()) {
+            synchronized(decryptCacheLock) {
+                decryptedCache[trimmed] = decrypted
+            }
+        }
+        return decrypted
     }
 
     internal fun decryptWithKey(encryptedValue: String, secretKey: SecretKey): String {

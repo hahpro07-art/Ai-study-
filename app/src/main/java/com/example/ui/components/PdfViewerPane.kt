@@ -239,19 +239,18 @@ fun PdfViewerPane(
 
     // Resolve local PDF binary resiliently across symlinks, relative paths, and on-demand Cloud Backup recovery
     var recoveredLocalFile by remember(selectedFile?.id, selectedFile?.localPath, pdfLocalFile?.absolutePath) {
-        mutableStateOf(
-            pdfLocalFile?.takeIf { it.exists() && it.length() > 0L }
-                ?: com.example.data.local.PdfStorageManager.resolveLocalPdfFile(context, selectedFile)
-                ?: pdfLocalFile
-        )
+        mutableStateOf(pdfLocalFile)
     }
     var isRecoveringPdfFromCloud by remember(selectedFile?.id) { mutableStateOf(false) }
 
     LaunchedEffect(selectedFile?.id, selectedFile?.localPath, pdfLocalFile?.absolutePath) {
         val currentFileEntity = selectedFile ?: return@LaunchedEffect
-        val resolvedNow = pdfLocalFile?.takeIf { it.exists() && it.length() > 0L }
-            ?: com.example.data.local.PdfStorageManager.resolveLocalPdfFile(context, currentFileEntity)
-        if (resolvedNow != null && resolvedNow.exists() && resolvedNow.length() > 0L) {
+        val resolvedNow = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            pdfLocalFile?.takeIf { it.exists() && it.length() > 0L }
+                ?: com.example.data.local.PdfStorageManager.resolveLocalPdfFile(context, currentFileEntity)
+                    ?.takeIf { it.exists() && it.length() > 0L }
+        }
+        if (resolvedNow != null) {
             recoveredLocalFile = resolvedNow
             isRecoveringPdfFromCloud = false
         } else {
@@ -260,19 +259,16 @@ fun PdfViewerPane(
                 runCatching {
                     com.example.data.backup.ScholarAIBackupManager.getInstance(context)
                         .recoverMissingPdfFileFromCloudIfPossible(currentFileEntity)
-                }.getOrNull()
+                }.getOrNull()?.takeIf { it.exists() && it.length() > 0L }
             }
-            if (cloudRecovered != null && cloudRecovered.exists() && cloudRecovered.length() > 0L) {
+            if (cloudRecovered != null) {
                 recoveredLocalFile = cloudRecovered
             }
             isRecoveringPdfFromCloud = false
         }
     }
 
-    val effectivePdfLocalFile = recoveredLocalFile?.takeIf { it.exists() && it.length() > 0L }
-        ?: pdfLocalFile?.takeIf { it.exists() && it.length() > 0L }
-        ?: recoveredLocalFile
-        ?: pdfLocalFile
+    val effectivePdfLocalFile = recoveredLocalFile ?: pdfLocalFile
 
     val pagesByNumber = remember(allDocumentPages, currentPageEntity) {
         val map = allDocumentPages.associateBy { it.pageNumber }.toMutableMap()
