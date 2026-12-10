@@ -9,6 +9,9 @@
  *   `wasFallback: true` and returns `X-ScholarAI-Provider-Used` / `X-ScholarAI-Model-Used`.
  * - Redacts secrets from all error payloads before returning HTTP status codes (400/429/500/503/504).
  * - Supports both `/v1/generate` (JSON) and `/v1/stream` (SSE passthrough with `[DONE]`).
+ * - Supports controlled In-App Auto-Update endpoints (`/v1/update/manifest` and `/v1/update/download`)
+ *   so Google Drive `update.json` and APK files can be fetched via a controlled endpoint without
+ *   exposing the entire Google Drive folder or service credentials to clients.
  */
 
 const SECRET_REGEXES = [
@@ -35,6 +38,29 @@ function jsonResponse(payload, status = 200, extraHeaders = {}) {
       "Cache-Control": "no-store",
       ...extraHeaders
     }
+  });
+}
+
+async function fetchGoogleDriveFileResponse(env, fileId, rangeHeader = null) {
+  const cleanId = String(fileId || "").trim();
+  if (!/^[A-Za-z0-9_\-]{10,120}$/.test(cleanId)) {
+    return jsonResponse({ error: "Invalid Google Drive fileId" }, 400);
+  }
+  const driveApiKey = (env.GOOGLE_DRIVE_API_KEY || "").trim();
+  const targetUrl = driveApiKey
+    ? `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(cleanId)}?alt=media&key=${encodeURIComponent(driveApiKey)}`
+    : `https://drive.google.com/uc?export=download&confirm=t&id=${encodeURIComponent(cleanId)}`;
+  const headers = {};
+  if (rangeHeader) {
+    headers["Range"] = rangeHeader;
+  }
+  if (env.GOOGLE_DRIVE_BEARER_TOKEN) {
+    headers["Authorization"] = `Bearer ${env.GOOGLE_DRIVE_BEARER_TOKEN.trim()}`;
+  }
+  return fetch(targetUrl, {
+    method: "GET",
+    headers,
+    redirect: "follow"
   });
 }
 
@@ -134,6 +160,50 @@ export default {
     if (request.method === "GET" && url.pathname === "/health") {
       return jsonResponse({ status: "ok", service: "scholarai-hybrid-gateway" });
     }
+
+    // Controlled In-App Auto-Update Manifest & APK Proxy Endpoints
+    if (request.method === "GET" && url.pathname === "/v1/update/manifest") {
+      const manifestFileId = (url.searchParams.get("fileId") || env.UPDATE_MANIFEST_DRIVE_FILE_ID || "").trim();
+      if (!manifestFileId) {
+        return jsonResponse({ error: "UPDATE_MANIFEST_DRIVE_FILE_ID is not configured" }, 404);
+      }
+      const upstream = await fetchGoogleDriveFileResponse(env, manifestFileId);
+      const raw = await upstream.text();
+      if (!upstream.ok) {
+        return jsonResponse({ error: redactSecrets(raw.slice(0, 300)) }, upstream.status);
+      }
+      try {
+        const parsed = JSON.parse(raw);
+        return jsonResponse(parsed, 200);
+      } catch {
+        return jsonResponse({ error: "Upstream update.json is not valid JSON" }, 502);
+      }
+    }
+
+    if (request.method === "GET" && url.pathname === "/v1/update/download") {
+      const apkFileId = (url.searchParams.get("fileId") || "").trim();
+      if (!apkFileId) {
+        return jsonResponse({ error: "Missing fileId query parameter" }, 400);
+      }
+      const rangeHeader = request.headers.get("Range");
+      const upstream = await fetchGoogleDriveFileResponse(env, apkFileId, rangeHeader);
+      if (!upstream.ok && upstream.status !== 206) {
+        const errText = await upstream.text();
+        return jsonResponse({ error: redactSecrets(errText.slice(0, 300)) }, upstream.status);
+      }
+      const responseHeaders = new Headers();
+      responseHeaders.set("Content-Type", "application/vnd.android.package-archive");
+      responseHeaders.set("Cache-Control", "no-store");
+      const contentLen = upstream.headers.get("Content-Length");
+      if (contentLen) responseHeaders.set("Content-Length", contentLen);
+      const contentRange = upstream.headers.get("Content-Range");
+      if (contentRange) responseHeaders.set("Content-Range", contentRange);
+      return new Response(upstream.body, {
+        status: upstream.status,
+        headers: responseHeaders
+      });
+    }
+
     if (request.method !== "POST" || (url.pathname !== "/v1/generate" && url.pathname !== "/v1/stream")) {
       return jsonResponse({ error: "Not Found" }, 404);
     }

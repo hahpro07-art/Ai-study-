@@ -258,6 +258,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         registerOemStylusBroadcastReceiver(forceRebind = false)
         scanConnectedStylusDevices()
+        com.example.data.update.AppUpdateManager.getInstance(this).onActivityResumed(this)
     }
 
     override fun onPause() {
@@ -982,8 +983,27 @@ private fun StudyAppShell(
         viewModel.reconcileBackgroundTasks()
     }
 
-    // Request POST_NOTIFICATIONS politely once when the first background task becomes active on Android 13+
     val hasActiveBackgroundTasks = remember(backgroundTasks) { backgroundTasks.any { it.isActive } }
+    val appUpdateManager = remember(context) {
+        com.example.data.update.AppUpdateManager.getInstance(context)
+    }
+    val updateUiState by appUpdateManager.uiState.collectAsStateWithLifecycle()
+
+    // Ensure background update checks never interrupt an active subject workspace or AI task
+    LaunchedEffect(workspace.activeSubjectId, hasActiveBackgroundTasks) {
+        val isStudyingNow = !workspace.activeSubjectId.isNullOrBlank() ||
+            hasActiveBackgroundTasks
+        appUpdateManager.setStudySessionActive(isStudyingNow)
+    }
+
+    // Throttled startup update check when online
+    LaunchedEffect(sessionKey, isOnline) {
+        if (isOnline) {
+            appUpdateManager.checkForUpdates(isManual = false)
+        }
+    }
+
+    // Request POST_NOTIFICATIONS politely once when the first background task becomes active on Android 13+
     LaunchedEffect(hasActiveBackgroundTasks) {
         if (hasActiveBackgroundTasks &&
             !hasPromptedNotifications &&
@@ -1886,7 +1906,19 @@ private fun StudyAppShell(
                                         }
                                     },
                                     onDismissAccountSwitchNotice = { backupManager.dismissAccountSwitchNotice() },
-                                    onDisconnectOneDrive = { backupManager.disconnectOneDrive() }
+                                    onDisconnectOneDrive = { backupManager.disconnectOneDrive() },
+                                    updateUiState = updateUiState,
+                                    onCheckForUpdatesClick = {
+                                        scope.launch {
+                                            appUpdateManager.checkForUpdates(isManual = true)
+                                        }
+                                    },
+                                    onOpenUpdateDialogClick = {
+                                        appUpdateManager.showUpdateDialog()
+                                    },
+                                    onSaveCustomUpdateEndpoint = { endpoint ->
+                                        appUpdateManager.setCustomManifestEndpoint(endpoint)
+                                    }
                                 )
                             }
                         }
@@ -1987,6 +2019,30 @@ private fun StudyAppShell(
             onRetryOrResumeTask = { taskId -> viewModel.retryOrResumeBackgroundTask(taskId) },
             onDismissTaskCard = { taskId -> viewModel.dismissBackgroundTask(taskId) },
             onRefreshReconciliation = { viewModel.reconcileBackgroundTasks() }
+        )
+    }
+
+    if (updateUiState.isDialogVisible && updateUiState.availableManifest != null) {
+        com.example.ui.components.AppUpdateDialog(
+            updateState = updateUiState,
+            language = prefs.language,
+            onUpdateNowClick = {
+                scope.launch {
+                    val verifyOutcome = appUpdateManager.downloadAndVerifyUpdate()
+                    if (verifyOutcome is com.example.data.update.ApkVerificationOutcome.Verified) {
+                        appUpdateManager.proceedToInstall(context)
+                    }
+                }
+            },
+            onInstallVerifiedApkClick = {
+                appUpdateManager.proceedToInstall(context)
+            },
+            onGrantInstallPermissionClick = {
+                appUpdateManager.openUnknownSourcesPermissionSettings(context)
+            },
+            onRemindMeLaterClick = {
+                appUpdateManager.remindMeLater()
+            }
         )
     }
 }
