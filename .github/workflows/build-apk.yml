@@ -17,13 +17,13 @@ on:
           - release
 
       mandatory_update:
-        description: "Mark this update as mandatory in update.json"
+        description: "Mark this update as mandatory"
         required: false
         default: false
         type: boolean
 
       minimum_supported_version:
-        description: "Minimum supported versionCode before mandatory upgrade"
+        description: "Minimum supported versionCode"
         required: false
         default: "1"
         type: string
@@ -59,7 +59,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Restore Firebase
+      # 2. Restore Firebase Configuration
       - name: Restore Google Services Configuration
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
@@ -78,22 +78,22 @@ jobs:
 
           python3 -m json.tool app/google-services.json > /dev/null
 
-          echo "Firebase configuration restored successfully."
+          echo "Firebase configuration restored."
 
-      # 3. Verify Gradle
+      # 3. Verify Gradle Wrapper
       - name: Verify Gradle Wrapper
         run: |
           set -euo pipefail
 
-          if [ ! -f "./gradlew" ]; then
+          test -f ./gradlew || {
             echo "::error::gradlew is missing."
             exit 1
-          fi
+          }
 
-          if [ ! -f "./gradle/wrapper/gradle-wrapper.jar" ]; then
+          test -f ./gradle/wrapper/gradle-wrapper.jar || {
             echo "::error::gradle-wrapper.jar is missing."
             exit 1
-          fi
+          }
 
           chmod +x ./gradlew
 
@@ -149,7 +149,7 @@ jobs:
           set -euo pipefail
 
           if [ ! -f "./debug.keystore" ]; then
-            echo "Generating stable debug keystore..."
+            echo "Generating debug keystore..."
 
             keytool -genkeypair -v \
               -keystore ./debug.keystore \
@@ -168,6 +168,7 @@ jobs:
 
           cp ./debug.keystore "$HOME/.android/debug.keystore"
 
+          echo "Debug certificate:"
           keytool -list -v \
             -keystore "$HOME/.android/debug.keystore" \
             -alias androiddebugkey \
@@ -195,9 +196,11 @@ jobs:
             | base64 --decode \
             > "$GITHUB_WORKSPACE/my-upload-key.jks"
 
-          echo "Release keystore restored successfully."
+          test -s "$GITHUB_WORKSPACE/my-upload-key.jks"
 
-      # 12. Build Debug
+          echo "Release keystore restored."
+
+      # 12. Build Debug APK
       - name: Build Debug APK
         if: env.BUILD_TYPE == 'debug'
         run: |
@@ -207,7 +210,7 @@ jobs:
             --stacktrace \
             --no-daemon
 
-      # 13. Build Release
+      # 13. Build Release APK
       - name: Build Release APK
         if: env.BUILD_TYPE == 'release'
         env:
@@ -242,23 +245,23 @@ jobs:
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           AAPT2_BIN="$SDK_ROOT/build-tools/36.0.0/aapt2"
 
-          VERSION_CODE=""
-          VERSION_NAME=""
-
-          if [ -x "$AAPT2_BIN" ]; then
-            BADGING=$("$AAPT2_BIN" dump badging "$APK_PATH")
-
-            VERSION_CODE=$(printf '%s\n' "$BADGING" \
-              | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" \
-              | head -n 1)
-
-            VERSION_NAME=$(printf '%s\n' "$BADGING" \
-              | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" \
-              | head -n 1)
+          if [ ! -x "$AAPT2_BIN" ]; then
+            echo "::error::aapt2 not found."
+            exit 1
           fi
 
+          BADGING=$("$AAPT2_BIN" dump badging "$APK_PATH")
+
+          VERSION_CODE=$(printf '%s\n' "$BADGING" \
+            | sed -n "s/.*versionCode='\([0-9][0-9]*\)'.*/\1/p" \
+            | head -n 1)
+
+          VERSION_NAME=$(printf '%s\n' "$BADGING" \
+            | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" \
+            | head -n 1)
+
           if [ -z "$VERSION_CODE" ] || [ -z "$VERSION_NAME" ]; then
-            echo "::error::Could not extract actual APK version metadata."
+            echo "::error::Failed to extract APK version metadata."
             exit 1
           fi
 
@@ -330,7 +333,7 @@ jobs:
 
           rclone lsd gdrive:
 
-      # 17. Upload APK and Resolve File ID
+      # 17. Upload APK to Google Drive
       - name: Upload APK to Google Drive
         if: success()
         run: |
@@ -357,7 +360,6 @@ jobs:
           rclone copyto "$APK_PATH" "$DRIVE_DIR/$LATEST_NAME"
 
           echo "Listing Drive files..."
-
           DRIVE_FILES_JSON=$(rclone lsjson "$DRIVE_DIR" --files-only)
 
           echo "Resolving APK File ID..."
@@ -367,7 +369,9 @@ jobs:
             TARGET_NAME="$VERSIONED_APK_NAME" \
             FALLBACK_NAME="$ROLLBACK_APK_NAME" \
             python3 -c '
-import json, os, sys
+import json
+import os
+import sys
 
 items = json.loads(sys.stdin.read() or "[]")
 
@@ -432,7 +436,6 @@ print(file_id)
 
           if [ -n "${UPDATE_SIGNING_PRIVATE_KEY_BASE64:-}" ]; then
             KEY_FILE=$(mktemp)
-
             trap 'rm -f "$KEY_FILE"' EXIT
 
             printf '%s' "$UPDATE_SIGNING_PRIVATE_KEY_BASE64" \
@@ -509,11 +512,11 @@ with open("update.json", "w", encoding="utf-8") as f:
     json.dump(manifest, f, ensure_ascii=False, indent=2)
     f.write("\n")
 
+print("Manifest generated successfully.")
 print(json.dumps(manifest, ensure_ascii=False, indent=2))
 PY
 
           echo "Validating update.json..."
-
           python3 -m json.tool update.json > /dev/null
 
           DRIVE_DIR="gdrive:ScholarAI Builds"
@@ -538,7 +541,8 @@ PY
           MANIFEST_FILE_ID=$(
             rclone lsjson "$DRIVE_DIR" --files-only |
             python3 -c '
-import json, sys
+import json
+import sys
 
 items = json.loads(sys.stdin.read() or "[]")
 
@@ -561,7 +565,7 @@ for item in items:
           echo "=================================="
 
       # 19. Cleanup sensitive files
-      - name: Cleanup signing and configuration files
+      - name: Cleanup sensitive files
         if: always()
         run: |
           rm -f "$GITHUB_WORKSPACE/my-upload-key.jks"
