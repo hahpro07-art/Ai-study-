@@ -209,22 +209,6 @@ object StylusHardwareEventBus {
     var lastFullCancelTimeMs: Long = 0L
         private set
 
-    @Volatile
-    var lastObservedMotionToolType: Int = 0 // MotionEvent.TOOL_TYPE_UNKNOWN
-        private set
-
-    @Volatile
-    var lastObservedMotionToolTimeMs: Long = 0L
-        private set
-
-    fun reportLastTouchToolType(
-        toolType: Int,
-        timestampMs: Long = System.currentTimeMillis()
-    ) {
-        lastObservedMotionToolType = toolType
-        lastObservedMotionToolTimeMs = timestampMs
-    }
-
     fun reportTouchCanceled(
         isFullCancel: Boolean,
         timestampMs: Long = System.currentTimeMillis()
@@ -238,8 +222,6 @@ object StylusHardwareEventBus {
     fun resetTouchCancelTimestampsForTest() {
         lastPalmCancelTimeMs = 0L
         lastFullCancelTimeMs = 0L
-        lastObservedMotionToolType = 0
-        lastObservedMotionToolTimeMs = 0L
     }
 
     fun resetPressureTelemetryForTest() {

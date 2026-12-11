@@ -70,13 +70,6 @@ class PdfPageRenderer(
             return created
         }
 
-        suspend fun releaseScratchBitmapSafely() {
-            pageMutex.withLock {
-                scratchArgbBitmap?.let { if (!it.isRecycled) runCatching { it.recycle() } }
-                scratchArgbBitmap = null
-            }
-        }
-
         suspend fun closeSafely() {
             pageMutex.withLock {
                 if (isClosed.compareAndSet(false, true)) {
@@ -90,8 +83,8 @@ class PdfPageRenderer(
     }
 
     private val poolMutex = Mutex()
-    private val maxOpenSessions = 2
-    private val sessionPool = LinkedHashMap<String, OpenPdfSession>(4, 0.75f, true)
+    private val maxOpenSessions = 4
+    private val sessionPool = LinkedHashMap<String, OpenPdfSession>(8, 0.75f, true)
     private val inFlightRenders = ConcurrentHashMap<String, CompletableDeferred<Bitmap?>>()
     private val activeForegroundRenders = AtomicInteger(0)
     private val thumbnailSemaphore = Semaphore(permits = 2)
@@ -151,23 +144,6 @@ class PdfPageRenderer(
         }
         removed?.closeSafely()
         renderCache.invalidateFile(key)
-    }
-
-    suspend fun releaseScratchBuffers() {
-        val snapshot = poolMutex.withLock { sessionPool.values.toList() }
-        for (session in snapshot) {
-            session.releaseScratchBitmapSafely()
-        }
-    }
-
-    suspend fun trimMemory(aggressive: Boolean) {
-        releaseScratchBuffers()
-        if (aggressive) {
-            renderCache.clear()
-            closeAllSessions()
-        } else {
-            renderCache.trimToFraction(0.5f)
-        }
     }
 
     suspend fun closeAllSessions() {

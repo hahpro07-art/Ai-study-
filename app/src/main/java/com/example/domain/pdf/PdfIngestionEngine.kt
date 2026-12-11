@@ -88,7 +88,7 @@ class PdfIngestionEngine(
         onProgress: (IngestionProgress) -> Unit
     ): IngestionSummary {
         val uniqueUris = uris.distinctBy { it.toString() }
-        val existingFiles = localDao.getPdfFiles(subjectId).toMutableList()
+        val existingFiles = localDao.getPdfFiles(subjectId)
         var nextOrder = (existingFiles.maxOfOrNull { it.sortOrder } ?: -1) + 1
         val failed = mutableListOf<Pair<String, String>>()
         var succeeded = 0
@@ -111,7 +111,7 @@ class PdfIngestionEngine(
                 onProgress(
                     IngestionProgress(
                         currentFileIndex = index + 1,
-                        totalFiles = uniqueUris.size,
+                        totalFiles = uris.size,
                         currentFileName = displayName,
                         stage = IngestionStage.COPYING,
                         fraction = (baseFraction + stepSize * 0.1f).coerceIn(0f, 0.99f),
@@ -152,7 +152,7 @@ class PdfIngestionEngine(
                 onProgress(
                     IngestionProgress(
                         currentFileIndex = index + 1,
-                        totalFiles = uniqueUris.size,
+                        totalFiles = uris.size,
                         currentFileName = displayName,
                         stage = IngestionStage.VALIDATING,
                         fraction = (baseFraction + stepSize * 0.25f).coerceIn(0f, 0.99f),
@@ -164,7 +164,7 @@ class PdfIngestionEngine(
                     onProgress(
                         IngestionProgress(
                             currentFileIndex = index + 1,
-                            totalFiles = uniqueUris.size,
+                            totalFiles = uris.size,
                             currentFileName = displayName,
                             stage = IngestionStage.EXTRACTING,
                             fraction = (baseFraction + stepSize * 0.48f).coerceIn(0f, 0.99f),
@@ -185,7 +185,7 @@ class PdfIngestionEngine(
                                 onProgress(
                                     IngestionProgress(
                                         currentFileIndex = index + 1,
-                                        totalFiles = uniqueUris.size,
+                                        totalFiles = uris.size,
                                         currentFileName = displayName,
                                         stage = IngestionStage.VISION_OCR,
                                         fraction = (baseFraction + stepSize * 0.68f).coerceIn(0f, 0.99f),
@@ -304,30 +304,29 @@ class PdfIngestionEngine(
                         localDao.deletePagesAboveNumber(replaceFileId, rawExtracted.size)
                     }
                     val diagramPages = finalPages.filter { it.hasDiagramOrImage }.map { it.pageNumber }
-                    val savedNonPdf = PdfFileEntity(
-                        id = copied.fileId,
-                        subjectId = subjectId,
-                        displayName = displayName,
-                        localPath = copied.localFile.absolutePath,
-                        pageCount = finalPages.size,
-                        fileSizeBytes = copied.sizeBytes,
-                        sortOrder = existingOrder,
-                        lastReadPage = 1,
-                        diagramPageNumbersCsv = diagramPages.joinToString(","),
-                        ocrApplied = anyOcr || finalPages.any { it.ocrProcessed },
-                        status = "READY",
-                        docFormat = copied.format.name,
-                        contentHash = fileHash,
-                        documentKind = when (copied.format) {
-                            DocumentFormat.IMAGE -> "IMAGE"
-                            DocumentFormat.EPUB -> "EPUB"
-                            DocumentFormat.DOCX, DocumentFormat.PPTX, DocumentFormat.TXT -> "OFFICE"
-                            DocumentFormat.PDF -> "PDF"
-                        }
+                    localDao.upsertPdfFile(
+                        PdfFileEntity(
+                            id = copied.fileId,
+                            subjectId = subjectId,
+                            displayName = displayName,
+                            localPath = copied.localFile.absolutePath,
+                            pageCount = finalPages.size,
+                            fileSizeBytes = copied.sizeBytes,
+                            sortOrder = existingOrder,
+                            lastReadPage = 1,
+                            diagramPageNumbersCsv = diagramPages.joinToString(","),
+                            ocrApplied = anyOcr || finalPages.any { it.ocrProcessed },
+                            status = "READY",
+                            docFormat = copied.format.name,
+                            contentHash = fileHash,
+                            documentKind = when (copied.format) {
+                                DocumentFormat.IMAGE -> "IMAGE"
+                                DocumentFormat.EPUB -> "EPUB"
+                                DocumentFormat.DOCX, DocumentFormat.PPTX, DocumentFormat.TXT -> "OFFICE"
+                                DocumentFormat.PDF -> "PDF"
+                            }
+                        )
                     )
-                    localDao.upsertPdfFile(savedNonPdf)
-                    existingFiles.removeAll { it.id == savedNonPdf.id }
-                    existingFiles.add(savedNonPdf)
                     if (changedPages.isNotEmpty()) localDao.insertPages(changedPages)
                     if (changedChunks.isNotEmpty()) localDao.insertChunks(changedChunks)
                     succeeded++
@@ -352,7 +351,7 @@ class PdfIngestionEngine(
                         onProgress(
                             IngestionProgress(
                                 currentFileIndex = index + 1,
-                                totalFiles = uniqueUris.size,
+                                totalFiles = uris.size,
                                 currentFileName = displayName,
                                 stage = IngestionStage.EXTRACTING,
                                 fraction = (baseFraction + stepSize * 0.45f).coerceIn(0f, 0.99f),
@@ -541,7 +540,7 @@ class PdfIngestionEngine(
                         onProgress(
                             IngestionProgress(
                                 currentFileIndex = index + 1,
-                                totalFiles = uniqueUris.size,
+                                totalFiles = uris.size,
                                 currentFileName = displayName,
                                 stage = IngestionStage.CHUNKING,
                                 fraction = (baseFraction + stepSize * 0.88f).coerceIn(0f, 0.99f),
@@ -572,24 +571,23 @@ class PdfIngestionEngine(
                             localDao.deletePagesAboveNumber(replaceFileId, pageCount)
                         }
 
-                        val savedPdf = PdfFileEntity(
-                            id = copied.fileId,
-                            subjectId = subjectId,
-                            displayName = displayName,
-                            localPath = copied.localFile.absolutePath,
-                            pageCount = pageCount,
-                            fileSizeBytes = copied.sizeBytes,
-                            sortOrder = existingOrder,
-                            lastReadPage = 1,
-                            diagramPageNumbersCsv = diagramPageNums.joinToString(","),
-                            ocrApplied = anyOcrApplied,
-                            status = "READY",
-                            docFormat = DocumentFormat.PDF.name,
-                            contentHash = fileHash
+                        localDao.upsertPdfFile(
+                            PdfFileEntity(
+                                id = copied.fileId,
+                                subjectId = subjectId,
+                                displayName = displayName,
+                                localPath = copied.localFile.absolutePath,
+                                pageCount = pageCount,
+                                fileSizeBytes = copied.sizeBytes,
+                                sortOrder = existingOrder,
+                                lastReadPage = 1,
+                                diagramPageNumbersCsv = diagramPageNums.joinToString(","),
+                                ocrApplied = anyOcrApplied,
+                                status = "READY",
+                                docFormat = DocumentFormat.PDF.name,
+                                contentHash = fileHash
+                            )
                         )
-                        localDao.upsertPdfFile(savedPdf)
-                        existingFiles.removeAll { it.id == savedPdf.id }
-                        existingFiles.add(savedPdf)
                         if (changedFinalPages.isNotEmpty()) {
                             localDao.insertPages(changedFinalPages)
                         }

@@ -216,11 +216,6 @@ data class CloudTopicExplanation(
     val uncoveredReasons: List<String> = emptyList(),
     val coveragePercent: Int = 0,
     val modelUsed: String = "",
-    val versionNumber: Int = 1,
-    val totalVersions: Int = 1,
-    val providerUsed: String = "GEMINI",
-    val regenerationReason: String = "",
-    val sectionsJson: String = "[]",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

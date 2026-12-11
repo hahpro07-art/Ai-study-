@@ -5,16 +5,11 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import com.example.BuildConfig
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 
@@ -47,13 +42,8 @@ class AppUpdateManager(
     private val prefs: SharedPreferences = prefsOverride
         ?: appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    @Volatile
-    private var onlineProvider: () -> Boolean = isOnlineProvider
-
-    private val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
     private val operationMutex = Mutex()
-    private val updatesDir: File = File(appContext.cacheDir, APK_UPDATES_DIR_NAME)
+    private val updatesDir: File = File(appContext.cacheDir, APK_UPDATES_DIR_NAME).apply { mkdirs() }
 
     @Volatile
     private var studySessionActive: Boolean = false
@@ -75,25 +65,8 @@ class AppUpdateManager(
     val uiState: StateFlow<UpdateUiState> = _uiState.asStateFlow()
 
     init {
-        if (prefsOverride != null) {
-            // Deterministic synchronous recovery for JVM unit tests
-            updatesDir.mkdirs()
-            cleanupObsoleteInstalledApkFiles()
-            recoverPersistedDownloadState()
-        } else {
-            // Keep app startup Main thread strictly free of disk I/O and SHA-256 hashing
-            backgroundScope.launch {
-                runCatching {
-                    updatesDir.mkdirs()
-                    cleanupObsoleteInstalledApkFiles()
-                    recoverPersistedDownloadState()
-                }
-            }
-        }
-    }
-
-    fun updateOnlineProvider(provider: () -> Boolean) {
-        onlineProvider = provider
+        cleanupObsoleteInstalledApkFiles()
+        recoverPersistedDownloadState()
     }
 
     /**
@@ -111,12 +84,12 @@ class AppUpdateManager(
             return normalizeEndpointOrDriveIdToUrl(overrideInput)
         }
 
-        val buildConfigUrl = BuildConfig.UPDATE_MANIFEST_URL.trim()
+        val buildConfigUrl = readBuildConfigField("UPDATE_MANIFEST_URL")
         if (buildConfigUrl.isNotEmpty()) {
             return normalizeEndpointOrDriveIdToUrl(buildConfigUrl)
         }
 
-        val buildConfigDriveId = BuildConfig.UPDATE_MANIFEST_DRIVE_FILE_ID.trim()
+        val buildConfigDriveId = readBuildConfigField("UPDATE_MANIFEST_DRIVE_FILE_ID")
         if (buildConfigDriveId.isNotEmpty()) {
             return normalizeEndpointOrDriveIdToUrl(buildConfigDriveId)
         }
@@ -215,7 +188,7 @@ class AppUpdateManager(
                 )
             }
 
-            if (!onlineProvider()) {
+            if (!isOnlineProvider()) {
                 val msg = "No internet connection available to check for updates."
                 if (isManual) {
                     _uiState.update {
@@ -277,7 +250,7 @@ class AppUpdateManager(
 
                     // Optional asymmetric manifest signature check
                     val pubKey = signingPublicKeyBase64Override
-                        ?: BuildConfig.UPDATE_SIGNING_PUBLIC_KEY_BASE64.trim()
+                        ?: readBuildConfigField("UPDATE_SIGNING_PUBLIC_KEY_BASE64")
                     if (pubKey.isNotBlank()) {
                         val sigOutcome = verifier.verifyManifestSignature(manifest, pubKey)
                         if (sigOutcome is ApkVerificationOutcome.Failed) {
@@ -465,7 +438,7 @@ class AppUpdateManager(
                 return ApkVerificationOutcome.Verified
             }
 
-            if (!onlineProvider()) {
+            if (!isOnlineProvider()) {
                 val msg = "Network unavailable; cannot download update APK."
                 _uiState.update {
                     it.copy(
@@ -649,67 +622,8 @@ class AppUpdateManager(
     }
 
     /**
-     * Async-safe installation launcher for UI callers: performs SHA-256 and APK signing certificate
-     * verification on [Dispatchers.IO] before launching Android's PackageInstaller on the caller thread.
-     */
-    suspend fun proceedToInstallAsync(activityOrContext: Context = appContext): ApkInstallLaunchOutcome {
-        val state = _uiState.value
-        val manifest = state.availableManifest
-            ?: return ApkInstallLaunchOutcome.Failed(
-                category = UpdateErrorCategory.INVALID_MANIFEST,
-                reason = "No active update manifest to install."
-            )
-        val path = state.verifiedApkPath
-        val apkFile = if (!path.isNullOrBlank()) File(path) else getFinalVerifiedApkFile(manifest.versionCode, manifest.sha256)
-
-        _uiState.update { it.copy(stage = UpdateProcessStage.VERIFYING, errorMessage = null, errorCategory = null) }
-
-        val verificationError: ApkVerificationOutcome.Failed? = withContext(Dispatchers.IO) {
-            if (!apkFile.exists() || !apkFile.isFile) {
-                return@withContext ApkVerificationOutcome.Failed(
-                    category = UpdateErrorCategory.DOWNLOAD_INTERRUPTED,
-                    reason = "Verified APK file is missing; please download again."
-                )
-            }
-            val shaCheck = verifier.verifySha256(apkFile, manifest.sha256)
-            if (shaCheck is ApkVerificationOutcome.Failed) {
-                apkFile.delete()
-                return@withContext shaCheck
-            }
-            val sigCheck = verifier.verifyApkSignatureAndIdentity(
-                context = appContext,
-                apkFile = apkFile,
-                installedVersionCode = installedVersionCode,
-                expectedVersionCode = manifest.versionCode
-            )
-            if (sigCheck is ApkVerificationOutcome.Failed) {
-                apkFile.delete()
-                return@withContext sigCheck
-            }
-            null
-        }
-
-        if (verificationError != null) {
-            _uiState.update {
-                it.copy(
-                    stage = UpdateProcessStage.ERROR,
-                    verifiedApkPath = null,
-                    errorCategory = verificationError.category,
-                    errorMessage = verificationError.reason
-                )
-            }
-            return ApkInstallLaunchOutcome.Failed(
-                category = verificationError.category,
-                reason = verificationError.reason
-            )
-        }
-
-        return launchVerifiedApkInstaller(activityOrContext, manifest, apkFile)
-    }
-
-    /**
-     * Synchronous installation launcher (retained for unit tests and background callers).
-     * UI callers should prefer [proceedToInstallAsync] to keep SHA-256 verification off the Main thread.
+     * Initiates installation of the verified APK.
+     * Re-verifies SHA-256 and signing certificate right before handing off to Android's PackageInstaller.
      */
     fun proceedToInstall(activityOrContext: Context = appContext): ApkInstallLaunchOutcome {
         val state = _uiState.value
@@ -776,14 +690,6 @@ class AppUpdateManager(
             )
         }
 
-        return launchVerifiedApkInstaller(activityOrContext, manifest, apkFile)
-    }
-
-    private fun launchVerifiedApkInstaller(
-        activityOrContext: Context,
-        manifest: UpdateManifest,
-        apkFile: File
-    ): ApkInstallLaunchOutcome {
         return when (val launchOutcome = apkInstaller.launchApkInstall(activityOrContext, apkFile)) {
             is ApkInstallLaunchOutcome.PermissionRequired -> {
                 _uiState.update {
@@ -1100,6 +1006,14 @@ class AppUpdateManager(
         return ""
     }
 
+    private fun readBuildConfigField(fieldName: String): String {
+        return runCatching {
+            val field = BuildConfig::class.java.getDeclaredField(fieldName)
+            field.isAccessible = true
+            (field.get(null) as? String)?.trim().orEmpty()
+        }.getOrDefault("")
+    }
+
     companion object {
         const val PREFS_NAME = "scholarai_app_update_prefs"
         const val APK_UPDATES_DIR_NAME = "apk_updates"
@@ -1121,18 +1035,14 @@ class AppUpdateManager(
 
         fun getInstance(
             context: Context,
-            isOnlineProvider: (() -> Boolean)? = null
+            isOnlineProvider: () -> Boolean = { true }
         ): AppUpdateManager {
-            val instance = INSTANCE ?: synchronized(this) {
+            return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: AppUpdateManager(
                     appContext = context.applicationContext,
-                    isOnlineProvider = isOnlineProvider ?: { true }
+                    isOnlineProvider = isOnlineProvider
                 ).also { INSTANCE = it }
             }
-            if (isOnlineProvider != null) {
-                instance.updateOnlineProvider(isOnlineProvider)
-            }
-            return instance
         }
 
         @Suppress("DEPRECATION")

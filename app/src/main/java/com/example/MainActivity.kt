@@ -180,13 +180,6 @@ private val OFFICE_AND_EPUB_MIME_TYPES = arrayOf(
 
 class MainActivity : ComponentActivity() {
     internal val pendingTaskNavigationIntent = kotlinx.coroutines.flow.MutableStateFlow<Intent?>(null)
-    private val appNetworkMonitor by lazy { NetworkMonitor(applicationContext) }
-    @Volatile
-    private var isActivityInForeground: Boolean = false
-    @Volatile
-    internal var activePageRendererRef: java.lang.ref.WeakReference<PdfPageRenderer>? = null
-    @Volatile
-    internal var activeReadingFlushCallback: (() -> Unit)? = null
     @Volatile
     private var lastStylusScanMs: Long = 0L
     @Volatile
@@ -266,13 +259,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        isActivityInForeground = true
         registerOemStylusBroadcastReceiver(forceRebind = false)
         scanConnectedStylusDevices()
-        val updateMgr = com.example.data.update.AppUpdateManager.getInstance(
-            context = this,
-            isOnlineProvider = { appNetworkMonitor.isCurrentlyOnline() }
-        )
+        val updateMgr = com.example.data.update.AppUpdateManager.getInstance(this)
         updateMgr.onActivityResumed(this)
         if (appWentToBackground) {
             appWentToBackground = false
@@ -288,25 +277,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         appWentToBackground = true
-        runCatching { activeReadingFlushCallback?.invoke() }
         super.onStop()
     }
 
     override fun onPause() {
-        isActivityInForeground = false
-        runCatching { activeReadingFlushCallback?.invoke() }
         unregisterOemStylusBroadcastReceiver()
         super.onPause()
-    }
-
-    override fun onTrimMemory(level: Int) {
-        super.onTrimMemory(level)
-        val aggressive = level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
-            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
-        val renderer = activePageRendererRef?.get() ?: return
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching { renderer.trimMemory(aggressive = aggressive) }
-        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -321,7 +297,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        isActivityInForeground = false
         unregisterOemStylusBroadcastReceiver()
         stylusButtonController.reset()
         stylusUiHandler.removeCallbacksAndMessages(null)
@@ -347,7 +322,6 @@ class MainActivity : ComponentActivity() {
         if (!alreadyRegistered) {
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
-                    if (!isActivityInForeground) return
                     val action = intent?.action ?: return
                     com.example.domain.pdf.StylusHardwareEventBus.reportHuaweiBroadcastReceived(action)
                     if (stylusDoubleTapEnabled) {
@@ -571,10 +545,6 @@ class MainActivity : ComponentActivity() {
             if (!isStylusPointer) {
                 com.example.domain.pdf.StylusHardwareEventBus.reportTouchCanceled(isFullCancel = false)
             }
-        }
-        val actionIdx = ev.actionIndex
-        if (actionIdx in 0 until ev.pointerCount) {
-            com.example.domain.pdf.StylusHardwareEventBus.reportLastTouchToolType(ev.getToolType(actionIdx))
         }
         inspectStylusMotionButtons(ev)
         return super.dispatchTouchEvent(ev)
@@ -884,7 +854,9 @@ private fun StudyAppShell(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val cloudRepo = StudyCloudRepository(app)
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val firestore = FirebaseFirestore.getInstance(databaseId)
+                val cloudRepo = StudyCloudRepository(firestore)
                 val localDb = StudyLocalDatabase.getInstance(app)
                 val localDao = localDb.studyLocalDao()
                 val docIntelligenceDao = localDb.documentIntelligenceDao()
@@ -894,9 +866,7 @@ private fun StudyAppShell(
                     docIntelligenceDao = docIntelligenceDao
                 )
                 val storageManager = PdfStorageManager(app)
-                val pageRenderer = PdfPageRenderer().also { renderer ->
-                    (context as? MainActivity)?.activePageRendererRef = java.lang.ref.WeakReference(renderer)
-                }
+                val pageRenderer = PdfPageRenderer()
                 val textExtractor = NativePdfTextExtractor()
                 val prefsRepo = PreferencesRepository(app)
                 val networkMonitor = NetworkMonitor(app)
@@ -976,10 +946,6 @@ private fun StudyAppShell(
                     localDao = localDao,
                     pdfPageRenderer = pageRenderer
                 )
-                val readingPositionRepo = com.example.data.local.ReadingPositionRepository(
-                    dao = localDb.readingPositionDao(),
-                    studyLocalDao = localDao
-                )
                 StudyAppViewModel(
                     cloudRepo = hybridRepo,
                     localDao = localDao,
@@ -993,24 +959,11 @@ private fun StudyAppShell(
                     annotationRepository = annotationRepo,
                     docIntelligenceDao = docIntelligenceDao,
                     onLocalDataMutated = { backupManager.notifyImportantDataChanged() },
-                    appContext = app,
-                    readingPositionRepository = readingPositionRepo
+                    appContext = app
                 )
             }
         }
     )
-
-    // Guarantee reading positions flush immediately on Activity onPause() / onStop()
-    DisposableEffect(viewModel) {
-        val hostActivity = context as? MainActivity
-        hostActivity?.activeReadingFlushCallback = { viewModel.flushAllReadingPositions() }
-        onDispose {
-            viewModel.flushAllReadingPositions()
-            if (hostActivity != null) {
-                hostActivity.activeReadingFlushCallback = null
-            }
-        }
-    }
 
     // Bind authenticated Google UID to local study ownership & enforce cross-account safety guard
     LaunchedEffect(currentUser?.uid) {
@@ -1053,11 +1006,7 @@ private fun StudyAppShell(
 
     val hasActiveBackgroundTasks = remember(backgroundTasks) { backgroundTasks.any { it.isActive } }
     val appUpdateManager = remember(context) {
-        val monitor = NetworkMonitor(context.applicationContext)
-        com.example.data.update.AppUpdateManager.getInstance(
-            context = context,
-            isOnlineProvider = { monitor.isCurrentlyOnline() }
-        )
+        com.example.data.update.AppUpdateManager.getInstance(context)
     }
     val updateUiState by appUpdateManager.uiState.collectAsStateWithLifecycle()
 
@@ -1193,8 +1142,6 @@ private fun StudyAppShell(
         val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
         val hasOlderConversationMessages by viewModel.hasOlderMessagesForActiveConversation.collectAsStateWithLifecycle()
         val autonomousTutorState by viewModel.autonomousTutorState.collectAsStateWithLifecycle()
-        val subjectKbPositions by viewModel.subjectKbPositions.collectAsStateWithLifecycle()
-        val subjectTopicPositions by viewModel.subjectTopicPositions.collectAsStateWithLifecycle()
 
         val mergedArtifacts = remember(subjectArtifacts, workspace.localArtifactsCache) {
             if (workspace.localArtifactsCache.isEmpty()) {
@@ -1509,58 +1456,7 @@ private fun StudyAppShell(
             onSaveCustomPenPreset = { viewModel.saveCustomPenPreset(it) },
             onDeleteCustomPenPreset = { viewModel.deleteCustomPenPreset(it) },
             onToggleFavoritePenColor = { viewModel.toggleFavoritePenColor(it) },
-            classroomActions = memoizedClassroomActions,
-            subjectKbPositions = subjectKbPositions,
-            subjectTopicPositions = subjectTopicPositions,
-            onPdfReadingPositionChanged = { docId, subjectId, page, visPage, scrollPx, scrollFrac, zoom, panX, panY, totalPages, immediate ->
-                viewModel.onPdfReadingPositionChanged(
-                    documentId = docId,
-                    subjectId = subjectId,
-                    pageNumber = page,
-                    visiblePageNumber = visPage,
-                    scrollOffsetPx = scrollPx,
-                    scrollOffsetFraction = scrollFrac,
-                    zoomScale = zoom,
-                    panOffsetX = panX,
-                    panOffsetY = panY,
-                    totalPages = totalPages,
-                    immediate = immediate
-                )
-            },
-            onKnowledgeBasePositionChanged = { subjectId, docId, subTabKey, listPage, firstIdx, firstOffset, lastTopicId, lastExpId, zoom, immediate ->
-                viewModel.onKnowledgeBasePositionChanged(
-                    subjectId = subjectId,
-                    documentId = docId,
-                    subTabKey = subTabKey,
-                    listPageNumber = listPage,
-                    firstVisibleItemIndex = firstIdx,
-                    firstVisibleItemScrollOffset = firstOffset,
-                    lastOpenedTopicId = lastTopicId,
-                    lastOpenedExplanationId = lastExpId,
-                    zoomScale = zoom,
-                    immediate = immediate
-                )
-            },
-            onTopicReadingPositionChanged = { subjectId, docId, topicId, expId, firstIdx, firstOffset, progressFrac, secId, secTitle, secIdx, zoom, immediate ->
-                viewModel.onTopicReadingPositionChanged(
-                    subjectId = subjectId,
-                    documentId = docId,
-                    topicId = topicId,
-                    explanationId = expId,
-                    firstVisibleItemIndex = firstIdx,
-                    firstVisibleItemScrollOffset = firstOffset,
-                    scrollProgressFraction = progressFrac,
-                    sectionId = secId,
-                    sectionTitle = secTitle,
-                    sectionIndex = secIdx,
-                    zoomScale = zoom,
-                    immediate = immediate
-                )
-            },
-            onFlushReadingPositions = { viewModel.flushAllReadingPositions() },
-            onTranslateSelectedPdfText = { selectedText, pageContext ->
-                viewModel.translateSelectedPdfText(selectedText, pageContext)
-            }
+            classroomActions = memoizedClassroomActions
         )
     } else {
         BackHandler(enabled = activeNavTab != AppNavTab.HOME) {
@@ -2177,14 +2073,12 @@ private fun StudyAppShell(
                 scope.launch {
                     val verifyOutcome = appUpdateManager.downloadAndVerifyUpdate()
                     if (verifyOutcome is com.example.data.update.ApkVerificationOutcome.Verified) {
-                        appUpdateManager.proceedToInstallAsync(context)
+                        appUpdateManager.proceedToInstall(context)
                     }
                 }
             },
             onInstallVerifiedApkClick = {
-                scope.launch {
-                    appUpdateManager.proceedToInstallAsync(context)
-                }
+                appUpdateManager.proceedToInstall(context)
             },
             onGrantInstallPermissionClick = {
                 appUpdateManager.openUnknownSourcesPermissionSettings(context)

@@ -337,9 +337,7 @@ data class WorkspaceUiState(
     val isExportingAnnotatedPdf: Boolean = false,
     val selectedStudyTopicIds: Set<String> = emptySet(),
     val wholeStudyProgress: com.example.domain.intelligence.WholeStudyProgressUpdate? = null,
-    val wholeStudyPartialResumeAvailable: Boolean = false,
-    val activePdfReadingPosition: com.example.data.local.PdfReadingPositionEntity? = null,
-    val pdfRestoreNonce: Long = 0L
+    val wholeStudyPartialResumeAvailable: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -356,18 +354,8 @@ class StudyAppViewModel(
     val annotationRepository: PdfAnnotationRepository? = null,
     private val docIntelligenceDao: DocumentIntelligenceDao? = null,
     private val onLocalDataMutated: () -> Unit = {},
-    private val appContext: android.content.Context? = null,
-    private val readingPositionRepository: com.example.data.local.ReadingPositionRepository? = null
+    private val appContext: android.content.Context? = null
 ) : ViewModel() {
-
-    private val effectiveReadingPositionRepo: com.example.data.local.ReadingPositionRepository? by lazy {
-        readingPositionRepository ?: appContext?.let { ctx ->
-            com.example.data.local.ReadingPositionRepository(
-                dao = com.example.data.local.StudyLocalDatabase.getInstance(ctx).readingPositionDao(),
-                studyLocalDao = localDao
-            )
-        }
-    }
 
     private val navStateController = com.example.domain.pdf.PdfNavigationStateController()
 
@@ -481,28 +469,6 @@ class StudyAppViewModel(
                 .flowOn(Dispatchers.IO)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
-
-    val subjectKbPositions: StateFlow<Map<String, com.example.data.local.KnowledgeBasePositionEntity>> =
-        activeSubjectIdFlow
-            .flatMapLatest { sid ->
-                val repo = effectiveReadingPositionRepo
-                if (sid.isNullOrBlank() || repo == null) flowOf(emptyMap())
-                else repo.observeKbPositionsForSubject(sid)
-                    .map { list -> list.associateBy { it.scopeKey } }
-                    .distinctUntilChanged()
-            }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
-
-    val subjectTopicPositions: StateFlow<Map<String, com.example.data.local.TopicReadingPositionEntity>> =
-        activeSubjectIdFlow
-            .flatMapLatest { sid ->
-                val repo = effectiveReadingPositionRepo
-                if (sid.isNullOrBlank() || repo == null) flowOf(emptyMap())
-                else repo.observeTopicPositionsForSubject(sid)
-                    .map { list -> list.associateBy { it.topicKey } }
-                    .distinctUntilChanged()
-            }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyMap())
 
     private val selectedPdfFileIdFlow: Flow<String?> = _workspace
         .map { it.selectedPdfFileId }
@@ -883,20 +849,7 @@ class StudyAppViewModel(
     fun saveProviderApiKey(provider: com.example.data.ai.AiProvider, apiKey: String) {
         com.example.core.AiFallbackPolicy.clearExhaustedModels()
         viewModelScope.launch {
-            try {
-                prefsRepo.setProviderApiKey(provider, apiKey)
-            } catch (e: SecurityException) {
-                val isAr = preferences.value.language == AppLanguage.AR
-                _workspace.update {
-                    it.copy(
-                        statusBannerMessage = if (isAr) {
-                            "تعذر تشفير مفتاح API بأمان عبر Android Keystore. لم يتم حفظ المفتاح كنص عادي."
-                        } else {
-                            "Could not securely encrypt the API key via Android Keystore. Key was not stored in plaintext."
-                        }
-                    )
-                }
-            }
+            prefsRepo.setProviderApiKey(provider, apiKey)
         }
     }
 
@@ -952,23 +905,9 @@ class StudyAppViewModel(
             refreshExtractionReport(subjectId)
             val files = localDao.getPdfFiles(subjectId)
             val target = initialPdfFileId?.let { id -> files.firstOrNull { it.id == id } }
-                ?: run {
-                    // Pick the most recently read file in this subject if persisted; otherwise first file
-                    val recentDocId = withContext(Dispatchers.IO) {
-                        val repo = effectiveReadingPositionRepo
-                        if (repo != null && files.size > 1) {
-                            files.maxByOrNull { f ->
-                                repo.getPdfPosition(f.id, f.pageCount)?.lastReadAtMillis ?: 0L
-                            }?.takeIf { f ->
-                                (repo.getPdfPosition(f.id, f.pageCount)?.lastReadAtMillis ?: 0L) > 0L
-                            }?.id
-                        } else null
-                    }
-                    recentDocId?.let { id -> files.firstOrNull { it.id == id } } ?: files.firstOrNull()
-                }
+                ?: files.firstOrNull()
             if (target != null) {
-                // Pass pageNumber = null so selectPdfFile restores this specific file's full persisted reading position
-                selectPdfFile(target.id, pageNumber = null, isExplicitNavigation = true)
+                selectPdfFile(target.id, target.lastReadPage.coerceIn(1, target.pageCount.coerceAtLeast(1)))
             }
             // Hydrate synced Knowledge Maps / Topics / Explanations from Firestore if signed in
             launch(Dispatchers.IO) {
@@ -987,7 +926,6 @@ class StudyAppViewModel(
     }
 
     fun closeSubject() {
-        flushAllReadingPositions()
         val closingSubjectId = _workspace.value.activeSubjectId
         autonomousObserversJob?.cancel()
         autonomousObserversJob = null
@@ -1075,16 +1013,6 @@ class StudyAppViewModel(
                 storageManager.deleteLocalPdf(file.localPath)
             }
             localDao.deletePdfFilesBySubject(subjectId)
-            runCatching { effectiveReadingPositionRepo?.deletePositionsForSubject(subjectId) }
-            appContext?.let { ctx ->
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        com.example.data.local.StudyLocalDatabase.getInstance(ctx)
-                            .backgroundTaskDao()
-                            .deleteTasksForSubject(subjectId)
-                    }
-                }
-            }
             cloudRepo.deleteSubject(subjectId)
             onLocalDataMutated()
             if (_workspace.value.activeSubjectId == subjectId) {
@@ -1565,8 +1493,6 @@ class StudyAppViewModel(
             pageRenderer.closeSession(File(pdfFile.localPath))
             storageManager.deleteLocalPdf(pdfFile.localPath)
             localDao.deletePdfFile(pdfFile.id)
-            runCatching { effectiveReadingPositionRepo?.deletePdfPosition(pdfFile.id) }
-            com.example.domain.pdf.PdfTextCoordinateExtractor.clearCacheForDocument(pdfFile.id)
             cloudRepo.deleteDocumentAiMemory(pdfFile.id)
         }
     }
@@ -1577,8 +1503,6 @@ class StudyAppViewModel(
             trashed.forEach { file ->
                 pageRenderer.closeSession(File(file.localPath))
                 storageManager.deleteLocalPdf(file.localPath)
-                runCatching { effectiveReadingPositionRepo?.deletePdfPosition(file.id) }
-                com.example.domain.pdf.PdfTextCoordinateExtractor.clearCacheForDocument(file.id)
                 cloudRepo.deleteDocumentAiMemory(file.id)
             }
             localDao.deleteAllTrashedPdfFiles()
@@ -1590,66 +1514,13 @@ class StudyAppViewModel(
     private var lastCloudProgressSyncMs: Long = 0L
 
     // --- PDF VIEWER & PAGE RENDERING ---
-    /**
-     * Opens or navigates within a PDF file.
-     *
-     * When [pageNumber] is `null`, restores THIS file's own independent saved reading position
-     * (page, vertical scroll offset, zoom scale, and pan offset) from Room via [ReadingPositionRepository],
-     * falling back to `file.lastReadPage` if no dedicated row exists yet.
-     * When [pageNumber] is non-null (e.g., citation jump or explicit page selection), jumps directly
-     * to that clamped page.
-     *
-     * Always flushes the previously open PDF's pending reading position before switching files so
-     * fast switching (File A -> File B -> File C) NEVER loses or mixes reading positions!
-     */
-    fun selectPdfFile(pdfFileId: String, pageNumber: Int? = null, isExplicitNavigation: Boolean = true) {
-        val previousFileId = _workspace.value.selectedPdfFileId
-        if (!previousFileId.isNullOrBlank() && previousFileId != pdfFileId) {
-            effectiveReadingPositionRepo?.let { repo ->
-                viewModelScope.launch(Dispatchers.IO) {
-                    runCatching { repo.flushPdfPosition(previousFileId) }
-                }
-            }
-        }
+    fun selectPdfFile(pdfFileId: String, pageNumber: Int = 1, isExplicitNavigation: Boolean = true) {
         selectPdfPageJob?.cancel()
         scrollPageSettleJob?.cancel()
         selectPdfPageJob = viewModelScope.launch {
             val file = withContext(Dispatchers.IO) { localDao.getPdfFileById(pdfFileId) } ?: return@launch
             val totalPages = file.pageCount.coerceAtLeast(1)
-            val savedPosition = withContext(Dispatchers.IO) {
-                effectiveReadingPositionRepo?.getPdfPosition(pdfFileId, totalPages)
-            }
-            val effectiveRestoredPosition = if (pageNumber == null) {
-                savedPosition ?: com.example.data.local.PdfReadingPositionEntity(
-                    documentId = pdfFileId,
-                    subjectId = file.subjectId,
-                    pageNumber = file.lastReadPage.coerceIn(1, totalPages),
-                    visiblePageNumber = file.lastReadPage.coerceIn(1, totalPages),
-                    scrollOffsetPx = 0,
-                    scrollOffsetFraction = 0f,
-                    zoomScale = 1f,
-                    panOffsetX = 0f,
-                    panOffsetY = 0f
-                )
-            } else {
-                val explicitClamped = pageNumber.coerceIn(1, totalPages)
-                com.example.data.local.PdfReadingPositionEntity(
-                    documentId = pdfFileId,
-                    subjectId = file.subjectId,
-                    pageNumber = explicitClamped,
-                    visiblePageNumber = explicitClamped,
-                    scrollOffsetPx = 0,
-                    scrollOffsetFraction = 0f,
-                    zoomScale = if (_workspace.value.selectedPdfFileId == pdfFileId) {
-                        savedPosition?.zoomScale ?: 1f
-                    } else {
-                        savedPosition?.zoomScale ?: 1f
-                    },
-                    panOffsetX = 0f,
-                    panOffsetY = 0f
-                )
-            }
-            val clampedPage = effectiveRestoredPosition.pageNumber.coerceIn(1, totalPages)
+            val clampedPage = pageNumber.coerceIn(1, totalPages)
             val format = DocumentFormat.fromStored(file.docFormat)
             val isSameFile = _workspace.value.selectedPdfFileId == pdfFileId
 
@@ -1679,22 +1550,13 @@ class StudyAppViewModel(
                     selectedPdfFileId = pdfFileId,
                     currentPageNumber = navSnapshot.authoritativePage,
                     explicitPageNavNonce = if (isExplicitNavigation || !isSameFile) navSnapshot.sequenceToken else it.explicitPageNavNonce,
-                    activePdfReadingPosition = effectiveRestoredPosition.copy(
-                        pageNumber = navSnapshot.authoritativePage,
-                        visiblePageNumber = navSnapshot.authoritativePage
-                    ),
-                    pdfRestoreNonce = if (!isSameFile || pageNumber == null) navSnapshot.sequenceToken else it.pdfRestoreNonce,
                     isRenderingPage = needsFallbackBitmap,
                     renderedBitmap = if (isSameFile) it.renderedBitmap else null
                 )
             }
 
             val pageEntity = withContext(Dispatchers.IO) {
-                // Only update lastReadPage when explicitly jumping to a requested page;
-                // when restoring a saved position, NEVER overwrite stored position prematurely!
-                if (pageNumber != null) {
-                    localDao.updateLastReadPage(pdfFileId, navSnapshot.authoritativePage)
-                }
+                localDao.updateLastReadPage(pdfFileId, navSnapshot.authoritativePage)
                 localDao.getPage(pdfFileId, navSnapshot.authoritativePage)
             }
 
@@ -1733,158 +1595,6 @@ class StudyAppViewModel(
                     progressPercent = updatedPct
                 )
             }
-        }
-    }
-
-    // --- READING POSITION PERSISTENCE (PDF, KNOWLEDGE BASE, TOPICS) ---
-
-    fun onPdfReadingPositionChanged(
-        documentId: String,
-        subjectId: String,
-        pageNumber: Int,
-        visiblePageNumber: Int,
-        scrollOffsetPx: Int,
-        scrollOffsetFraction: Float,
-        zoomScale: Float,
-        panOffsetX: Float,
-        panOffsetY: Float,
-        totalPages: Int,
-        immediate: Boolean = false
-    ) {
-        val repo = effectiveReadingPositionRepo ?: return
-        if (documentId.isBlank()) return
-        val resolvedSubjectId = subjectId.ifBlank { _workspace.value.activeSubjectId.orEmpty() }
-        val entity = com.example.data.local.PdfReadingPositionEntity(
-            documentId = documentId,
-            subjectId = resolvedSubjectId,
-            pageNumber = pageNumber,
-            visiblePageNumber = visiblePageNumber,
-            scrollOffsetPx = scrollOffsetPx,
-            scrollOffsetFraction = scrollOffsetFraction,
-            zoomScale = zoomScale,
-            panOffsetX = panOffsetX,
-            panOffsetY = panOffsetY,
-            lastReadAtMillis = System.currentTimeMillis()
-        )
-        if (immediate) {
-            viewModelScope.launch(Dispatchers.IO) {
-                runCatching { repo.savePdfPositionImmediately(entity, currentPageCount = totalPages) }
-            }
-        } else {
-            repo.scheduleSavePdfPosition(entity, currentPageCount = totalPages)
-        }
-    }
-
-    fun onKnowledgeBasePositionChanged(
-        subjectId: String,
-        documentId: String?,
-        subTabKey: String,
-        listPageNumber: Int,
-        firstVisibleItemIndex: Int,
-        firstVisibleItemScrollOffset: Int,
-        lastOpenedTopicId: String = "",
-        lastOpenedExplanationId: String = "",
-        zoomScale: Float = 1f,
-        immediate: Boolean = false
-    ) {
-        val repo = effectiveReadingPositionRepo ?: return
-        val resolvedSubjectId = subjectId.ifBlank { _workspace.value.activeSubjectId.orEmpty() }
-        if (resolvedSubjectId.isBlank()) return
-        val scopeKey = com.example.data.local.KnowledgeBasePositionEntity.buildScopeKey(resolvedSubjectId, documentId)
-        val existing = subjectKbPositions.value[scopeKey]
-        val entity = com.example.data.local.KnowledgeBasePositionEntity(
-            scopeKey = scopeKey,
-            subjectId = resolvedSubjectId,
-            documentId = documentId?.trim().orEmpty(),
-            subTabKey = subTabKey.ifBlank { existing?.subTabKey ?: "MAP" },
-            listPageNumber = listPageNumber.coerceAtLeast(1),
-            firstVisibleItemIndex = firstVisibleItemIndex.coerceAtLeast(0),
-            firstVisibleItemScrollOffset = firstVisibleItemScrollOffset.coerceAtLeast(0),
-            lastOpenedTopicId = lastOpenedTopicId.ifBlank { existing?.lastOpenedTopicId.orEmpty() },
-            lastOpenedExplanationId = lastOpenedExplanationId.ifBlank { existing?.lastOpenedExplanationId.orEmpty() },
-            zoomScale = zoomScale,
-            lastReadAtMillis = System.currentTimeMillis()
-        )
-        if (immediate) {
-            viewModelScope.launch(Dispatchers.IO) {
-                runCatching { repo.saveKbPositionImmediately(entity) }
-            }
-        } else {
-            repo.scheduleSaveKbPosition(entity)
-        }
-    }
-
-    fun onTopicReadingPositionChanged(
-        subjectId: String,
-        documentId: String,
-        topicId: String,
-        explanationId: String,
-        firstVisibleItemIndex: Int,
-        firstVisibleItemScrollOffset: Int,
-        scrollProgressFraction: Float,
-        sectionId: String,
-        sectionTitle: String,
-        sectionIndex: Int,
-        zoomScale: Float = 1f,
-        immediate: Boolean = false
-    ) {
-        val repo = effectiveReadingPositionRepo ?: return
-        val resolvedSubjectId = subjectId.ifBlank { _workspace.value.activeSubjectId.orEmpty() }
-        val topicKey = com.example.data.local.TopicReadingPositionEntity.buildTopicKey(
-            documentId = documentId,
-            topicId = topicId,
-            explanationId = explanationId
-        )
-        val entity = com.example.data.local.TopicReadingPositionEntity(
-            topicKey = topicKey,
-            subjectId = resolvedSubjectId,
-            documentId = documentId,
-            topicId = topicId,
-            explanationId = explanationId,
-            firstVisibleItemIndex = firstVisibleItemIndex.coerceAtLeast(0),
-            firstVisibleItemScrollOffset = firstVisibleItemScrollOffset.coerceAtLeast(0),
-            scrollProgressFraction = scrollProgressFraction.coerceIn(0f, 1f),
-            sectionId = sectionId,
-            sectionTitle = sectionTitle,
-            sectionIndex = sectionIndex.coerceAtLeast(0),
-            zoomScale = zoomScale,
-            lastReadAtMillis = System.currentTimeMillis()
-        )
-        if (immediate) {
-            viewModelScope.launch(Dispatchers.IO) {
-                runCatching { repo.saveTopicPositionImmediately(entity) }
-            }
-        } else {
-            repo.scheduleSaveTopicPosition(entity)
-        }
-    }
-
-    fun flushAllReadingPositions() {
-        effectiveReadingPositionRepo?.flushAllPendingAsync()
-    }
-
-    suspend fun translateSelectedPdfText(
-        selectedText: String,
-        pageContext: String
-    ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            val prefsNow = preferences.value
-            val translated = aiService.translateSelectedPdfExcerpt(
-                selectedText = selectedText,
-                pageContext = pageContext,
-                language = prefsNow.language,
-                userSelectedModel = prefsNow.selectedModel
-            )
-            if (translated.isBlank()) {
-                error(
-                    if (prefsNow.language == AppLanguage.AR) {
-                        "تعذّر إنتاج ترجمة للنص المحدد."
-                    } else {
-                        "Could not generate translation for the selected text."
-                    }
-                )
-            }
-            translated
         }
     }
 
@@ -8038,12 +7748,11 @@ class StudyAppViewModel(
                     ?: allFiles.firstOrNull()
                     ?: return@launch
 
-                val intelDao = docIntelligenceDao
-                val activeMap = intelDao?.getKnowledgeMapForDocument(targetFile.id)
+                val activeMap = docIntelligenceDao?.getKnowledgeMapForDocument(targetFile.id)
                 val allTopics = if (activeMap != null) {
-                    intelDao.getTopicsForMap(activeMap.mapId)
+                    docIntelligenceDao?.getTopicsForMap(activeMap.mapId).orEmpty()
                 } else {
-                    intelDao?.getTopicsForDocument(targetFile.id).orEmpty()
+                    docIntelligenceDao?.getTopicsForDocument(targetFile.id).orEmpty()
                 }
                 if (allTopics.isEmpty()) {
                     _docIntelControl.update {
@@ -8124,12 +7833,11 @@ class StudyAppViewModel(
                     ?: allFiles.firstOrNull()
                     ?: return@launch
                 val filePages = localDao.getPagesForSubject(subjectId).filter { it.pdfFileId == targetFile.id }
-                val intelDao = docIntelligenceDao
-                val activeMap = intelDao?.getKnowledgeMapForDocument(targetFile.id)
+                val activeMap = docIntelligenceDao?.getKnowledgeMapForDocument(targetFile.id)
                 val allTopics = if (activeMap != null) {
-                    intelDao.getTopicsForMap(activeMap.mapId)
+                    docIntelligenceDao?.getTopicsForMap(activeMap.mapId).orEmpty()
                 } else {
-                    intelDao?.getTopicsForDocument(targetFile.id).orEmpty()
+                    docIntelligenceDao?.getTopicsForDocument(targetFile.id).orEmpty()
                 }
                 val rootTopics = allTopics.filter { it.level == 0 || it.parentTopicId.isBlank() }
                 val targetTopics = (if (rootTopics.isNotEmpty()) rootTopics else allTopics).sortedBy { it.orderIndex }
@@ -8351,24 +8059,6 @@ class StudyAppViewModel(
         }
         if (found != null) {
             ensureDuplicateAnalysisForExplanation(found)
-            val sid = found.subjectId.ifBlank { _workspace.value.activeSubjectId.orEmpty() }
-            if (sid.isNotBlank()) {
-                val docId = found.documentId.takeIf { it.isNotBlank() && !it.startsWith("SUBJECT::") }
-                val scopeKey = com.example.data.local.KnowledgeBasePositionEntity.buildScopeKey(sid, docId)
-                val existing = subjectKbPositions.value[scopeKey]
-                onKnowledgeBasePositionChanged(
-                    subjectId = sid,
-                    documentId = docId,
-                    subTabKey = existing?.subTabKey ?: "MAP",
-                    listPageNumber = existing?.listPageNumber ?: 1,
-                    firstVisibleItemIndex = existing?.firstVisibleItemIndex ?: 0,
-                    firstVisibleItemScrollOffset = existing?.firstVisibleItemScrollOffset ?: 0,
-                    lastOpenedTopicId = found.topicId,
-                    lastOpenedExplanationId = found.explanationId,
-                    zoomScale = existing?.zoomScale ?: 1f,
-                    immediate = true
-                )
-            }
         }
     }
 
@@ -8866,7 +8556,6 @@ class StudyAppViewModel(
     }
 
     override fun onCleared() {
-        flushAllReadingPositions()
         super.onCleared()
         requestCoordinator.cancelAll()
         examTimerJob?.cancel()

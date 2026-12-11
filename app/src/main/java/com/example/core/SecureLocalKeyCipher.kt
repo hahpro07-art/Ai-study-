@@ -109,12 +109,9 @@ object SecureLocalKeyCipher {
                 decryptedCache[encoded] = clean
             }
             encoded
-        }.getOrElse { err ->
-            // Fail closed: never silently downgrade API key storage to unencrypted plaintext.
-            throw SecurityException(
-                "Secure Android Keystore encryption failed; refusing to store API key in plaintext.",
-                err
-            )
+        }.getOrElse {
+            // If AndroidKeyStore is genuinely unavailable on an unusual ROM, do not crash or drop user's key.
+            clean
         }
     }
 

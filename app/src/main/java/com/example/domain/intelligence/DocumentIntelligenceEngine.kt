@@ -207,6 +207,15 @@ class DocumentIntelligenceEngine(
             if (allPagesAlreadyIndexed) chunk.copy(isAnalyzed = true) else chunk
         }
 
+        dao.deleteBlocksForDocument(pdfFile.id)
+        dao.deleteSemanticChunksForDocument(pdfFile.id)
+        if (finalBlocks.isNotEmpty()) {
+            dao.upsertBlocks(finalBlocks)
+        }
+        if (finalChunks.isNotEmpty()) {
+            dao.upsertSemanticChunks(finalChunks)
+        }
+
         val finalCoverage = DocumentStructureExtractor.computeCoverage(
             pdfFile = pdfFile,
             pages = docPages,
@@ -214,12 +223,7 @@ class DocumentIntelligenceEngine(
             chunks = finalChunks,
             indexedBlockIds = finalBlocks.filter { it.isIndexed }.map { it.blockId }.toSet()
         )
-        dao.replaceDocumentStructureAtomically(
-            documentId = pdfFile.id,
-            blocks = finalBlocks,
-            chunks = finalChunks,
-            coverage = finalCoverage
-        )
+        dao.upsertCoverage(finalCoverage)
         return DocumentExtractionStructure(
             blocks = finalBlocks,
             chunks = finalChunks,

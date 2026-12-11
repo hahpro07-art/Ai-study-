@@ -115,10 +115,9 @@ class ScholarAiComprehensiveRepairUnitTest {
         assertFalse(assembledBlockIds.contains("b_9_1"))
 
         // 3. Explicit structured scope populated accurately
-        val scope = pkg.scope
-        assertNotNull(scope)
-        assertEquals("t3", scope?.selectedTopicId)
-        assertEquals(setOf(5, 6), scope?.allowedPageNumbers)
+        assertNotNull(pkg.scope)
+        assertEquals("t3", pkg.scope!!.selectedTopicId)
+        assertEquals(setOf(5, 6), pkg.scope!!.allowedPageNumbers)
 
         // 4. Related topics (t2, t4) are isolated strictly into relatedTopicSuggestions & optional closing section
         val relatedIds = pkg.relatedTopicSuggestions.map { it.topicId }.toSet()

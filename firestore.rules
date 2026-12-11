@@ -182,7 +182,7 @@ service cloud.firestore {
       return data.userId == userId &&
              isValidId(data.subjectId) &&
              isValidId(data.documentId) &&
-             data.workflowType in ['TOPIC', 'PAGE', 'DOCUMENT_SUMMARY'] &&
+             data.workflowType in ['TOPIC', 'PAGE'] &&
              data.topicId is string && data.topicId.size() <= 128 &&
              data.topicQuery is string && data.topicQuery.size() <= 300 &&
              data.pageNumber is int && data.pageNumber >= 0 && data.pageNumber <= 100000 &&
@@ -196,11 +196,6 @@ service cloud.firestore {
              isBoundedStringList(data.uncoveredReasons, 30) &&
              data.coveragePercent is int && data.coveragePercent >= 0 && data.coveragePercent <= 100 &&
              data.modelUsed is string && data.modelUsed.size() <= 80 &&
-             (!('versionNumber' in data) || (data.versionNumber is int && data.versionNumber >= 1 && data.versionNumber <= 10000)) &&
-             (!('totalVersions' in data) || (data.totalVersions is int && data.totalVersions >= 1 && data.totalVersions <= 10000)) &&
-             (!('providerUsed' in data) || (data.providerUsed is string && data.providerUsed.size() <= 40)) &&
-             (!('regenerationReason' in data) || (data.regenerationReason is string && data.regenerationReason.size() <= 300)) &&
-             (!('sectionsJson' in data) || (data.sectionsJson is string && data.sectionsJson.size() <= 160000)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -377,7 +372,7 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly(['documentName', 'totalPages', 'extractedPages', 'ocrPendingPages', 'ocrCompletedPages', 'failedPages', 'totalBlocks', 'analyzedBlocks', 'indexedBlocks', 'unprocessedBlocks', 'failedBlocks', 'tablesProcessed', 'figuresProcessed', 'equationsProcessed', 'fullyComplete', 'incompleteReasons', 'updatedAt']);
       }
 
-      // 10. Cached Deep Topic, Complete Page & Whole-Document Summary Explanations
+      // 10. Cached Deep Topic & Complete Page Explanations
       match /topicExplanations/{explanationId} {
         allow list: if isOwner(userId);
         allow get, delete: if isOwner(userId) && isValidId(explanationId);
@@ -385,7 +380,7 @@ service cloud.firestore {
         allow create: if isOwner(userId) &&
                          isValidId(explanationId) &&
                          incoming().keys().hasAll(['userId', 'subjectId', 'documentId', 'workflowType', 'topicId', 'topicQuery', 'pageNumber', 'materialHash', 'languageCode', 'title', 'fullMarkdown', 'sourcePageNumbers', 'retrievedBlockIds', 'coveredBlockIds', 'uncoveredReasons', 'coveragePercent', 'modelUsed', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'subjectId', 'documentId', 'workflowType', 'topicId', 'topicQuery', 'pageNumber', 'materialHash', 'languageCode', 'title', 'fullMarkdown', 'sourcePageNumbers', 'retrievedBlockIds', 'coveredBlockIds', 'uncoveredReasons', 'coveragePercent', 'modelUsed', 'versionNumber', 'totalVersions', 'providerUsed', 'regenerationReason', 'sectionsJson', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'subjectId', 'documentId', 'workflowType', 'topicId', 'topicQuery', 'pageNumber', 'materialHash', 'languageCode', 'title', 'fullMarkdown', 'sourcePageNumbers', 'retrievedBlockIds', 'coveredBlockIds', 'uncoveredReasons', 'coveragePercent', 'modelUsed', 'createdAt', 'updatedAt']) &&
                          isValidTopicExplanation(incoming(), userId);
 
         allow update: if isOwner(userId) &&
@@ -396,7 +391,7 @@ service cloud.firestore {
                          incoming().documentId == existing().documentId &&
                          incoming().workflowType == existing().workflowType &&
                          incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['topicId', 'topicQuery', 'pageNumber', 'materialHash', 'languageCode', 'title', 'fullMarkdown', 'sourcePageNumbers', 'retrievedBlockIds', 'coveredBlockIds', 'uncoveredReasons', 'coveragePercent', 'modelUsed', 'versionNumber', 'totalVersions', 'providerUsed', 'regenerationReason', 'sectionsJson', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly(['topicId', 'topicQuery', 'pageNumber', 'materialHash', 'languageCode', 'title', 'fullMarkdown', 'sourcePageNumbers', 'retrievedBlockIds', 'coveredBlockIds', 'uncoveredReasons', 'coveragePercent', 'modelUsed', 'updatedAt']);
       }
     }
   }

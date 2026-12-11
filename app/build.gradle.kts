@@ -23,30 +23,6 @@ android {
     versionCode = ciVersionCode ?: 1
     versionName = ciVersionName ?: "1.0"
 
-    val envFileValues = rootProject.file(".env").takeIf { it.exists() }?.readLines()
-      ?.mapNotNull { line ->
-        val trimmed = line.trim()
-        if (trimmed.isEmpty() || trimmed.startsWith("#")) return@mapNotNull null
-        val eqIdx = trimmed.indexOf('=')
-        if (eqIdx <= 0) return@mapNotNull null
-        val k = trimmed.substring(0, eqIdx).trim()
-        val v = trimmed.substring(eqIdx + 1).trim().removeSurrounding("\"")
-        k to v
-      }?.toMap().orEmpty()
-
-    fun resolveBuildConfigString(key: String): String {
-      val raw = System.getenv(key)?.trim()?.takeIf { it.isNotEmpty() }
-        ?: (project.findProperty(key) as? String)?.trim()?.takeIf { it.isNotEmpty() }
-        ?: envFileValues[key]?.trim()?.takeIf { it.isNotEmpty() }
-        ?: ""
-      val escaped = raw.replace("\\", "\\\\").replace("\"", "\\\"")
-      return "\"$escaped\""
-    }
-
-    buildConfigField("String", "UPDATE_MANIFEST_URL", resolveBuildConfigString("UPDATE_MANIFEST_URL"))
-    buildConfigField("String", "UPDATE_MANIFEST_DRIVE_FILE_ID", resolveBuildConfigString("UPDATE_MANIFEST_DRIVE_FILE_ID"))
-    buildConfigField("String", "UPDATE_SIGNING_PUBLIC_KEY_BASE64", resolveBuildConfigString("UPDATE_SIGNING_PUBLIC_KEY_BASE64"))
-
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -105,13 +81,6 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
-  ignoreList.add("UPDATE_MANIFEST_URL")
-  ignoreList.add("UPDATE_MANIFEST_DRIVE_FILE_ID")
-  ignoreList.add("UPDATE_SIGNING_PUBLIC_KEY_BASE64")
-}
-
-ksp {
-  arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
@@ -152,7 +121,7 @@ dependencies {
   implementation(libs.play.services.auth)
   implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.firebase.appcheck.recaptcha)
-  debugImplementation(libs.firebase.appcheck.debug)
+  implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.pdfbox.android)

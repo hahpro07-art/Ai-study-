@@ -18,6 +18,8 @@ import com.example.domain.ai.ContentHashUtil
 import com.example.domain.ai.TokenEstimator
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import org.json.JSONArray
+import org.json.JSONObject
 
 data class DocumentSummaryProgress(
     val documentName: String,
@@ -27,178 +29,24 @@ data class DocumentSummaryProgress(
 )
 
 /**
- * Narrow AI contract exclusively for Document Summary generation, distillation, repair, and
- * incremental updates. Allows deterministic unit testing without network calls while delegating
- * directly to [StudyAiService] in production.
- */
-interface DocumentSummaryAiClient {
-    suspend fun distillDocumentSummaryWindow(
-        documentName: String,
-        windowIndex: Int,
-        totalWindows: Int,
-        pageRangeLabel: String,
-        windowContent: String,
-        language: AppLanguage,
-        userSelectedModel: GeminiModelOption,
-        auditContext: AiCallAuditContext
-    ): String
-
-    suspend fun generateComprehensiveDocumentSummary(
-        documentName: String,
-        totalPages: Int,
-        structuralSignals: DocumentStructuralSignals,
-        knowledgeMapBlueprint: String,
-        documentSourceMaterial: String,
-        language: AppLanguage,
-        userSelectedModel: GeminiModelOption,
-        regenerationReason: String,
-        auditContext: AiCallAuditContext
-    ): String
-
-    suspend fun repairDocumentSummaryDraft(
-        documentName: String,
-        totalPages: Int,
-        draftMarkdown: String,
-        qualityReport: DocumentSummaryQualityReport,
-        structuralSignals: DocumentStructuralSignals,
-        documentSourceMaterial: String,
-        language: AppLanguage,
-        userSelectedModel: GeminiModelOption,
-        auditContext: AiCallAuditContext
-    ): String
-
-    suspend fun updateDocumentSummaryIncrementally(
-        documentName: String,
-        existingSummaryMarkdown: String,
-        affectedPages: List<Int>,
-        affectedPagesContent: String,
-        affectedTopicsContext: String,
-        language: AppLanguage,
-        userSelectedModel: GeminiModelOption,
-        auditContext: AiCallAuditContext
-    ): String
-}
-
-private class StudyAiServiceDocumentSummaryAdapter(
-    private val aiService: StudyAiService
-) : DocumentSummaryAiClient {
-    override suspend fun distillDocumentSummaryWindow(
-        documentName: String,
-        windowIndex: Int,
-        totalWindows: Int,
-        pageRangeLabel: String,
-        windowContent: String,
-        language: AppLanguage,
-        userSelectedModel: GeminiModelOption,
-        auditContext: AiCallAuditContext
-    ): String = aiService.distillDocumentSummaryWindow(
-        documentName = documentName,
-        windowIndex = windowIndex,
-        totalWindows = totalWindows,
-        pageRangeLabel = pageRangeLabel,
-        windowContent = windowContent,
-        language = language,
-        userSelectedModel = userSelectedModel,
-        auditContext = auditContext
-    )
-
-    override suspend fun generateComprehensiveDocumentSummary(
-        documentName: String,
-        totalPages: Int,
-        structuralSignals: DocumentStructuralSignals,
-        knowledgeMapBlueprint: String,
-        documentSourceMaterial: String,
-        language: AppLanguage,
-        userSelectedModel: GeminiModelOption,
-        regenerationReason: String,
-        auditContext: AiCallAuditContext
-    ): String = aiService.generateComprehensiveDocumentSummary(
-        documentName = documentName,
-        totalPages = totalPages,
-        structuralSignals = structuralSignals,
-        knowledgeMapBlueprint = knowledgeMapBlueprint,
-        documentSourceMaterial = documentSourceMaterial,
-        language = language,
-        userSelectedModel = userSelectedModel,
-        regenerationReason = regenerationReason,
-        auditContext = auditContext
-    )
-
-    override suspend fun repairDocumentSummaryDraft(
-        documentName: String,
-        totalPages: Int,
-        draftMarkdown: String,
-        qualityReport: DocumentSummaryQualityReport,
-        structuralSignals: DocumentStructuralSignals,
-        documentSourceMaterial: String,
-        language: AppLanguage,
-        userSelectedModel: GeminiModelOption,
-        auditContext: AiCallAuditContext
-    ): String = aiService.repairDocumentSummaryDraft(
-        documentName = documentName,
-        totalPages = totalPages,
-        draftMarkdown = draftMarkdown,
-        qualityReport = qualityReport,
-        structuralSignals = structuralSignals,
-        documentSourceMaterial = documentSourceMaterial,
-        language = language,
-        userSelectedModel = userSelectedModel,
-        auditContext = auditContext
-    )
-
-    override suspend fun updateDocumentSummaryIncrementally(
-        documentName: String,
-        existingSummaryMarkdown: String,
-        affectedPages: List<Int>,
-        affectedPagesContent: String,
-        affectedTopicsContext: String,
-        language: AppLanguage,
-        userSelectedModel: GeminiModelOption,
-        auditContext: AiCallAuditContext
-    ): String = aiService.updateDocumentSummaryIncrementally(
-        documentName = documentName,
-        existingSummaryMarkdown = existingSummaryMarkdown,
-        affectedPages = affectedPages,
-        affectedPagesContent = affectedPagesContent,
-        affectedTopicsContext = affectedTopicsContext,
-        language = language,
-        userSelectedModel = userSelectedModel,
-        auditContext = auditContext
-    )
-}
-
-/**
- * Generates, caches, validates, and incrementally updates the independent whole-document
- * exam-ready study summary ("ملخص الملف" / "Document Summary") inside ScholarAI's per-file
- * Knowledge Base.
+ * Generates, caches, and incrementally updates the independent whole-document summary
+ * ("ملخص الملف" / "Document Summary") inside ScholarAI's per-file Knowledge Base.
  *
  * Design guarantees:
  * 1. Stored cleanly in `topic_explanations` under `workflowType = WORKFLOW_DOCUMENT_SUMMARY`
  *    with deterministic `topicId = summaryTopicId(documentId)` so it is 100% isolated from
  *    extracted `KnowledgeTopicEntity` nodes and per-topic `TOPIC` explanations.
- * 2. Analyzes ALL extracted document pages, structured blocks (tables, equations, figures,
- *    definitions), Knowledge Map topics, and cross-topic relationships — using hierarchical
- *    page-window exam-asset distillation for long PDFs.
- * 3. Validates every generated summary via [DocumentSummaryQualityValidator] and runs one targeted
- *    repair pass if the draft lapses into generic intro prose or misses core exam sections.
- * 4. Opening a generated summary incurs ZERO AI calls and never re-analyzes the file.
- * 5. Incremental Knowledge Base updates (`updateSummaryForAffectedPages`) surgically revise
- *    ONLY affected parts of the saved summary while preserving the 8-section exam structure.
+ * 2. Synthesizes ALL extracted document pages, Knowledge Map overview, extracted topics, and
+ *    cross-topic relationships — using hierarchical page-window distillation for long PDFs.
+ * 3. Opening a generated summary incurs ZERO AI calls and never re-analyzes the file.
+ * 4. Incremental Knowledge Base updates (`updateSummaryForAffectedPages`) surgically revise
+ *    ONLY affected parts of the saved summary while preserving unaffected sections and citations.
  */
 class DocumentSummaryEngine(
     private val dao: DocumentIntelligenceDao,
     private val structureEngine: DocumentIntelligenceEngine,
-    private val aiClient: DocumentSummaryAiClient
+    private val aiService: StudyAiService
 ) {
-    constructor(
-        dao: DocumentIntelligenceDao,
-        structureEngine: DocumentIntelligenceEngine,
-        aiService: StudyAiService
-    ) : this(
-        dao = dao,
-        structureEngine = structureEngine,
-        aiClient = StudyAiServiceDocumentSummaryAdapter(aiService)
-    )
 
     /**
      * Generates (or returns cached) the standalone whole-document summary for [pdfFile].
@@ -246,8 +94,7 @@ class DocumentSummaryEngine(
                 cached.workflowType == WORKFLOW_DOCUMENT_SUMMARY &&
                 cached.fullMarkdown.isNotBlank() &&
                 cached.modelUsed.isNotBlank() &&
-                cached.materialHash == summaryHash &&
-                cached.languageCode == language.code
+                (cached.materialHash == summaryHash || cached.languageCode == language.code)
             ) {
                 return cached
             }
@@ -256,11 +103,6 @@ class DocumentSummaryEngine(
         val perPageContent = buildPerPageTextEntries(docPages, blocks)
         val coveredPages = perPageContent.map { it.pageNumber }.distinct().sorted()
         val knowledgeMapBlueprint = buildKnowledgeMapBlueprint(knowledgeMap, topics)
-        val structuralSignals = DocumentSummaryStructuralAnalyzer.analyze(
-            pages = docPages,
-            blocks = blocks,
-            topics = topics
-        )
 
         if (perPageContent.isEmpty() && knowledgeMapBlueprint.isBlank()) {
             throw IllegalStateException(
@@ -283,9 +125,9 @@ class DocumentSummaryEngine(
                     currentStep = 1,
                     totalSteps = 1,
                     statusLabel = if (language == AppLanguage.AR) {
-                        "إعداد الملخص الامتحاني الشامل (${coveredPages.size} صفحة)..."
+                        "إنشاء ملخص الملف الشامل (${coveredPages.size} صفحة)..."
                     } else {
-                        "Building exam-ready Document Summary (${coveredPages.size} pages)..."
+                        "Synthesizing comprehensive Document Summary (${coveredPages.size} pages)..."
                     }
                 )
             )
@@ -309,14 +151,14 @@ class DocumentSummaryEngine(
                         currentStep = idx + 1,
                         totalSteps = totalSteps,
                         statusLabel = if (language == AppLanguage.AR) {
-                            "استخراج النقاط الدراسية والامتحانية (${idx + 1}/$totalSteps — $rangeLabel)..."
+                            "استخلاص أهم المعلومات (${idx + 1}/$totalSteps — $rangeLabel)..."
                         } else {
-                            "Extracting high-yield study assets (${idx + 1}/$totalSteps — $rangeLabel)..."
+                            "Distilling key concepts (${idx + 1}/$totalSteps — $rangeLabel)..."
                         }
                     )
                 )
                 val windowText = formatPageEntriesForPrompt(windowPages, maxTotalChars = WINDOW_DISTILL_MAX_CHARS)
-                val digest = aiClient.distillDocumentSummaryWindow(
+                val digest = aiService.distillDocumentSummaryWindow(
                     documentName = pdfFile.displayName,
                     windowIndex = idx,
                     totalWindows = windows.size,
@@ -342,21 +184,19 @@ class DocumentSummaryEngine(
                     currentStep = totalSteps,
                     totalSteps = totalSteps,
                     statusLabel = if (language == AppLanguage.AR) {
-                        "تجميع وبناء الملخص الامتحاني النهائي (${totalSteps}/$totalSteps)..."
+                        "تجميع وربط ملخص الملف النهائي (${totalSteps}/$totalSteps)..."
                     } else {
-                        "Synthesizing master exam Document Summary (${totalSteps}/$totalSteps)..."
+                        "Assembling master Document Summary (${totalSteps}/$totalSteps)..."
                     }
                 )
             )
-            joinDigestsProportionally(digests, maxTotalChars = MASTER_SYNTHESIS_MAX_DIGEST_CHARS)
+            digests.joinToString("\n\n---\n\n").take(MASTER_SYNTHESIS_MAX_DIGEST_CHARS)
         }
 
         currentCoroutineContext().ensureActive()
-        val effectiveTotalPages = pdfFile.pageCount.coerceAtLeast(coveredPages.size)
-        val initialDraft = aiClient.generateComprehensiveDocumentSummary(
+        val finalMarkdown = aiService.generateComprehensiveDocumentSummary(
             documentName = pdfFile.displayName,
-            totalPages = effectiveTotalPages,
-            structuralSignals = structuralSignals,
+            totalPages = pdfFile.pageCount.coerceAtLeast(coveredPages.size),
             knowledgeMapBlueprint = knowledgeMapBlueprint,
             documentSourceMaterial = synthesisMaterial,
             language = language,
@@ -369,7 +209,7 @@ class DocumentSummaryEngine(
                 pageNumbersCsv = coveredPages.take(40).joinToString(",")
             )
         )
-        if (initialDraft.isBlank()) {
+        if (finalMarkdown.isBlank()) {
             throw IllegalStateException(
                 if (language == AppLanguage.AR) {
                     "لم يُرجع نموذج الذكاء الاصطناعي نصاً لملخص الملف. يرجى المحاولة مرة أخرى."
@@ -377,57 +217,6 @@ class DocumentSummaryEngine(
                     "The AI model returned an empty Document Summary. Please try again."
                 }
             )
-        }
-
-        val initialReport = DocumentSummaryQualityValidator.validate(
-            markdown = initialDraft,
-            language = language,
-            coveredPages = coveredPages
-        )
-        val finalMarkdown = if (initialReport.isAcceptable) {
-            initialDraft
-        } else {
-            currentCoroutineContext().ensureActive()
-            onProgress(
-                DocumentSummaryProgress(
-                    documentName = pdfFile.displayName,
-                    currentStep = 1,
-                    totalSteps = 1,
-                    statusLabel = if (language == AppLanguage.AR) {
-                        "تدقيق وتعميق الملخص الامتحاني وإكمال الأقسام الناقصة..."
-                    } else {
-                        "Refining Document Summary to ensure full exam-ready quality..."
-                    }
-                )
-            )
-            val repaired = runCatching {
-                aiClient.repairDocumentSummaryDraft(
-                    documentName = pdfFile.displayName,
-                    totalPages = effectiveTotalPages,
-                    draftMarkdown = initialDraft,
-                    qualityReport = initialReport,
-                    structuralSignals = structuralSignals,
-                    documentSourceMaterial = synthesisMaterial,
-                    language = language,
-                    userSelectedModel = userSelectedModel,
-                    auditContext = AiCallAuditContext(
-                        documentId = pdfFile.id,
-                        documentFingerprint = pdfFile.contentHash.ifBlank { pdfFile.id },
-                        stage = "DOCUMENT_SUMMARY_REPAIR",
-                        pageNumbersCsv = coveredPages.take(40).joinToString(",")
-                    )
-                )
-            }.getOrNull().orEmpty()
-            if (repaired.isNotBlank()) {
-                val repairedReport = DocumentSummaryQualityValidator.validate(
-                    markdown = repaired,
-                    language = language,
-                    coveredPages = coveredPages
-                )
-                if (repairedReport.score >= initialReport.score) repaired else initialDraft
-            } else {
-                initialDraft
-            }
         }
 
         val completedBlockIds = blocks
@@ -543,7 +332,7 @@ class DocumentSummaryEngine(
         )
 
         currentCoroutineContext().ensureActive()
-        val updatedMarkdown = aiClient.updateDocumentSummaryIncrementally(
+        val updatedMarkdown = aiService.updateDocumentSummaryIncrementally(
             documentName = pdfFile.displayName,
             existingSummaryMarkdown = existing.fullMarkdown,
             affectedPages = cleanAffected,
@@ -734,11 +523,11 @@ class DocumentSummaryEngine(
     companion object {
         const val WORKFLOW_DOCUMENT_SUMMARY = "DOCUMENT_SUMMARY"
 
-        private const val SINGLE_PROMPT_MAX_SOURCE_CHARS = 28_000
+        private const val SINGLE_PROMPT_MAX_SOURCE_CHARS = 24_000
         private const val SINGLE_PROMPT_MAX_PAGES = 20
-        private const val WINDOW_DISTILL_MAX_CHARS = 18_000
+        private const val WINDOW_DISTILL_MAX_CHARS = 16_000
         private const val WINDOW_DISTILL_MAX_PAGES = 12
-        private const val MASTER_SYNTHESIS_MAX_DIGEST_CHARS = 36_000
+        private const val MASTER_SYNTHESIS_MAX_DIGEST_CHARS = 28_000
         private const val DEEP_TEACHING_CONTEXT_MAX_CHARS = 3_200
 
         fun summaryTopicId(documentId: String): String = "DOC_SUMMARY::$documentId"
@@ -800,7 +589,7 @@ class DocumentSummaryEngine(
                 .sortedBy { it.topicId }
                 .joinToString(",") { "${it.topicId}:${it.pageNumbersJson.hashCode()}:${it.summary.hashCode()}" }
             return TokenEstimator.shortSha256(
-                "DOC_SUMMARY|${DocumentSummaryPromptBuilder.SUMMARY_LOGIC_VERSION}|v${ProcessingPipelineVersion.CURRENT}|${language.code}|$baseMaterialHash|$topicSignature"
+                "DOC_SUMMARY|v${ProcessingPipelineVersion.CURRENT}|${language.code}|$baseMaterialHash|$topicSignature"
             )
         }
 
@@ -819,18 +608,7 @@ class DocumentSummaryEngine(
             return pageNumbers.mapNotNull { pageNum ->
                 val blockText = blocksByPage[pageNum]
                     ?.sortedBy { it.readingOrder }
-                    ?.joinToString("\n") { block ->
-                        val trimmed = block.content.trim()
-                        when (block.blockType) {
-                            DocumentBlockType.HEADING,
-                            DocumentBlockType.DEFINITION,
-                            DocumentBlockType.EQUATION,
-                            DocumentBlockType.TABLE,
-                            DocumentBlockType.FIGURE,
-                            DocumentBlockType.CAPTION -> "[${block.blockType}] $trimmed"
-                            else -> trimmed
-                        }
-                    }
+                    ?.joinToString("\n") { it.content.trim() }
                     .orEmpty()
                 val rawPageText = pageByNum[pageNum]?.extractedText?.trim().orEmpty()
                 val bestText = if (blockText.length >= rawPageText.length * 0.75 && blockText.isNotBlank()) {
@@ -869,18 +647,12 @@ class DocumentSummaryEngine(
             return windows
         }
 
-        /**
-         * Formats every page in [entries] within [maxTotalChars] by reserving header overhead and
-         * allocating proportional per-page budgets so LATE/FINAL pages are NEVER silently dropped.
-         */
         fun formatPageEntriesForPrompt(
             entries: List<PageTextEntry>,
             maxTotalChars: Int
         ): String {
             if (entries.isEmpty()) return ""
-            val estimatedHeaderOverhead = entries.size * 28
-            val availableForBodies = (maxTotalChars - estimatedHeaderOverhead).coerceAtLeast(entries.size * 180)
-            val perPageCap = (availableForBodies / entries.size.coerceAtLeast(1)).coerceIn(220, 4_000)
+            val perPageCap = (maxTotalChars / entries.size.coerceAtLeast(1)).coerceIn(450, 3_500)
             val sb = StringBuilder()
             for (entry in entries) {
                 val header = "--- [PAGE ${entry.pageNumber}] ---\n"
@@ -889,31 +661,12 @@ class DocumentSummaryEngine(
                 } else {
                     entry.text
                 }
+                if (sb.length + header.length + body.length + 2 > maxTotalChars && sb.isNotEmpty()) {
+                    break
+                }
                 sb.append(header).append(body).append("\n\n")
             }
             return sb.toString().trim()
-        }
-
-        /**
-         * Merges multi-window digests proportionally so late-document windows are never truncated
-         * away when earlier windows are verbose.
-         */
-        fun joinDigestsProportionally(
-            digests: List<String>,
-            maxTotalChars: Int = MASTER_SYNTHESIS_MAX_DIGEST_CHARS
-        ): String {
-            if (digests.isEmpty()) return ""
-            val separator = "\n\n---\n\n"
-            val totalRaw = digests.sumOf { it.length } + separator.length * (digests.size - 1)
-            if (totalRaw <= maxTotalChars) {
-                return digests.joinToString(separator)
-            }
-            val perDigestCap = ((maxTotalChars - separator.length * (digests.size - 1)) / digests.size)
-                .coerceAtLeast(600)
-            return digests.joinToString(separator) { digest ->
-                if (digest.length <= perDigestCap) digest
-                else digest.take(perDigestCap).trimEnd() + "\n..."
-            }
         }
 
         fun buildKnowledgeMapBlueprint(
@@ -957,21 +710,6 @@ class DocumentSummaryEngine(
             return sb.toString().trim().take(8_000)
         }
 
-        private fun escapeJson(value: String): String {
-            val sb = StringBuilder(value.length + 16)
-            for (ch in value) {
-                when (ch) {
-                    '\\' -> sb.append("\\\\")
-                    '"' -> sb.append("\\\"")
-                    '\n' -> sb.append("\\n")
-                    '\r' -> sb.append("\\r")
-                    '\t' -> sb.append("\\t")
-                    else -> if (ch.code < 0x20) sb.append(String.format("\\u%04x", ch.code)) else sb.append(ch)
-                }
-            }
-            return sb.toString()
-        }
-
         private fun encodeSummarySectionsJson(
             title: String,
             coveredPages: List<Int>,
@@ -983,16 +721,17 @@ class DocumentSummaryEngine(
                 coveredPages.size == 1 -> "p.${coveredPages.first()}"
                 else -> "pp.${coveredPages.first()}–${coveredPages.last()}"
             }
-            val blockIdsJson = coveredBlockIds.take(300)
-                .joinToString(prefix = "[", postfix = "]") { "\"${escapeJson(it)}\"" }
-            return buildString {
-                append("[{\"index\":0,")
-                append("\"title\":\"").append(escapeJson(title)).append("\",")
-                append("\"pageRange\":\"").append(escapeJson(rangeLabel)).append("\",")
-                append("\"markdown\":\"").append(escapeJson(markdown)).append("\",")
-                append("\"coveredBlockIds\":").append(blockIdsJson)
-                append("}]")
-            }
+            val arr = JSONArray()
+            arr.put(
+                JSONObject().apply {
+                    put("index", 0)
+                    put("title", title)
+                    put("pageRange", rangeLabel)
+                    put("markdown", markdown)
+                    put("coveredBlockIds", JSONArray(coveredBlockIds.take(300)))
+                }
+            )
+            return arr.toString()
         }
     }
 }

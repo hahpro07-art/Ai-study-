@@ -27,13 +27,9 @@ import com.example.domain.pdf.MultiFormatDocumentExtractor
 import com.example.domain.rag.RagRetriever
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -133,133 +129,88 @@ class ScholarAiLongTaskWorker(
         )
 
         return try {
-            val completion = coroutineScope {
-                val progressChannel = Channel<ProgressEvent>(
-                    capacity = 32,
-                    onBufferOverflow = BufferOverflow.DROP_OLDEST
+            val completion = when (task.taskType) {
+                BackgroundTaskType.KNOWLEDGE_MAP_INDEX -> executeKnowledgeMapIndex(
+                    runtime = runtime,
+                    task = task,
+                    payload = payload,
+                    language = lang,
+                    selectedModel = selectedModel,
+                    onProgress = { stage, frac, done, total ->
+                        emitProgress(stage, frac, done, total)
+                    }
                 )
-                val progressCollector = launch {
-                    for (ev in progressChannel) {
-                        emitProgress(
-                            stageText = ev.stageText,
-                            fraction = ev.fraction,
-                            completedItems = ev.completedItems,
-                            totalItems = ev.totalItems,
-                            partialPreview = ev.partialPreview,
-                            force = ev.force
-                        )
+                BackgroundTaskType.INCREMENTAL_KB_PAGES -> executeIncrementalKbPages(
+                    runtime = runtime,
+                    task = task,
+                    payload = payload,
+                    language = lang,
+                    selectedModel = selectedModel,
+                    onProgress = { stage, frac, done, total ->
+                        emitProgress(stage, frac, done, total)
                     }
-                }
-                fun postProgress(
-                    stageText: String,
-                    fraction: Float,
-                    completedItems: Int = task.completedItems,
-                    totalItems: Int = task.totalItems,
-                    partialPreview: String = "",
-                    force: Boolean = false
-                ) {
-                    progressChannel.trySend(
-                        ProgressEvent(
-                            stageText = stageText,
-                            fraction = fraction,
-                            completedItems = completedItems,
-                            totalItems = totalItems,
-                            partialPreview = partialPreview,
-                            force = force
-                        )
-                    )
-                }
-
-                try {
-                    when (task.taskType) {
-                        BackgroundTaskType.KNOWLEDGE_MAP_INDEX -> executeKnowledgeMapIndex(
-                            runtime = runtime,
-                            task = task,
-                            payload = payload,
-                            language = lang,
-                            selectedModel = selectedModel,
-                            onProgress = { stage, frac, done, total ->
-                                postProgress(stage, frac, done, total)
-                            }
-                        )
-                        BackgroundTaskType.INCREMENTAL_KB_PAGES -> executeIncrementalKbPages(
-                            runtime = runtime,
-                            task = task,
-                            payload = payload,
-                            language = lang,
-                            selectedModel = selectedModel,
-                            onProgress = { stage, frac, done, total ->
-                                postProgress(stage, frac, done, total)
-                            }
-                        )
-                        BackgroundTaskType.DOCUMENT_OCR -> executeDocumentOcr(
-                            runtime = runtime,
-                            task = task,
-                            payload = payload,
-                            language = lang,
-                            selectedModel = selectedModel,
-                            onProgress = { stage, frac, done, total ->
-                                postProgress(stage, frac, done, total)
-                            }
-                        )
-                        BackgroundTaskType.DEEP_TOPIC_TEACHING -> executeDeepTopicTeaching(
-                            runtime = runtime,
-                            task = task,
-                            payload = payload,
-                            language = lang,
-                            selectedModel = selectedModel,
-                            onProgress = { stage, frac, done, total ->
-                                postProgress(stage, frac, done, total)
-                            }
-                        )
-                        BackgroundTaskType.DEEP_TEACH_ALL_FILE_TOPICS -> executeDeepTeachAllFileTopics(
-                            runtime = runtime,
-                            task = task,
-                            payload = payload,
-                            language = lang,
-                            selectedModel = selectedModel,
-                            onProgress = { stage, frac, done, total, force ->
-                                postProgress(stage, frac, done, total, force = force)
-                            }
-                        )
-                        BackgroundTaskType.DOCUMENT_SUMMARY_GENERATION -> executeDocumentSummaryGeneration(
-                            runtime = runtime,
-                            task = task,
-                            payload = payload,
-                            language = lang,
-                            selectedModel = selectedModel,
-                            onProgress = { stage, frac, done, total ->
-                                postProgress(stage, frac, done, total)
-                            }
-                        )
-                        BackgroundTaskType.COMPLETE_PAGE_EXPLANATION -> executeCompletePageExplanation(
-                            runtime = runtime,
-                            task = task,
-                            payload = payload,
-                            language = lang,
-                            selectedModel = selectedModel,
-                            onProgress = { stage, frac ->
-                                postProgress(stage, frac)
-                            }
-                        )
-                        BackgroundTaskType.STUDY_MODE_GENERATION -> executeStudyModeGeneration(
-                            runtime = runtime,
-                            task = task,
-                            payload = payload,
-                            language = lang,
-                            selectedModel = selectedModel,
-                            onProgress = { stage, frac, done, total, preview ->
-                                postProgress(stage, frac, done, total, preview)
-                            }
-                        )
-                        else -> throw IllegalArgumentException("Unsupported background task type: ${task.taskType}")
+                )
+                BackgroundTaskType.DOCUMENT_OCR -> executeDocumentOcr(
+                    runtime = runtime,
+                    task = task,
+                    payload = payload,
+                    language = lang,
+                    selectedModel = selectedModel,
+                    onProgress = { stage, frac, done, total ->
+                        emitProgress(stage, frac, done, total)
                     }
-                } finally {
-                    progressChannel.close()
-                    if (!progressCollector.isCancelled) {
-                        runCatching { progressCollector.join() }
+                )
+                BackgroundTaskType.DEEP_TOPIC_TEACHING -> executeDeepTopicTeaching(
+                    runtime = runtime,
+                    task = task,
+                    payload = payload,
+                    language = lang,
+                    selectedModel = selectedModel,
+                    onProgress = { stage, frac, done, total ->
+                        emitProgress(stage, frac, done, total)
                     }
-                }
+                )
+                BackgroundTaskType.DEEP_TEACH_ALL_FILE_TOPICS -> executeDeepTeachAllFileTopics(
+                    runtime = runtime,
+                    task = task,
+                    payload = payload,
+                    language = lang,
+                    selectedModel = selectedModel,
+                    onProgress = { stage, frac, done, total, force ->
+                        emitProgress(stage, frac, done, total, force = force)
+                    }
+                )
+                BackgroundTaskType.DOCUMENT_SUMMARY_GENERATION -> executeDocumentSummaryGeneration(
+                    runtime = runtime,
+                    task = task,
+                    payload = payload,
+                    language = lang,
+                    selectedModel = selectedModel,
+                    onProgress = { stage, frac, done, total ->
+                        emitProgress(stage, frac, done, total)
+                    }
+                )
+                BackgroundTaskType.COMPLETE_PAGE_EXPLANATION -> executeCompletePageExplanation(
+                    runtime = runtime,
+                    task = task,
+                    payload = payload,
+                    language = lang,
+                    selectedModel = selectedModel,
+                    onProgress = { stage, frac ->
+                        emitProgress(stage, frac)
+                    }
+                )
+                BackgroundTaskType.STUDY_MODE_GENERATION -> executeStudyModeGeneration(
+                    runtime = runtime,
+                    task = task,
+                    payload = payload,
+                    language = lang,
+                    selectedModel = selectedModel,
+                    onProgress = { stage, frac, done, total, preview ->
+                        emitProgress(stage, frac, done, total, preview)
+                    }
+                )
+                else -> throw IllegalArgumentException("Unsupported background task type: ${task.taskType}")
             }
 
             // Re-check if user cancelled just as we finished
@@ -407,15 +358,6 @@ class ScholarAiLongTaskWorker(
         }
     }
 
-    private data class ProgressEvent(
-        val stageText: String,
-        val fraction: Float,
-        val completedItems: Int,
-        val totalItems: Int,
-        val partialPreview: String = "",
-        val force: Boolean = false
-    )
-
     private data class TaskCompletion(
         val summaryStage: String,
         val completedItems: Int,
@@ -430,7 +372,7 @@ class ScholarAiLongTaskWorker(
         payload: JSONObject,
         language: AppLanguage,
         selectedModel: GeminiModelOption,
-        onProgress: (String, Float, Int, Int) -> Unit
+        onProgress: suspend (String, Float, Int, Int) -> Unit
     ): TaskCompletion {
         val forceRebuild = payload.optBoolean("forceRebuild", false)
         val allFiles = runtime.localDao.getPdfFiles(task.subjectId)
@@ -475,7 +417,9 @@ class ScholarAiLongTaskWorker(
                             } else {
                                 "Vision OCR page $pageNum of ${pdf.pageCount}..."
                             }
-                            onProgress(stage, frac, doneBefore + inWave, pdf.pageCount)
+                            kotlinx.coroutines.runBlocking {
+                                onProgress(stage, frac, doneBefore + inWave, pdf.pageCount)
+                            }
                         }
                     )
                     docPages = runtime.localDao.getPagesForSubject(task.subjectId)
@@ -514,7 +458,9 @@ class ScholarAiLongTaskWorker(
                     runCrossLinkSynthesis = true,
                     onProgress = { p ->
                         val frac = (0.50f + p.fraction * 0.48f).coerceIn(0.50f, 0.98f)
-                        onProgress(p.phaseLabel, frac, p.currentBatch, p.totalBatches.coerceAtLeast(1))
+                        kotlinx.coroutines.runBlocking {
+                            onProgress(p.phaseLabel, frac, p.currentBatch, p.totalBatches.coerceAtLeast(1))
+                        }
                     }
                 )
                 totalTopics += result.topics.size
@@ -575,7 +521,7 @@ class ScholarAiLongTaskWorker(
         payload: JSONObject,
         language: AppLanguage,
         selectedModel: GeminiModelOption,
-        onProgress: (String, Float, Int, Int) -> Unit
+        onProgress: suspend (String, Float, Int, Int) -> Unit
     ): TaskCompletion {
         val pdf = runtime.localDao.getPdfFileById(task.documentId)
             ?: throw IllegalStateException("Document not found on disk.")
@@ -634,7 +580,9 @@ class ScholarAiLongTaskWorker(
                 forceReprocess = forceReprocess,
                 onProgress = { p ->
                     val frac = (0.48f + p.fraction * 0.40f).coerceIn(0.48f, 0.90f)
-                    onProgress(p.phaseLabel, frac, p.currentBatch, p.totalBatches.coerceAtLeast(1))
+                    kotlinx.coroutines.runBlocking {
+                        onProgress(p.phaseLabel, frac, p.currentBatch, p.totalBatches.coerceAtLeast(1))
+                    }
                 }
             )
 
@@ -715,7 +663,7 @@ class ScholarAiLongTaskWorker(
         payload: JSONObject,
         language: AppLanguage,
         selectedModel: GeminiModelOption,
-        onProgress: (String, Float, Int, Int) -> Unit
+        onProgress: suspend (String, Float, Int, Int) -> Unit
     ): TaskCompletion {
         val pdf = runtime.localDao.getPdfFileById(task.documentId)
             ?: throw IllegalStateException("Document not found on disk.")
@@ -765,13 +713,15 @@ class ScholarAiLongTaskWorker(
                     onPageProgress = { inWave, _, pageNum, totalPending ->
                         val doneBefore = (pdf.pageCount - totalPending).coerceAtLeast(0)
                         val frac = ((doneBefore + inWave).toFloat() / pdf.pageCount.coerceAtLeast(1)).coerceIn(0.05f, 0.96f)
-                        onProgress(
-                            if (language == AppLanguage.AR) "قراءة بصرية لصفحة $pageNum من ${pdf.pageCount}..."
-                            else "Vision OCR page $pageNum of ${pdf.pageCount}...",
-                            frac,
-                            doneBefore + inWave,
-                            pdf.pageCount
-                        )
+                        kotlinx.coroutines.runBlocking {
+                            onProgress(
+                                if (language == AppLanguage.AR) "قراءة بصرية لصفحة $pageNum من ${pdf.pageCount}..."
+                                else "Vision OCR page $pageNum of ${pdf.pageCount}...",
+                                frac,
+                                doneBefore + inWave,
+                                pdf.pageCount
+                            )
+                        }
                     }
                 )
                 totalDone += wave.processedPages
@@ -796,7 +746,7 @@ class ScholarAiLongTaskWorker(
         payload: JSONObject,
         language: AppLanguage,
         selectedModel: GeminiModelOption,
-        onProgress: (String, Float, Int, Int) -> Unit
+        onProgress: suspend (String, Float, Int, Int) -> Unit
     ): TaskCompletion {
         val pdf = runtime.localDao.getPdfFileById(task.documentId)
             ?: throw IllegalStateException("Document not found on disk.")
@@ -831,7 +781,9 @@ class ScholarAiLongTaskWorker(
             onProgress = { p ->
                 val frac = (0.15f + (p.currentSection.toFloat() / p.totalSections.coerceAtLeast(1)) * 0.80f)
                     .coerceIn(0.15f, 0.96f)
-                onProgress(p.statusLabel, frac, p.currentSection, p.totalSections)
+                kotlinx.coroutines.runBlocking {
+                    onProgress(p.statusLabel, frac, p.currentSection, p.totalSections)
+                }
             }
         )
 
@@ -857,7 +809,7 @@ class ScholarAiLongTaskWorker(
         payload: JSONObject,
         language: AppLanguage,
         selectedModel: GeminiModelOption,
-        onProgress: (String, Float, Int, Int, Boolean) -> Unit
+        onProgress: suspend (String, Float, Int, Int, Boolean) -> Unit
     ): TaskCompletion {
         val pdf = runtime.localDao.getPdfFileById(task.documentId)
             ?: throw IllegalStateException(
@@ -972,7 +924,9 @@ class ScholarAiLongTaskWorker(
                         } else {
                             "Topic $topicNumber/$total (${topicLabel.take(26)}): ${p.statusLabel}"
                         }
-                        onProgress(stage, combinedFrac, topicNumber, total, false)
+                        kotlinx.coroutines.runBlocking {
+                            onProgress(stage, combinedFrac, topicNumber, total, false)
+                        }
                     }
                 )
                 runCatching { runtime.hybridRepo.syncTopicExplanation(explanation) }
@@ -1020,7 +974,7 @@ class ScholarAiLongTaskWorker(
         payload: JSONObject,
         language: AppLanguage,
         selectedModel: GeminiModelOption,
-        onProgress: (String, Float, Int, Int) -> Unit
+        onProgress: suspend (String, Float, Int, Int) -> Unit
     ): TaskCompletion {
         val pdf = runtime.localDao.getPdfFileById(task.documentId)
             ?: throw IllegalStateException("Document not found on disk.")
@@ -1039,7 +993,9 @@ class ScholarAiLongTaskWorker(
             regenerationReason = regenerationReason,
             onProgress = { p ->
                 val frac = (p.currentStep.toFloat() / p.totalSteps.coerceAtLeast(1)).coerceIn(0.08f, 0.96f)
-                onProgress(p.statusLabel, frac, p.currentStep, p.totalSteps.coerceAtLeast(1))
+                kotlinx.coroutines.runBlocking {
+                    onProgress(p.statusLabel, frac, p.currentStep, p.totalSteps.coerceAtLeast(1))
+                }
             }
         )
         runCatching { runtime.hybridRepo.syncTopicExplanation(summaryEntity) }
@@ -1064,7 +1020,7 @@ class ScholarAiLongTaskWorker(
         payload: JSONObject,
         language: AppLanguage,
         selectedModel: GeminiModelOption,
-        onProgress: (String, Float) -> Unit
+        onProgress: suspend (String, Float) -> Unit
     ): TaskCompletion {
         val pdf = runtime.localDao.getPdfFileById(task.documentId)
             ?: throw IllegalStateException("Document not found on disk.")
@@ -1115,7 +1071,7 @@ class ScholarAiLongTaskWorker(
         payload: JSONObject,
         language: AppLanguage,
         selectedModel: GeminiModelOption,
-        onProgress: (String, Float, Int, Int, String) -> Unit
+        onProgress: suspend (String, Float, Int, Int, String) -> Unit
     ): TaskCompletion {
         val modeKey = payload.optString("modeKey", StudyMode.EXPLAIN.key)
         val mode = StudyMode.fromKey(modeKey)
@@ -1264,13 +1220,15 @@ class ScholarAiLongTaskWorker(
                 onProgress = { progress ->
                     val frac = (progress.completedUnits.toFloat() / progress.totalUnits.coerceAtLeast(1))
                         .coerceIn(0.05f, 0.96f)
-                    onProgress(
-                        progress.statusMessage,
-                        frac,
-                        progress.completedUnits,
-                        progress.totalUnits,
-                        ""
-                    )
+                    kotlinx.coroutines.runBlocking {
+                        onProgress(
+                            progress.statusMessage,
+                            frac,
+                            progress.completedUnits,
+                            progress.totalUnits,
+                            ""
+                        )
+                    }
                 },
                 executeBatch = { unit, unitIndex, totalUnits, priorOutline ->
                     val batchDoc = allFiles.firstOrNull { it.id == unit.documentId }

@@ -43,20 +43,16 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TeachingLearningProgressEntity::class,
         TeachingSectionProgressEntity::class,
         TeachingDuplicateInfoEntity::class,
-        BackgroundTaskEntity::class,
-        PdfReadingPositionEntity::class,
-        KnowledgeBasePositionEntity::class,
-        TopicReadingPositionEntity::class
+        BackgroundTaskEntity::class
     ],
-    version = 15,
-    exportSchema = true
+    version = 14,
+    exportSchema = false
 )
 abstract class StudyLocalDatabase : RoomDatabase() {
     abstract fun studyLocalDao(): StudyLocalDao
     abstract fun workspaceLocalDao(): StudyWorkspaceLocalDao
     abstract fun documentIntelligenceDao(): DocumentIntelligenceDao
     abstract fun backgroundTaskDao(): BackgroundTaskDao
-    abstract fun readingPositionDao(): ReadingPositionDao
 
     companion object {
         @Volatile
@@ -990,100 +986,6 @@ abstract class StudyLocalDatabase : RoomDatabase() {
             }
         }
 
-        /**
-         * Non-destructive migration from v14 -> v15:
-         * 1. Creates `pdf_reading_positions`, `kb_reading_positions`, and `topic_reading_positions`
-         *    for independent, offline-first reading position persistence across PDFs, Knowledge Base,
-         *    and individual topics.
-         * 2. Backfills `pdf_reading_positions` from existing `pdf_files.lastReadPage` so users
-         *    upgrading from v14 immediately keep their per-file page progress.
-         */
-        internal val MIGRATION_14_15_STATEMENTS: List<String> = listOf(
-            """
-            CREATE TABLE IF NOT EXISTS `pdf_reading_positions` (
-                `documentId` TEXT NOT NULL,
-                `subjectId` TEXT NOT NULL,
-                `pageNumber` INTEGER NOT NULL,
-                `visiblePageNumber` INTEGER NOT NULL,
-                `scrollOffsetPx` INTEGER NOT NULL,
-                `scrollOffsetFraction` REAL NOT NULL,
-                `zoomScale` REAL NOT NULL,
-                `panOffsetX` REAL NOT NULL,
-                `panOffsetY` REAL NOT NULL,
-                `lastReadAtMillis` INTEGER NOT NULL,
-                PRIMARY KEY(`documentId`)
-            )
-            """.trimIndent(),
-            "CREATE INDEX IF NOT EXISTS `index_pdf_reading_positions_subjectId` ON `pdf_reading_positions` (`subjectId`)",
-            "CREATE INDEX IF NOT EXISTS `index_pdf_reading_positions_lastReadAtMillis` ON `pdf_reading_positions` (`lastReadAtMillis`)",
-            """
-            INSERT OR IGNORE INTO `pdf_reading_positions` (
-                `documentId`, `subjectId`, `pageNumber`, `visiblePageNumber`,
-                `scrollOffsetPx`, `scrollOffsetFraction`, `zoomScale`, `panOffsetX`, `panOffsetY`, `lastReadAtMillis`
-            )
-            SELECT
-                `id`,
-                `subjectId`,
-                CASE WHEN `lastReadPage` >= 1 THEN `lastReadPage` ELSE 1 END,
-                CASE WHEN `lastReadPage` >= 1 THEN `lastReadPage` ELSE 1 END,
-                0,
-                0.0,
-                1.0,
-                0.0,
-                0.0,
-                `addedAtMillis`
-            FROM `pdf_files`
-            """.trimIndent(),
-            """
-            CREATE TABLE IF NOT EXISTS `kb_reading_positions` (
-                `scopeKey` TEXT NOT NULL,
-                `subjectId` TEXT NOT NULL,
-                `documentId` TEXT NOT NULL,
-                `subTabKey` TEXT NOT NULL,
-                `listPageNumber` INTEGER NOT NULL,
-                `firstVisibleItemIndex` INTEGER NOT NULL,
-                `firstVisibleItemScrollOffset` INTEGER NOT NULL,
-                `lastOpenedTopicId` TEXT NOT NULL,
-                `lastOpenedExplanationId` TEXT NOT NULL,
-                `zoomScale` REAL NOT NULL,
-                `lastReadAtMillis` INTEGER NOT NULL,
-                PRIMARY KEY(`scopeKey`)
-            )
-            """.trimIndent(),
-            "CREATE INDEX IF NOT EXISTS `index_kb_reading_positions_subjectId` ON `kb_reading_positions` (`subjectId`)",
-            "CREATE INDEX IF NOT EXISTS `index_kb_reading_positions_documentId` ON `kb_reading_positions` (`documentId`)",
-            "CREATE INDEX IF NOT EXISTS `index_kb_reading_positions_lastReadAtMillis` ON `kb_reading_positions` (`lastReadAtMillis`)",
-            """
-            CREATE TABLE IF NOT EXISTS `topic_reading_positions` (
-                `topicKey` TEXT NOT NULL,
-                `subjectId` TEXT NOT NULL,
-                `documentId` TEXT NOT NULL,
-                `topicId` TEXT NOT NULL,
-                `explanationId` TEXT NOT NULL,
-                `firstVisibleItemIndex` INTEGER NOT NULL,
-                `firstVisibleItemScrollOffset` INTEGER NOT NULL,
-                `scrollProgressFraction` REAL NOT NULL,
-                `sectionId` TEXT NOT NULL,
-                `sectionTitle` TEXT NOT NULL,
-                `sectionIndex` INTEGER NOT NULL,
-                `zoomScale` REAL NOT NULL,
-                `lastReadAtMillis` INTEGER NOT NULL,
-                PRIMARY KEY(`topicKey`)
-            )
-            """.trimIndent(),
-            "CREATE INDEX IF NOT EXISTS `index_topic_reading_positions_subjectId` ON `topic_reading_positions` (`subjectId`)",
-            "CREATE INDEX IF NOT EXISTS `index_topic_reading_positions_documentId` ON `topic_reading_positions` (`documentId`)",
-            "CREATE INDEX IF NOT EXISTS `index_topic_reading_positions_topicId` ON `topic_reading_positions` (`topicId`)",
-            "CREATE INDEX IF NOT EXISTS `index_topic_reading_positions_explanationId` ON `topic_reading_positions` (`explanationId`)",
-            "CREATE INDEX IF NOT EXISTS `index_topic_reading_positions_lastReadAtMillis` ON `topic_reading_positions` (`lastReadAtMillis`)"
-        )
-
-        internal val MIGRATION_14_15 = object : Migration(14, 15) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                MIGRATION_14_15_STATEMENTS.forEach { sql -> db.execSQL(sql) }
-            }
-        }
-
         fun getInstance(context: Context): StudyLocalDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -1103,8 +1005,7 @@ abstract class StudyLocalDatabase : RoomDatabase() {
                     MIGRATION_10_11,
                     MIGRATION_11_12,
                     MIGRATION_12_13,
-                    MIGRATION_13_14,
-                    MIGRATION_14_15
+                    MIGRATION_13_14
                 )
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                     .build()

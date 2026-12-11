@@ -373,8 +373,7 @@ class DeepTeachingProgressAndDuplicateUnitTest {
             BackupSerializer.writeDatabaseSnapshotToFile(snapshot, tempFile)
             val decoded = BackupSerializer.readDatabaseSnapshotFromFile(tempFile)
 
-            assertEquals(BackupManifest.CURRENT_DB_SCHEMA_VERSION, decoded.dbSchemaVersion)
-            assertTrue(decoded.dbSchemaVersion >= 12)
+            assertEquals(12, decoded.dbSchemaVersion)
             assertEquals(listOf(learningProg), decoded.teachingLearningProgress)
             assertEquals(listOf(secProg), decoded.teachingSectionProgress)
             assertEquals(listOf(dupFinding), decoded.teachingDuplicateFindings)
@@ -417,7 +416,6 @@ class DeepTeachingProgressAndDuplicateUnitTest {
         assertTrue(statements.any { it.contains("index_teaching_section_progress_explanationId_sectionIndex") })
         assertTrue(statements.any { it.contains("index_teaching_duplicate_findings_explanationId_contentHash") })
         assertNotEquals(11, BackupManifest.CURRENT_DB_SCHEMA_VERSION)
-        assertTrue(BackupManifest.CURRENT_DB_SCHEMA_VERSION >= 12)
-        assertEquals(15, BackupManifest.CURRENT_DB_SCHEMA_VERSION)
+        assertEquals(12, BackupManifest.CURRENT_DB_SCHEMA_VERSION)
     }
 }

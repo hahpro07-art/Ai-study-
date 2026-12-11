@@ -4817,9 +4817,9 @@ class StudyAiService(
     }
 
     /**
-     * Distills a contiguous page window of a long document into dense, exam-ready academic assets
-     * (ranked topics, conceptual explanations, memorization facts, comparisons, mechanisms/equations,
-     * exam signals, and grounded candidate exam questions) for hierarchical whole-document synthesis.
+     * Distills a contiguous page window of a long document into dense, page-anchored academic facts
+     * (ideas, definitions, equations, mechanisms, comparisons, exam points) for hierarchical
+     * whole-document summary synthesis.
      */
     suspend fun distillDocumentSummaryWindow(
         documentName: String,
@@ -4832,15 +4832,25 @@ class StudyAiService(
         auditContext: AiCallAuditContext = AiCallAuditContext(stage = "DOCUMENT_SUMMARY_DISTILL")
     ): String {
         val model = DocumentIntelligenceModelConfig.batchIndexingModel(userSelectedModel, denseBatch = true)
-        val prompt = com.example.domain.intelligence.DocumentSummaryPromptBuilder.buildWindowDistillationPrompt(
-            documentName = documentName,
-            windowIndex = windowIndex,
-            totalWindows = totalWindows,
-            pageRangeLabel = pageRangeLabel,
-            windowContent = windowContent,
-            language = language,
-            languageStandardsBlock = languagePrompt(language, windowContent.take(1000))
-        )
+        val citationFmt = if (language == AppLanguage.AR) {
+            "[$documentName - صفحة X]"
+        } else {
+            "[$documentName - p. X]"
+        }
+        val prompt = """
+            You are an expert academic knowledge distiller analyzing Part ${windowIndex + 1} of $totalWindows ($pageRangeLabel) of "$documentName".
+            ${languagePrompt(language, windowContent.take(1000))}
+
+            TASK:
+            Extract ONLY the highest-value academic, scientific, and exam-critical knowledge from this page range so it can be merged into a master whole-document summary.
+            - Prioritize genuine educational & exam value over equal-length coverage of minor filler.
+            - Capture: main ideas, precise definitions & terminology (keep English technical terms in parentheses), laws/formulas/equations (preserve exact symbols), mechanisms/stages/steps, comparisons/contrasts, and high-yield clinical/practical/exam facts.
+            - ALWAYS attach exact page citations using $citationFmt next to every key point or fact.
+            - Keep output concise, structured with bullet points grouped by concept/page, and 100% grounded in the provided pages.
+
+            SOURCE PAGES ($pageRangeLabel):
+            $windowContent
+        """.trimIndent()
 
         var accumulated = ""
         streamWithResilientFallback(
@@ -4858,14 +4868,13 @@ class StudyAiService(
     }
 
     /**
-     * Synthesizes the independent whole-document Exam-Ready Knowledge Base summary ("ملخص الملف" /
-     * "Document Summary") as an 8-section university professor exam review sheet using ALL extracted
-     * pages, structural signals (equations/tables/figures/definitions), and Knowledge Map topics.
+     * Synthesizes the independent whole-document Knowledge Base summary ("ملخص الملف" / "Document Summary")
+     * using ALL extracted document pages (or distilled windows for long files), Knowledge Base topics,
+     * Knowledge Map overview, and cross-topic relationships.
      */
     suspend fun generateComprehensiveDocumentSummary(
         documentName: String,
         totalPages: Int,
-        structuralSignals: com.example.domain.intelligence.DocumentStructuralSignals,
         knowledgeMapBlueprint: String,
         documentSourceMaterial: String,
         language: AppLanguage,
@@ -4874,16 +4883,59 @@ class StudyAiService(
         auditContext: AiCallAuditContext = AiCallAuditContext(stage = "DOCUMENT_SUMMARY")
     ): String {
         val model = DocumentIntelligenceModelConfig.crossTopicSynthesisModel(userSelectedModel)
-        val prompt = com.example.domain.intelligence.DocumentSummaryPromptBuilder.buildMasterExamSummaryPrompt(
-            documentName = documentName,
-            totalPages = totalPages,
-            structuralSignals = structuralSignals,
-            knowledgeMapBlueprint = knowledgeMapBlueprint,
-            documentSourceMaterial = documentSourceMaterial,
-            language = language,
-            languageStandardsBlock = languagePrompt(language, documentSourceMaterial.take(1200)),
-            regenerationReason = regenerationReason
-        )
+        val citationFmt = if (language == AppLanguage.AR) {
+            "[$documentName - صفحة X]"
+        } else {
+            "[$documentName - p. X]"
+        }
+        val sectionTemplate = if (language == AppLanguage.AR) {
+            """
+            نظّم الملخص بعناوين رئيسية واضحة (`##`) وعناوين فرعية (`###`) بترتيب منطقي متدرج (احذف أي قسم غير منطبق فعلياً على محتوى الملف ولا تختلق محتوى فارغاً):
+            - `## 🧭 الصورة الشاملة والأفكار الرئيسية` — الفكرة المركزية للملف والأهداف التعليمية الأساسية التي يبني عليها كامل المحتوى.
+            - `## 📘 المفاهيم الأساسية والتعريفات والمصطلحات` — أهم التعريفات الدقيقة والمصطلحات العلمية (مع إبقاء المصطلح الإنجليزي بين قوسين) مرتبة حسب الأهمية.
+            - `## ⚙️ الآليات والمراحل والعمليات الأساسية` — التسلسل المنطقي للآليات والخطوات (السبب ← الآلية ← النتيجة) عند وجودها.
+            - `## 📐 القوانين والمعادلات والعلاقات الكمية` — المعادلات والقوانين المهمة على أسطر ${'$'}${'$'} ... ${'$'}${'$'} مستقلة مع معنى كل رمز وشروط تطبيقها (فقط إذا وردت في الملف).
+            - `## ⚖️ المقارنات والفروقات الجوهرية` — الفروقات والمقارنات الحاسمة التي تُسأل في الامتحانات (باستخدام نقاط واضحة أو جداول Markdown عند الحاجة).
+            - `## 🔗 العلاقات والروابط بين مواضيع الملف` — كيف ترتبط المواضيع المختلفة الموزعة عبر صفحات الملف معاً في منظومة واحدة.
+            - `## 🎯 نقاط المراجعة السريعة ومواضع الامتحانات` — أهم الاستنتاجات، الأرقام/الاستثناءات الحرجة، والأخطاء الشائعة التي يجب الانتباه لها قبل الامتحان.
+            """.trimIndent()
+        } else {
+            """
+            Organize the summary with crisp top-level (`##`) and secondary (`###`) headings in logical study order (omit any section that genuinely does not apply to this document):
+            - `## 🧭 Big Picture & Core Ideas` — central thesis, scope, and foundational takeaways across the entire document.
+            - `## 📘 Essential Concepts, Definitions & Terminology` — high-value definitions and scientific/technical terms ranked by academic importance.
+            - `## ⚙️ Key Mechanisms, Stages & Processes` — logical step-by-step cause → mechanism → outcome flows where present.
+            - `## 📐 Laws, Formulas & Equations` — standalone ${'$'}${'$'} ... ${'$'}${'$'} equations with symbol meanings and conditions (only when present in the file).
+            - `## ⚖️ Critical Comparisons & Differences` — decisive contrasts and comparison tables/bullets frequently tested in exams.
+            - `## 🔗 Cross-Topic Relationships` — how concepts scattered across different sections and pages of this document connect into one coherent framework.
+            - `## 🎯 High-Yield Exam & Revision Takeaways` — must-know exam facts, exceptions, critical numbers, and common pitfalls.
+            """.trimIndent()
+        }
+        val regenDirective = if (regenerationReason.isNotBlank()) {
+            "\nUSER UPDATE/REFINEMENT REQUEST: $regenerationReason\n"
+        } else {
+            ""
+        }
+        val prompt = """
+            You are an elite academic synthesizer creating the standalone "Document Summary / ملخص الملف" inside ScholarAI's Knowledge Base for "$documentName" ($totalPages pages).
+            ${languagePrompt(language, documentSourceMaterial.take(1200))}
+
+            CORE MANDATE (CRITICAL):
+            1. This is an INDEPENDENT, WHOLE-DOCUMENT, HIGH-SIGNAL SUMMARY — NOT a mechanical equal-length list of every heading and NOT a dump of raw pages.
+            2. Prioritize **scientific, academic, and exam value**: spend more space on high-impact concepts, definitions, laws, mechanisms, comparisons, and cross-page insights, and compress minor or repetitive material cleanly.
+            3. Synthesize information scattered across non-consecutive pages into unified, clear explanations so the student grasps the ENTIRE file as one connected whole.
+            4. PAGE CITATIONS ARE MANDATORY: Every key fact, definition, equation, comparison, or claim MUST include its exact clickable page citation in the format $citationFmt so tapping it jumps directly to the original PDF page!
+            5. Stay 100% grounded in the provided document content and Knowledge Map — NEVER invent facts, numbers, or pages that are not in the file.
+            6. Write clean, readable, well-spaced Markdown (short paragraphs, crisp bullet points, clean Unicode symbols in prose such as →, ⇌, ±, Δ, α, β). Never mention internal IDs or prompt rules.
+            $regenDirective
+            $sectionTemplate
+
+            KNOWLEDGE MAP, EXTRACTED TOPICS & CROSS-TOPIC RELATIONSHIPS:
+            $knowledgeMapBlueprint
+
+            COMPLETE DOCUMENT SOURCE MATERIAL (ALL PAGES / DISTILLED WINDOWS):
+            $documentSourceMaterial
+        """.trimIndent()
 
         var accumulated = ""
         streamWithResilientFallback(
@@ -4892,7 +4944,7 @@ class StudyAiService(
             pageSnapshots = emptyList(),
             textPrompt = prompt,
             taskLabel = "DocumentSummaryMaster",
-            taskProfile = AiTaskProfile.DEEP_TEACHING,
+            taskProfile = AiTaskProfile.STUDY_MODE,
             auditContext = auditContext
         ).collect { partial ->
             accumulated = partial
@@ -4901,51 +4953,9 @@ class StudyAiService(
     }
 
     /**
-     * Executes a targeted quality-control rewrite when an initial Document Summary draft fails
-     * exam-readiness validation (e.g., fell back to generic intro prose or missed mandatory sections).
-     */
-    suspend fun repairDocumentSummaryDraft(
-        documentName: String,
-        totalPages: Int,
-        draftMarkdown: String,
-        qualityReport: com.example.domain.intelligence.DocumentSummaryQualityReport,
-        structuralSignals: com.example.domain.intelligence.DocumentStructuralSignals,
-        documentSourceMaterial: String,
-        language: AppLanguage,
-        userSelectedModel: GeminiModelOption,
-        auditContext: AiCallAuditContext = AiCallAuditContext(stage = "DOCUMENT_SUMMARY_REPAIR")
-    ): String {
-        val model = DocumentIntelligenceModelConfig.crossTopicSynthesisModel(userSelectedModel)
-        val prompt = com.example.domain.intelligence.DocumentSummaryPromptBuilder.buildQualityRepairPrompt(
-            documentName = documentName,
-            totalPages = totalPages,
-            draftMarkdown = draftMarkdown,
-            qualityReport = qualityReport,
-            structuralSignals = structuralSignals,
-            documentSourceMaterial = documentSourceMaterial,
-            language = language,
-            languageStandardsBlock = languagePrompt(language, documentSourceMaterial.take(1000))
-        )
-
-        var accumulated = ""
-        streamWithResilientFallback(
-            selectedModel = model,
-            pdfSources = emptyList(),
-            pageSnapshots = emptyList(),
-            textPrompt = prompt,
-            taskLabel = "DocumentSummaryQualityRepair",
-            taskProfile = AiTaskProfile.DEEP_TEACHING,
-            auditContext = auditContext
-        ).collect { partial ->
-            accumulated = partial
-        }
-        return accumulated.trim()
-    }
-
-    /**
-     * Incrementally updates ONLY the affected parts of an existing Exam-Ready Document Summary when
-     * specific pages are added or reprocessed — preserving the 8-section structure, priority tags,
-     * exam Q&A, and all unaffected page citations.
+     * Incrementally updates ONLY the affected parts of an existing Document Summary when specific
+     * pages are added or reprocessed in the Knowledge Base — preserving unaffected sections and
+     * all existing page citations without re-analyzing the entire file.
      */
     suspend fun updateDocumentSummaryIncrementally(
         documentName: String,
@@ -4958,15 +4968,34 @@ class StudyAiService(
         auditContext: AiCallAuditContext = AiCallAuditContext(stage = "DOCUMENT_SUMMARY_INCREMENTAL_UPDATE")
     ): String {
         val model = DocumentIntelligenceModelConfig.crossTopicSynthesisModel(userSelectedModel)
-        val prompt = com.example.domain.intelligence.DocumentSummaryPromptBuilder.buildIncrementalUpdatePrompt(
-            documentName = documentName,
-            existingSummaryMarkdown = existingSummaryMarkdown,
-            affectedPages = affectedPages,
-            affectedPagesContent = affectedPagesContent,
-            affectedTopicsContext = affectedTopicsContext,
-            language = language,
-            languageStandardsBlock = languagePrompt(language, affectedPagesContent.take(1000))
-        )
+        val citationFmt = if (language == AppLanguage.AR) {
+            "[$documentName - صفحة X]"
+        } else {
+            "[$documentName - p. X]"
+        }
+        val affectedCsv = affectedPages.joinToString(", ")
+        val prompt = """
+            You are updating an existing, already-verified "Document Summary / ملخص الملف" for "$documentName" after specific pages were added or reprocessed in the Knowledge Base.
+            ${languagePrompt(language, affectedPagesContent.take(1000))}
+
+            AFFECTED / NEWLY UPDATED PAGES: $affectedCsv
+
+            STRICT INCREMENTAL UPDATE RULES (NON-NEGOTIABLE):
+            1. Preserve ALL unaffected sections, facts, wording, and page citations from the EXISTING DOCUMENT SUMMARY verbatim wherever they remain valid.
+            2. Integrate ONLY the genuinely important academic/exam information from the UPDATED PAGES ($affectedCsv) into the appropriate existing sections (or add a concise subheading if a major new concept/mechanism/comparison appeared).
+            3. If an updated page corrects or enriches a previously summarized fact from those same pages, revise ONLY that affected statement cleanly.
+            4. Attach exact page citations $citationFmt for every newly added or revised detail, and NEVER delete valid page citations belonging to unaffected pages!
+            5. Output the complete, clean updated Markdown document (ready to replace the active summary as the next version in history) without meta-commentary about what you changed.
+
+            EXISTING DOCUMENT SUMMARY:
+            $existingSummaryMarkdown
+
+            AFFECTED / NEWLY UPDATED KNOWLEDGE BASE TOPICS:
+            $affectedTopicsContext
+
+            NEWLY EXTRACTED / REPROCESSED CONTENT FOR PAGES ($affectedCsv):
+            $affectedPagesContent
+        """.trimIndent()
 
         var accumulated = ""
         streamWithResilientFallback(
@@ -4975,60 +5004,7 @@ class StudyAiService(
             pageSnapshots = emptyList(),
             textPrompt = prompt,
             taskLabel = "DocumentSummaryIncrementalUpdate",
-            taskProfile = AiTaskProfile.DEEP_TEACHING,
-            auditContext = auditContext
-        ).collect { partial ->
-            accumulated = partial
-        }
-        return accumulated.trim()
-    }
-
-    /**
-     * Lightweight, fast translation for a user-selected PDF excerpt (word, sentence, or paragraph).
-     * Sends ONLY the selected text and a brief surrounding context excerpt (never the full PDF).
-     */
-    suspend fun translateSelectedPdfExcerpt(
-        selectedText: String,
-        pageContext: String,
-        language: AppLanguage,
-        userSelectedModel: GeminiModelOption,
-        auditContext: AiCallAuditContext = AiCallAuditContext(stage = "PDF_TEXT_SELECTION_TRANSLATE")
-    ): String {
-        val cleanSelection = selectedText.trim().take(2000)
-        if (cleanSelection.isBlank()) return ""
-        val hasArabic = cleanSelection.any { ch -> ch in '\u0600'..'\u06FF' || ch in '\u0750'..'\u077F' }
-        val targetLangInstruction = when {
-            language == AppLanguage.AR && !hasArabic ->
-                "Translate the selected academic text into clear, accurate Modern Standard Arabic. Keep key scientific terms in parentheses if helpful."
-            language == AppLanguage.AR && hasArabic ->
-                "Provide an accurate English academic translation of the Arabic selected text, followed by a brief 1-sentence Arabic clarification if it contains technical terminology."
-            hasArabic ->
-                "Translate the selected Arabic academic text into clear, natural academic English."
-            else ->
-                "Translate the selected academic text into clear, accurate Modern Standard Arabic."
-        }
-        val safeContext = pageContext.trim().take(420)
-        val prompt = buildString {
-            appendLine("You are a concise academic translator inside ScholarAI.")
-            appendLine(targetLangInstruction)
-            appendLine("Output ONLY the direct translation (and at most 1 short academic note if a specialized term needs clarification). No preamble, no markdown fences.")
-            appendLine()
-            appendLine("SELECTED TEXT:")
-            appendLine(cleanSelection)
-            if (safeContext.isNotBlank()) {
-                appendLine()
-                appendLine("BRIEF SURROUNDING PAGE CONTEXT (for disambiguation only — do not translate this):")
-                appendLine(safeContext)
-            }
-        }
-        var accumulated = ""
-        streamWithResilientFallback(
-            selectedModel = userSelectedModel,
-            pdfSources = emptyList(),
-            pageSnapshots = emptyList(),
-            textPrompt = prompt,
-            taskLabel = "PdfSelectionTranslate",
-            taskProfile = AiTaskProfile.STRUCTURED_JSON,
+            taskProfile = AiTaskProfile.STUDY_MODE,
             auditContext = auditContext
         ).collect { partial ->
             accumulated = partial

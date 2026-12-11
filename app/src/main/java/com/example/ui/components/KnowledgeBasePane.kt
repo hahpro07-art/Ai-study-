@@ -43,7 +43,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -245,78 +244,10 @@ fun KnowledgeBasePane(
     onSelectPdfFile: ((String) -> Unit)? = null,
     onSelectExplanationVersion: (Int?) -> Unit = {},
     onReexplainTopic: ((topicQuery: String, topicId: String?, pdfFileId: String?, reason: String) -> Unit)? = null,
-    subjectId: String = "",
-    kbPositionsByScope: Map<String, com.example.data.local.KnowledgeBasePositionEntity> = emptyMap(),
-    topicPositionsByKey: Map<String, com.example.data.local.TopicReadingPositionEntity> = emptyMap(),
-    onKnowledgeBasePositionChanged: (
-        subjectId: String,
-        documentId: String?,
-        subTabKey: String,
-        listPageNumber: Int,
-        firstVisibleItemIndex: Int,
-        firstVisibleItemScrollOffset: Int,
-        lastOpenedTopicId: String,
-        lastOpenedExplanationId: String,
-        zoomScale: Float,
-        immediate: Boolean
-    ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
-    onTopicReadingPositionChanged: (
-        subjectId: String,
-        documentId: String,
-        topicId: String,
-        explanationId: String,
-        firstVisibleItemIndex: Int,
-        firstVisibleItemScrollOffset: Int,
-        scrollProgressFraction: Float,
-        sectionId: String,
-        sectionTitle: String,
-        sectionIndex: Int,
-        zoomScale: Float,
-        immediate: Boolean
-    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
-    onFlushReadingPositions: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
     var activeSubTab by rememberSaveable { mutableStateOf(KnowledgeSubTab.MAP) }
-    val resolvedKbScopeKey = remember(subjectId, selectedPdfFileId) {
-        com.example.data.local.KnowledgeBasePositionEntity.buildScopeKey(subjectId, selectedPdfFileId)
-    }
-    val fallbackSubjectScopeKey = remember(subjectId) {
-        com.example.data.local.KnowledgeBasePositionEntity.buildScopeKey(subjectId, null)
-    }
-    val savedKbPosition = kbPositionsByScope[resolvedKbScopeKey] ?: kbPositionsByScope[fallbackSubjectScopeKey]
-    var lastRestoredTabScope by remember { mutableStateOf("") }
-
-    LaunchedEffect(resolvedKbScopeKey, savedKbPosition?.subTabKey) {
-        val savedTabKey = savedKbPosition?.subTabKey
-        if (!savedTabKey.isNullOrBlank() && lastRestoredTabScope != resolvedKbScopeKey) {
-            lastRestoredTabScope = resolvedKbScopeKey
-            val parsedTab = KnowledgeSubTab.entries.firstOrNull { it.name.equals(savedTabKey, ignoreCase = true) }
-            if (parsedTab != null) {
-                activeSubTab = parsedTab
-            }
-        }
-    }
-
-    fun selectKbSubTab(nextTab: KnowledgeSubTab) {
-        activeSubTab = nextTab
-        lastRestoredTabScope = resolvedKbScopeKey
-        if (subjectId.isNotBlank()) {
-            onKnowledgeBasePositionChanged(
-                subjectId,
-                selectedPdfFileId,
-                nextTab.name,
-                savedKbPosition?.listPageNumber ?: 1,
-                savedKbPosition?.firstVisibleItemIndex ?: 0,
-                savedKbPosition?.firstVisibleItemScrollOffset ?: 0,
-                savedKbPosition?.lastOpenedTopicId.orEmpty(),
-                savedKbPosition?.lastOpenedExplanationId.orEmpty(),
-                savedKbPosition?.zoomScale ?: 1f,
-                true
-            )
-        }
-    }
 
     val effectiveNavigateToAnchor: (PdfSourceAnchor) -> Unit = remember(onNavigateToSourceAnchor, onJumpToCitation) {
         onNavigateToSourceAnchor ?: { anchor ->
@@ -517,37 +448,6 @@ fun KnowledgeBasePane(
             currentTopicPosition = nextNavInfo.currentPos,
             totalTopicsCount = nextNavInfo.totalCount,
             onOpenNextTopic = nextNavInfo.action,
-            savedTopicPosition = remember(activeExp.documentId, activeExp.topicId, activeExp.explanationId, topicPositionsByKey) {
-                val primaryKey = com.example.data.local.TopicReadingPositionEntity.buildTopicKey(
-                    documentId = activeExp.documentId,
-                    topicId = activeExp.topicId,
-                    explanationId = activeExp.explanationId
-                )
-                topicPositionsByKey[primaryKey]
-                    ?: topicPositionsByKey.values.firstOrNull { it.explanationId == activeExp.explanationId }
-                    ?: activeExp.topicId.takeIf { it.isNotBlank() }?.let { tid ->
-                        topicPositionsByKey.values.firstOrNull {
-                            it.documentId == activeExp.documentId && it.topicId == tid
-                        }
-                    }
-            },
-            onSaveTopicPosition = { firstIdx, firstOffset, progressFrac, secId, secTitle, secIdx, immediate ->
-                onTopicReadingPositionChanged(
-                    subjectId.ifBlank { activeExp.subjectId },
-                    activeExp.documentId,
-                    activeExp.topicId,
-                    activeExp.explanationId,
-                    firstIdx,
-                    firstOffset,
-                    progressFrac,
-                    secId,
-                    secTitle,
-                    secIdx,
-                    1f,
-                    immediate
-                )
-            },
-            onFlushTopicPosition = onFlushReadingPositions,
             modifier = modifier
         )
         return
@@ -574,7 +474,7 @@ fun KnowledgeBasePane(
             item {
                 FilterChip(
                     selected = activeSubTab == KnowledgeSubTab.MAP,
-                    onClick = { selectKbSubTab(KnowledgeSubTab.MAP) },
+                    onClick = { activeSubTab = KnowledgeSubTab.MAP },
                     label = { Text(if (isAr) "خريطة المعرفة" else "Knowledge Map") },
                     leadingIcon = { Icon(Icons.Rounded.AccountTree, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     modifier = Modifier.testTag("knowledge_subtab_map")
@@ -583,7 +483,7 @@ fun KnowledgeBasePane(
             item {
                 FilterChip(
                     selected = activeSubTab == KnowledgeSubTab.CONNECTED_IDEAS,
-                    onClick = { selectKbSubTab(KnowledgeSubTab.CONNECTED_IDEAS) },
+                    onClick = { activeSubTab = KnowledgeSubTab.CONNECTED_IDEAS },
                     label = {
                         val base = if (isAr) "الأفكار المترابطة" else "Connected Ideas"
                         Text(if (totalConnectedIdeasCount > 0) "$base ($totalConnectedIdeasCount)" else base)
@@ -595,7 +495,7 @@ fun KnowledgeBasePane(
             item {
                 FilterChip(
                     selected = activeSubTab == KnowledgeSubTab.COVERAGE,
-                    onClick = { selectKbSubTab(KnowledgeSubTab.COVERAGE) },
+                    onClick = { activeSubTab = KnowledgeSubTab.COVERAGE },
                     label = { Text(if (isAr) "التغطية" else "Coverage") },
                     leadingIcon = {
                         Icon(
@@ -610,7 +510,7 @@ fun KnowledgeBasePane(
             item {
                 FilterChip(
                     selected = activeSubTab == KnowledgeSubTab.SUMMARY,
-                    onClick = { selectKbSubTab(KnowledgeSubTab.SUMMARY) },
+                    onClick = { activeSubTab = KnowledgeSubTab.SUMMARY },
                     label = { Text(if (isAr) "الملخص" else "Glossary") },
                     leadingIcon = { Icon(Icons.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     modifier = Modifier.testTag("knowledge_subtab_summary")
@@ -643,27 +543,6 @@ fun KnowledgeBasePane(
                 },
                 onOpenAiEngineClick = onOpenAiEngineClick,
                 onSelectPdfFile = onSelectPdfFile,
-                subjectId = subjectId,
-                kbPositionsByScope = kbPositionsByScope,
-                onSaveKbPosition = { docId, listPage, firstIdx, firstOffset, immediate ->
-                    if (subjectId.isNotBlank()) {
-                        val scopeKey = com.example.data.local.KnowledgeBasePositionEntity.buildScopeKey(subjectId, docId)
-                        val existing = kbPositionsByScope[scopeKey]
-                        onKnowledgeBasePositionChanged(
-                            subjectId,
-                            docId,
-                            KnowledgeSubTab.MAP.name,
-                            listPage,
-                            firstIdx,
-                            firstOffset,
-                            existing?.lastOpenedTopicId.orEmpty(),
-                            existing?.lastOpenedExplanationId.orEmpty(),
-                            existing?.zoomScale ?: 1f,
-                            immediate
-                        )
-                    }
-                },
-                onFlushKbPosition = onFlushReadingPositions,
                 modifier = Modifier.weight(1f)
             )
 

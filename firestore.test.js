@@ -493,92 +493,11 @@ test("Document Intelligence collections (knowledgeMaps, knowledgeTopics, documen
     expRef.update({
       fullMarkdown: "## Updated Comprehensive Glycolysis Lecture...",
       coveragePercent: 100,
-      versionNumber: 2,
-      totalVersions: 2,
-      providerUsed: "GEMINI",
-      regenerationReason: "Added exam formulas",
       updatedAt: tsUpdate,
     })
   );
   await assertFails(
     bobDb.collection("users").doc(ALICE_UID).collection("topicExplanations").doc("exp_topic_glycolysis").get()
-  );
-
-  // 5. DOCUMENT_SUMMARY workflowType create + update + invalid workflowType/versionNumber rejection
-  const summaryRef = aliceDb
-    .collection("users")
-    .doc(ALICE_UID)
-    .collection("topicExplanations")
-    .doc("doc_summary_doc_1");
-  await assertSucceeds(
-    summaryRef.set({
-      userId: ALICE_UID,
-      subjectId: "subj_1",
-      documentId: "doc_1",
-      workflowType: "DOCUMENT_SUMMARY",
-      topicId: "__doc_summary_doc_1",
-      topicQuery: "ملخص الملف",
-      pageNumber: 0,
-      materialHash: "sumhash123",
-      languageCode: "ar",
-      title: "ملخص الملف",
-      fullMarkdown: "## ملخص الملف\nأهم الأفكار العلمية [صفحة 1]",
-      sourcePageNumbers: [1, 2, 3],
-      retrievedBlockIds: ["doc_1_block_001_001"],
-      coveredBlockIds: ["doc_1_block_001_001"],
-      uncoveredReasons: [],
-      coveragePercent: 100,
-      modelUsed: "gemini-3.8-flash",
-      versionNumber: 1,
-      totalVersions: 1,
-      providerUsed: "GEMINI",
-      regenerationReason: "",
-      sectionsJson: "[]",
-      createdAt: ts,
-      updatedAt: ts,
-    })
-  );
-  await assertSucceeds(
-    summaryRef.update({
-      fullMarkdown: "## ملخص الملف (محدث)\nأهم المفاهيم [صفحة 1، 4]",
-      versionNumber: 2,
-      totalVersions: 2,
-      updatedAt: tsUpdate,
-    })
-  );
-  await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("topicExplanations")
-      .doc("exp_invalid_workflow")
-      .set({
-        userId: ALICE_UID,
-        subjectId: "subj_1",
-        documentId: "doc_1",
-        workflowType: "UNKNOWN_TYPE",
-        topicId: "t1",
-        topicQuery: "q",
-        pageNumber: 0,
-        materialHash: "h1",
-        languageCode: "en",
-        title: "Bad",
-        fullMarkdown: "Body",
-        sourcePageNumbers: [],
-        retrievedBlockIds: [],
-        coveredBlockIds: [],
-        uncoveredReasons: [],
-        coveragePercent: 50,
-        modelUsed: "gemini",
-        createdAt: ts,
-        updatedAt: ts,
-      })
-  );
-  await assertFails(
-    summaryRef.update({
-      versionNumber: 0,
-      updatedAt: tsUpdate,
-    })
   );
 });
 

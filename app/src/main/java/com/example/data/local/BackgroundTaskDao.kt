@@ -105,7 +105,4 @@ interface BackgroundTaskDao {
             "AND updatedAtMillis < :olderThanMillis"
     )
     suspend fun pruneOldTerminalTasks(ownerUserId: String, olderThanMillis: Long)
-
-    @Query("DELETE FROM background_tasks WHERE subjectId = :subjectId")
-    suspend fun deleteTasksForSubject(subjectId: String)
 }
