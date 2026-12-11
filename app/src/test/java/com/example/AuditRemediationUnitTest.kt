@@ -21,8 +21,8 @@ import org.junit.Test
 class AuditRemediationUnitTest {
 
     @Test
-    fun backupManifestSchemaVersionMatchesRoomDatabaseV14() {
-        assertEquals(14, BackupManifest.CURRENT_DB_SCHEMA_VERSION)
+    fun backupManifestSchemaVersionMatchesRoomDatabaseV15() {
+        assertEquals(15, BackupManifest.CURRENT_DB_SCHEMA_VERSION)
         val manifest = BackupManifest(
             firebaseUid = "uid_1",
             userEmail = "student@example.com",

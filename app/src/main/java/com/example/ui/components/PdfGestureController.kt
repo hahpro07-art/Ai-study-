@@ -105,6 +105,7 @@ class PdfGestureState(
     var basePageWidthPx by mutableFloatStateOf(0f)
     var isMultiTouchActive by mutableStateOf(false)
     var isStylusWritingActive by mutableStateOf(false)
+    var isTextSelectionHandleDragging by mutableStateOf(false)
     var lastStylusContactUpMs: Long = 0L
     var lastStylusHoverOrContactMs: Long = 0L
 
@@ -268,6 +269,7 @@ fun Modifier.pdfViewportZoomPanRouter(
                     if (pressed.isEmpty()) {
                         // Double-tap zoom in READ mode (quick finger tap — anchored to exact page & tap point!)
                         if (!inMultiTouch &&
+                            !gestureState.isTextSelectionHandleDragging &&
                             singleTouchWasFinger &&
                             gestureState.interactionMode == PdfInteractionMode.READ &&
                             singleTouchDownPos != Offset.Unspecified &&
@@ -422,9 +424,11 @@ fun Modifier.pdfViewportZoomPanRouter(
                     }
 
                     // 2. SINGLE FINGER PAN:
-                    // Active in READ mode, OR in PEN mode when Palm Rejection (Stylus-Only Drawing) is enabled!
-                    val allowFingerNavigation = gestureState.interactionMode == PdfInteractionMode.READ ||
-                        (gestureState.interactionMode == PdfInteractionMode.PEN && currentPalmRejection)
+                    // Active in READ and PEN modes (finger is strictly reserved for navigation, zoom & text selection;
+                    // M-Pencil handles handwriting!). Suppressed whenever dragging a text selection handle.
+                    val allowFingerNavigation = !gestureState.isTextSelectionHandleDragging &&
+                        (gestureState.interactionMode == PdfInteractionMode.READ ||
+                            gestureState.interactionMode == PdfInteractionMode.PEN)
 
                     if (allowFingerNavigation) {
                         val primary = pressed.first()
@@ -904,7 +908,8 @@ fun Modifier.pdfDocumentStylusDispatcher(
     onStrokeCancel: () -> Unit,
     onMarkupStart: (pageNumber: Int, point: NormalizedStrokePoint) -> Unit,
     onMarkupMove: (pageNumber: Int, point: NormalizedStrokePoint) -> Unit,
-    onMarkupEnd: (pageNumber: Int, startPoint: NormalizedStrokePoint, endPoint: NormalizedStrokePoint) -> Unit
+    onMarkupEnd: (pageNumber: Int, startPoint: NormalizedStrokePoint, endPoint: NormalizedStrokePoint) -> Unit,
+    onStylusContactStarted: () -> Unit = {}
 ): Modifier = composed {
     val latestSettings by rememberUpdatedState(handwritingSettings)
     val latestAllowCrossPage by rememberUpdatedState(allowCrossPageContinuation)
@@ -922,6 +927,7 @@ fun Modifier.pdfDocumentStylusDispatcher(
     val latestOnMarkupStart by rememberUpdatedState(onMarkupStart)
     val latestOnMarkupMove by rememberUpdatedState(onMarkupMove)
     val latestOnMarkupEnd by rememberUpdatedState(onMarkupEnd)
+    val latestOnStylusContactStarted by rememberUpdatedState(onStylusContactStarted)
 
     var lastStylusTapUpTimeMs by remember { mutableStateOf(0L) }
     var lastStylusTapUpPos by remember { mutableStateOf(Offset.Zero) }
@@ -1232,20 +1238,34 @@ fun Modifier.pdfDocumentStylusDispatcher(
                     }
 
                     // Instant stylus wake: touching the PDF with a stylus in READ mode switches directly to PEN mode
-                    if (isStylus && mode == PdfInteractionMode.READ) {
-                        gestureState.interactionMode = PdfInteractionMode.PEN
+                    // and immediately clears any active finger text selection so writing is uninterrupted.
+                    if (isStylus) {
+                        if (!activeStrokeStarted && !activeMarkupStarted) {
+                            latestOnStylusContactStarted()
+                        }
+                        if (mode == PdfInteractionMode.READ) {
+                            gestureState.interactionMode = PdfInteractionMode.PEN
+                        }
                     }
                     val effectiveMode = gestureState.interactionMode
 
-                    // Strict Stylus vs Finger Separation:
-                    // - Stylus ALWAYS writes/erases and is NEVER passed to LazyColumn as scroll!
-                    // - Finger in READ mode or PEN+PalmRejection passes straight through to LazyColumn scroll.
+                    // Strict Stylus vs Finger Input Separation (PdfInputSourcePolicy):
+                    // - Stylus / M-Pencil / Eraser ALWAYS writes/erases and NEVER activates text selection!
+                    // - Finger (`TOOL_TYPE_FINGER` / `PointerType.Touch`) NEVER draws handwriting in PEN mode
+                    //   (passes cleanly to LazyColumn scroll, pinch-zoom, and finger-only text selection).
+                    val recentAgeMs = System.currentTimeMillis() - StylusHardwareEventBus.lastObservedMotionToolTimeMs
+                    val pointerKind = com.example.domain.pdf.PdfInputSourcePolicy.resolvePointerKind(
+                        composePointerType = primary.type,
+                        recentMotionEventToolType = StylusHardwareEventBus.lastObservedMotionToolType,
+                        recentToolAgeMs = recentAgeMs
+                    )
                     val shouldDraw = when {
                         isStylus -> true
-                        effectiveMode == PdfInteractionMode.READ -> false
                         effectiveMode == PdfInteractionMode.MARKUP -> true
-                        effectiveMode == PdfInteractionMode.PEN -> !settings.palmRejectionStylusOnly
-                        else -> false
+                        else -> com.example.domain.pdf.PdfInputSourcePolicy.canDrawHandwriting(
+                            kind = pointerKind,
+                            interactionMode = effectiveMode
+                        )
                     }
                     if (!shouldDraw) {
                         continue

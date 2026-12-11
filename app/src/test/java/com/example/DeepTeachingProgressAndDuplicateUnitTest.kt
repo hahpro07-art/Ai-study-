@@ -418,6 +418,6 @@ class DeepTeachingProgressAndDuplicateUnitTest {
         assertTrue(statements.any { it.contains("index_teaching_duplicate_findings_explanationId_contentHash") })
         assertNotEquals(11, BackupManifest.CURRENT_DB_SCHEMA_VERSION)
         assertTrue(BackupManifest.CURRENT_DB_SCHEMA_VERSION >= 12)
-        assertEquals(14, BackupManifest.CURRENT_DB_SCHEMA_VERSION)
+        assertEquals(15, BackupManifest.CURRENT_DB_SCHEMA_VERSION)
     }
 }

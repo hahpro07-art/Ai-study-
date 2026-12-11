@@ -4982,6 +4982,59 @@ class StudyAiService(
         }
         return accumulated.trim()
     }
+
+    /**
+     * Lightweight, fast translation for a user-selected PDF excerpt (word, sentence, or paragraph).
+     * Sends ONLY the selected text and a brief surrounding context excerpt (never the full PDF).
+     */
+    suspend fun translateSelectedPdfExcerpt(
+        selectedText: String,
+        pageContext: String,
+        language: AppLanguage,
+        userSelectedModel: GeminiModelOption,
+        auditContext: AiCallAuditContext = AiCallAuditContext(stage = "PDF_TEXT_SELECTION_TRANSLATE")
+    ): String {
+        val cleanSelection = selectedText.trim().take(2000)
+        if (cleanSelection.isBlank()) return ""
+        val hasArabic = cleanSelection.any { ch -> ch in '\u0600'..'\u06FF' || ch in '\u0750'..'\u077F' }
+        val targetLangInstruction = when {
+            language == AppLanguage.AR && !hasArabic ->
+                "Translate the selected academic text into clear, accurate Modern Standard Arabic. Keep key scientific terms in parentheses if helpful."
+            language == AppLanguage.AR && hasArabic ->
+                "Provide an accurate English academic translation of the Arabic selected text, followed by a brief 1-sentence Arabic clarification if it contains technical terminology."
+            hasArabic ->
+                "Translate the selected Arabic academic text into clear, natural academic English."
+            else ->
+                "Translate the selected academic text into clear, accurate Modern Standard Arabic."
+        }
+        val safeContext = pageContext.trim().take(420)
+        val prompt = buildString {
+            appendLine("You are a concise academic translator inside ScholarAI.")
+            appendLine(targetLangInstruction)
+            appendLine("Output ONLY the direct translation (and at most 1 short academic note if a specialized term needs clarification). No preamble, no markdown fences.")
+            appendLine()
+            appendLine("SELECTED TEXT:")
+            appendLine(cleanSelection)
+            if (safeContext.isNotBlank()) {
+                appendLine()
+                appendLine("BRIEF SURROUNDING PAGE CONTEXT (for disambiguation only — do not translate this):")
+                appendLine(safeContext)
+            }
+        }
+        var accumulated = ""
+        streamWithResilientFallback(
+            selectedModel = userSelectedModel,
+            pdfSources = emptyList(),
+            pageSnapshots = emptyList(),
+            textPrompt = prompt,
+            taskLabel = "PdfSelectionTranslate",
+            taskProfile = AiTaskProfile.STRUCTURED_JSON,
+            auditContext = auditContext
+        ).collect { partial ->
+            accumulated = partial
+        }
+        return accumulated.trim()
+    }
 }
 
 /**

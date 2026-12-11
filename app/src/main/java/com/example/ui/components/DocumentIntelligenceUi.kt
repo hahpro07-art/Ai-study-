@@ -164,6 +164,10 @@ fun InteractiveKnowledgeMapSection(
     onJumpToPage: (documentId: String, pageNumber: Int) -> Unit,
     onOpenAiEngineClick: (() -> Unit)? = null,
     onSelectPdfFile: ((String) -> Unit)? = null,
+    subjectId: String = "",
+    kbPositionsByScope: Map<String, com.example.data.local.KnowledgeBasePositionEntity> = emptyMap(),
+    onSaveKbPosition: (documentId: String?, listPageNumber: Int, firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int, immediate: Boolean) -> Unit = { _, _, _, _, _ -> },
+    onFlushKbPosition: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -223,11 +227,133 @@ fun InteractiveKnowledgeMapSection(
         }
     }
 
+    val mapListState = rememberLazyListState()
+    val kbRestoreGuard = remember { com.example.data.local.ReadingPositionRestoreGuard() }
+    val activeDocId = activeFile?.id
+    val kbTargetKey = remember(subjectId, activeDocId) {
+        com.example.data.local.KnowledgeBasePositionEntity.buildScopeKey(subjectId, activeDocId)
+    }
+    val savedKbPos = kbPositionsByScope[kbTargetKey]
+    val latestOnSaveKbPosition by androidx.compose.runtime.rememberUpdatedState(onSaveKbPosition)
+    val latestOnFlushKbPosition by androidx.compose.runtime.rememberUpdatedState(onFlushKbPosition)
+    val latestSavedKbPos by androidx.compose.runtime.rememberUpdatedState(savedKbPos)
+
+    // Safe guarded restoration of Knowledge Base scroll & logical page (waits for items to be ready)
+    LaunchedEffect(kbTargetKey, rootTopics.size > 0, savedKbPos?.firstVisibleItemIndex) {
+        val gen = kbRestoreGuard.beginRestore(kbTargetKey)
+        val target = latestSavedKbPos
+        if (target != null && (target.firstVisibleItemIndex > 0 || target.firstVisibleItemScrollOffset > 0)) {
+            // Wait up to a few frames for LazyColumn layout items to populate
+            var attempts = 0
+            while (attempts < 10 && mapListState.layoutInfo.totalItemsCount <= target.firstVisibleItemIndex) {
+                delay(24L)
+                attempts++
+            }
+            if (!kbRestoreGuard.isGenerationCurrent(kbTargetKey, gen)) return@LaunchedEffect
+            val totalItems = mapListState.layoutInfo.totalItemsCount.coerceAtLeast(1)
+            val clamped = com.example.data.local.ReadingPositionValidator.clampKbPosition(target, totalItems)
+            mapListState.scrollToItem(clamped.firstVisibleItemIndex, clamped.firstVisibleItemScrollOffset)
+        } else if (target == null) {
+            if (!kbRestoreGuard.isGenerationCurrent(kbTargetKey, gen)) return@LaunchedEffect
+            mapListState.scrollToItem(0, 0)
+        }
+        kbRestoreGuard.markRestoreCompleted(kbTargetKey, gen)
+    }
+
+    // Debounced auto-save during KB list scrolling (blocked while restore is in flight)
+    LaunchedEffect(kbTargetKey, activeDocId) {
+        snapshotFlow {
+            Triple(
+                mapListState.firstVisibleItemIndex,
+                mapListState.firstVisibleItemScrollOffset,
+                mapListState.layoutInfo.totalItemsCount
+            )
+        }
+            .distinctUntilChanged()
+            .collect { (firstIdx, firstOffset, totalItems) ->
+                if (totalItems > 0 && kbRestoreGuard.canPersistUpdate(kbTargetKey)) {
+                    val logicalPage = com.example.data.local.ReadingPositionValidator.computeKbLogicalPage(firstIdx)
+                    latestOnSaveKbPosition(activeDocId, logicalPage, firstIdx, firstOffset, false)
+                }
+            }
+    }
+
+    // Immediate flush when leaving KB screen or switching to another file's KB
+    androidx.compose.runtime.DisposableEffect(kbTargetKey, activeDocId) {
+        onDispose {
+            if (kbRestoreGuard.canPersistUpdate(kbTargetKey, postRestoreSettleMs = 0L)) {
+                val idx = mapListState.firstVisibleItemIndex
+                val off = mapListState.firstVisibleItemScrollOffset
+                val logicalPage = com.example.data.local.ReadingPositionValidator.computeKbLogicalPage(idx)
+                latestOnSaveKbPosition(activeDocId, logicalPage, idx, off, true)
+                latestOnFlushKbPosition()
+            }
+        }
+    }
+
+    val lastOpenedExplanation = remember(savedKbPos?.lastOpenedExplanationId, activeDocExplanations, activeDocumentSummary) {
+        val expId = savedKbPos?.lastOpenedExplanationId?.takeIf { it.isNotBlank() } ?: return@remember null
+        activeDocExplanations.firstOrNull { it.explanationId == expId }
+            ?: activeDocumentSummary?.takeIf { it.explanationId == expId }
+    }
+
     LazyColumn(
+        state = mapListState,
         contentPadding = PaddingValues(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = modifier.fillMaxSize()
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("kb_map_lazy_column")
     ) {
+        if (lastOpenedExplanation != null) {
+            item(key = "kb_resume_last_topic_banner") {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenCachedExplanation(lastOpenedExplanation.explanationId) }
+                        .testTag("kb_resume_last_topic_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Bookmark,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (isAr) "متابعة آخر موضوع مفتوح" else "Resume Last Opened Topic",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                            Text(
+                                text = lastOpenedExplanation.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
         // 0. Per-File Isolated Knowledge Base Switcher (when 2+ files exist in this subject)
         if (pdfFiles.size > 1) {
             item(key = "per_file_kb_switcher") {
@@ -1772,6 +1898,17 @@ fun DeepTopicExplanationReaderView(
     currentTopicPosition: Int? = null,
     totalTopicsCount: Int? = null,
     onOpenNextTopic: (() -> Unit)? = null,
+    savedTopicPosition: com.example.data.local.TopicReadingPositionEntity? = null,
+    onSaveTopicPosition: (
+        firstVisibleItemIndex: Int,
+        firstVisibleItemScrollOffset: Int,
+        scrollProgressFraction: Float,
+        sectionId: String,
+        sectionTitle: String,
+        sectionIndex: Int,
+        immediate: Boolean
+    ) -> Unit = { _, _, _, _, _, _, _ -> },
+    onFlushTopicPosition: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -1780,9 +1917,17 @@ fun DeepTopicExplanationReaderView(
     var selectedReexplainPreset by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
-    LaunchedEffect(explanation.explanationId) {
-        listState.scrollToItem(0)
+    val topicRestoreGuard = remember { com.example.data.local.ReadingPositionRestoreGuard() }
+    val topicGuardKey = remember(explanation.documentId, explanation.topicId, explanation.explanationId) {
+        com.example.data.local.TopicReadingPositionEntity.buildTopicKey(
+            documentId = explanation.documentId,
+            topicId = explanation.topicId,
+            explanationId = explanation.explanationId
+        )
     }
+    val latestSavedTopicPos by androidx.compose.runtime.rememberUpdatedState(savedTopicPosition)
+    val latestOnSaveTopicPosition by androidx.compose.runtime.rememberUpdatedState(onSaveTopicPosition)
+    val latestOnFlushTopicPosition by androidx.compose.runtime.rememberUpdatedState(onFlushTopicPosition)
     val sourcePages = remember(explanation.sourcePageNumbersJson) { decodeJsonInts(explanation.sourcePageNumbersJson) }
     val retrievedBlocks = remember(explanation.retrievedBlockIdsJson) { decodeJsonStrings(explanation.retrievedBlockIdsJson) }
     val coveredBlocks = remember(explanation.coveredBlockIdsJson) { decodeJsonStrings(explanation.coveredBlockIdsJson) }
@@ -1860,6 +2005,105 @@ fun DeepTopicExplanationReaderView(
         highlightedTargetId = highlightKey
         coroutineScope.launch {
             listState.animateScrollToItem(targetIndex)
+        }
+    }
+
+    // Restore this topic's independent saved reading position once parsed reader items are ready
+    LaunchedEffect(topicGuardKey, parsedExplanation != null) {
+        if (parsedExplanation == null) return@LaunchedEffect
+        val gen = topicRestoreGuard.beginRestore(topicGuardKey)
+        val saved = latestSavedTopicPos
+        if (saved != null) {
+            val expectedMinItems = (bodyStartOffset + readerItems.size).coerceAtLeast(1)
+            var attempts = 0
+            while (attempts < 10 && listState.layoutInfo.totalItemsCount < expectedMinItems.coerceAtMost(saved.firstVisibleItemIndex + 1)) {
+                delay(24L)
+                attempts++
+            }
+            if (!topicRestoreGuard.isGenerationCurrent(topicGuardKey, gen)) return@LaunchedEffect
+            val totalCount = listState.layoutInfo.totalItemsCount.coerceAtLeast(expectedMinItems)
+            val clamped = com.example.data.local.ReadingPositionValidator.clampTopicPosition(saved, totalCount)
+            val targetIdx = if (clamped.firstVisibleItemIndex > 0) {
+                clamped.firstVisibleItemIndex
+            } else if (clamped.sectionId.isNotBlank()) {
+                anchorToLazyIndex["sec:${clamped.sectionId}"] ?: 0
+            } else {
+                0
+            }
+            val targetOffset = if (targetIdx == clamped.firstVisibleItemIndex) {
+                clamped.firstVisibleItemScrollOffset
+            } else {
+                0
+            }
+            listState.scrollToItem(targetIdx.coerceAtLeast(0), targetOffset.coerceAtLeast(0))
+        } else {
+            if (!topicRestoreGuard.isGenerationCurrent(topicGuardKey, gen)) return@LaunchedEffect
+            listState.scrollToItem(0, 0)
+        }
+        topicRestoreGuard.markRestoreCompleted(topicGuardKey, gen)
+    }
+
+    fun resolveCurrentSectionForIndex(firstIdx: Int): Triple<String, String, Int> {
+        val relIdx = (firstIdx - bodyStartOffset).coerceIn(0, (readerItems.size - 1).coerceAtLeast(0))
+        if (readerItems.isEmpty() || relIdx !in readerItems.indices) return Triple("", "", 0)
+        val sec = when (val item = readerItems[relIdx]) {
+            is DeepReaderListItem.SectionHeader -> item.section
+            is DeepReaderListItem.SubsectionHeader -> item.section
+            is DeepReaderListItem.ContentBlock -> item.section
+        }
+        return Triple(sec.sectionId, sec.title, sec.sectionIndex)
+    }
+
+    // Auto-save per-topic reading position during scrolling (debounced in repository; blocked during restore)
+    LaunchedEffect(topicGuardKey, readerItems, bodyStartOffset) {
+        if (readerItems.isEmpty()) return@LaunchedEffect
+        snapshotFlow {
+            Triple(
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+                listState.layoutInfo.totalItemsCount
+            )
+        }
+            .distinctUntilChanged()
+            .collect { (firstIdx, firstOffset, totalItems) ->
+                if (totalItems > 0 && topicRestoreGuard.canPersistUpdate(topicGuardKey)) {
+                    val maxIdx = (totalItems - 1).coerceAtLeast(1)
+                    val progressFrac = (firstIdx.toFloat() / maxIdx.toFloat()).coerceIn(0f, 1f)
+                    val (secId, secTitle, secIdx) = resolveCurrentSectionForIndex(firstIdx)
+                    latestOnSaveTopicPosition(
+                        firstIdx,
+                        firstOffset,
+                        progressFrac,
+                        secId,
+                        secTitle,
+                        secIdx,
+                        false
+                    )
+                }
+            }
+    }
+
+    // Immediate save & flush when exiting topic or switching to another topic
+    androidx.compose.runtime.DisposableEffect(topicGuardKey, readerItems.size, bodyStartOffset) {
+        onDispose {
+            if (topicRestoreGuard.canPersistUpdate(topicGuardKey, postRestoreSettleMs = 0L)) {
+                val firstIdx = listState.firstVisibleItemIndex
+                val firstOffset = listState.firstVisibleItemScrollOffset
+                val totalItems = listState.layoutInfo.totalItemsCount.coerceAtLeast(bodyStartOffset + readerItems.size)
+                val maxIdx = (totalItems - 1).coerceAtLeast(1)
+                val progressFrac = (firstIdx.toFloat() / maxIdx.toFloat()).coerceIn(0f, 1f)
+                val (secId, secTitle, secIdx) = resolveCurrentSectionForIndex(firstIdx)
+                latestOnSaveTopicPosition(
+                    firstIdx,
+                    firstOffset,
+                    progressFrac,
+                    secId,
+                    secTitle,
+                    secIdx,
+                    true
+                )
+                latestOnFlushTopicPosition()
+            }
         }
     }
 

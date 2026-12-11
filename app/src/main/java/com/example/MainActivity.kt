@@ -186,6 +186,8 @@ class MainActivity : ComponentActivity() {
     @Volatile
     internal var activePageRendererRef: java.lang.ref.WeakReference<PdfPageRenderer>? = null
     @Volatile
+    internal var activeReadingFlushCallback: (() -> Unit)? = null
+    @Volatile
     private var lastStylusScanMs: Long = 0L
     @Volatile
     private var lastReceiverBindMs: Long = 0L
@@ -286,11 +288,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         appWentToBackground = true
+        runCatching { activeReadingFlushCallback?.invoke() }
         super.onStop()
     }
 
     override fun onPause() {
         isActivityInForeground = false
+        runCatching { activeReadingFlushCallback?.invoke() }
         unregisterOemStylusBroadcastReceiver()
         super.onPause()
     }
@@ -567,6 +571,10 @@ class MainActivity : ComponentActivity() {
             if (!isStylusPointer) {
                 com.example.domain.pdf.StylusHardwareEventBus.reportTouchCanceled(isFullCancel = false)
             }
+        }
+        val actionIdx = ev.actionIndex
+        if (actionIdx in 0 until ev.pointerCount) {
+            com.example.domain.pdf.StylusHardwareEventBus.reportLastTouchToolType(ev.getToolType(actionIdx))
         }
         inspectStylusMotionButtons(ev)
         return super.dispatchTouchEvent(ev)
@@ -968,6 +976,10 @@ private fun StudyAppShell(
                     localDao = localDao,
                     pdfPageRenderer = pageRenderer
                 )
+                val readingPositionRepo = com.example.data.local.ReadingPositionRepository(
+                    dao = localDb.readingPositionDao(),
+                    studyLocalDao = localDao
+                )
                 StudyAppViewModel(
                     cloudRepo = hybridRepo,
                     localDao = localDao,
@@ -981,11 +993,24 @@ private fun StudyAppShell(
                     annotationRepository = annotationRepo,
                     docIntelligenceDao = docIntelligenceDao,
                     onLocalDataMutated = { backupManager.notifyImportantDataChanged() },
-                    appContext = app
+                    appContext = app,
+                    readingPositionRepository = readingPositionRepo
                 )
             }
         }
     )
+
+    // Guarantee reading positions flush immediately on Activity onPause() / onStop()
+    DisposableEffect(viewModel) {
+        val hostActivity = context as? MainActivity
+        hostActivity?.activeReadingFlushCallback = { viewModel.flushAllReadingPositions() }
+        onDispose {
+            viewModel.flushAllReadingPositions()
+            if (hostActivity != null) {
+                hostActivity.activeReadingFlushCallback = null
+            }
+        }
+    }
 
     // Bind authenticated Google UID to local study ownership & enforce cross-account safety guard
     LaunchedEffect(currentUser?.uid) {
@@ -1168,6 +1193,8 @@ private fun StudyAppShell(
         val activeConversationId by viewModel.activeConversationId.collectAsStateWithLifecycle()
         val hasOlderConversationMessages by viewModel.hasOlderMessagesForActiveConversation.collectAsStateWithLifecycle()
         val autonomousTutorState by viewModel.autonomousTutorState.collectAsStateWithLifecycle()
+        val subjectKbPositions by viewModel.subjectKbPositions.collectAsStateWithLifecycle()
+        val subjectTopicPositions by viewModel.subjectTopicPositions.collectAsStateWithLifecycle()
 
         val mergedArtifacts = remember(subjectArtifacts, workspace.localArtifactsCache) {
             if (workspace.localArtifactsCache.isEmpty()) {
@@ -1482,7 +1509,58 @@ private fun StudyAppShell(
             onSaveCustomPenPreset = { viewModel.saveCustomPenPreset(it) },
             onDeleteCustomPenPreset = { viewModel.deleteCustomPenPreset(it) },
             onToggleFavoritePenColor = { viewModel.toggleFavoritePenColor(it) },
-            classroomActions = memoizedClassroomActions
+            classroomActions = memoizedClassroomActions,
+            subjectKbPositions = subjectKbPositions,
+            subjectTopicPositions = subjectTopicPositions,
+            onPdfReadingPositionChanged = { docId, subjectId, page, visPage, scrollPx, scrollFrac, zoom, panX, panY, totalPages, immediate ->
+                viewModel.onPdfReadingPositionChanged(
+                    documentId = docId,
+                    subjectId = subjectId,
+                    pageNumber = page,
+                    visiblePageNumber = visPage,
+                    scrollOffsetPx = scrollPx,
+                    scrollOffsetFraction = scrollFrac,
+                    zoomScale = zoom,
+                    panOffsetX = panX,
+                    panOffsetY = panY,
+                    totalPages = totalPages,
+                    immediate = immediate
+                )
+            },
+            onKnowledgeBasePositionChanged = { subjectId, docId, subTabKey, listPage, firstIdx, firstOffset, lastTopicId, lastExpId, zoom, immediate ->
+                viewModel.onKnowledgeBasePositionChanged(
+                    subjectId = subjectId,
+                    documentId = docId,
+                    subTabKey = subTabKey,
+                    listPageNumber = listPage,
+                    firstVisibleItemIndex = firstIdx,
+                    firstVisibleItemScrollOffset = firstOffset,
+                    lastOpenedTopicId = lastTopicId,
+                    lastOpenedExplanationId = lastExpId,
+                    zoomScale = zoom,
+                    immediate = immediate
+                )
+            },
+            onTopicReadingPositionChanged = { subjectId, docId, topicId, expId, firstIdx, firstOffset, progressFrac, secId, secTitle, secIdx, zoom, immediate ->
+                viewModel.onTopicReadingPositionChanged(
+                    subjectId = subjectId,
+                    documentId = docId,
+                    topicId = topicId,
+                    explanationId = expId,
+                    firstVisibleItemIndex = firstIdx,
+                    firstVisibleItemScrollOffset = firstOffset,
+                    scrollProgressFraction = progressFrac,
+                    sectionId = secId,
+                    sectionTitle = secTitle,
+                    sectionIndex = secIdx,
+                    zoomScale = zoom,
+                    immediate = immediate
+                )
+            },
+            onFlushReadingPositions = { viewModel.flushAllReadingPositions() },
+            onTranslateSelectedPdfText = { selectedText, pageContext ->
+                viewModel.translateSelectedPdfText(selectedText, pageContext)
+            }
         )
     } else {
         BackHandler(enabled = activeNavTab != AppNavTab.HOME) {

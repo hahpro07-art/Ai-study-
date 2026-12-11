@@ -189,7 +189,7 @@ fun SubjectWorkspaceScreen(
     onRenamePdf: (String, String) -> Unit,
     onReorderPdf: (String, Boolean) -> Unit,
     onDeletePdf: (PdfFileEntity) -> Unit,
-    onSelectPdf: (String, Int) -> Unit,
+    onSelectPdf: (String, Int?) -> Unit,
     onPageChange: (Int) -> Unit,
     onVisiblePageScrolled: (Int) -> Unit = onPageChange,
     onJumpToCitation: (String, Int) -> Unit,
@@ -282,7 +282,52 @@ fun SubjectWorkspaceScreen(
     onStylusWritingStateChanged: (Boolean) -> Unit = {},
     onAddPagesIncrementallyToKnowledgeBase: (pdfFileId: String, pageNumbers: List<Int>, generateExplanation: Boolean) -> Unit = { _, _, _ -> },
     onSelectExplanationVersion: (Int?) -> Unit = {},
-    onReexplainTopic: ((topicQuery: String, topicId: String?, pdfFileId: String?, reason: String) -> Unit)? = null
+    onReexplainTopic: ((topicQuery: String, topicId: String?, pdfFileId: String?, reason: String) -> Unit)? = null,
+    subjectKbPositions: Map<String, com.example.data.local.KnowledgeBasePositionEntity> = emptyMap(),
+    subjectTopicPositions: Map<String, com.example.data.local.TopicReadingPositionEntity> = emptyMap(),
+    onPdfReadingPositionChanged: (
+        documentId: String,
+        subjectId: String,
+        pageNumber: Int,
+        visiblePageNumber: Int,
+        scrollOffsetPx: Int,
+        scrollOffsetFraction: Float,
+        zoomScale: Float,
+        panOffsetX: Float,
+        panOffsetY: Float,
+        totalPages: Int,
+        immediate: Boolean
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _ -> },
+    onKnowledgeBasePositionChanged: (
+        subjectId: String,
+        documentId: String?,
+        subTabKey: String,
+        listPageNumber: Int,
+        firstVisibleItemIndex: Int,
+        firstVisibleItemScrollOffset: Int,
+        lastOpenedTopicId: String,
+        lastOpenedExplanationId: String,
+        zoomScale: Float,
+        immediate: Boolean
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _ -> },
+    onTopicReadingPositionChanged: (
+        subjectId: String,
+        documentId: String,
+        topicId: String,
+        explanationId: String,
+        firstVisibleItemIndex: Int,
+        firstVisibleItemScrollOffset: Int,
+        scrollProgressFraction: Float,
+        sectionId: String,
+        sectionTitle: String,
+        sectionIndex: Int,
+        zoomScale: Float,
+        immediate: Boolean
+    ) -> Unit = { _, _, _, _, _, _, _, _, _, _, _, _ -> },
+    onFlushReadingPositions: () -> Unit = {},
+    onTranslateSelectedPdfText: suspend (selectedText: String, pageContext: String) -> Result<String> = { _, _ ->
+        Result.failure(IllegalStateException("Translator unavailable"))
+    }
 ) {
     var isPdfFullscreen by rememberSaveable { mutableStateOf(false) }
     var showAiMemoryDialog by remember { mutableStateOf(false) }
@@ -451,6 +496,24 @@ fun SubjectWorkspaceScreen(
                     onAddPagesIncrementallyToKnowledgeBase(fid, pages, generateExplanation)
                 }
             },
+            savedReadingPosition = workspace.activePdfReadingPosition,
+            pdfRestoreNonce = workspace.pdfRestoreNonce,
+            onReadingPositionChanged = { docId, page, visPage, scrollPx, scrollFrac, zoom, panX, panY, immediate ->
+                onPdfReadingPositionChanged(
+                    docId,
+                    subject.id,
+                    page,
+                    visPage,
+                    scrollPx,
+                    scrollFrac,
+                    zoom,
+                    panX,
+                    panY,
+                    totalPagesForSelectedPdf,
+                    immediate
+                )
+            },
+            onTranslateSelectedText = onTranslateSelectedPdfText,
             modifier = panelModifier
         )
     }
@@ -665,9 +728,15 @@ fun SubjectWorkspaceScreen(
                                 onAddPagesIncrementallyToKnowledgeBase(docId, missingPages, false)
                             },
                             deepTeachingReaderActions = deepTeachingReaderActions,
-                            onSelectPdfFile = { fileId -> onSelectPdf(fileId, 1) },
+                            onSelectPdfFile = { fileId -> onSelectPdf(fileId, null) },
                             onSelectExplanationVersion = onSelectExplanationVersion,
-                            onReexplainTopic = onReexplainTopic
+                            onReexplainTopic = onReexplainTopic,
+                            subjectId = subject.id,
+                            kbPositionsByScope = subjectKbPositions,
+                            topicPositionsByKey = subjectTopicPositions,
+                            onKnowledgeBasePositionChanged = onKnowledgeBasePositionChanged,
+                            onTopicReadingPositionChanged = onTopicReadingPositionChanged,
+                            onFlushReadingPositions = onFlushReadingPositions
                         )
                     }
                 }
@@ -1061,8 +1130,7 @@ fun SubjectWorkspaceScreen(
                                 language = language,
                                 onToggleSidebar = { showFilesSidebar = !showFilesSidebar },
                                 onSelectFile = { fileId ->
-                                    val targetFile = pdfFiles.firstOrNull { it.id == fileId }
-                                    onSelectPdf(fileId, targetFile?.lastReadPage?.coerceAtLeast(1) ?: 1)
+                                    onSelectPdf(fileId, null)
                                 }
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
@@ -1153,7 +1221,7 @@ fun SubjectWorkspaceScreen(
                                 pdfFiles = pdfFiles,
                                 selectedFileId = selectedPdf?.id,
                                 knowledgeBase = knowledgeBase,
-                                onSelectPdf = { onSelectPdf(it.id, it.lastReadPage.coerceAtLeast(1)) },
+                                onSelectPdf = { onSelectPdf(it.id, null) },
                                 onRenamePdf = { pdfToRename = it },
                                 onReplacePdf = onReplacePdf,
                                 onReorderPdf = onReorderPdf,
@@ -1194,7 +1262,7 @@ fun SubjectWorkspaceScreen(
                             strings = strings,
                             pdfFiles = pdfFiles,
                             selectedFileId = selectedPdf?.id,
-                            onSelectPdf = { onSelectPdf(it.id, it.lastReadPage.coerceAtLeast(1)) },
+                            onSelectPdf = { onSelectPdf(it.id, null) },
                             onRenamePdf = { pdfToRename = it },
                             onReplacePdf = onReplacePdf,
                             onReorderPdf = onReorderPdf,
