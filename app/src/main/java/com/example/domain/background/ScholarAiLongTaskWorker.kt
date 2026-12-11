@@ -180,6 +180,16 @@ class ScholarAiLongTaskWorker(
                         emitProgress(stage, frac, done, total, force = force)
                     }
                 )
+                BackgroundTaskType.DOCUMENT_SUMMARY_GENERATION -> executeDocumentSummaryGeneration(
+                    runtime = runtime,
+                    task = task,
+                    payload = payload,
+                    language = lang,
+                    selectedModel = selectedModel,
+                    onProgress = { stage, frac, done, total ->
+                        emitProgress(stage, frac, done, total)
+                    }
+                )
                 BackgroundTaskType.COMPLETE_PAGE_EXPLANATION -> executeCompletePageExplanation(
                     runtime = runtime,
                     task = task,
@@ -457,6 +467,30 @@ class ScholarAiLongTaskWorker(
                 totalPagesProcessed += pdf.pageCount
                 lastMapId = result.map.mapId
 
+                // Phase 3.5: Automatically generate the independent whole-document summary ("ملخص الملف")
+                // once after Knowledge Map completion without blocking map persistence on transient errors.
+                currentCoroutineContext().ensureActive()
+                onProgress(
+                    if (language == AppLanguage.AR) "إنشاء ملخص الملف الشامل: ${pdf.displayName}..."
+                    else "Generating Document Summary: ${pdf.displayName}...",
+                    0.96f,
+                    fileIdx + 1,
+                    targetFiles.size
+                )
+                runCatching {
+                    val summaryEntity = runtime.documentSummaryEngine.generateOrRefreshDocumentSummary(
+                        pdfFile = pdf,
+                        pages = docPages,
+                        language = language,
+                        userSelectedModel = selectedModel,
+                        forceRegenerate = forceRebuild
+                    )
+                    runtime.hybridRepo.syncTopicExplanation(summaryEntity)
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    Log.w(WORKER_TAG, "Auto Document Summary generation failed for ${pdf.displayName}", err)
+                }
+
                 // Phase 4: Sync completed Knowledge Map to Firestore when signed in
                 runCatching {
                     runtime.hybridRepo.syncKnowledgeMapAndTopics(
@@ -558,6 +592,31 @@ class ScholarAiLongTaskWorker(
                     topics = addResult.updatedTopics,
                     coverage = addResult.updatedCoverage
                 )
+            }
+
+            // Phase 2.5: Incrementally update ONLY affected sections of the saved Document Summary
+            if (addResult.addedPages.isNotEmpty()) {
+                currentCoroutineContext().ensureActive()
+                onProgress(
+                    if (language == AppLanguage.AR) "تحديث الأجزاء المتأثرة في ملخص الملف..."
+                    else "Updating affected parts of Document Summary...",
+                    0.89f,
+                    addResult.addedPages.size,
+                    requestedPages.size
+                )
+                runCatching {
+                    val updatedSummary = runtime.documentSummaryEngine.updateSummaryForAffectedPages(
+                        pdfFile = pdf,
+                        pages = docPages,
+                        affectedPageNumbers = addResult.addedPages,
+                        language = language,
+                        userSelectedModel = selectedModel
+                    )
+                    runtime.hybridRepo.syncTopicExplanation(updatedSummary)
+                }.onFailure { err ->
+                    if (err is CancellationException) throw err
+                    Log.w(WORKER_TAG, "Incremental Document Summary update failed for ${pdf.displayName}", err)
+                }
             }
 
             var explanationId = ""
@@ -906,6 +965,52 @@ class ScholarAiLongTaskWorker(
             totalItems = total,
             resultReferenceId = lastExplanation?.explanationId.orEmpty(),
             preview = lastExplanation?.fullMarkdown?.take(320).orEmpty()
+        )
+    }
+
+    private suspend fun executeDocumentSummaryGeneration(
+        runtime: ScholarAiBackgroundRuntime,
+        task: BackgroundTaskEntity,
+        payload: JSONObject,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption,
+        onProgress: suspend (String, Float, Int, Int) -> Unit
+    ): TaskCompletion {
+        val pdf = runtime.localDao.getPdfFileById(task.documentId)
+            ?: throw IllegalStateException("Document not found on disk.")
+        val forceRegenerate = payload.optBoolean("forceRegenerate", false)
+        val regenerationReason = payload.optString("regenerationReason", "")
+        val docPages = runtime.localDao.getPagesForSubject(task.subjectId)
+            .filter { it.pdfFileId == pdf.id }
+            .sortedBy { it.pageNumber }
+
+        val summaryEntity = runtime.documentSummaryEngine.generateOrRefreshDocumentSummary(
+            pdfFile = pdf,
+            pages = docPages,
+            language = language,
+            userSelectedModel = selectedModel,
+            forceRegenerate = forceRegenerate,
+            regenerationReason = regenerationReason,
+            onProgress = { p ->
+                val frac = (p.currentStep.toFloat() / p.totalSteps.coerceAtLeast(1)).coerceIn(0.08f, 0.96f)
+                kotlinx.coroutines.runBlocking {
+                    onProgress(p.statusLabel, frac, p.currentStep, p.totalSteps.coerceAtLeast(1))
+                }
+            }
+        )
+        runCatching { runtime.hybridRepo.syncTopicExplanation(summaryEntity) }
+
+        val stageSummary = if (language == AppLanguage.AR) {
+            "اكتمل إنشاء ملخص الملف: ${pdf.displayName}"
+        } else {
+            "Document Summary ready: ${pdf.displayName}"
+        }
+        return TaskCompletion(
+            summaryStage = stageSummary,
+            completedItems = 1,
+            totalItems = 1,
+            resultReferenceId = summaryEntity.explanationId,
+            preview = summaryEntity.fullMarkdown.take(320)
         )
     }
 

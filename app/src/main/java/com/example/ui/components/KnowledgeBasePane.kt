@@ -233,6 +233,7 @@ fun KnowledgeBasePane(
     onCancelTopicTeaching: () -> Unit = {},
     onTeachTopicDeeply: (topicQuery: String, topicId: String?, pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _, _, _ -> },
     onTeachAllFileTopics: (pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _ -> },
+    onGenerateOrOpenDocumentSummary: (pdfFileId: String?, forceRegenerate: Boolean, reason: String) -> Unit = { _, _, _ -> },
     onExplainPageCompletely: (pageNumber: Int, pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _, _ -> },
     onOpenCachedExplanation: (String) -> Unit = {},
     onDismissActiveExplanation: () -> Unit = {},
@@ -302,6 +303,31 @@ fun KnowledgeBasePane(
                         action = null
                     )
                 }
+            } else if (activeExp.workflowType == com.example.domain.intelligence.DocumentSummaryEngine.WORKFLOW_DOCUMENT_SUMMARY) {
+                val scopedTopics = documentIntelligenceState.topicsForDocument(activeExp.documentId)
+                val rootTopics = scopedTopics.filter { it.level == 0 || it.parentTopicId.isBlank() }
+                val orderedTopics = (if (rootTopics.isNotEmpty()) rootTopics else scopedTopics)
+                    .sortedBy { it.orderIndex }
+                val firstTopic = orderedTopics.firstOrNull()
+                val savedFirst = firstTopic?.let { ft ->
+                    documentIntelligenceState.savedExplanationForTopic(activeExp.documentId, ft.topicId, ft.title)
+                }
+                val targetDocId = activeExp.documentId.takeIf { it.isNotBlank() && !it.startsWith("SUBJECT::") }
+                QuadNextNav(
+                    nextTitle = firstTopic?.title,
+                    hasSaved = savedFirst != null,
+                    currentPos = null,
+                    totalCount = null,
+                    action = firstTopic?.let { ft ->
+                        {
+                            if (savedFirst != null) {
+                                onOpenCachedExplanation(savedFirst.explanationId)
+                            } else {
+                                onTeachTopicDeeply(ft.title, ft.topicId, targetDocId, false)
+                            }
+                        }
+                    }
+                )
             } else {
                 val scopedTopics = documentIntelligenceState.topicsForDocument(activeExp.documentId)
                 val rootTopics = scopedTopics.filter { it.level == 0 || it.parentTopicId.isBlank() }
@@ -364,7 +390,13 @@ fun KnowledgeBasePane(
             pdfChunks = pdfChunks,
             onToggleExternalKnowledge = onToggleExternalKnowledge,
             onRegenerate = {
-                if (activeExp.workflowType == "PAGE") {
+                if (activeExp.workflowType == com.example.domain.intelligence.DocumentSummaryEngine.WORKFLOW_DOCUMENT_SUMMARY) {
+                    onGenerateOrOpenDocumentSummary(
+                        activeExp.documentId.takeIf { !it.startsWith("SUBJECT::") },
+                        true,
+                        ""
+                    )
+                } else if (activeExp.workflowType == "PAGE") {
                     onExplainPageCompletely(activeExp.pageNumber, activeExp.documentId, true)
                 } else {
                     onTeachTopicDeeply(
@@ -376,7 +408,13 @@ fun KnowledgeBasePane(
                 }
             },
             onReexplainWithReason = { reason ->
-                if (activeExp.workflowType == "PAGE") {
+                if (activeExp.workflowType == com.example.domain.intelligence.DocumentSummaryEngine.WORKFLOW_DOCUMENT_SUMMARY) {
+                    onGenerateOrOpenDocumentSummary(
+                        activeExp.documentId.takeIf { !it.startsWith("SUBJECT::") },
+                        true,
+                        reason
+                    )
+                } else if (activeExp.workflowType == "PAGE") {
                     onExplainPageCompletely(activeExp.pageNumber, activeExp.documentId, true)
                 } else if (onReexplainTopic != null) {
                     onReexplainTopic(
@@ -493,6 +531,7 @@ fun KnowledgeBasePane(
                 onCancelTeaching = onCancelTopicTeaching,
                 onTeachTopic = onTeachTopicDeeply,
                 onTeachAllFileTopics = onTeachAllFileTopics,
+                onGenerateOrOpenDocumentSummary = onGenerateOrOpenDocumentSummary,
                 onExplainCurrentPage = { page, fileId -> onExplainPageCompletely(page, fileId, false) },
                 onOpenCachedExplanation = onOpenCachedExplanation,
                 onJumpToPage = { docId, page ->

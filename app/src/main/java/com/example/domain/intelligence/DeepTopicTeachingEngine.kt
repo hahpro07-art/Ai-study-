@@ -299,6 +299,19 @@ class DeepTopicTeachingEngine(
         )
         val totalSections = evidencePartitions.size
 
+        // Optional holistic context from the file's independent Document Summary ("ملخص الملف").
+        // Read-only: gives the AI a big-picture map to connect ideas across the file while staying
+        // strictly anchored to this topic's source blocks and independent of any per-topic summary.
+        val savedDocumentSummary = runCatching {
+            dao.getTopicExplanationById(DocumentSummaryEngine.summaryExplanationId(pdfFile.id))
+                ?: dao.getLatestExplanationForTopicInDocument(
+                    documentId = pdfFile.id,
+                    topicId = DocumentSummaryEngine.summaryTopicId(pdfFile.id),
+                    workflowType = DocumentSummaryEngine.WORKFLOW_DOCUMENT_SUMMARY
+                )
+        }.getOrNull()
+        val bigPictureSummaryContext = DocumentSummaryEngine.buildBigPictureSummaryContext(savedDocumentSummary)
+
         // Strictly scoped topic metadata ONLY from the selected primary topic (and its own direct subtopics).
         // NEVER inject other topics or cross-chapter related topics into the main explanation body!
         val scopedTopicContext = buildString {
@@ -319,6 +332,11 @@ class DeepTopicTeachingEngine(
                     val pagesStr = DocumentStructureExtractor.parseJsonIntList(t.pageNumbersJson).joinToString(",")
                     appendLine("- ${t.title} [${t.nodeType}] (pages: $pagesStr)")
                 }
+            }
+            if (bigPictureSummaryContext.isNotBlank()) {
+                appendLine()
+                appendLine(bigPictureSummaryContext)
+                appendLine()
             }
             if (forceRegenerate) {
                 appendLine(

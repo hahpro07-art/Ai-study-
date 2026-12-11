@@ -1279,6 +1279,13 @@ private fun StudyAppShell(
                     forceRegenerate = force
                 )
             },
+            onGenerateOrOpenDocumentSummary = { fileId, force, reason ->
+                viewModel.generateOrOpenDocumentSummary(
+                    pdfFileId = fileId,
+                    forceRegenerate = force,
+                    regenerationReason = reason
+                )
+            },
             onExplainPageCompletely = { pageNum, fileId, force ->
                 viewModel.explainPageCompletely(
                     pageNumber = pageNum,

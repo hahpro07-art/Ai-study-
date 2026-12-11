@@ -80,6 +80,16 @@ data class DocumentIntelligenceUiState(
     }
 
     /**
+     * Strictly returns the independent whole-document summary ("ملخص الملف" / "Document Summary")
+     * for [documentId], completely separate from extracted topics and per-topic explanations.
+     */
+    fun documentSummaryForDocument(documentId: String?): TopicExplanationEntity? {
+        if (documentId.isNullOrBlank()) return null
+        return explanationsForDocument(documentId)
+            .firstOrNull { it.workflowType == com.example.domain.intelligence.DocumentSummaryEngine.WORKFLOW_DOCUMENT_SUMMARY }
+    }
+
+    /**
      * Resolves whether [topicId] inside [documentId] has a saved deep explanation.
      * Strictly anchored to `(documentId, topicId)` — matching title in a different file NEVER counts.
      */

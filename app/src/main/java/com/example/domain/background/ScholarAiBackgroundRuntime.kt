@@ -135,6 +135,13 @@ class ScholarAiBackgroundRuntime private constructor(
         aiService = aiService
     )
 
+    val documentSummaryEngine: com.example.domain.intelligence.DocumentSummaryEngine =
+        com.example.domain.intelligence.DocumentSummaryEngine(
+            dao = docIntelligenceDao,
+            structureEngine = documentIntelligenceEngine,
+            aiService = aiService
+        )
+
     init {
         telemetryScope.launch {
             runCatching {

@@ -384,6 +384,13 @@ class StudyAppViewModel(
             docIntelligenceEngine?.let { engine -> DeepTopicTeachingEngine(dao, engine, aiService) }
         }
 
+    private val documentSummaryEngine: com.example.domain.intelligence.DocumentSummaryEngine? =
+        docIntelligenceDao?.let { dao ->
+            docIntelligenceEngine?.let { engine ->
+                com.example.domain.intelligence.DocumentSummaryEngine(dao, engine, aiService)
+            }
+        }
+
     private data class DocIntelControlState(
         val activeExplanationId: String? = null,
         val activeExplanationOverride: com.example.data.local.TopicExplanationEntity? = null,
@@ -608,6 +615,7 @@ class StudyAppViewModel(
                 val activeTeachTask = subjectActiveTasks.firstOrNull {
                     it.taskType == com.example.data.local.BackgroundTaskType.DEEP_TOPIC_TEACHING ||
                         it.taskType == com.example.data.local.BackgroundTaskType.DEEP_TEACH_ALL_FILE_TOPICS ||
+                        it.taskType == com.example.data.local.BackgroundTaskType.DOCUMENT_SUMMARY_GENERATION ||
                         it.taskType == com.example.data.local.BackgroundTaskType.COMPLETE_PAGE_EXPLANATION
                 }
                 val effectiveIndexProgress = state.indexingProgress ?: (activeIndexTask ?: activeIncrementalTask)?.let { t ->
@@ -7536,6 +7544,7 @@ class StudyAppViewModel(
                 it.isActive && (
                     it.taskType == com.example.data.local.BackgroundTaskType.DEEP_TOPIC_TEACHING ||
                         it.taskType == com.example.data.local.BackgroundTaskType.DEEP_TEACH_ALL_FILE_TOPICS ||
+                        it.taskType == com.example.data.local.BackgroundTaskType.DOCUMENT_SUMMARY_GENERATION ||
                         it.taskType == com.example.data.local.BackgroundTaskType.COMPLETE_PAGE_EXPLANATION
                     )
             }
@@ -8299,13 +8308,167 @@ class StudyAppViewModel(
             val pdfFile = localDao.getPdfFileById(pdfFileId) ?: return@launch
             val pages = localDao.getPagesForSubject(pdfFile.subjectId).filter { it.pdfFileId == pdfFile.id }
             runCatching {
-                engine.addPagesIncrementallyToKnowledgeBase(
+                val res = engine.addPagesIncrementallyToKnowledgeBase(
                     pdfFile = pdfFile,
                     pages = pages,
                     requestedPageNumbers = cleanPages,
                     language = lang,
                     userSelectedModel = preferences.value.selectedModel
                 )
+                if (res.addedPages.isNotEmpty()) {
+                    documentSummaryEngine?.updateSummaryForAffectedPages(
+                        pdfFile = pdfFile,
+                        pages = pages,
+                        affectedPageNumbers = res.addedPages,
+                        language = lang,
+                        userSelectedModel = preferences.value.selectedModel
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Opens the file's independent Document Summary ("ملخص الملف") instantly with 0 AI calls if
+     * already generated and [!forceRegenerate], or generates / updates it in the background.
+     */
+    fun generateOrOpenDocumentSummary(
+        pdfFileId: String? = null,
+        forceRegenerate: Boolean = false,
+        regenerationReason: String = ""
+    ) {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        val engine = documentSummaryEngine ?: return
+        val lang = preferences.value.language
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val allFiles = localDao.getPdfFiles(subjectId)
+            val targetFile = allFiles.firstOrNull {
+                it.id == (pdfFileId ?: _workspace.value.scopeFileId ?: _workspace.value.selectedPdfFileId)
+            } ?: allFiles.firstOrNull() ?: return@launch
+
+            // Zero-cost instant open when a saved Document Summary already exists and regeneration was not requested
+            if (!forceRegenerate) {
+                val existing = docIntelligenceDao?.getTopicExplanationById(
+                    com.example.domain.intelligence.DocumentSummaryEngine.summaryExplanationId(targetFile.id)
+                ) ?: docIntelligenceDao?.getLatestExplanationForTopicInDocument(
+                    documentId = targetFile.id,
+                    topicId = com.example.domain.intelligence.DocumentSummaryEngine.summaryTopicId(targetFile.id),
+                    workflowType = com.example.domain.intelligence.DocumentSummaryEngine.WORKFLOW_DOCUMENT_SUMMARY
+                )
+                if (existing != null && existing.fullMarkdown.isNotBlank() && existing.modelUsed.isNotBlank()) {
+                    openCachedTopicExplanation(existing.explanationId)
+                    return@launch
+                }
+            }
+
+            if (!networkMonitor.isCurrentlyOnline()) {
+                _docIntelControl.update {
+                    it.copy(
+                        teachingError = if (lang == AppLanguage.AR) {
+                            "إنشاء أو تحديث ملخص الملف يتطلب اتصالاً بالإنترنت."
+                        } else {
+                            "Generating or updating the Document Summary requires an internet connection."
+                        }
+                    )
+                }
+                return@launch
+            }
+
+            val bgCtx = appContext
+            if (bgCtx != null) {
+                _docIntelControl.update { it.copy(teachingError = null, selectedVersionNumber = null) }
+                val payload = org.json.JSONObject().apply {
+                    put("languageCode", lang.code)
+                    put("modelId", preferences.value.selectedModel.modelId)
+                    put("forceRegenerate", forceRegenerate)
+                    put("regenerationReason", regenerationReason.trim())
+                }
+                com.example.domain.background.BackgroundTaskCoordinator.enqueueOrAttachTask(
+                    context = bgCtx,
+                    request = com.example.domain.background.BackgroundTaskRequest(
+                        ownerUserId = backgroundOwnerUserId,
+                        taskType = com.example.data.local.BackgroundTaskType.DOCUMENT_SUMMARY_GENERATION,
+                        subjectId = subjectId,
+                        documentId = targetFile.id,
+                        documentName = targetFile.displayName,
+                        scopeKey = "doc_summary_${targetFile.id}",
+                        titleAr = if (forceRegenerate) {
+                            "تحديث ملخص الملف: ${targetFile.displayName}"
+                        } else {
+                            "إنشاء ملخص الملف: ${targetFile.displayName}"
+                        },
+                        titleEn = if (forceRegenerate) {
+                            "Refresh Document Summary: ${targetFile.displayName}"
+                        } else {
+                            "Generate Document Summary: ${targetFile.displayName}"
+                        },
+                        initialStageAr = "جارٍ تجميع محتوى الملف وبناء ملخص الملف الشامل...",
+                        initialStageEn = "Synthesizing whole-document summary from all pages and Knowledge Map...",
+                        payloadJson = payload.toString(),
+                        totalItems = 1,
+                        requiresNetwork = true
+                    ),
+                    language = lang
+                )
+                return@launch
+            }
+
+            // Fallback path when appContext == null (unit tests)
+            try {
+                _docIntelControl.update {
+                    it.copy(
+                        isTeachingTopic = true,
+                        teachingError = null,
+                        teachingProgress = DeepTeachingProgress(
+                            topicTitle = com.example.domain.intelligence.DocumentSummaryEngine.defaultSummaryTitle(lang),
+                            currentSection = 1,
+                            totalSections = 1,
+                            statusLabel = if (lang == AppLanguage.AR) "جارٍ إنشاء ملخص الملف..." else "Generating Document Summary..."
+                        )
+                    )
+                }
+                val docPages = localDao.getPagesForSubject(subjectId).filter { it.pdfFileId == targetFile.id }
+                val summaryEntity = engine.generateOrRefreshDocumentSummary(
+                    pdfFile = targetFile,
+                    pages = docPages,
+                    language = lang,
+                    userSelectedModel = preferences.value.selectedModel,
+                    forceRegenerate = forceRegenerate,
+                    regenerationReason = regenerationReason,
+                    onProgress = { p ->
+                        _docIntelControl.update {
+                            it.copy(
+                                teachingProgress = DeepTeachingProgress(
+                                    topicTitle = com.example.domain.intelligence.DocumentSummaryEngine.defaultSummaryTitle(lang),
+                                    currentSection = p.currentStep,
+                                    totalSections = p.totalSteps,
+                                    statusLabel = p.statusLabel
+                                )
+                            )
+                        }
+                    }
+                )
+                runCatching { cloudRepo.syncTopicExplanation(summaryEntity) }
+                _docIntelControl.update {
+                    it.copy(
+                        isTeachingTopic = false,
+                        teachingProgress = null,
+                        activeExplanationId = summaryEntity.explanationId,
+                        activeExplanationOverride = summaryEntity,
+                        selectedVersionNumber = null
+                    )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                _docIntelControl.update {
+                    it.copy(
+                        isTeachingTopic = false,
+                        teachingProgress = null,
+                        teachingError = e.localizedMessage ?: "Failed to generate Document Summary"
+                    )
+                }
             }
         }
     }
@@ -8374,6 +8537,7 @@ class StudyAppViewModel(
         } else if (resultReferenceId.isNotBlank() &&
             (taskType == com.example.data.local.BackgroundTaskType.DEEP_TOPIC_TEACHING ||
                 taskType == com.example.data.local.BackgroundTaskType.DEEP_TEACH_ALL_FILE_TOPICS ||
+                taskType == com.example.data.local.BackgroundTaskType.DOCUMENT_SUMMARY_GENERATION ||
                 taskType == com.example.data.local.BackgroundTaskType.COMPLETE_PAGE_EXPLANATION ||
                 taskType == com.example.data.local.BackgroundTaskType.INCREMENTAL_KB_PAGES)
         ) {

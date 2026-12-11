@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Description
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -155,6 +158,7 @@ fun InteractiveKnowledgeMapSection(
     onCancelTeaching: () -> Unit = {},
     onTeachTopic: (topicQuery: String, topicId: String?, pdfFileId: String?, forceRegenerate: Boolean) -> Unit,
     onTeachAllFileTopics: (pdfFileId: String?, forceRegenerate: Boolean) -> Unit = { _, _ -> },
+    onGenerateOrOpenDocumentSummary: (pdfFileId: String?, forceRegenerate: Boolean, reason: String) -> Unit = { _, _, _ -> },
     onExplainCurrentPage: (pageNumber: Int, pdfFileId: String?) -> Unit,
     onOpenCachedExplanation: (String) -> Unit,
     onJumpToPage: (documentId: String, pageNumber: Int) -> Unit,
@@ -181,6 +185,10 @@ fun InteractiveKnowledgeMapSection(
     }
     val activeDocExplanations = remember(state.cachedExplanations, activeFile?.id) {
         state.explanationsForDocument(activeFile?.id)
+            .filter { it.workflowType != com.example.domain.intelligence.DocumentSummaryEngine.WORKFLOW_DOCUMENT_SUMMARY }
+    }
+    val activeDocumentSummary = remember(state.cachedExplanations, activeFile?.id) {
+        state.documentSummaryForDocument(activeFile?.id)
     }
     val activeTopics = remember(state.knowledgeTopics, state.knowledgeMaps, activeFile?.id, searchQuery) {
         val scoped = state.topicsForDocument(activeFile?.id)
@@ -617,6 +625,182 @@ fun InteractiveKnowledgeMapSection(
                                 onJumpToPage(activeMap.documentId, anchor.pageNumber)
                             }
                         )
+                    }
+                }
+            }
+        }
+
+        // 4.5 Independent Whole-Document Summary ("ملخص الملف") — Strictly separate from extracted topics!
+        if (activeFile != null) {
+            item(key = "independent_document_summary_card_${activeFile.id}") {
+                val summaryPages = remember(activeDocumentSummary?.sourcePageNumbersJson) {
+                    activeDocumentSummary?.let { decodeJsonInts(it.sourcePageNumbersJson) }.orEmpty()
+                }
+                val summaryTimestamp = remember(activeDocumentSummary?.updatedAtMillis, isAr) {
+                    activeDocumentSummary?.updatedAtMillis?.takeIf { it > 0L }?.let { ts ->
+                        runCatching {
+                            val locale = if (isAr) Locale("ar") else Locale.US
+                            SimpleDateFormat("dd MMM • HH:mm", locale).format(Date(ts))
+                        }.getOrDefault("")
+                    }.orEmpty()
+                }
+                Card(
+                    onClick = {
+                        if (activeDocumentSummary != null) {
+                            onOpenCachedExplanation(activeDocumentSummary.explanationId)
+                        } else if (!state.isTeachingTopic && !state.isIndexing) {
+                            onGenerateOrOpenDocumentSummary(activeFile.id, false, "")
+                        }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (activeDocumentSummary != null) {
+                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        }
+                    ),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (activeDocumentSummary != null) {
+                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.34f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("document_summary_entry_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MenuBook,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = if (isAr) "ملخص الملف" else "Document Summary",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f),
+                                        shape = RoundedCornerShape(8.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isAr) "ملخص شامل مستقل" else "Independent Overview",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.tertiary,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (activeDocumentSummary != null) {
+                                        val pagesText = if (summaryPages.isNotEmpty()) {
+                                            if (isAr) "${summaryPages.size} صفحة" else "${summaryPages.size} pages"
+                                        } else {
+                                            if (isAr) "${activeFile.pageCount} صفحة" else "${activeFile.pageCount} pages"
+                                        }
+                                        val verText = "v${activeDocumentSummary.versionNumber}"
+                                        val suffix = listOf(pagesText, verText, summaryTimestamp)
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(" • ")
+                                        if (isAr) "جاهز للقراءة الفورية دون إعادة تحليل ($suffix)"
+                                        else "Ready to read instantly ($suffix)"
+                                    } else {
+                                        if (isAr) {
+                                            "ملخص علمي ذكي لكامل الملف: الأفكار، التعريفات، القوانين، الآليات، المقارنات، ومواضع الامتحانات مع مراجع الصفحات."
+                                        } else {
+                                            "High-yield synthesis of the entire file: key concepts, definitions, formulas, mechanisms, comparisons, and exam takeaways with page links."
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (activeDocumentSummary != null) {
+                                IconButton(
+                                    onClick = { onGenerateOrOpenDocumentSummary(activeFile.id, true, "") },
+                                    enabled = !state.isTeachingTopic && !state.isIndexing,
+                                    modifier = Modifier.testTag("refresh_document_summary_button")
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Refresh,
+                                        contentDescription = if (isAr) "تحديث ملخص الملف" else "Refresh Document Summary",
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (activeDocumentSummary != null) {
+                                Button(
+                                    onClick = { onOpenCachedExplanation(activeDocumentSummary.explanationId) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    modifier = Modifier.testTag("open_document_summary_button")
+                                ) {
+                                    Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isAr) "فتح ملخص الملف" else "Open Document Summary",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            } else {
+                                FilledTonalButton(
+                                    onClick = { onGenerateOrOpenDocumentSummary(activeFile.id, false, "") },
+                                    enabled = !state.isTeachingTopic && !state.isIndexing,
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                                    modifier = Modifier.testTag("generate_document_summary_button")
+                                ) {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isAr) "إنشاء ملخص الملف" else "Generate Document Summary",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1913,14 +2097,28 @@ fun DeepTopicExplanationReaderView(
         item(key = "deep_exp_header") {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    val isDocumentSummary = explanation.workflowType ==
+                        com.example.domain.intelligence.DocumentSummaryEngine.WORKFLOW_DOCUMENT_SUMMARY
                     Text(
-                        text = if (explanation.workflowType == "PAGE") {
-                            if (isAr) "شرح كامل للصفحة • محفوظ" else "Complete Page Teaching • Saved"
-                        } else {
-                            if (isAr) "شرح أكاديمي عميق • محفوظ" else "Deep Topic Teaching • Saved"
+                        text = when {
+                            isDocumentSummary -> if (isAr) {
+                                "ملخص الملف الشامل • مستقل ومحفوظ"
+                            } else {
+                                "Comprehensive Document Summary • Independent & Saved"
+                            }
+                            explanation.workflowType == "PAGE" -> if (isAr) {
+                                "شرح كامل للصفحة • محفوظ"
+                            } else {
+                                "Complete Page Teaching • Saved"
+                            }
+                            else -> if (isAr) {
+                                "شرح أكاديمي عميق • محفوظ"
+                            } else {
+                                "Deep Topic Teaching • Saved"
+                            }
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = if (isDocumentSummary) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
@@ -2358,8 +2556,14 @@ fun DeepTopicExplanationReaderView(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (nextTopicTitle != null && onOpenNextTopic != null) {
+                        val isDocSummary = explanation.workflowType ==
+                            com.example.domain.intelligence.DocumentSummaryEngine.WORKFLOW_DOCUMENT_SUMMARY
                         Text(
-                            text = if (isAr) "الموضوع التالي في الملف" else "Next Topic in This File",
+                            text = if (isDocSummary) {
+                                if (isAr) "ابدأ دراسة أول موضوع في الملف" else "Start First Extracted Topic"
+                            } else {
+                                if (isAr) "الموضوع التالي في الملف" else "Next Topic in This File"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Bold
@@ -2381,7 +2585,15 @@ fun DeepTopicExplanationReaderView(
                                 .testTag("next_topic_deep_explanation_button")
                         ) {
                             Text(
-                                text = if (isAr) {
+                                text = if (isDocSummary) {
+                                    if (isAr) {
+                                        if (nextTopicHasSavedExplanation) "فتح أول موضوع (جاهز)"
+                                        else "بدء الشرح العميق لأول موضوع"
+                                    } else {
+                                        if (nextTopicHasSavedExplanation) "Open First Topic (Ready)"
+                                        else "Deep Explain First Topic"
+                                    }
+                                } else if (isAr) {
                                     if (nextTopicHasSavedExplanation) "الانتقال إلى الموضوع التالي (جاهز)"
                                     else "الانتقال وشرح الموضوع التالي بعمق"
                                 } else {
@@ -2399,7 +2611,11 @@ fun DeepTopicExplanationReaderView(
                         }
                     } else {
                         Text(
-                            text = if (isAr) "وصلت إلى نهاية الشرح ومواضيع هذا الملف" else "You've reached the end of this file's topics",
+                            text = if (explanation.workflowType == com.example.domain.intelligence.DocumentSummaryEngine.WORKFLOW_DOCUMENT_SUMMARY) {
+                                if (isAr) "انتهى ملخص الملف الشامل" else "End of Document Summary"
+                            } else {
+                                if (isAr) "وصلت إلى نهاية الشرح ومواضيع هذا الملف" else "You've reached the end of this file's topics"
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
