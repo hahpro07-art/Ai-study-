@@ -6,36 +6,6 @@ import androidx.room.PrimaryKey
 import kotlin.math.roundToInt
 
 /**
- * Independent persisted reading position for a single PDF document.
- *
- * Stored locally in Room (`pdf_reading_positions`) so every PDF file restores its own
- * exact page, vertical scroll offset, zoom scale, and horizontal pan completely offline
- * across app restarts, device reboots, and document switches.
- *
- * Deliberately NOT attached via CASCADE to content re-indexing tables so re-indexing or
- * OCR updates NEVER wipe the student's reading position unless the PDF itself is deleted.
- */
-@Entity(
-    tableName = "pdf_reading_positions",
-    indices = [
-        Index(value = ["subjectId"]),
-        Index(value = ["lastReadAtMillis"])
-    ]
-)
-data class PdfReadingPositionEntity(
-    @PrimaryKey val documentId: String,
-    val subjectId: String,
-    val pageNumber: Int = 1, // 1-based authoritative page
-    val visiblePageNumber: Int = 1, // 1-based dominant visible page on exit
-    val scrollOffsetPx: Int = 0, // vertical LazyColumn scroll offset inside the page
-    val scrollOffsetFraction: Float = 0f, // normalized [0f..1f] vertical scroll within the page
-    val zoomScale: Float = 1f,
-    val panOffsetX: Float = 0f,
-    val panOffsetY: Float = 0f,
-    val lastReadAtMillis: Long = System.currentTimeMillis()
-)
-
-/**
  * Independent persisted navigation & scroll state for the Knowledge Base list/tabs.
  *
  * Keyed by [scopeKey] (`"kb::<subjectId>::<documentId>"` or `"kb::<subjectId>::ALL"`)
@@ -152,8 +122,7 @@ object ReadingPositionValidator {
         } else {
             1.0f
         }
-        val safePanX = if (position.panOffsetX.isFinite() && safeZoom > 1.005f) position.panOffsetX else 0f
-        val safePanY = if (position.panOffsetY.isFinite() && safeZoom > 1.005f) position.panOffsetY else 0f
+        val safeHorizontalOffset = if (safeZoom > 1.005f) position.horizontalOffsetPx else 0
         val safeScrollPx = if (pageOverflowed) 0 else position.scrollOffsetPx.coerceAtLeast(0)
         val safeFraction = if (pageOverflowed || !position.scrollOffsetFraction.isFinite()) {
             0f
@@ -165,9 +134,8 @@ object ReadingPositionValidator {
             visiblePageNumber = safeVisiblePage,
             scrollOffsetPx = safeScrollPx,
             scrollOffsetFraction = safeFraction,
-            zoomScale = safeZoom,
-            panOffsetX = safePanX,
-            panOffsetY = safePanY
+            horizontalOffsetPx = safeHorizontalOffset,
+            zoomScale = safeZoom
         )
     }
 

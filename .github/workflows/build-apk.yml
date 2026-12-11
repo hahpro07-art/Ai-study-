@@ -216,27 +216,27 @@ jobs:
       # 12. Configure Google Drive (pinned rclone release for reproducible CI/CD)
       - name: Configure Google Drive
         env:
-          RCLONE_CONFIG_BASE64: ${{ secrets.RCLONE_CONFIG_BASE64 }}
-          RCLONE_VERSION: "v1.69.1"
+          GDRIVE_RCLONE_CONF_B64: ${{ secrets.RCLONE_CONFIG_BASE64 }}
+          PINNED_RCLONE_TAG: "v1.69.1"
         run: |
           set -euo pipefail
 
-          if [ -z "$RCLONE_CONFIG_BASE64" ]; then
+          if [ -z "$GDRIVE_RCLONE_CONF_B64" ]; then
             echo "::error::Missing RCLONE_CONFIG_BASE64 secret."
             exit 1
           fi
 
           TMP_RCLONE=$(mktemp -d)
-          curl -fsSL "https://downloads.rclone.org/${RCLONE_VERSION}/rclone-${RCLONE_VERSION}-linux-amd64.zip" \
+          curl -fsSL "https://downloads.rclone.org/${PINNED_RCLONE_TAG}/rclone-${PINNED_RCLONE_TAG}-linux-amd64.zip" \
             -o "${TMP_RCLONE}/rclone.zip"
           unzip -q "${TMP_RCLONE}/rclone.zip" -d "${TMP_RCLONE}"
-          sudo install -m 0755 "${TMP_RCLONE}/rclone-${RCLONE_VERSION}-linux-amd64/rclone" /usr/local/bin/rclone
+          sudo install -m 0755 "${TMP_RCLONE}/rclone-${PINNED_RCLONE_TAG}-linux-amd64/rclone" /usr/local/bin/rclone
           rm -rf "${TMP_RCLONE}"
           rclone version
 
           mkdir -p "$HOME/.config/rclone"
 
-          printf '%s' "$RCLONE_CONFIG_BASE64" \
+          printf '%s' "$GDRIVE_RCLONE_CONF_B64" \
             | base64 --decode \
             > "$HOME/.config/rclone/rclone.conf"
 
