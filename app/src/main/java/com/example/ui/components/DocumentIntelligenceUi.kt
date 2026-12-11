@@ -714,7 +714,7 @@ fun InteractiveKnowledgeMapSection(
                                         shape = RoundedCornerShape(8.dp)
                                     ) {
                                         Text(
-                                            text = if (isAr) "ملخص شامل مستقل" else "Independent Overview",
+                                            text = if (isAr) "ملخص دراسي للامتحان" else "Exam Study Summary",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.tertiary,
@@ -737,9 +737,9 @@ fun InteractiveKnowledgeMapSection(
                                         else "Ready to read instantly ($suffix)"
                                     } else {
                                         if (isAr) {
-                                            "ملخص علمي ذكي لكامل الملف: الأفكار، التعريفات، القوانين، الآليات، المقارنات، ومواضع الامتحانات مع مراجع الصفحات."
+                                            "مراجعة امتحانية شاملة للملف: خريطة الأولويات 🔴🟡🟢، الفهم والحفظ، المقارنات، الآليات، أسئلة امتحانية محلولة، ومراجعة سريعة."
                                         } else {
-                                            "High-yield synthesis of the entire file: key concepts, definitions, formulas, mechanisms, comparisons, and exam takeaways with page links."
+                                            "Exam-ready synthesis of the entire file: priority map 🔴🟡🟢, core concepts, memorization facts, comparisons, mechanisms, solved exam Q&A, and rapid review."
                                         }
                                     },
                                     style = MaterialTheme.typography.bodySmall,

@@ -6,7 +6,6 @@ import android.util.Log
 import com.example.BuildConfig
 import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
-import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -153,13 +152,16 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                         .commit()
                     Log.d(TAG, "App Check debug secret configured from launch Intent.")
                 }
-                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                    DebugAppCheckProviderFactory.getInstance()
-                )
-                activeProviderMode = AppCheckProviderMode.DEBUG_HARNESS
-                lastMissingRecaptchaInRelease = false
-                appCheckRejectedAtRuntime = false
-                Log.d(TAG, "DebugAppCheckProviderFactory installed (simulator/harness mode).")
+                if (AppCheckDebugProviderInstaller.install()) {
+                    activeProviderMode = AppCheckProviderMode.DEBUG_HARNESS
+                    lastMissingRecaptchaInRelease = false
+                    appCheckRejectedAtRuntime = false
+                    Log.d(TAG, "DebugAppCheckProviderFactory installed (simulator/harness mode).")
+                } else {
+                    activeProviderMode = AppCheckProviderMode.UNCONFIGURED
+                    lastMissingRecaptchaInRelease = true
+                    Log.e(TAG, "Debug App Check provider is unavailable in release builds.")
+                }
             }
 
             AppCheckProviderMode.RECAPTCHA_ENTERPRISE -> {
@@ -177,11 +179,14 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             }
 
             AppCheckProviderMode.UNREGISTERED_DEBUG -> {
-                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                    DebugAppCheckProviderFactory.getInstance()
-                )
-                activeProviderMode = AppCheckProviderMode.UNREGISTERED_DEBUG
-                Log.w(TAG, "No debug token or recaptcha_site_key found; installed fallback DebugAppCheckProviderFactory.")
+                if (AppCheckDebugProviderInstaller.install()) {
+                    activeProviderMode = AppCheckProviderMode.UNREGISTERED_DEBUG
+                    Log.w(TAG, "No debug token or recaptcha_site_key found; installed fallback DebugAppCheckProviderFactory.")
+                } else {
+                    activeProviderMode = AppCheckProviderMode.UNCONFIGURED
+                    lastMissingRecaptchaInRelease = true
+                    Log.e(TAG, "No recaptcha_site_key found in release build.")
+                }
             }
 
             AppCheckProviderMode.UNCONFIGURED -> {

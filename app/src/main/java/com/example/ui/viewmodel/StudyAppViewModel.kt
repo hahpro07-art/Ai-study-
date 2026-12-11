@@ -849,7 +849,20 @@ class StudyAppViewModel(
     fun saveProviderApiKey(provider: com.example.data.ai.AiProvider, apiKey: String) {
         com.example.core.AiFallbackPolicy.clearExhaustedModels()
         viewModelScope.launch {
-            prefsRepo.setProviderApiKey(provider, apiKey)
+            try {
+                prefsRepo.setProviderApiKey(provider, apiKey)
+            } catch (e: SecurityException) {
+                val isAr = preferences.value.language == AppLanguage.AR
+                _workspace.update {
+                    it.copy(
+                        statusBannerMessage = if (isAr) {
+                            "تعذر تشفير مفتاح API بأمان عبر Android Keystore. لم يتم حفظ المفتاح كنص عادي."
+                        } else {
+                            "Could not securely encrypt the API key via Android Keystore. Key was not stored in plaintext."
+                        }
+                    )
+                }
+            }
         }
     }
 
@@ -1013,6 +1026,15 @@ class StudyAppViewModel(
                 storageManager.deleteLocalPdf(file.localPath)
             }
             localDao.deletePdfFilesBySubject(subjectId)
+            appContext?.let { ctx ->
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        com.example.data.local.StudyLocalDatabase.getInstance(ctx)
+                            .backgroundTaskDao()
+                            .deleteTasksForSubject(subjectId)
+                    }
+                }
+            }
             cloudRepo.deleteSubject(subjectId)
             onLocalDataMutated()
             if (_workspace.value.activeSubjectId == subjectId) {
@@ -7748,11 +7770,12 @@ class StudyAppViewModel(
                     ?: allFiles.firstOrNull()
                     ?: return@launch
 
-                val activeMap = docIntelligenceDao?.getKnowledgeMapForDocument(targetFile.id)
+                val intelDao = docIntelligenceDao
+                val activeMap = intelDao?.getKnowledgeMapForDocument(targetFile.id)
                 val allTopics = if (activeMap != null) {
-                    docIntelligenceDao?.getTopicsForMap(activeMap.mapId).orEmpty()
+                    intelDao.getTopicsForMap(activeMap.mapId)
                 } else {
-                    docIntelligenceDao?.getTopicsForDocument(targetFile.id).orEmpty()
+                    intelDao?.getTopicsForDocument(targetFile.id).orEmpty()
                 }
                 if (allTopics.isEmpty()) {
                     _docIntelControl.update {
@@ -7833,11 +7856,12 @@ class StudyAppViewModel(
                     ?: allFiles.firstOrNull()
                     ?: return@launch
                 val filePages = localDao.getPagesForSubject(subjectId).filter { it.pdfFileId == targetFile.id }
-                val activeMap = docIntelligenceDao?.getKnowledgeMapForDocument(targetFile.id)
+                val intelDao = docIntelligenceDao
+                val activeMap = intelDao?.getKnowledgeMapForDocument(targetFile.id)
                 val allTopics = if (activeMap != null) {
-                    docIntelligenceDao?.getTopicsForMap(activeMap.mapId).orEmpty()
+                    intelDao.getTopicsForMap(activeMap.mapId)
                 } else {
-                    docIntelligenceDao?.getTopicsForDocument(targetFile.id).orEmpty()
+                    intelDao?.getTopicsForDocument(targetFile.id).orEmpty()
                 }
                 val rootTopics = allTopics.filter { it.level == 0 || it.parentTopicId.isBlank() }
                 val targetTopics = (if (rootTopics.isNotEmpty()) rootTopics else allTopics).sortedBy { it.orderIndex }

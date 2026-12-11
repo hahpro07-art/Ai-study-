@@ -10,11 +10,13 @@
 -keep class android.speech.** { *; }
 -keep class com.example.domain.voice.** { *; }
 
-# Preserve AI structured models, Room entities/DAOs, backup DTOs, and PDF/domain models
+# Preserve AI structured models, Room entities/DAOs, backup DTOs, update manifests, and PDF/domain models
+-keep class com.example.BuildConfig { *; }
 -keep class com.example.data.ai.** { *; }
 -keep class com.example.data.local.** { *; }
 -keep class com.example.data.remote.** { *; }
--keep class com.example.domain.backup.** { *; }
+-keep class com.example.data.backup.** { *; }
+-keep class com.example.data.update.UpdateManifest { *; }
 -keep class com.example.domain.pdf.** { *; }
 -keep class com.example.domain.intelligence.** { *; }
 

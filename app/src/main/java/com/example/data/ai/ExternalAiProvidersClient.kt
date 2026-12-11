@@ -80,7 +80,10 @@ object ExternalAiProvidersClient {
         "image/gif"
     )
 
-    private val keyCooldownUntilByHash = ConcurrentHashMap<Int, Long>()
+    private val keyCooldownUntilByHash = ConcurrentHashMap<String, Long>()
+
+    private fun apiKeyFingerprint(rawKey: String): String =
+        com.example.domain.ai.TokenEstimator.shortSha256(rawKey.trim())
 
     /**
      * Test-only base URL override registry (empty in production).
@@ -162,7 +165,7 @@ object ExternalAiProvidersClient {
         val ready = mutableListOf<String>()
         val cooling = mutableListOf<Pair<String, Long>>()
         for (key in keys) {
-            val hash = key.hashCode()
+            val hash = apiKeyFingerprint(key)
             val until = keyCooldownUntilByHash[hash]
             if (until == null || nowMs >= until) {
                 if (until != null) keyCooldownUntilByHash.remove(hash, until)
@@ -176,12 +179,12 @@ object ExternalAiProvidersClient {
 
     private fun markKeyCoolingDown(cleanKey: String, cooldownMs: Long) {
         if (cleanKey.isBlank()) return
-        keyCooldownUntilByHash[cleanKey.hashCode()] = System.currentTimeMillis() + cooldownMs
+        keyCooldownUntilByHash[apiKeyFingerprint(cleanKey)] = System.currentTimeMillis() + cooldownMs
     }
 
     private fun markKeyHealthy(cleanKey: String) {
         if (cleanKey.isBlank()) return
-        keyCooldownUntilByHash.remove(cleanKey.hashCode())
+        keyCooldownUntilByHash.remove(apiKeyFingerprint(cleanKey))
     }
 
     fun candidateModelsForProvider(

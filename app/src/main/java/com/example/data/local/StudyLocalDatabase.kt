@@ -46,7 +46,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BackgroundTaskEntity::class
     ],
     version = 14,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class StudyLocalDatabase : RoomDatabase() {
     abstract fun studyLocalDao(): StudyLocalDao

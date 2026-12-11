@@ -142,22 +142,27 @@ jobs:
       - name: Check Gradle version
         run: ./gradlew --version
 
-      # 9. Restore stable Debug Keystore
-      - name: Restore Debug Keystore
+      # 9. Restore stable Debug Keystore (cache fallback when DEBUG_KEYSTORE_BASE64 secret is not yet configured)
+      - name: Restore Debug Keystore Cache
         if: env.BUILD_TYPE == 'debug'
         uses: actions/cache@v4
         with:
           path: debug.keystore
           key: android-debug-keystore-v1
 
-      # 10. Prepare Debug Keystore
+      # 10. Prepare Debug Keystore (prefers persistent DEBUG_KEYSTORE_BASE64 secret over ephemeral cache)
       - name: Prepare Debug Keystore
         if: env.BUILD_TYPE == 'debug'
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
 
-          if [ ! -f "./debug.keystore" ]; then
-            echo "Generating debug keystore..."
+          if [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 --decode > ./debug.keystore
+            echo "Restored persistent debug keystore from DEBUG_KEYSTORE_BASE64 secret."
+          elif [ ! -f "./debug.keystore" ]; then
+            echo "::warning::DEBUG_KEYSTORE_BASE64 secret is not configured and cache missed; generating new debug keystore. Set DEBUG_KEYSTORE_BASE64 to guarantee persistent OTA upgrade signatures beyond 7-day cache expiry."
 
             keytool -genkeypair -v \
               -keystore ./debug.keystore \
@@ -169,7 +174,7 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           else
-            echo "Restored existing debug keystore."
+            echo "::warning::Restored debug keystore from ephemeral actions/cache (7-day TTL). Configure DEBUG_KEYSTORE_BASE64 secret for permanent signature stability."
           fi
 
           mkdir -p "$HOME/.android"
@@ -208,10 +213,11 @@ jobs:
 
           echo "Release keystore restored."
 
-      # 12. Configure Google Drive (before build so we can enforce strictly increasing versionCode)
+      # 12. Configure Google Drive (pinned rclone release for reproducible CI/CD)
       - name: Configure Google Drive
         env:
           RCLONE_CONFIG_BASE64: ${{ secrets.RCLONE_CONFIG_BASE64 }}
+          RCLONE_VERSION: "v1.69.1"
         run: |
           set -euo pipefail
 
@@ -220,8 +226,13 @@ jobs:
             exit 1
           fi
 
-          sudo apt-get update
-          sudo apt-get install -y rclone
+          TMP_RCLONE=$(mktemp -d)
+          curl -fsSL "https://downloads.rclone.org/${RCLONE_VERSION}/rclone-${RCLONE_VERSION}-linux-amd64.zip" \
+            -o "${TMP_RCLONE}/rclone.zip"
+          unzip -q "${TMP_RCLONE}/rclone.zip" -d "${TMP_RCLONE}"
+          sudo install -m 0755 "${TMP_RCLONE}/rclone-${RCLONE_VERSION}-linux-amd64/rclone" /usr/local/bin/rclone
+          rm -rf "${TMP_RCLONE}"
+          rclone version
 
           mkdir -p "$HOME/.config/rclone"
 
@@ -278,6 +289,12 @@ jobs:
 
           printf '%s\n' "$VERSION_EXPORTS"
           printf '%s\n' "$VERSION_EXPORTS" >> "$GITHUB_ENV"
+
+      # 13.5. Unit Test Quality Gate (never publish broken APKs)
+      - name: Run Unit Test Suite
+        run: |
+          set -euo pipefail
+          ./gradlew :app:testDebugUnitTest --stacktrace --no-daemon
 
       # 14. Build Debug APK
       - name: Build Debug APK

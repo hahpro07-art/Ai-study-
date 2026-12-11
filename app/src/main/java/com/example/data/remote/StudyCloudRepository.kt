@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.example.R
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -10,10 +11,12 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import com.example.data.local.DocumentCoverageEntity
 import com.example.data.local.KnowledgeMapEntity
 import com.example.data.local.KnowledgeTopicEntity
+import com.example.data.local.LocalFlashcardEntity
 import com.example.data.local.TopicExplanationEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -26,15 +29,18 @@ import org.json.JSONArray
 
 class StudyCloudRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val migrationPrefs: SharedPreferences? = null
 ) {
-    private val appContext: Context? = null
-
     constructor(context: Context) : this(
         db = FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
         ),
-        auth = Firebase.auth
+        auth = Firebase.auth,
+        migrationPrefs = context.applicationContext.getSharedPreferences(
+            "scholarai_cloud_sync_meta",
+            Context.MODE_PRIVATE
+        )
     )
 
     private fun requireUserId(): String {
@@ -45,16 +51,23 @@ class StudyCloudRepository(
     private fun userRoot(uid: String) = db.collection("users").document(uid)
 
     /**
-     * Migrates subjects from the pre-remix ScholarAI Firestore database
-     * (`ai-studio-android-scholara-72e91351-28b0-4794-8f1a-5acb70ece910`) on the same Firebase project
-     * if the current database has 0 subjects for [userId].
+     * One-time migration of subjects from the pre-remix ScholarAI Firestore database on the same
+     * Firebase project if the current database has 0 subjects for [userId].
+     * Persisted via [migrationPrefs] so new users never incur repeated cross-DB probes.
      */
     suspend fun migrateFromLegacyDatabaseIfNeeded(userId: String): List<StudySubject> {
         if (userId.isBlank()) return emptyList()
+        val prefKey = "legacy_db_migrated_$userId"
+        if (migrationPrefs?.getBoolean(prefKey, false) == true) {
+            return emptyList()
+        }
         return try {
             val legacyDbId = "ai-studio-android-scholara-72e91351-28b0-4794-8f1a-5acb70ece910"
             val legacyDb = FirebaseFirestore.getInstance(legacyDbId)
-            if (legacyDb === db) return emptyList()
+            if (legacyDb === db) {
+                migrationPrefs?.edit()?.putBoolean(prefKey, true)?.apply()
+                return emptyList()
+            }
             val legacySnap = legacyDb.collection("users").document(userId)
                 .collection("subjects")
                 .get()
@@ -81,10 +94,12 @@ class StudyCloudRepository(
                     )
                 }
             }
+            migrationPrefs?.edit()?.putBoolean(prefKey, true)?.apply()
             legacySubjects
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
+            migrationPrefs?.edit()?.putBoolean(prefKey, true)?.apply()
             emptyList()
         }
     }
@@ -291,21 +306,34 @@ class StudyCloudRepository(
         return try {
             val uid = requireUserId()
             val root = userRoot(uid)
-            val childCollections = listOf(
+            val safeSubjectId = sanitizeFirestoreId(subjectId, "subj")
+
+            // Delete the parent subject document first so a mid-cleanup network drop never leaves a ghost subject.
+            val subjectRef = root.collection("subjects").document(subjectId)
+            docPath = subjectRef.path
+            subjectRef.delete().await()
+            if (safeSubjectId != subjectId) {
+                runCatching { root.collection("subjects").document(safeSubjectId).delete().await() }
+            }
+
+            val rawSubjectCollections = listOf(
                 "artifacts",
                 "flashcards",
                 "quizResults",
                 "chatMessages",
-                "activities",
+                "activities"
+            )
+            val sanitizedSubjectCollections = listOf(
                 "knowledgeMaps",
                 "knowledgeTopics",
                 "documentCoverage",
                 "topicExplanations"
             )
-            for (collectionName in childCollections) {
+
+            suspend fun deleteMatchingDocs(collectionName: String, querySubjectId: String) {
                 docPath = "users/$uid/$collectionName"
                 val snap = root.collection(collectionName)
-                    .whereEqualTo("subjectId", subjectId)
+                    .whereEqualTo("subjectId", querySubjectId)
                     .get()
                     .await()
                 val docs = snap.documents
@@ -317,9 +345,19 @@ class StudyCloudRepository(
                     }
                 }
             }
-            val ref = root.collection("subjects").document(subjectId)
-            docPath = ref.path
-            ref.delete().await()
+
+            for (collectionName in rawSubjectCollections) {
+                deleteMatchingDocs(collectionName, subjectId)
+                if (safeSubjectId != subjectId) {
+                    deleteMatchingDocs(collectionName, safeSubjectId)
+                }
+            }
+            for (collectionName in sanitizedSubjectCollections) {
+                deleteMatchingDocs(collectionName, safeSubjectId)
+                if (safeSubjectId != subjectId) {
+                    deleteMatchingDocs(collectionName, subjectId)
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -335,6 +373,7 @@ class StudyCloudRepository(
         emitAll(
             userRoot(userId).collection("artifacts")
                 .whereEqualTo("subjectId", subjectId)
+                .limit(100)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -408,6 +447,7 @@ class StudyCloudRepository(
         emitAll(
             userRoot(userId).collection("flashcards")
                 .whereEqualTo("subjectId", subjectId)
+                .limit(300)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -422,37 +462,50 @@ class StudyCloudRepository(
         )
     }
 
-    suspend fun addFlashcards(
+    suspend fun addFlashcardsWithIds(
         subjectId: String,
-        cards: List<Triple<String, String, String>> // front, back, citation
+        cards: List<LocalFlashcardEntity>
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/flashcards"
         return try {
             val uid = requireUserId()
             val col = userRoot(uid).collection("flashcards")
-            val batch = db.batch()
-            for ((front, back, citation) in cards) {
-                val cleanFront = front.trim().take(1000)
-                val cleanBack = back.trim().take(2500)
-                if (cleanFront.isEmpty() || cleanBack.isEmpty()) continue
-                val ref = col.document()
-                docPath = ref.path
-                batch.set(
-                    ref,
-                    mapOf(
-                        "userId" to uid,
-                        "subjectId" to subjectId,
-                        "front" to cleanFront,
-                        "back" to cleanBack,
-                        "citation" to citation.trim().take(240),
-                        "mastered" to false,
-                        "reviewCount" to 0,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+            val validCards = cards.mapNotNull { card ->
+                val cleanFront = card.front.trim().take(1000)
+                val cleanBack = card.back.trim().take(2500)
+                if (cleanFront.isEmpty() || cleanBack.isEmpty()) null
+                else card.copy(
+                    front = cleanFront,
+                    back = cleanBack,
+                    citation = card.citation.trim().take(240)
                 )
             }
-            batch.commit().await()
+            validCards.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                for (card in chunk) {
+                    val ref = if (card.id.isNotBlank()) {
+                        col.document(sanitizeFirestoreId(card.id, "card"))
+                    } else {
+                        col.document()
+                    }
+                    docPath = ref.path
+                    batch.set(
+                        ref,
+                        mapOf(
+                            "userId" to uid,
+                            "subjectId" to subjectId,
+                            "front" to card.front,
+                            "back" to card.back,
+                            "citation" to card.citation,
+                            "mastered" to card.mastered,
+                            "reviewCount" to card.reviewCount.coerceIn(0, 10000),
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -460,6 +513,22 @@ class StudyCloudRepository(
             handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(e)
         }
+    }
+
+    suspend fun addFlashcards(
+        subjectId: String,
+        cards: List<Triple<String, String, String>> // front, back, citation
+    ): Result<Unit> {
+        val entities = cards.map { (front, back, citation) ->
+            LocalFlashcardEntity(
+                id = "",
+                subjectId = subjectId,
+                front = front,
+                back = back,
+                citation = citation
+            )
+        }
+        return addFlashcardsWithIds(subjectId, entities)
     }
 
     suspend fun updateFlashcardMastery(
@@ -494,6 +563,7 @@ class StudyCloudRepository(
         emitAll(
             userRoot(userId).collection("quizResults")
                 .whereEqualTo("subjectId", subjectId)
+                .limit(100)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -513,7 +583,8 @@ class StudyCloudRepository(
         quizTitle: String,
         score: Int,
         totalQuestions: Int,
-        summaryNote: String
+        summaryNote: String,
+        quizResultId: String? = null
     ): Result<Unit> {
         val safeTotal = totalQuestions.coerceIn(1, 200)
         val safeScore = score.coerceIn(0, safeTotal)
@@ -521,7 +592,12 @@ class StudyCloudRepository(
         var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/quizResults"
         return try {
             val uid = requireUserId()
-            val ref = userRoot(uid).collection("quizResults").document()
+            val col = userRoot(uid).collection("quizResults")
+            val ref = if (!quizResultId.isNullOrBlank()) {
+                col.document(sanitizeFirestoreId(quizResultId, "quiz"))
+            } else {
+                col.document()
+            }
             docPath = ref.path
             ref.set(
                 mapOf(
@@ -550,6 +626,7 @@ class StudyCloudRepository(
         emitAll(
             userRoot(userId).collection("chatMessages")
                 .whereEqualTo("subjectId", subjectId)
+                .limit(200)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -632,6 +709,8 @@ class StudyCloudRepository(
         val path = "users/$userId/activities"
         emitAll(
             userRoot(userId).collection("activities")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(50)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(
@@ -833,11 +912,11 @@ class StudyCloudRepository(
                 ).await()
             }
 
-            // 3. Replace & batch-write KnowledgeTopics (chunked <= 400 per Firestore batch limit)
+            // 3. Diff-aware batch-write KnowledgeTopics (chunked <= 400 per Firestore batch limit)
             val topicsCol = root.collection("knowledgeTopics")
             docPath = topicsCol.path
             val existingTopicDocs = topicsCol.whereEqualTo("mapId", safeMapId).get().await().documents
-            val existingTopicIds = existingTopicDocs.map { it.id }.toSet()
+            val existingTopicById = existingTopicDocs.associateBy { it.id }
             val newTopicIds = topics.map { sanitizeFirestoreId(it.topicId, "kt") }.toSet()
 
             // Remove stale topics that no longer exist in the rebuilt map
@@ -852,43 +931,52 @@ class StudyCloudRepository(
                 "MAIN_TOPIC", "SUBTOPIC", "CONCEPT", "DEFINITION", "PROCESS",
                 "EQUATION", "TABLE", "FIGURE", "CLASSIFICATION", "EXAMPLE", "COMPARISON", "CLINICAL"
             )
-            topics.chunked(400).forEach { chunk ->
+            val pendingTopicWrites = topics.mapNotNull { topic ->
+                val safeTopicId = sanitizeFirestoreId(topic.topicId, "kt")
+                val safeParentId = if (topic.parentTopicId.isBlank()) "" else sanitizeFirestoreId(topic.parentTopicId, "kt")
+                val safeNodeType = if (topic.nodeType in allowedNodeTypes) topic.nodeType else "CONCEPT"
+                val contentFields = mapOf(
+                    "parentTopicId" to safeParentId,
+                    "level" to topic.level.coerceIn(0, 2),
+                    "orderIndex" to topic.orderIndex.coerceIn(0, 50000),
+                    "title" to topic.title.trim().take(220).ifBlank { "Topic" },
+                    "normalizedTitle" to topic.normalizedTitle.take(220),
+                    "summary" to topic.summary.take(2500),
+                    "nodeType" to safeNodeType,
+                    "pageNumbers" to decodeIntList(topic.pageNumbersJson, 250),
+                    "blockIds" to decodeStringList(topic.blockIdsJson, 250, 140),
+                    "definitions" to decodeStringList(topic.definitionsJson, 60, 400),
+                    "terminology" to decodeStringList(topic.terminologyJson, 80, 200),
+                    "mechanisms" to decodeStringList(topic.mechanismsJson, 60, 400),
+                    "equations" to decodeStringList(topic.equationsJson, 60, 300),
+                    "tables" to decodeStringList(topic.tablesJson, 40, 300),
+                    "figures" to decodeStringList(topic.figuresJson, 40, 300),
+                    "examples" to decodeStringList(topic.examplesJson, 40, 300),
+                    "comparisons" to decodeStringList(topic.comparisonsJson, 40, 300),
+                    "clinicalApps" to decodeStringList(topic.clinicalAppsJson, 40, 300),
+                    "relatedTopicIds" to decodeStringList(topic.relatedTopicIdsJson, 40, 128)
+                        .map { sanitizeFirestoreId(it, "kt") },
+                    "crossReferences" to decodeStringList(topic.crossReferencesJson, 40, 300)
+                )
+                val existingDoc = existingTopicById[safeTopicId]
+                if (existingDoc != null && isTopicDocUnchanged(existingDoc, contentFields)) {
+                    null
+                } else {
+                    Triple(safeTopicId, existingDoc != null, contentFields)
+                }
+            }
+
+            pendingTopicWrites.chunked(400).forEach { chunk ->
                 val batch = db.batch()
-                chunk.forEach { topic ->
-                    val safeTopicId = sanitizeFirestoreId(topic.topicId, "kt")
-                    val safeParentId = if (topic.parentTopicId.isBlank()) "" else sanitizeFirestoreId(topic.parentTopicId, "kt")
-                    val safeNodeType = if (topic.nodeType in allowedNodeTypes) topic.nodeType else "CONCEPT"
+                chunk.forEach { (safeTopicId, existsInCloud, contentFields) ->
                     val ref = topicsCol.document(safeTopicId)
-                    val commonFields = mapOf(
-                        "parentTopicId" to safeParentId,
-                        "level" to topic.level.coerceIn(0, 2),
-                        "orderIndex" to topic.orderIndex.coerceIn(0, 50000),
-                        "title" to topic.title.trim().take(220).ifBlank { "Topic" },
-                        "normalizedTitle" to topic.normalizedTitle.take(220),
-                        "summary" to topic.summary.take(2500),
-                        "nodeType" to safeNodeType,
-                        "pageNumbers" to decodeIntList(topic.pageNumbersJson, 250),
-                        "blockIds" to decodeStringList(topic.blockIdsJson, 250, 140),
-                        "definitions" to decodeStringList(topic.definitionsJson, 60, 400),
-                        "terminology" to decodeStringList(topic.terminologyJson, 80, 200),
-                        "mechanisms" to decodeStringList(topic.mechanismsJson, 60, 400),
-                        "equations" to decodeStringList(topic.equationsJson, 60, 300),
-                        "tables" to decodeStringList(topic.tablesJson, 40, 300),
-                        "figures" to decodeStringList(topic.figuresJson, 40, 300),
-                        "examples" to decodeStringList(topic.examplesJson, 40, 300),
-                        "comparisons" to decodeStringList(topic.comparisonsJson, 40, 300),
-                        "clinicalApps" to decodeStringList(topic.clinicalAppsJson, 40, 300),
-                        "relatedTopicIds" to decodeStringList(topic.relatedTopicIdsJson, 40, 128)
-                            .map { sanitizeFirestoreId(it, "kt") },
-                        "crossReferences" to decodeStringList(topic.crossReferencesJson, 40, 300),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                    if (safeTopicId in existingTopicIds) {
-                        batch.update(ref, commonFields)
+                    val withUpdated = contentFields + ("updatedAt" to FieldValue.serverTimestamp())
+                    if (existsInCloud) {
+                        batch.update(ref, withUpdated)
                     } else {
                         batch.set(
                             ref,
-                            commonFields + mapOf(
+                            withUpdated + mapOf(
                                 "userId" to uid,
                                 "mapId" to safeMapId,
                                 "subjectId" to safeSubjectId,
@@ -910,6 +998,30 @@ class StudyCloudRepository(
         }
     }
 
+    private fun isTopicDocUnchanged(
+        doc: DocumentSnapshot,
+        expected: Map<String, Any>
+    ): Boolean {
+        for ((key, value) in expected) {
+            val actual = doc.get(key)
+            val matches = when (value) {
+                is Int -> (actual as? Number)?.toInt() == value
+                is List<*> -> {
+                    val actualList = actual as? List<*> ?: return false
+                    if (actualList.size != value.size) return false
+                    value.indices.all { idx ->
+                        val a = actualList[idx]
+                        val b = value[idx]
+                        if (b is Int) (a as? Number)?.toInt() == b else a == b
+                    }
+                }
+                else -> actual == value
+            }
+            if (!matches) return false
+        }
+        return true
+    }
+
     suspend fun syncTopicExplanation(explanation: TopicExplanationEntity): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauth"}/topicExplanations"
         return try {
@@ -917,7 +1029,14 @@ class StudyCloudRepository(
             val safeExpId = sanitizeFirestoreId(explanation.explanationId, "texp")
             val safeSubjectId = sanitizeFirestoreId(explanation.subjectId, "subj")
             val safeDocId = sanitizeFirestoreId(explanation.documentId, "doc")
-            val safeWorkflow = if (explanation.workflowType == "PAGE") "PAGE" else "TOPIC"
+            val safeWorkflow = when (explanation.workflowType) {
+                "PAGE" -> "PAGE"
+                "DOCUMENT_SUMMARY" -> "DOCUMENT_SUMMARY"
+                else -> "TOPIC"
+            }
+            val safeSectionsJson = explanation.sectionsJson.trim().let { raw ->
+                if (raw.isEmpty() || raw.length > 159_500) "[]" else raw
+            }
             val ref = userRoot(uid).collection("topicExplanations").document(safeExpId)
             docPath = ref.path
             val existing = ref.get().await()
@@ -935,6 +1054,11 @@ class StudyCloudRepository(
                 "uncoveredReasons" to decodeStringList(explanation.uncoveredReasonsJson, 30, 300),
                 "coveragePercent" to explanation.coveragePercent.coerceIn(0, 100),
                 "modelUsed" to explanation.modelUsed.take(80),
+                "versionNumber" to explanation.versionNumber.coerceIn(1, 10000),
+                "totalVersions" to explanation.totalVersions.coerceIn(1, 10000),
+                "providerUsed" to explanation.providerUsed.trim().take(40).ifBlank { "GEMINI" },
+                "regenerationReason" to explanation.regenerationReason.trim().take(300),
+                "sectionsJson" to safeSectionsJson,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (existing.exists()) {
@@ -1078,6 +1202,8 @@ class StudyCloudRepository(
                         )
                     },
                     explanations = expObjs.map { e ->
+                        val updatedMs = e.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+                        val createdMs = e.createdAt?.toDate()?.time ?: updatedMs
                         TopicExplanationEntity(
                             explanationId = e.id,
                             subjectId = e.subjectId,
@@ -1090,14 +1216,19 @@ class StudyCloudRepository(
                             languageCode = e.languageCode,
                             title = e.title,
                             fullMarkdown = e.fullMarkdown,
-                            sectionsJson = "[]",
+                            sectionsJson = e.sectionsJson.ifBlank { "[]" },
                             sourcePageNumbersJson = encodeIntList(e.sourcePageNumbers),
                             retrievedBlockIdsJson = encodeStringList(e.retrievedBlockIds),
                             coveredBlockIdsJson = encodeStringList(e.coveredBlockIds),
                             uncoveredReasonsJson = encodeStringList(e.uncoveredReasons),
                             coveragePercent = e.coveragePercent,
                             modelUsed = e.modelUsed,
-                            updatedAtMillis = e.updatedAt?.toDate()?.time ?: System.currentTimeMillis()
+                            updatedAtMillis = updatedMs,
+                            versionNumber = e.versionNumber.coerceAtLeast(1),
+                            totalVersions = e.totalVersions.coerceAtLeast(e.versionNumber.coerceAtLeast(1)),
+                            providerUsed = e.providerUsed.ifBlank { "GEMINI" },
+                            createdAtMillis = createdMs,
+                            regenerationReason = e.regenerationReason
                         )
                     }
                 )

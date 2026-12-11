@@ -154,21 +154,65 @@ object RagRetriever {
         minScore: Double = 0.55,
         expandedTerms: List<String> = emptyList()
     ): List<RankedPdfChunk> {
-        val pool = allChunks.filter { scopeFileId.isNullOrBlank() || it.pdfFileId == scopeFileId }
-            .filter { it.text.isNotBlank() }
+        val pool = allChunks.filter { (scopeFileId.isNullOrBlank() || it.pdfFileId == scopeFileId) && it.text.isNotBlank() }
         if (pool.isEmpty()) return emptyList()
         val queryTokens = tokens(query).distinct()
-        val expandedTokens = expandedTerms.flatMap(::tokens).distinct().filter { it !in queryTokens }
+        val queryTokenSet = queryTokens.toHashSet()
+        val expandedTokens = expandedTerms.flatMap(::tokens).distinct().filter { it !in queryTokenSet }
         if (queryTokens.isEmpty() && expandedTokens.isEmpty()) return emptyList()
 
-        val qForms = queryTokens.flatMap(::tokenForms).toSet()
-        val expForms = expandedTokens.flatMap(::tokenForms).toSet()
-        val allSearchForms = qForms + expForms
+        val queryTokenFormsMap = queryTokens.associateWith { tokenForms(it) }
+        val expandedTokenFormsMap = expandedTokens.associateWith { tokenForms(it) }
+        val qForms = queryTokenFormsMap.values.flatten().toHashSet()
+        val expForms = expandedTokenFormsMap.values.flatten().toHashSet()
+        val allSearchForms = HashSet<String>(qForms.size + expForms.size).apply {
+            addAll(qForms)
+            addAll(expForms)
+        }
         val queryNorm = normalizeForSearch(query)
-        val docs = pool.map { tokens(it.normalizedText.ifBlank { it.text }) }
-        val docCount = pool.size.toDouble()
-        val avgLength = (docs.sumOf { it.size }.toDouble() / docCount).coerceAtLeast(1.0)
-        val df = allSearchForms.associateWith { term -> docs.count { doc -> doc.any { term in tokenForms(it) } } }
+        val normalizedExpandedTerms = expandedTerms.map(::normalizeForSearch).filter { it.length >= 4 }
+
+        // Precompute normalized text, tokens, and form-frequency maps ONCE per chunk (O(N * words))
+        val docCount = pool.size
+        val docNorms = Array(docCount) { i ->
+            val chunk = pool[i]
+            chunk.normalizedText.ifBlank { normalizeForSearch(chunk.text) }
+        }
+        val docLengths = IntArray(docCount)
+        val docFormFreqs = arrayOfNulls<Map<String, Int>>(docCount)
+        val dfCounts = HashMap<String, Int>(allSearchForms.size * 2)
+        var totalWords = 0
+
+        for (i in 0 until docCount) {
+            val rawTokens = docNorms[i].split(' ').filter { it.length >= 2 && it !in stopWords }
+            docLengths[i] = rawTokens.size
+            totalWords += rawTokens.size
+            if (rawTokens.isEmpty()) continue
+
+            val formFreq = HashMap<String, Int>(rawTokens.size * 2)
+            for (word in rawTokens) {
+                formFreq[word] = (formFreq[word] ?: 0) + 1
+                val stem = stemArabicToken(word)
+                if (stem.length >= 2 && stem != word) {
+                    formFreq[stem] = (formFreq[stem] ?: 0) + 1
+                }
+            }
+            docFormFreqs[i] = formFreq
+            for (term in allSearchForms) {
+                if (formFreq.containsKey(term)) {
+                    dfCounts[term] = (dfCounts[term] ?: 0) + 1
+                }
+            }
+        }
+
+        val docCountDouble = docCount.toDouble()
+        val avgLength = (totalWords.toDouble() / docCountDouble).coerceAtLeast(1.0)
+        val idfByTerm = HashMap<String, Double>(allSearchForms.size * 2)
+        for (term in allSearchForms) {
+            val documentFrequency = (dfCounts[term] ?: 0).toDouble()
+            idfByTerm[term] = ln(1.0 + (docCountDouble - documentFrequency + 0.5) / (documentFrequency + 0.5))
+        }
+
         val pageNumber = Regex("(?:صفحة|ص\\.?|page|p\\.?)\\s*(\\d+)", RegexOption.IGNORE_CASE)
             .find(query)?.groupValues?.getOrNull(1)?.toIntOrNull()
         val queryCoverageMinimum = when {
@@ -177,42 +221,44 @@ object RagRetriever {
             else -> (queryTokens.size * 0.25).toInt().coerceAtLeast(2)
         }
 
-        val ranked = pool.mapIndexedNotNull { index, chunk ->
-            val doc = docs[index]
-            if (doc.isEmpty()) return@mapIndexedNotNull null
-            val docForms = doc.flatMap(::tokenForms).toSet()
-            val matchedPrimary = queryTokens.count { token -> tokenForms(token).any { it in docForms } }
-            val matchedExpanded = expandedTokens.count { token -> tokenForms(token).any { it in docForms } }
-            val totalMatched = matchedPrimary + matchedExpanded
-            if (totalMatched == 0) return@mapIndexedNotNull null
+        val k1 = 1.35
+        val b = 0.72
+        val ranked = ArrayList<RankedPdfChunk>(docCount.coerceAtMost(64))
+        for (index in 0 until docCount) {
+            val formFreq = docFormFreqs[index] ?: continue
+            val docLen = docLengths[index]
+            if (docLen == 0) continue
 
-            val frequencies = doc.groupingBy { it }.eachCount()
-            val k1 = 1.35
-            val b = 0.72
+            val matchedPrimary = queryTokens.count { token ->
+                queryTokenFormsMap[token]?.any { it in formFreq } == true
+            }
+            val matchedExpanded = expandedTokens.count { token ->
+                expandedTokenFormsMap[token]?.any { it in formFreq } == true
+            }
+            val totalMatched = matchedPrimary + matchedExpanded
+            if (totalMatched == 0) continue
+
+            val lengthNormFactor = k1 * (1.0 - b + b * docLen / avgLength)
             var score = 0.0
             for (term in qForms) {
-                val tf = frequencies.entries.sumOf { (word, count) -> if (term in tokenForms(word)) count else 0 }
-                if (tf == 0) continue
-                val documentFrequency = (df[term] ?: 0).toDouble()
-                val idf = ln(1.0 + (docCount - documentFrequency + 0.5) / (documentFrequency + 0.5))
-                val normTf = tf * (k1 + 1.0) / (tf + k1 * (1.0 - b + b * doc.size / avgLength))
+                val tf = formFreq[term] ?: continue
+                val idf = idfByTerm[term] ?: 0.0
+                val normTf = tf * (k1 + 1.0) / (tf + lengthNormFactor)
                 score += idf * normTf
             }
             // Cross-language scientific term expansions contribute gently (0.70x weight) without diluting exact matches
             for (term in expForms) {
-                val tf = frequencies.entries.sumOf { (word, count) -> if (term in tokenForms(word)) count else 0 }
-                if (tf == 0) continue
-                val documentFrequency = (df[term] ?: 0).toDouble()
-                val idf = ln(1.0 + (docCount - documentFrequency + 0.5) / (documentFrequency + 0.5))
-                val normTf = tf * (k1 + 1.0) / (tf + k1 * (1.0 - b + b * doc.size / avgLength))
+                val tf = formFreq[term] ?: continue
+                val idf = idfByTerm[term] ?: 0.0
+                val normTf = tf * (k1 + 1.0) / (tf + lengthNormFactor)
                 score += 0.70 * idf * normTf
             }
 
-            val docNorm = normalizeForSearch(chunk.text)
+            val chunk = pool[index]
+            val docNorm = docNorms[index]
             if (queryNorm.length >= 5 && docNorm.contains(queryNorm)) score += 2.5
-            for (exp in expandedTerms) {
-                val expNorm = normalizeForSearch(exp)
-                if (expNorm.length >= 4 && docNorm.contains(expNorm)) {
+            for (expNorm in normalizedExpandedTerms) {
+                if (docNorm.contains(expNorm)) {
                     score += 1.6
                     break
                 }
@@ -227,8 +273,9 @@ object RagRetriever {
 
             val passesCoverage = matchedPrimary >= queryCoverageMinimum ||
                 (matchedExpanded >= 1 && score >= minScore + 0.35)
-            if (!passesCoverage || score < minScore) null
-            else RankedPdfChunk(chunk, score, totalMatched)
+            if (passesCoverage && score >= minScore) {
+                ranked.add(RankedPdfChunk(chunk, score, totalMatched))
+            }
         }
         return deduplicateNearIdenticalChunks(
             ranked.sortedWith(

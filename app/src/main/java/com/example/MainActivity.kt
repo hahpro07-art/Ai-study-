@@ -180,6 +180,11 @@ private val OFFICE_AND_EPUB_MIME_TYPES = arrayOf(
 
 class MainActivity : ComponentActivity() {
     internal val pendingTaskNavigationIntent = kotlinx.coroutines.flow.MutableStateFlow<Intent?>(null)
+    private val appNetworkMonitor by lazy { NetworkMonitor(applicationContext) }
+    @Volatile
+    private var isActivityInForeground: Boolean = false
+    @Volatile
+    internal var activePageRendererRef: java.lang.ref.WeakReference<PdfPageRenderer>? = null
     @Volatile
     private var lastStylusScanMs: Long = 0L
     @Volatile
@@ -259,9 +264,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        isActivityInForeground = true
         registerOemStylusBroadcastReceiver(forceRebind = false)
         scanConnectedStylusDevices()
-        val updateMgr = com.example.data.update.AppUpdateManager.getInstance(this)
+        val updateMgr = com.example.data.update.AppUpdateManager.getInstance(
+            context = this,
+            isOnlineProvider = { appNetworkMonitor.isCurrentlyOnline() }
+        )
         updateMgr.onActivityResumed(this)
         if (appWentToBackground) {
             appWentToBackground = false
@@ -281,8 +290,19 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        isActivityInForeground = false
         unregisterOemStylusBroadcastReceiver()
         super.onPause()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        val aggressive = level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+        val renderer = activePageRendererRef?.get() ?: return
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { renderer.trimMemory(aggressive = aggressive) }
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -297,6 +317,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        isActivityInForeground = false
         unregisterOemStylusBroadcastReceiver()
         stylusButtonController.reset()
         stylusUiHandler.removeCallbacksAndMessages(null)
@@ -322,6 +343,7 @@ class MainActivity : ComponentActivity() {
         if (!alreadyRegistered) {
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
+                    if (!isActivityInForeground) return
                     val action = intent?.action ?: return
                     com.example.domain.pdf.StylusHardwareEventBus.reportHuaweiBroadcastReceived(action)
                     if (stylusDoubleTapEnabled) {
@@ -854,9 +876,7 @@ private fun StudyAppShell(
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val firestore = FirebaseFirestore.getInstance(databaseId)
-                val cloudRepo = StudyCloudRepository(firestore)
+                val cloudRepo = StudyCloudRepository(app)
                 val localDb = StudyLocalDatabase.getInstance(app)
                 val localDao = localDb.studyLocalDao()
                 val docIntelligenceDao = localDb.documentIntelligenceDao()
@@ -866,7 +886,9 @@ private fun StudyAppShell(
                     docIntelligenceDao = docIntelligenceDao
                 )
                 val storageManager = PdfStorageManager(app)
-                val pageRenderer = PdfPageRenderer()
+                val pageRenderer = PdfPageRenderer().also { renderer ->
+                    (context as? MainActivity)?.activePageRendererRef = java.lang.ref.WeakReference(renderer)
+                }
                 val textExtractor = NativePdfTextExtractor()
                 val prefsRepo = PreferencesRepository(app)
                 val networkMonitor = NetworkMonitor(app)
@@ -1006,7 +1028,11 @@ private fun StudyAppShell(
 
     val hasActiveBackgroundTasks = remember(backgroundTasks) { backgroundTasks.any { it.isActive } }
     val appUpdateManager = remember(context) {
-        com.example.data.update.AppUpdateManager.getInstance(context)
+        val monitor = NetworkMonitor(context.applicationContext)
+        com.example.data.update.AppUpdateManager.getInstance(
+            context = context,
+            isOnlineProvider = { monitor.isCurrentlyOnline() }
+        )
     }
     val updateUiState by appUpdateManager.uiState.collectAsStateWithLifecycle()
 
@@ -2073,12 +2099,14 @@ private fun StudyAppShell(
                 scope.launch {
                     val verifyOutcome = appUpdateManager.downloadAndVerifyUpdate()
                     if (verifyOutcome is com.example.data.update.ApkVerificationOutcome.Verified) {
-                        appUpdateManager.proceedToInstall(context)
+                        appUpdateManager.proceedToInstallAsync(context)
                     }
                 }
             },
             onInstallVerifiedApkClick = {
-                appUpdateManager.proceedToInstall(context)
+                scope.launch {
+                    appUpdateManager.proceedToInstallAsync(context)
+                }
             },
             onGrantInstallPermissionClick = {
                 appUpdateManager.openUnknownSourcesPermissionSettings(context)

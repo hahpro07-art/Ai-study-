@@ -366,19 +366,39 @@ class HybridStudyRepository(
     fun observeFlashcards(signedInUserId: String?, subjectId: String): Flow<List<StudyFlashcard>> {
         val uid = activeCloudUid(signedInUserId)
         val localFlow = localWorkspaceDao.observeFlashcards(subjectId)
+            .distinctUntilChanged()
             .map { list -> list.map { it.toDomain() } }
         return if (uid != null) {
             val safeCloud = cloudRepo.observeFlashcards(uid, subjectId)
+                .distinctUntilChanged()
                 .catch { emit(emptyList()) }
             combine(safeCloud, localFlow) { cloudList, localList ->
                 if (cloudList.isEmpty()) localList
                 else {
-                    val map = LinkedHashMap<String, StudyFlashcard>()
-                    cloudList.forEach { map[it.id] = it }
-                    localList.forEach { if (!map.containsKey(it.id)) map[it.id] = it }
-                    map.values.toList()
+                    val mergedById = LinkedHashMap<String, StudyFlashcard>()
+                    val seenContentKeys = HashSet<String>()
+                    fun contentKey(c: StudyFlashcard): String =
+                        "${c.front.trim().lowercase()}::${c.back.trim().lowercase()}"
+
+                    val localById = localList.associateBy { it.id }
+                    cloudList.forEach { cloud ->
+                        val local = localById[cloud.id]
+                        val resolved = if (local != null) {
+                            if (local.reviewCount >= cloud.reviewCount) local else cloud
+                        } else {
+                            cloud
+                        }
+                        mergedById[resolved.id] = resolved
+                        seenContentKeys.add(contentKey(resolved))
+                    }
+                    localList.forEach { local ->
+                        if (!mergedById.containsKey(local.id) && seenContentKeys.add(contentKey(local))) {
+                            mergedById[local.id] = local
+                        }
+                    }
+                    mergedById.values.toList()
                 }
-            }
+            }.distinctUntilChanged()
         } else {
             localFlow
         }
@@ -412,9 +432,9 @@ class HybridStudyRepository(
         // Always persist into local Room so SM-2 Spaced Repetition deck works offline and in Study Tools
         if (entities.isNotEmpty()) {
             runCatching { localWorkspaceDao.insertFlashcards(entities) }
-        }
-        if (activeCloudUid() != null) {
-            runCatching { cloudRepo.addFlashcards(subjectId, cards) }
+            if (activeCloudUid() != null) {
+                runCatching { cloudRepo.addFlashcardsWithIds(subjectId, entities) }
+            }
         }
         return Result.success(Unit)
     }
@@ -446,9 +466,11 @@ class HybridStudyRepository(
     fun observeQuizResults(signedInUserId: String?, subjectId: String): Flow<List<QuizResult>> {
         val uid = activeCloudUid(signedInUserId)
         val localFlow = localWorkspaceDao.observeQuizResults(subjectId)
+            .distinctUntilChanged()
             .map { list -> list.map { it.toDomain() } }
         return if (uid != null) {
             val safeCloud = cloudRepo.observeQuizResults(uid, subjectId)
+                .distinctUntilChanged()
                 .catch { emit(emptyList()) }
             combine(safeCloud, localFlow) { cloudList, localList ->
                 if (cloudList.isEmpty()) localList
@@ -458,7 +480,7 @@ class HybridStudyRepository(
                     localList.forEach { if (!map.containsKey(it.id)) map[it.id] = it }
                     map.values.toList()
                 }
-            }
+            }.distinctUntilChanged()
         } else {
             localFlow
         }
@@ -471,45 +493,38 @@ class HybridStudyRepository(
         totalQuestions: Int,
         summaryNote: String
     ): Result<Unit> {
-        if (activeCloudUid() != null) {
-            val cloudRes = cloudRepo.recordQuizResult(subjectId, quizTitle, score, totalQuestions, summaryNote)
-            cloudRes.onSuccess {
-                val safeTotal = totalQuestions.coerceIn(1, 200)
-                val safeScore = score.coerceIn(0, safeTotal)
-                val pct = ((safeScore * 100f) / safeTotal).toInt().coerceIn(0, 100)
-                runCatching {
-                    localWorkspaceDao.insertQuizResult(
-                        LocalQuizResultEntity(
-                            id = "quiz_${UUID.randomUUID().toString().replace("-", "").take(16)}",
-                            subjectId = subjectId,
-                            quizTitle = quizTitle.trim().take(200).ifBlank { "Quiz" },
-                            score = safeScore,
-                            totalQuestions = safeTotal,
-                            percentage = pct,
-                            summaryNote = summaryNote.trim().take(1500),
-                            createdAtMillis = System.currentTimeMillis()
-                        )
-                    )
-                }
-            }
-            return cloudRes
-        }
         val safeTotal = totalQuestions.coerceIn(1, 200)
         val safeScore = score.coerceIn(0, safeTotal)
         val pct = ((safeScore * 100f) / safeTotal).toInt().coerceIn(0, 100)
+        val cleanTitle = quizTitle.trim().take(200).ifBlank { "Quiz" }
+        val cleanNote = summaryNote.trim().take(1500)
+        val quizId = "quiz_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+
         return try {
             localWorkspaceDao.insertQuizResult(
                 LocalQuizResultEntity(
-                    id = "quiz_${UUID.randomUUID().toString().replace("-", "").take(16)}",
+                    id = quizId,
                     subjectId = subjectId,
-                    quizTitle = quizTitle.trim().take(200).ifBlank { "Quiz" },
+                    quizTitle = cleanTitle,
                     score = safeScore,
                     totalQuestions = safeTotal,
                     percentage = pct,
-                    summaryNote = summaryNote.trim().take(1500),
+                    summaryNote = cleanNote,
                     createdAtMillis = System.currentTimeMillis()
                 )
             )
+            if (activeCloudUid() != null) {
+                runCatching {
+                    cloudRepo.recordQuizResult(
+                        subjectId = subjectId,
+                        quizTitle = cleanTitle,
+                        score = safeScore,
+                        totalQuestions = safeTotal,
+                        summaryNote = cleanNote,
+                        quizResultId = quizId
+                    )
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

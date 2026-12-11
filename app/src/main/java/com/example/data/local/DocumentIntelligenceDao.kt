@@ -458,4 +458,26 @@ interface DocumentIntelligenceDao {
         }
         upsertCoverage(updatedCoverage)
     }
+
+    /**
+     * Atomically replaces extracted blocks, semantic chunks, and coverage for a document so a
+     * mid-operation crash or cancellation can never leave empty blocks or orphaned chunks.
+     */
+    @androidx.room.Transaction
+    suspend fun replaceDocumentStructureAtomically(
+        documentId: String,
+        blocks: List<DocumentBlockEntity>,
+        chunks: List<SemanticChunkEntity>,
+        coverage: DocumentCoverageEntity
+    ) {
+        deleteBlocksForDocument(documentId)
+        deleteSemanticChunksForDocument(documentId)
+        if (blocks.isNotEmpty()) {
+            upsertBlocks(blocks)
+        }
+        if (chunks.isNotEmpty()) {
+            upsertSemanticChunks(chunks)
+        }
+        upsertCoverage(coverage)
+    }
 }
