@@ -55,8 +55,9 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.automirrored.filled.Redo
-import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -102,8 +103,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -114,6 +117,7 @@ import kotlin.math.roundToInt
 import com.example.core.AppLanguage
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
+import com.example.data.local.PdfReadingPositionEntity
 import com.example.domain.pdf.ActiveSourceHighlight
 import com.example.domain.pdf.CustomPenPreset
 import com.example.domain.pdf.EraserBehaviorMode
@@ -128,7 +132,12 @@ import com.example.domain.pdf.PdfInteractionMode
 import com.example.domain.pdf.PdfNavigationUndoEntry
 import com.example.domain.pdf.PdfPageAnnotation
 import com.example.domain.pdf.PdfPageRenderer
+import com.example.domain.pdf.PdfPageTextLayout
+import com.example.domain.pdf.PdfSelectionAiAction
+import com.example.domain.pdf.PdfSelectionScope
 import com.example.domain.pdf.PdfSourceNavigator
+import com.example.domain.pdf.PdfTextSelectionEngine
+import com.example.domain.pdf.PdfTextSelectionRange
 import com.example.domain.pdf.PdfZoomAnchorMath
 import com.example.domain.pdf.PenToolSettings
 import com.example.domain.pdf.ShapeToolKind
@@ -189,14 +198,35 @@ fun PdfViewerPane(
     isExportingAnnotatedPdf: Boolean = false,
     activeSourceHighlight: ActiveSourceHighlight? = null,
     previousReadingPosition: PdfNavigationUndoEntry? = null,
+    activeReadingPosition: PdfReadingPositionEntity? = null,
+    readingPositionRestoreNonce: Long = 0L,
+    selectionAiAction: PdfSelectionAiAction? = null,
+    selectionAiSelectedText: String = "",
+    selectionAiPageNumber: Int = 1,
+    selectionAiResult: String = "",
+    isRunningSelectionAi: Boolean = false,
+    selectionAiError: String? = null,
     onPreviousPage: () -> Unit,
     onNextPage: () -> Unit,
     onSelectPage: (Int) -> Unit = {},
     onVisiblePageScrolled: (Int) -> Unit = onSelectPage,
+    onReadingViewportChanged: (
+        documentId: String,
+        subjectId: String,
+        pageNumber: Int,
+        visiblePageNumber: Int,
+        scrollOffsetPx: Int,
+        scrollOffsetFraction: Float,
+        horizontalOffsetPx: Int,
+        zoomScale: Float,
+        immediate: Boolean
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onFlushReadingPositions: () -> Unit = {},
     onExplainThisPage: () -> Unit,
     onExplainSelectedSnippet: (String) -> Unit,
     onAnalyzePageOcr: () -> Unit = {},
     onAddAnnotation: (PdfPageAnnotation) -> Unit = {},
+    onUpdateAnnotation: (PdfPageAnnotation) -> Unit = {},
     onDeleteAnnotations: (List<PdfPageAnnotation>) -> Unit = {},
     onReplaceAnnotations: (List<PdfPageAnnotation>, List<PdfPageAnnotation>) -> Unit = { _, _ -> },
     onClearPageAnnotations: (Int) -> Unit = {},
@@ -204,6 +234,9 @@ fun PdfViewerPane(
     onUpdateHandwritingSettings: (HandwritingToolSettings) -> Unit = {},
     onUndoAnnotation: () -> Unit = {},
     onRedoAnnotation: () -> Unit = {},
+    onRunSelectionAiAction: (PdfSelectionAiAction, String, Int, String) -> Unit = { _, _, _, _ -> },
+    onDismissSelectionAiResult: () -> Unit = {},
+    onSaveExtractedSelectionNote: (String, Int, String) -> Unit = { _, _, _ -> },
     onExportAnnotatedPdf: () -> Unit = {},
     onDismissSourceHighlight: () -> Unit = {},
     onReturnToPreviousPosition: () -> Unit = {},
@@ -224,6 +257,7 @@ fun PdfViewerPane(
     modifier: Modifier = Modifier
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val isAr = language == AppLanguage.AR
     var showTextOverlay by remember { mutableStateOf(false) }
     var selectedTextSnippet by remember { mutableStateOf("") }
@@ -239,6 +273,21 @@ fun PdfViewerPane(
     var floatingToolbarOffsetX by remember { mutableFloatStateOf(0f) }
     var floatingToolbarOffsetY by remember { mutableFloatStateOf(0f) }
     var stylusToastMessage by remember { mutableStateOf<String?>(null) }
+
+    // Interactive Text Selection, Sticky Note & Annotation Editor state (strictly isolated per file!)
+    val loadedPageLayouts = remember(selectedFile?.id) {
+        androidx.compose.runtime.mutableStateMapOf<Int, PdfPageTextLayout>()
+    }
+    var activeSelection by remember(selectedFile?.id) { mutableStateOf<PdfTextSelectionRange?>(null) }
+    var selectionAnchorWordIdx by remember(selectedFile?.id) { mutableIntStateOf(-1) }
+    var editingAnnotation by remember { mutableStateOf<PdfPageAnnotation?>(null) }
+    var pendingStickyNoteAnchor by remember { mutableStateOf<Triple<Int, NormalizedStrokePoint, String>?>(null) }
+    var showInDocSearchDialog by remember { mutableStateOf(false) }
+    var inDocSearchInitialQuery by remember { mutableStateOf("") }
+    var isRestoringReadingPosition by remember(selectedFile?.id) {
+        mutableStateOf(activeReadingPosition != null && readingPositionRestoreNonce > 0L)
+    }
+    var lastRestoredReadingNonce by remember { mutableLongStateOf(-1L) }
 
     // Resolve local PDF binary resiliently across symlinks, relative paths, and on-demand Cloud Backup recovery
     var recoveredLocalFile by remember(selectedFile?.id, selectedFile?.localPath, pdfLocalFile?.absolutePath) {
@@ -307,6 +356,12 @@ fun PdfViewerPane(
         liveDrawingState.clearOptimisticBufferForDocument()
         syncHardwareEraserOverride.set(false)
         hardwareEraserOverride = false
+        gestureState.isSelectingTextOrHandle = false
+    }
+    LaunchedEffect(activeSelection) {
+        if (activeSelection == null) {
+            gestureState.isSelectingTextOrHandle = false
+        }
     }
 
     val effectiveTool = if (hardwareEraserOverride) PdfAnnotationTool.ERASER else activeTool
@@ -520,6 +575,77 @@ fun PdfViewerPane(
         }
     }
 
+    val latestOnReadingViewportChanged by rememberUpdatedState(onReadingViewportChanged)
+    val latestOnFlushReadingPositions by rememberUpdatedState(onFlushReadingPositions)
+    val latestSelectedFileForPersist by rememberUpdatedState(selectedFile)
+
+    // Precision per-document Reading Position restore (page + scroll offset + proportional fallback + pan + zoom)
+    LaunchedEffect(
+        selectedFile?.id,
+        readingPositionRestoreNonce,
+        gestureState.viewportWidthPx > 1f
+    ) {
+        val file = selectedFile
+        val saved = activeReadingPosition
+        if (file == null ||
+            saved == null ||
+            saved.documentId != file.id ||
+            readingPositionRestoreNonce <= 0L ||
+            readingPositionRestoreNonce == lastRestoredReadingNonce
+        ) {
+            isRestoringReadingPosition = false
+            return@LaunchedEffect
+        }
+        if (gestureState.viewportWidthPx <= 1f || gestureState.viewportHeightPx <= 1f) {
+            isRestoringReadingPosition = true
+            return@LaunchedEffect
+        }
+        val pendingHighlight = activeSourceHighlight
+        if (pendingHighlight != null &&
+            pendingHighlight.eventId != lastHandledHighlightEventId &&
+            (pendingHighlight.anchor.documentId.isBlank() || pendingHighlight.anchor.documentId == file.id)
+        ) {
+            lastRestoredReadingNonce = readingPositionRestoreNonce
+            isRestoringReadingPosition = false
+            return@LaunchedEffect
+        }
+
+        isRestoringReadingPosition = true
+        val targetPage = (saved.visiblePageNumber.takeIf { it in 1..safeTotalPages } ?: saved.pageNumber)
+            .coerceIn(1, safeTotalPages)
+        val targetIdx = (targetPage - 1).coerceIn(0, (safeTotalPages - 1).coerceAtLeast(0))
+        programmaticScrollTarget = targetPage
+        layoutAnchorSuppressUntilMs = System.currentTimeMillis() + 340L
+        try {
+            gestureState.setViewportTransform(
+                targetZoom = saved.zoomScale.coerceIn(1f, 4f),
+                targetPanX = saved.horizontalOffsetPx.toFloat(),
+                targetPanY = 0f
+            )
+            delay(28L)
+            val initialOffsetPx = saved.scrollOffsetPx.coerceAtLeast(0)
+            runCatching { listState.scrollToItem(targetIdx, initialOffsetPx) }
+            if (saved.scrollOffsetFraction > 0f) {
+                delay(16L)
+                val measuredSize = listState.layoutInfo.visibleItemsInfo
+                    .firstOrNull { it.index == targetIdx }
+                    ?.size
+                    ?: 0
+                if (measuredSize > 0) {
+                    val proportionalPx = (saved.scrollOffsetFraction * measuredSize.toFloat()).roundToInt().coerceAtLeast(0)
+                    if (abs(proportionalPx - initialOffsetPx) > 8 && initialOffsetPx == 0) {
+                        runCatching { listState.scrollToItem(targetIdx, proportionalPx) }
+                    }
+                }
+            }
+            lastRestoredReadingNonce = readingPositionRestoreNonce
+            delay(90L)
+        } finally {
+            programmaticScrollTarget = -1
+            isRestoringReadingPosition = false
+        }
+    }
+
     // SINGLE SOURCE OF TRUTH for explicit navigation (file switch, Prev/Next, Sidebar, Citation).
     // Runs strictly on explicit sequence token changes — never races with Prev/Next button coroutines!
     LaunchedEffect(selectedFile?.id, explicitPageNavNonce) {
@@ -527,6 +653,16 @@ fun PdfViewerPane(
         if (pendingHighlight != null &&
             pendingHighlight.eventId != lastHandledHighlightEventId &&
             pendingHighlight.anchor.pageNumber == latestCurrentPageNumber
+        ) {
+            latestOnProgrammaticSettled(explicitPageNavNonce)
+            return@LaunchedEffect
+        }
+        val saved = activeReadingPosition
+        if (saved != null &&
+            saved.documentId == selectedFile?.id &&
+            readingPositionRestoreNonce > 0L &&
+            readingPositionRestoreNonce != lastRestoredReadingNonce &&
+            (saved.scrollOffsetPx > 0 || saved.scrollOffsetFraction > 0f || saved.zoomScale > 1.01f || saved.horizontalOffsetPx != 0)
         ) {
             latestOnProgrammaticSettled(explicitPageNavNonce)
             return@LaunchedEffect
@@ -546,7 +682,7 @@ fun PdfViewerPane(
     }
 
     // Synchronize the true dominant center page back to ViewModel ONLY during genuine user scrolling.
-    // Strictly suppressed during programmatic jumps, split-screen resizing, pinch zoom, and stylus writing!
+    // Strictly suppressed during programmatic jumps, reading-position restore, split-screen resizing, pinch zoom, and stylus writing!
     LaunchedEffect(listState, safeTotalPages, selectedFile?.id) {
         snapshotFlow {
             val layout = listState.layoutInfo
@@ -573,6 +709,7 @@ fun PdfViewerPane(
             .collect { visiblePage ->
                 val nowMs = System.currentTimeMillis()
                 val suppressed = programmaticScrollTarget != -1 ||
+                    isRestoringReadingPosition ||
                     latestIsSplitResizing ||
                     gestureState.isMultiTouchActive ||
                     gestureState.isStylusWritingActive ||
@@ -584,6 +721,77 @@ fun PdfViewerPane(
                     latestOnVisiblePageScrolled(visiblePage)
                 }
             }
+    }
+
+    // Continuous debounced per-PDF viewport persistence (page, visible page, scroll px/fraction, pan X, zoom scale)
+    LaunchedEffect(selectedFile?.id, listState, safeTotalPages) {
+        snapshotFlow {
+            val firstIdx = listState.firstVisibleItemIndex
+            val firstOffset = listState.firstVisibleItemScrollOffset
+            val itemSize = listState.layoutInfo.visibleItemsInfo
+                .firstOrNull { it.index == firstIdx }
+                ?.size
+                ?.coerceAtLeast(1)
+                ?: 1
+            val fraction = (firstOffset.toFloat() / itemSize.toFloat()).coerceIn(0f, 1f)
+            Triple(
+                (firstIdx + 1) to firstOffset,
+                fraction,
+                gestureState.zoomScale to gestureState.panOffsetX.roundToInt()
+            )
+        }
+            .distinctUntilChanged()
+            .collect { (visiblePair, fraction, zoomPair) ->
+                val file = latestSelectedFileForPersist ?: return@collect
+                val nowMs = System.currentTimeMillis()
+                val suppressed = isRestoringReadingPosition ||
+                    programmaticScrollTarget != -1 ||
+                    latestIsSplitResizing ||
+                    gestureState.viewportWidthPx <= 1f ||
+                    nowMs < layoutAnchorSuppressUntilMs
+                if (!suppressed) {
+                    latestOnReadingViewportChanged(
+                        file.id,
+                        file.subjectId,
+                        latestCurrentPageNumber.coerceIn(1, safeTotalPages),
+                        visiblePair.first.coerceIn(1, safeTotalPages),
+                        visiblePair.second.coerceAtLeast(0),
+                        fraction,
+                        zoomPair.second,
+                        zoomPair.first,
+                        false
+                    )
+                }
+            }
+    }
+
+    // Immediately capture and flush final position when disposing or switching away from a PDF
+    DisposableEffect(selectedFile?.id) {
+        val fileSnapshot = selectedFile
+        onDispose {
+            if (fileSnapshot != null && !isRestoringReadingPosition && gestureState.viewportWidthPx > 1f) {
+                val firstIdx = listState.firstVisibleItemIndex
+                val firstOffset = listState.firstVisibleItemScrollOffset.coerceAtLeast(0)
+                val itemSize = listState.layoutInfo.visibleItemsInfo
+                    .firstOrNull { it.index == firstIdx }
+                    ?.size
+                    ?.coerceAtLeast(1)
+                    ?: 1
+                val fraction = (firstOffset.toFloat() / itemSize.toFloat()).coerceIn(0f, 1f)
+                latestOnReadingViewportChanged(
+                    fileSnapshot.id,
+                    fileSnapshot.subjectId,
+                    latestCurrentPageNumber.coerceIn(1, safeTotalPages),
+                    (firstIdx + 1).coerceIn(1, safeTotalPages),
+                    firstOffset,
+                    fraction,
+                    gestureState.panOffsetX.roundToInt(),
+                    gestureState.zoomScale,
+                    true
+                )
+            }
+            latestOnFlushReadingPositions()
+        }
     }
 
     // Settled background neighbor prefetch (runs ONLY when scrolling stops so pageMutex never stalls scroll!)
@@ -839,6 +1047,24 @@ fun PdfViewerPane(
                         }
                     }
 
+                    // Compact Search icon button right on the PDF header bar
+                    IconButton(
+                        onClick = {
+                            inDocSearchInitialQuery = ""
+                            showInDocSearchDialog = true
+                        },
+                        modifier = Modifier
+                            .size(28.dp)
+                            .testTag("pdf_in_doc_search_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = if (isAr) "بحث في الملف" else "Search in PDF",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+
                     // ONE Unified Grouped "أدوات" Button housing Explain Page, Markup, Text, OCR, M-Pencil Settings, Export, Fullscreen, Clear
                     Box {
                         Surface(
@@ -995,6 +1221,28 @@ fun PdfViewerPane(
                                     showStylusSettingsDialog = true
                                 },
                                 modifier = Modifier.testTag("pdf_menu_stylus_settings_item")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (isAr) "إضافة ملاحظة لاصقة على ص $currentPageNumber" else "Pin Sticky Note on Page $currentPageNumber")
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.StickyNote2,
+                                        contentDescription = null,
+                                        tint = Color(0xFFD97706),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showToolsOverflowMenu = false
+                                    pendingStickyNoteAnchor = Triple(
+                                        currentPageNumber,
+                                        NormalizedStrokePoint(0.78f, 0.18f),
+                                        ""
+                                    )
+                                },
+                                modifier = Modifier.testTag("pdf_menu_sticky_note")
                             )
                             HorizontalDivider()
                             DropdownMenuItem(
@@ -1320,13 +1568,14 @@ fun PdfViewerPane(
                     }
 
                     else -> {
-                        // In READ mode (or in PEN mode when Palm Rejection / Stylus-Only Drawing is ON),
-                        // 1-finger vertical scrolling stays smoothly enabled while stylus draws uninterrupted!
-                        val allowListSingleFingerScroll by remember(handwritingSettings.palmRejectionStylusOnly) {
+                        // Hardware Finger/M-Pencil separation:
+                        // Finger 1-finger vertical scroll stays enabled in BOTH READ and PEN/MARKUP modes
+                        // (pausing only when actively drawing with stylus, pinch-zooming, or dragging selection handles).
+                        val allowListSingleFingerScroll by remember {
                             derivedStateOf {
-                                (gestureState.interactionMode == PdfInteractionMode.READ ||
-                                    (gestureState.interactionMode == PdfInteractionMode.PEN && handwritingSettings.palmRejectionStylusOnly)) &&
-                                    !gestureState.isMultiTouchActive
+                                !gestureState.isStylusWritingActive &&
+                                    !gestureState.isMultiTouchActive &&
+                                    !gestureState.isSelectingTextOrHandle
                             }
                         }
 
@@ -1539,11 +1788,26 @@ fun PdfViewerPane(
                                         liveDrawingState.inProgressMarkupRect = null
                                         liveDrawingState.invalidateDraw()
                                         val file = latestSelectedFile ?: return@pdfDocumentStylusDispatcher
+                                        if (latestMarkupSubTool == MarkupSubTool.STICKY_NOTE) {
+                                            pendingStickyNoteAnchor = Triple(
+                                                pageNum,
+                                                NormalizedStrokePoint(
+                                                    x = endPt.x.coerceIn(0.06f, 0.94f),
+                                                    y = endPt.y.coerceIn(0.06f, 0.94f)
+                                                ),
+                                                ""
+                                            )
+                                            return@pdfDocumentStylusDispatcher
+                                        }
                                         val dist = hypot(endPt.x - startPt.x, endPt.y - startPt.y)
                                         if (dist >= 0.015f) {
+                                            val midY = (startPt.y + endPt.y) * 0.5f
+                                            val spanPts = listOf(
+                                                NormalizedStrokePoint(min(startPt.x, endPt.x), midY, 1f),
+                                                NormalizedStrokePoint(max(startPt.x, endPt.x), midY, 1f)
+                                            )
                                             when (latestMarkupSubTool) {
                                                 MarkupSubTool.TEXT_HIGHLIGHT -> {
-                                                    val midY = (startPt.y + endPt.y) * 0.5f
                                                     val hlSettings = latestToolSettingsMap[PdfAnnotationTool.HIGHLIGHTER]
                                                         ?: PenToolSettings.defaultFor(PdfAnnotationTool.HIGHLIGHTER)
                                                     val ann = PdfPageAnnotation(
@@ -1555,16 +1819,12 @@ fun PdfViewerPane(
                                                         strokeWidthNormalized = 0.026f,
                                                         opacity = hlSettings.opacity.coerceIn(0.20f, 0.45f),
                                                         pressureSensitive = false,
-                                                        points = listOf(
-                                                            NormalizedStrokePoint(min(startPt.x, endPt.x), midY, 1f),
-                                                            NormalizedStrokePoint(max(startPt.x, endPt.x), midY, 1f)
-                                                        )
+                                                        points = spanPts
                                                     )
                                                     liveDrawingState.commitStrokeOptimistically(ann)
                                                     onAddAnnotation(ann)
                                                 }
                                                 MarkupSubTool.TEXT_UNDERLINE -> {
-                                                    val midY = (startPt.y + endPt.y) * 0.5f
                                                     val ann = PdfPageAnnotation(
                                                         subjectId = file.subjectId,
                                                         pdfFileId = file.id,
@@ -1575,14 +1835,28 @@ fun PdfViewerPane(
                                                         opacity = 0.92f,
                                                         pressureSensitive = false,
                                                         isUnderlineMarkup = true,
-                                                        points = listOf(
-                                                            NormalizedStrokePoint(min(startPt.x, endPt.x), midY, 1f),
-                                                            NormalizedStrokePoint(max(startPt.x, endPt.x), midY, 1f)
-                                                        )
+                                                        points = spanPts
                                                     )
                                                     liveDrawingState.commitStrokeOptimistically(ann)
                                                     onAddAnnotation(ann)
                                                 }
+                                                MarkupSubTool.TEXT_STRIKETHROUGH -> {
+                                                    val ann = PdfPageAnnotation(
+                                                        subjectId = file.subjectId,
+                                                        pdfFileId = file.id,
+                                                        pageNumber = pageNum,
+                                                        tool = PdfAnnotationTool.STANDARD_PEN,
+                                                        colorArgb = 0xFFE11D48L,
+                                                        strokeWidthNormalized = 0.008f,
+                                                        opacity = 0.92f,
+                                                        pressureSensitive = false,
+                                                        isStrikethroughMarkup = true,
+                                                        points = spanPts
+                                                    )
+                                                    liveDrawingState.commitStrokeOptimistically(ann)
+                                                    onAddAnnotation(ann)
+                                                }
+                                                MarkupSubTool.STICKY_NOTE -> Unit
                                             }
                                         }
                                     }
@@ -1630,6 +1904,99 @@ fun PdfViewerPane(
                                         eraserRadiusNorm = handwritingSettings.effectiveEraserRadiusNorm,
                                         laserStrokes = pageLasers,
                                         activeSourceHighlight = activeSourceHighlight?.takeIf { it.anchor.pageNumber == pageNum },
+                                        pageTextLayout = loadedPageLayouts[pageNum],
+                                        activeSelection = activeSelection?.takeIf { it.pageNumber == pageNum },
+                                        onLongPressSelectWord = { targetPage, normX, normY ->
+                                            coroutineScope.launch {
+                                                val fallbackOcr = pagesByNumber[targetPage]?.extractedText.orEmpty()
+                                                val layout = loadedPageLayouts[targetPage]
+                                                    ?: PdfTextSelectionEngine.extractPageTextLayout(
+                                                        pdfFile = effectivePdfLocalFile,
+                                                        pdfFileId = selectedFile.id,
+                                                        pageNumber = targetPage,
+                                                        fallbackOcrText = fallbackOcr
+                                                    ).also { loadedPageLayouts[targetPage] = it }
+
+                                                if (layout.isEmpty) {
+                                                    stylusToastMessage = if (isAr) {
+                                                        "لا يوجد نص قابل للتحديد — استخدم OCR من أدوات الصفحة"
+                                                    } else {
+                                                        "No selectable text — run OCR from Tools"
+                                                    }
+                                                } else {
+                                                    val hitWord = PdfTextSelectionEngine.findWordAt(layout, normX, normY)
+                                                    val wordIdx = hitWord?.indexInPage
+                                                        ?: PdfTextSelectionEngine.findNearestWordIndex(layout, normX, normY)
+                                                    if (wordIdx != null) {
+                                                        selectionAnchorWordIdx = wordIdx
+                                                        activeSelection = PdfTextSelectionRange(
+                                                            pdfFileId = selectedFile.id,
+                                                            pageNumber = targetPage,
+                                                            startWordIndex = wordIdx,
+                                                            endWordIndex = wordIdx,
+                                                            scope = PdfSelectionScope.WORD
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onLongPressDragExpand = { targetPage, normX, normY ->
+                                            val layout = loadedPageLayouts[targetPage] ?: return@PdfContinuousPageSurface
+                                            val anchorIdx = selectionAnchorWordIdx.takeIf { it in layout.words.indices }
+                                                ?: return@PdfContinuousPageSurface
+                                            val nearestIdx = PdfTextSelectionEngine.findNearestWordIndex(layout, normX, normY)
+                                                ?: return@PdfContinuousPageSurface
+                                            activeSelection = PdfTextSelectionRange(
+                                                pdfFileId = selectedFile.id,
+                                                pageNumber = targetPage,
+                                                startWordIndex = anchorIdx,
+                                                endWordIndex = nearestIdx,
+                                                scope = PdfSelectionScope.WORD
+                                            )
+                                        },
+                                        onDragSelectionHandle = { targetPage, isStartHandle, normX, normY ->
+                                            val layout = loadedPageLayouts[targetPage] ?: return@PdfContinuousPageSurface
+                                            val currentSel = activeSelection?.takeIf { it.pageNumber == targetPage }
+                                                ?: return@PdfContinuousPageSurface
+                                            val nearestIdx = PdfTextSelectionEngine.findNearestWordIndex(layout, normX, normY)
+                                                ?: return@PdfContinuousPageSurface
+                                            val curStart = currentSel.normalizedStart
+                                            val curEnd = currentSel.normalizedEnd
+                                            val newRange = if (isStartHandle) {
+                                                currentSel.copy(
+                                                    startWordIndex = nearestIdx.coerceAtMost(curEnd),
+                                                    endWordIndex = curEnd
+                                                )
+                                            } else {
+                                                currentSel.copy(
+                                                    startWordIndex = curStart,
+                                                    endWordIndex = nearestIdx.coerceAtLeast(curStart)
+                                                )
+                                            }
+                                            activeSelection = newRange
+                                        },
+                                        onFingerTapPage = { targetPage, normX, normY ->
+                                            val effectivePageAnns = liveDrawingState.resolveEffectivePageAnnotations(targetPage, pageAnnotations)
+                                            val tappedAnnotation = PdfAnnotationGeometry.hitTestTapAnnotation(effectivePageAnns, normX, normY)
+                                            when {
+                                                tappedAnnotation != null -> {
+                                                    activeSelection = null
+                                                    editingAnnotation = tappedAnnotation
+                                                }
+                                                gestureState.interactionMode == PdfInteractionMode.MARKUP &&
+                                                    markupSubTool == MarkupSubTool.STICKY_NOTE -> {
+                                                    activeSelection = null
+                                                    pendingStickyNoteAnchor = Triple(
+                                                        targetPage,
+                                                        NormalizedStrokePoint(normX, normY),
+                                                        ""
+                                                    )
+                                                }
+                                                else -> {
+                                                    activeSelection = null
+                                                }
+                                            }
+                                        },
                                         onAspectRatioMeasured = onAspectRatioMeasuredCallback,
                                         onExpireLaserStrokes = onExpireLaserStrokesCallback
                                     )
@@ -1880,6 +2247,185 @@ fun PdfViewerPane(
                     }
                 }
 
+                // Floating Contextual Text-Selection Bar (Copy / Highlight / Underline / Strike / Sticky Note / AI / Search / Extract)
+                val currentSelSnapshot = activeSelection
+                val selLayout = currentSelSnapshot?.let { loadedPageLayouts[it.pageNumber] }
+                if (selectedFile != null && currentSelSnapshot != null && selLayout != null) {
+                    val selectedTextStr = remember(selLayout, currentSelSnapshot) {
+                        PdfTextSelectionEngine.extractSelectedText(selLayout, currentSelSnapshot)
+                    }
+                    if (selectedTextStr.isNotBlank()) {
+                        PdfSelectionActionToolbar(
+                            selectedText = selectedTextStr,
+                            activeScope = currentSelSnapshot.scope,
+                            language = language,
+                            onChangeScope = { newScope ->
+                                val baseAnchor = selectionAnchorWordIdx.takeIf { it in selLayout.words.indices }
+                                    ?: currentSelSnapshot.normalizedStart
+                                val expanded = PdfTextSelectionEngine.expandSelection(selLayout, baseAnchor, newScope)
+                                if (expanded != null) {
+                                    activeSelection = expanded
+                                }
+                            },
+                            onCopy = {
+                                clipboardManager.setText(AnnotatedString(selectedTextStr))
+                                activeSelection = null
+                                stylusToastMessage = if (isAr) "تم نسخ النص المحدد" else "Copied selected text"
+                            },
+                            onHighlight = {
+                                val lineRects = PdfTextSelectionEngine.computeSelectionLineRects(selLayout, currentSelSnapshot)
+                                val pts = PdfTextSelectionEngine.selectionRectsToMarkupPoints(lineRects, 0.50f)
+                                if (pts.isNotEmpty()) {
+                                    val hlSettings = toolSettingsMap[PdfAnnotationTool.HIGHLIGHTER]
+                                        ?: PenToolSettings.defaultFor(PdfAnnotationTool.HIGHLIGHTER)
+                                    val avgBand = (lineRects.map { it.height }.average().toFloat() * 0.95f)
+                                        .coerceIn(0.014f, 0.045f)
+                                    val ann = PdfPageAnnotation(
+                                        subjectId = selectedFile.subjectId,
+                                        pdfFileId = selectedFile.id,
+                                        pageNumber = currentSelSnapshot.pageNumber,
+                                        tool = PdfAnnotationTool.HIGHLIGHTER,
+                                        colorArgb = hlSettings.colorArgb,
+                                        strokeWidthNormalized = avgBand,
+                                        opacity = hlSettings.opacity.coerceIn(0.22f, 0.45f),
+                                        pressureSensitive = false,
+                                        anchoredText = selectedTextStr.take(500),
+                                        points = pts
+                                    )
+                                    liveDrawingState.commitStrokeOptimistically(ann)
+                                    onAddAnnotation(ann)
+                                }
+                                activeSelection = null
+                            },
+                            onUnderline = {
+                                val lineRects = PdfTextSelectionEngine.computeSelectionLineRects(selLayout, currentSelSnapshot)
+                                val pts = PdfTextSelectionEngine.selectionRectsToMarkupPoints(lineRects, 0.92f)
+                                if (pts.isNotEmpty()) {
+                                    val ann = PdfPageAnnotation(
+                                        subjectId = selectedFile.subjectId,
+                                        pdfFileId = selectedFile.id,
+                                        pageNumber = currentSelSnapshot.pageNumber,
+                                        tool = PdfAnnotationTool.STANDARD_PEN,
+                                        colorArgb = 0xFFD81B60L,
+                                        strokeWidthNormalized = 0.006f,
+                                        opacity = 0.94f,
+                                        pressureSensitive = false,
+                                        isUnderlineMarkup = true,
+                                        anchoredText = selectedTextStr.take(500),
+                                        points = pts
+                                    )
+                                    liveDrawingState.commitStrokeOptimistically(ann)
+                                    onAddAnnotation(ann)
+                                }
+                                activeSelection = null
+                            },
+                            onStrikethrough = {
+                                val lineRects = PdfTextSelectionEngine.computeSelectionLineRects(selLayout, currentSelSnapshot)
+                                val pts = PdfTextSelectionEngine.selectionRectsToMarkupPoints(lineRects, 0.50f)
+                                if (pts.isNotEmpty()) {
+                                    val ann = PdfPageAnnotation(
+                                        subjectId = selectedFile.subjectId,
+                                        pdfFileId = selectedFile.id,
+                                        pageNumber = currentSelSnapshot.pageNumber,
+                                        tool = PdfAnnotationTool.STANDARD_PEN,
+                                        colorArgb = 0xFFE11D48L,
+                                        strokeWidthNormalized = 0.006f,
+                                        opacity = 0.94f,
+                                        pressureSensitive = false,
+                                        isStrikethroughMarkup = true,
+                                        anchoredText = selectedTextStr.take(500),
+                                        points = pts
+                                    )
+                                    liveDrawingState.commitStrokeOptimistically(ann)
+                                    onAddAnnotation(ann)
+                                }
+                                activeSelection = null
+                            },
+                            onCreateStickyNote = {
+                                val firstRect = PdfTextSelectionEngine.computeSelectionLineRects(selLayout, currentSelSnapshot).firstOrNull()
+                                val anchorPt = if (firstRect != null) {
+                                    NormalizedStrokePoint(
+                                        x = (firstRect.x + firstRect.width).coerceIn(0.06f, 0.94f),
+                                        y = (firstRect.y + firstRect.height * 0.4f).coerceIn(0.06f, 0.94f)
+                                    )
+                                } else {
+                                    NormalizedStrokePoint(0.75f, 0.25f)
+                                }
+                                pendingStickyNoteAnchor = Triple(currentSelSnapshot.pageNumber, anchorPt, selectedTextStr.take(400))
+                                activeSelection = null
+                            },
+                            onAiAction = { aiAction ->
+                                val ctxText = selLayout.fullText.ifBlank {
+                                    pagesByNumber[currentSelSnapshot.pageNumber]?.extractedText.orEmpty()
+                                }
+                                onRunSelectionAiAction(aiAction, selectedTextStr, currentSelSnapshot.pageNumber, ctxText)
+                            },
+                            onAskAiTutor = {
+                                onExplainSelectedSnippet(selectedTextStr)
+                                activeSelection = null
+                            },
+                            onSearchInDocument = {
+                                inDocSearchInitialQuery = selectedTextStr.take(64)
+                                showInDocSearchDialog = true
+                                activeSelection = null
+                            },
+                            onExtractToNotes = {
+                                onSaveExtractedSelectionNote(selectedFile.displayName, currentSelSnapshot.pageNumber, selectedTextStr)
+                                activeSelection = null
+                            },
+                            onDismiss = { activeSelection = null },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(start = 8.dp, end = 8.dp, bottom = 52.dp)
+                        )
+                    }
+                }
+
+                // Inline AI Selection Result Popup (Translate / Define / Explain) — preserves PDF page, scroll & zoom!
+                if (selectedFile != null && selectionAiAction != null) {
+                    PdfSelectionAiResultCard(
+                        action = selectionAiAction,
+                        selectedText = selectionAiSelectedText,
+                        pageNumber = selectionAiPageNumber,
+                        isLoading = isRunningSelectionAi,
+                        resultText = selectionAiResult,
+                        errorMessage = selectionAiError,
+                        language = language,
+                        onCopyResult = {
+                            clipboardManager.setText(AnnotatedString(selectionAiResult))
+                            stylusToastMessage = if (isAr) "تم نسخ الإجابة" else "Copied AI result"
+                        },
+                        onAskFollowUp = {
+                            onExplainSelectedSnippet("$selectionAiSelectedText\n\n${selectionAiResult.take(400)}")
+                            onDismissSelectionAiResult()
+                        },
+                        onSaveAsStickyNote = {
+                            val pinAnn = PdfPageAnnotation(
+                                subjectId = selectedFile.subjectId,
+                                pdfFileId = selectedFile.id,
+                                pageNumber = selectionAiPageNumber,
+                                tool = PdfAnnotationTool.STANDARD_PEN,
+                                colorArgb = 0xFF38BDF8L,
+                                strokeWidthNormalized = 0.005f,
+                                opacity = 1f,
+                                isStickyNote = true,
+                                noteTitle = if (isAr) selectionAiAction.arLabel else selectionAiAction.enLabel,
+                                textOverlay = selectionAiResult.take(1000),
+                                anchoredText = selectionAiSelectedText.take(400),
+                                points = listOf(NormalizedStrokePoint(0.82f, 0.22f))
+                            )
+                            liveDrawingState.commitStrokeOptimistically(pinAnn)
+                            onAddAnnotation(pinAnn)
+                            onDismissSelectionAiResult()
+                            stylusToastMessage = if (isAr) "تم تثبيت النتيجة كملاحظة لاصقة" else "Pinned as Sticky Note"
+                        },
+                        onDismiss = onDismissSelectionAiResult,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(horizontal = 10.dp, vertical = 10.dp)
+                    )
+                }
+
                 // Floating Stylus Shortcut Action Toast (brief confirmation on Double Tap / Barrel Button)
                 androidx.compose.animation.AnimatedVisibility(
                     visible = stylusToastMessage != null,
@@ -2063,6 +2609,68 @@ fun PdfViewerPane(
             onDismiss = { showStylusSettingsDialog = false }
         )
     }
+
+    val targetEditingAnnotation = editingAnnotation
+    if (targetEditingAnnotation != null) {
+        PdfAnnotationEditorDialog(
+            annotation = targetEditingAnnotation,
+            language = language,
+            onSave = { updated ->
+                liveDrawingState.commitStrokeOptimistically(updated)
+                onUpdateAnnotation(updated)
+                editingAnnotation = null
+            },
+            onDelete = { toDelete ->
+                liveDrawingState.recordOptimisticDeletes(toDelete.pageNumber, setOf(toDelete.id))
+                onDeleteAnnotations(listOf(toDelete))
+                editingAnnotation = null
+            },
+            onDismiss = { editingAnnotation = null }
+        )
+    }
+
+    val stickyAnchor = pendingStickyNoteAnchor
+    if (stickyAnchor != null && selectedFile != null) {
+        val (notePage, notePt, quotedText) = stickyAnchor
+        PdfCreateStickyNoteDialog(
+            pageNumber = notePage,
+            anchoredQuote = quotedText,
+            language = language,
+            onConfirm = { title, body, colorArgb ->
+                val stickyAnn = PdfPageAnnotation(
+                    subjectId = selectedFile.subjectId,
+                    pdfFileId = selectedFile.id,
+                    pageNumber = notePage,
+                    tool = PdfAnnotationTool.STANDARD_PEN,
+                    colorArgb = colorArgb,
+                    strokeWidthNormalized = 0.005f,
+                    opacity = 1f,
+                    pressureSensitive = false,
+                    isStickyNote = true,
+                    noteTitle = title,
+                    textOverlay = body,
+                    anchoredText = quotedText,
+                    points = listOf(notePt)
+                )
+                liveDrawingState.commitStrokeOptimistically(stickyAnn)
+                onAddAnnotation(stickyAnn)
+                pendingStickyNoteAnchor = null
+                stylusToastMessage = if (isAr) "تمت إضافة الملاحظة اللاصقة" else "Sticky note pinned"
+            },
+            onDismiss = { pendingStickyNoteAnchor = null }
+        )
+    }
+
+    if (showInDocSearchDialog && selectedFile != null) {
+        PdfInDocumentSearchDialog(
+            initialQuery = inDocSearchInitialQuery,
+            documentName = selectedFile.displayName,
+            pages = allDocumentPages,
+            language = language,
+            onJumpToPage = onSelectPage,
+            onDismiss = { showInDocSearchDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -2086,6 +2694,12 @@ private fun PdfContinuousPageSurface(
     eraserRadiusNorm: Float,
     laserStrokes: List<TemporaryLaserStroke>,
     activeSourceHighlight: ActiveSourceHighlight?,
+    pageTextLayout: PdfPageTextLayout?,
+    activeSelection: PdfTextSelectionRange?,
+    onLongPressSelectWord: (pageNumber: Int, normX: Float, normY: Float) -> Unit,
+    onLongPressDragExpand: (pageNumber: Int, normX: Float, normY: Float) -> Unit,
+    onDragSelectionHandle: (pageNumber: Int, isStartHandle: Boolean, normX: Float, normY: Float) -> Unit,
+    onFingerTapPage: (pageNumber: Int, normX: Float, normY: Float) -> Unit,
     onAspectRatioMeasured: (Int, Float) -> Unit,
     onExpireLaserStrokes: (Long) -> Unit
 ) {
@@ -2208,6 +2822,13 @@ private fun PdfContinuousPageSurface(
                     translationX = gestureState.panOffsetX
                 }
                 .background(Color.White)
+                .pdfFingerPageInteraction(
+                    gestureState = gestureState,
+                    pageNumber = pageNumber,
+                    onLongPressSelectWord = { nx, ny -> onLongPressSelectWord(pageNumber, nx, ny) },
+                    onLongPressDragExpand = { nx, ny -> onLongPressDragExpand(pageNumber, nx, ny) },
+                    onFingerTap = { nx, ny -> onFingerTapPage(pageNumber, nx, ny) }
+                )
                 .testTag("pdf_page_surface_$pageNumber")
         ) {
             val directInkModifier = Modifier
@@ -2312,6 +2933,23 @@ private fun PdfContinuousPageSurface(
                         }
                     }
                 }
+            }
+
+            // Finger-driven Text Selection Highlights & Draggable Teardrop Handles (transparent to M-Pencil!)
+            if (activeSelection != null &&
+                activeSelection.pageNumber == pageNumber &&
+                pageTextLayout != null &&
+                !pageTextLayout.isEmpty
+            ) {
+                PdfPageTextSelectionLayer(
+                    layout = pageTextLayout,
+                    selection = activeSelection,
+                    gestureState = gestureState,
+                    onDragHandle = { isStart, nx, ny ->
+                        onDragSelectionHandle(pageNumber, isStart, nx, ny)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
             }
 
             // Minimal subtle Page Number Corner Pill

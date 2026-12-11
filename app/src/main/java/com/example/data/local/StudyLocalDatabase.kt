@@ -43,9 +43,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TeachingLearningProgressEntity::class,
         TeachingSectionProgressEntity::class,
         TeachingDuplicateInfoEntity::class,
-        BackgroundTaskEntity::class
+        BackgroundTaskEntity::class,
+        PdfReadingPositionEntity::class
     ],
-    version = 14,
+    version = 15,
     exportSchema = false
 )
 abstract class StudyLocalDatabase : RoomDatabase() {
@@ -986,6 +987,60 @@ abstract class StudyLocalDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Non-destructive migration from v14 -> v15:
+         * 1. Extends `pdf_annotations` with strikethrough, sticky-note, noteTitle, and anchoredText columns.
+         * 2. Creates `pdf_reading_positions` for independent per-document page/scroll/zoom persistence
+         *    and backfills initial positions from existing `pdf_files.lastReadPage`.
+         */
+        internal val MIGRATION_14_15_STATEMENTS: List<String> = listOf(
+            "ALTER TABLE `pdf_annotations` ADD COLUMN `isStrikethroughMarkup` INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE `pdf_annotations` ADD COLUMN `isStickyNote` INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE `pdf_annotations` ADD COLUMN `noteTitle` TEXT NOT NULL DEFAULT ''",
+            "ALTER TABLE `pdf_annotations` ADD COLUMN `anchoredText` TEXT NOT NULL DEFAULT ''",
+            """
+            CREATE TABLE IF NOT EXISTS `pdf_reading_positions` (
+                `documentId` TEXT NOT NULL,
+                `subjectId` TEXT NOT NULL,
+                `pageNumber` INTEGER NOT NULL DEFAULT 1,
+                `visiblePageNumber` INTEGER NOT NULL DEFAULT 1,
+                `scrollOffsetPx` INTEGER NOT NULL DEFAULT 0,
+                `scrollOffsetFraction` REAL NOT NULL DEFAULT 0.0,
+                `horizontalOffsetPx` INTEGER NOT NULL DEFAULT 0,
+                `zoomScale` REAL NOT NULL DEFAULT 1.0,
+                `lastOpenedAtMillis` INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY(`documentId`)
+            )
+            """.trimIndent(),
+            "CREATE INDEX IF NOT EXISTS `index_pdf_reading_positions_subjectId` ON `pdf_reading_positions` (`subjectId`)",
+            "CREATE INDEX IF NOT EXISTS `index_pdf_reading_positions_lastOpenedAtMillis` ON `pdf_reading_positions` (`lastOpenedAtMillis`)",
+            """
+            INSERT OR IGNORE INTO `pdf_reading_positions` (
+                `documentId`, `subjectId`, `pageNumber`, `visiblePageNumber`,
+                `scrollOffsetPx`, `scrollOffsetFraction`, `horizontalOffsetPx`,
+                `zoomScale`, `lastOpenedAtMillis`
+            )
+            SELECT
+                `id`,
+                `subjectId`,
+                CASE WHEN `lastReadPage` > 0 THEN `lastReadPage` ELSE 1 END,
+                CASE WHEN `lastReadPage` > 0 THEN `lastReadPage` ELSE 1 END,
+                0,
+                0.0,
+                0,
+                1.0,
+                `addedAtMillis`
+            FROM `pdf_files`
+            WHERE `isTrashed` = 0
+            """.trimIndent()
+        )
+
+        internal val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_14_15_STATEMENTS.forEach { sql -> db.execSQL(sql) }
+            }
+        }
+
         fun getInstance(context: Context): StudyLocalDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -1005,7 +1060,8 @@ abstract class StudyLocalDatabase : RoomDatabase() {
                     MIGRATION_10_11,
                     MIGRATION_11_12,
                     MIGRATION_12_13,
-                    MIGRATION_13_14
+                    MIGRATION_13_14,
+                    MIGRATION_14_15
                 )
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                     .build()

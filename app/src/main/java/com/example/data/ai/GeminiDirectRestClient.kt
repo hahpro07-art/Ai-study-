@@ -99,11 +99,14 @@ object GeminiDirectRestClient {
 
     private class EmbeddedSseErrorAbort(val httpError: GeminiApiHttpException) : Exception(httpError.message)
 
-    private val cachedLiveModelsByKeyHash = java.util.concurrent.ConcurrentHashMap<Int, CachedModelList>()
-    private val discoveryFailedUntilByKeyHash = java.util.concurrent.ConcurrentHashMap<Int, Long>()
-    private val cachedEmbeddingModelsByKeyHash = java.util.concurrent.ConcurrentHashMap<Int, List<String>>()
-    private val cachedEndpointModeByKeyHash = java.util.concurrent.ConcurrentHashMap<Int, ApiEndpointMode>()
-    private val keyCooldownUntilByHash = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+    private val cachedLiveModelsByKeyHash = java.util.concurrent.ConcurrentHashMap<String, CachedModelList>()
+    private val discoveryFailedUntilByKeyHash = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val cachedEmbeddingModelsByKeyHash = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+    private val cachedEndpointModeByKeyHash = java.util.concurrent.ConcurrentHashMap<String, ApiEndpointMode>()
+    private val keyCooldownUntilByHash = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private fun apiKeyFingerprint(rawKey: String): String =
+        com.example.domain.ai.TokenEstimator.shortSha256(rawKey.trim())
 
     private const val MODEL_DISCOVERY_TTL_MS = 15L * 60_000L
     private const val MODEL_DISCOVERY_FAILURE_COOLDOWN_MS = 2L * 60_000L
@@ -118,8 +121,18 @@ object GeminiDirectRestClient {
     internal const val DEFAULT_MAX_CASCADE_MODELS = 3
     private const val MAX_TOTAL_INLINE_BYTES = 18L * 1024L * 1024L
 
-    private val httpWorkerExecutor = Executors.newCachedThreadPool { r ->
-        Thread(r, "GeminiHttpWorker").apply { isDaemon = true }
+    private val httpWorkerExecutor = java.util.concurrent.ThreadPoolExecutor(
+        4,
+        12,
+        30L,
+        java.util.concurrent.TimeUnit.SECONDS,
+        java.util.concurrent.LinkedBlockingQueue(64),
+        java.util.concurrent.ThreadFactory { r ->
+            Thread(r, "GeminiHttpWorker").apply { isDaemon = true }
+        },
+        java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy()
+    ).apply {
+        allowCoreThreadTimeOut(true)
     }
 
     private val httpCleanupScheduler: ScheduledExecutorService = Executors.newScheduledThreadPool(2) { r ->
@@ -215,13 +228,13 @@ object GeminiDirectRestClient {
     ) {
         val trimmed = cleanKey.trim()
         if (trimmed.isEmpty()) return
-        keyCooldownUntilByHash[trimmed.hashCode()] = nowMs + cooldownMs.coerceAtLeast(5_000L)
+        keyCooldownUntilByHash[apiKeyFingerprint(trimmed)] = nowMs + cooldownMs.coerceAtLeast(5_000L)
     }
 
     internal fun markKeyHealthy(cleanKey: String) {
         val trimmed = cleanKey.trim()
         if (trimmed.isEmpty()) return
-        keyCooldownUntilByHash.remove(trimmed.hashCode())
+        keyCooldownUntilByHash.remove(apiKeyFingerprint(trimmed))
     }
 
     internal fun clearKeyCooldowns() {
@@ -240,7 +253,7 @@ object GeminiDirectRestClient {
         val ready = mutableListOf<String>()
         val cooling = mutableListOf<Pair<String, Long>>()
         for (key in keys) {
-            val hash = key.hashCode()
+            val hash = apiKeyFingerprint(key)
             val until = keyCooldownUntilByHash[hash]
             if (until == null || nowMs >= until) {
                 if (until != null) keyCooldownUntilByHash.remove(hash, until)
@@ -257,7 +270,7 @@ object GeminiDirectRestClient {
         if (keys.isEmpty()) return emptyList()
         val now = System.currentTimeMillis()
         return keys.flatMap { key ->
-            val entry = cachedLiveModelsByKeyHash[key.hashCode()]
+            val entry = cachedLiveModelsByKeyHash[apiKeyFingerprint(key)]
             if (entry != null && now - entry.cachedAtMs <= MODEL_DISCOVERY_TTL_MS) entry.models else emptyList()
         }.distinct()
     }
@@ -275,11 +288,11 @@ object GeminiDirectRestClient {
     fun getResolvedEndpointMode(apiKey: String): ApiEndpointMode {
         val primary = parseApiKeys(apiKey).firstOrNull().orEmpty()
         if (primary.isEmpty()) return ApiEndpointMode.GOOGLE_AI_STUDIO
-        return cachedEndpointModeByKeyHash[primary.hashCode()] ?: ApiEndpointMode.GOOGLE_AI_STUDIO
+        return cachedEndpointModeByKeyHash[apiKeyFingerprint(primary)] ?: ApiEndpointMode.GOOGLE_AI_STUDIO
     }
 
     internal fun setResolvedEndpointModeForTesting(apiKey: String, mode: ApiEndpointMode?) {
-        val hash = apiKey.trim().hashCode()
+        val hash = apiKeyFingerprint(apiKey)
         if (mode == null) cachedEndpointModeByKeyHash.remove(hash)
         else cachedEndpointModeByKeyHash[hash] = mode
     }
@@ -318,7 +331,7 @@ object GeminiDirectRestClient {
         } else {
             val studioUrl = "$GEMINI_BASE_URL/models/$modelId:$action$querySuffix"
             // For untested AQ. keys, Google AI Studio is ALWAYS primary; Vertex Express is only a secondary fallback on 401/403
-            if (hasAqKeyPrefix(cleanKey) && cachedEndpointModeByKeyHash[cleanKey.hashCode()] == null) {
+            if (hasAqKeyPrefix(cleanKey) && cachedEndpointModeByKeyHash[apiKeyFingerprint(cleanKey)] == null) {
                 val v1 = "$VERTEX_EXPRESS_V1_BASE/models/$modelId:$action$querySuffix"
                 val v1beta1 = "$VERTEX_EXPRESS_V1BETA1_BASE/models/$modelId:$action$querySuffix"
                 if (preferBetaForVertex) listOf(studioUrl, v1beta1, v1) else listOf(studioUrl, v1, v1beta1)
@@ -332,7 +345,7 @@ object GeminiDirectRestClient {
 
     private fun recordEndpointModeFromUrl(cleanKey: String, endpointUrl: String) {
         if (baseUrlOverrideForTesting != null) return
-        cachedEndpointModeByKeyHash[cleanKey.hashCode()] = if (isVertexUrl(endpointUrl)) {
+        cachedEndpointModeByKeyHash[apiKeyFingerprint(cleanKey)] = if (isVertexUrl(endpointUrl)) {
             ApiEndpointMode.VERTEX_EXPRESS
         } else {
             ApiEndpointMode.GOOGLE_AI_STUDIO
@@ -371,7 +384,7 @@ object GeminiDirectRestClient {
     }
 
     private suspend fun testSingleApiKey(cleanKey: String): Result<List<String>> {
-        val keyHash = cleanKey.hashCode()
+        val keyHash = apiKeyFingerprint(cleanKey)
         var conn: HttpURLConnection? = null
         var studioFailure: Throwable? = null
         var studioStatusCode: Int? = null
@@ -503,8 +516,9 @@ object GeminiDirectRestClient {
                     val body = readStreamText(if (code in 200..299) conn.inputStream else conn.errorStream)
                     if (code in 200..299) {
                         val verifiedList = (listOf(modelId) + probeOrder.filterNot { it.equals(modelId, ignoreCase = true) })
-                        cachedEndpointModeByKeyHash[cleanKey.hashCode()] = ApiEndpointMode.VERTEX_EXPRESS
-                        cachedLiveModelsByKeyHash[cleanKey.hashCode()] = CachedModelList(verifiedList, System.currentTimeMillis())
+                        val keyHash = apiKeyFingerprint(cleanKey)
+                        cachedEndpointModeByKeyHash[keyHash] = ApiEndpointMode.VERTEX_EXPRESS
+                        cachedLiveModelsByKeyHash[keyHash] = CachedModelList(verifiedList, System.currentTimeMillis())
                         return Result.success(verifiedList)
                     }
                     val errMsg = parseErrorMessage(body, code)
@@ -600,7 +614,8 @@ object GeminiDirectRestClient {
         if (cleanKey.isEmpty() || getResolvedEndpointMode(cleanKey) == ApiEndpointMode.VERTEX_EXPRESS) {
             return emptyList()
         }
-        cachedEmbeddingModelsByKeyHash[cleanKey.hashCode()]?.let { return it }
+        val keyHash = apiKeyFingerprint(cleanKey)
+        cachedEmbeddingModelsByKeyHash[keyHash]?.let { return it }
         var conn: HttpURLConnection? = null
         return try {
             val url = URL("$GEMINI_BASE_URL/models?pageSize=100")
@@ -616,11 +631,11 @@ object GeminiDirectRestClient {
                 val body = readStreamText(conn.inputStream)
                 val genModels = parseGenerateContentModelList(body)
                 if (genModels.isNotEmpty()) {
-                    cachedLiveModelsByKeyHash[cleanKey.hashCode()] = CachedModelList(genModels, System.currentTimeMillis())
-                    discoveryFailedUntilByKeyHash.remove(cleanKey.hashCode())
+                    cachedLiveModelsByKeyHash[keyHash] = CachedModelList(genModels, System.currentTimeMillis())
+                    discoveryFailedUntilByKeyHash.remove(keyHash)
                 }
                 val embModels = parseEmbeddingModelList(body)
-                cachedEmbeddingModelsByKeyHash[cleanKey.hashCode()] = embModels
+                cachedEmbeddingModelsByKeyHash[keyHash] = embModels
                 embModels
             } else {
                 emptyList()
@@ -729,7 +744,7 @@ object GeminiDirectRestClient {
     private fun discoverLiveModelsSync(cleanKey: String): List<String> {
         if (baseUrlOverrideForTesting != null) return emptyList()
         if (cleanKey.isEmpty() || getResolvedEndpointMode(cleanKey) == ApiEndpointMode.VERTEX_EXPRESS) return emptyList()
-        val keyHash = cleanKey.hashCode()
+        val keyHash = apiKeyFingerprint(cleanKey)
         val now = System.currentTimeMillis()
         cachedLiveModelsByKeyHash[keyHash]?.let { cached ->
             if (cached.models.isNotEmpty() && now - cached.cachedAtMs <= MODEL_DISCOVERY_TTL_MS) {
@@ -845,7 +860,7 @@ object GeminiDirectRestClient {
         primaryCandidates: List<String>
     ): List<String> {
         val now = System.currentTimeMillis()
-        val cached = cachedLiveModelsByKeyHash[cleanKey.hashCode()]
+        val cached = cachedLiveModelsByKeyHash[apiKeyFingerprint(cleanKey)]
         val liveModels = if (cached != null && cached.models.isNotEmpty() && now - cached.cachedAtMs <= MODEL_DISCOVERY_TTL_MS) {
             cached.models
         } else {

@@ -18,6 +18,7 @@ import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfPageAnnotation
 import com.example.domain.pdf.PdfPageRenderer
 import com.example.domain.pdf.PenToolSettings
+import com.example.ui.components.drawStickyNoteOnAndroidCanvas
 import com.example.ui.components.drawTextNoteOnAndroidCanvas
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -114,6 +115,26 @@ class PdfAnnotationRepository(
                     pdfFileId = annotation.pdfFileId,
                     command = UndoableAnnotationCommand.AddAnnotation(annotation)
                 )
+            }
+        }
+    }
+
+    suspend fun updateAnnotation(annotation: PdfPageAnnotation, recordUndo: Boolean = true) {
+        if (annotation.tool == PdfAnnotationTool.LASER_POINTER) return
+        withContext(Dispatchers.IO) {
+            val previous = localDao.getAnnotationById(annotation.id)?.toDomainModel()
+            val updated = annotation.copy(updatedAtMillis = System.currentTimeMillis())
+            localDao.upsertAnnotation(updated.toEntity())
+            if (recordUndo) {
+                val cmd = if (previous != null) {
+                    UndoableAnnotationCommand.ReplaceAnnotations(
+                        oldAnnotations = listOf(previous),
+                        newAnnotations = listOf(updated)
+                    )
+                } else {
+                    UndoableAnnotationCommand.AddAnnotation(updated)
+                }
+                pushUndoCommand(pdfFileId = updated.pdfFileId, command = cmd)
             }
         }
     }
@@ -362,6 +383,20 @@ class PdfAnnotationRepository(
                 }
             }
 
+            if (annotation.isStickyNote) {
+                drawStickyNoteOnAndroidCanvas(
+                    canvas = canvas,
+                    title = annotation.noteTitle,
+                    text = annotation.textOverlay.ifBlank { annotation.anchoredText },
+                    anchor = pts.first(),
+                    colorArgb = rawArgb,
+                    canvasW = widthPx,
+                    canvasH = heightPx,
+                    paint = paint
+                )
+                continue
+            }
+
             if (annotation.textOverlay.isNotBlank()) {
                 drawTextNoteOnAndroidCanvas(
                     canvas = canvas,
@@ -375,17 +410,34 @@ class PdfAnnotationRepository(
                 continue
             }
 
-            if (annotation.isUnderlineMarkup && pts.size >= 2) {
-                val first = pts.first()
-                val last = pts.last()
-                val y = ((first.y + last.y) * 0.5f) * heightPx
-                canvas.drawLine(
-                    first.x * widthPx,
-                    y,
-                    last.x * widthPx,
-                    y,
-                    paint.apply { strokeWidth = max(2.5f, strokePx * 0.45f) }
-                )
+            if (annotation.isMultiSegmentLineMarkup) {
+                if (annotation.isAnchoredHighlightMarkup) {
+                    paint.alpha = (annotation.opacity.coerceIn(0.16f, 0.45f) * 255f).toInt().coerceIn(30, 140)
+                    paint.strokeWidth = (annotation.strokeWidthNormalized * heightPx).coerceIn(10f, 64f)
+                    paint.strokeCap = Paint.Cap.BUTT
+                    paint.strokeJoin = Paint.Join.BEVEL
+                    paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DARKEN)
+                    var i = 0
+                    while (i + 1 < pts.size) {
+                        val p0 = pts[i]
+                        val p1 = pts[i + 1]
+                        val y = ((p0.y + p1.y) * 0.5f) * heightPx
+                        canvas.drawLine(p0.x * widthPx, y, p1.x * widthPx, y, paint)
+                        i += 2
+                    }
+                    paint.xfermode = null
+                } else {
+                    paint.alpha = 235
+                    paint.strokeWidth = max(2.5f, strokePx * 0.45f)
+                    var i = 0
+                    while (i + 1 < pts.size) {
+                        val p0 = pts[i]
+                        val p1 = pts[i + 1]
+                        val y = ((p0.y + p1.y) * 0.5f) * heightPx
+                        canvas.drawLine(p0.x * widthPx, y, p1.x * widthPx, y, paint)
+                        i += 2
+                    }
+                }
                 continue
             }
 
@@ -561,6 +613,10 @@ fun PdfPageAnnotation.toEntity(): PdfAnnotationEntity {
         opacity = opacity,
         pointsJson = PdfAnnotationRepository.encodePointsToJson(points),
         isUnderlineMarkup = isUnderlineMarkup,
+        isStrikethroughMarkup = isStrikethroughMarkup,
+        isStickyNote = isStickyNote,
+        noteTitle = noteTitle,
+        anchoredText = anchoredText,
         textSnippet = textOverlay,
         createdAtMillis = createdAtMillis,
         updatedAtMillis = updatedAtMillis
@@ -570,7 +626,7 @@ fun PdfPageAnnotation.toEntity(): PdfAnnotationEntity {
 fun PdfAnnotationEntity.toDomainModel(): PdfPageAnnotation? {
     val parsedTool = runCatching { PdfAnnotationTool.valueOf(toolType) }.getOrNull() ?: return null
     val pts = PdfAnnotationRepository.decodePointsFromJson(pointsJson)
-    if (pts.isEmpty() && textSnippet.isBlank()) return null
+    if (pts.isEmpty() && textSnippet.isBlank() && !isStickyNote) return null
     return PdfPageAnnotation(
         id = id,
         subjectId = subjectId,
@@ -582,8 +638,12 @@ fun PdfAnnotationEntity.toDomainModel(): PdfPageAnnotation? {
         opacity = opacity,
         pressureSensitive = parsedTool.supportsPressure,
         points = pts,
-        textOverlay = textSnippet,
         isUnderlineMarkup = isUnderlineMarkup,
+        isStrikethroughMarkup = isStrikethroughMarkup,
+        isStickyNote = isStickyNote,
+        noteTitle = noteTitle,
+        anchoredText = anchoredText,
+        textOverlay = textSnippet,
         createdAtMillis = createdAtMillis,
         updatedAtMillis = updatedAtMillis
     )

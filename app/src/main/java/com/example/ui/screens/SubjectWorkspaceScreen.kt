@@ -116,6 +116,7 @@ import com.example.domain.pdf.NotebookPaperTemplate
 import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfPageAnnotation
 import com.example.domain.pdf.PdfPageRenderer
+import com.example.domain.pdf.PdfSelectionAiAction
 import com.example.domain.pdf.PenToolSettings
 import com.example.domain.rag.PdfSourceAnchor
 import com.example.domain.voice.CloudTtsResult
@@ -189,9 +190,21 @@ fun SubjectWorkspaceScreen(
     onRenamePdf: (String, String) -> Unit,
     onReorderPdf: (String, Boolean) -> Unit,
     onDeletePdf: (PdfFileEntity) -> Unit,
-    onSelectPdf: (String, Int) -> Unit,
+    onSelectPdf: (String, Int?) -> Unit,
     onPageChange: (Int) -> Unit,
     onVisiblePageScrolled: (Int) -> Unit = onPageChange,
+    onReadingViewportChanged: (
+        documentId: String,
+        subjectId: String,
+        pageNumber: Int,
+        visiblePageNumber: Int,
+        scrollOffsetPx: Int,
+        scrollOffsetFraction: Float,
+        horizontalOffsetPx: Int,
+        zoomScale: Float,
+        immediate: Boolean
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onFlushReadingPositions: () -> Unit = {},
     onJumpToCitation: (String, Int) -> Unit,
     onNavigateToSourceAnchor: (PdfSourceAnchor) -> Unit = { anchor ->
         onJumpToCitation(anchor.documentName, anchor.pageNumber)
@@ -199,12 +212,16 @@ fun SubjectWorkspaceScreen(
     onDismissSourceHighlight: () -> Unit = {},
     onReturnToPreviousPdfPosition: () -> Unit = {},
     onAddAnnotation: (PdfPageAnnotation) -> Unit = {},
+    onUpdateAnnotation: (PdfPageAnnotation) -> Unit = {},
     onDeleteAnnotations: (List<PdfPageAnnotation>) -> Unit = {},
     onReplaceAnnotations: (List<PdfPageAnnotation>, List<PdfPageAnnotation>) -> Unit = { _, _ -> },
     onClearPageAnnotations: (Int) -> Unit = {},
     onUpdatePenToolSettings: (PenToolSettings) -> Unit = {},
     onUndoAnnotation: () -> Unit = {},
     onRedoAnnotation: () -> Unit = {},
+    onRunSelectionAiAction: (PdfSelectionAiAction, String, Int, String) -> Unit = { _, _, _, _ -> },
+    onDismissSelectionAiResult: () -> Unit = {},
+    onSaveExtractedSelectionNote: (String, Int, String) -> Unit = { _, _, _ -> },
     onExportAnnotatedPdf: () -> Unit = {},
     onSelectScopeFile: (String?) -> Unit,
     onToggleStudyTopicSelection: (String) -> Unit = {},
@@ -407,6 +424,14 @@ fun SubjectWorkspaceScreen(
             isExportingAnnotatedPdf = workspace.isExportingAnnotatedPdf,
             activeSourceHighlight = workspace.activeSourceHighlight,
             previousReadingPosition = workspace.previousReadingPosition,
+            activeReadingPosition = workspace.activeReadingPosition,
+            readingPositionRestoreNonce = workspace.readingPositionRestoreNonce,
+            selectionAiAction = workspace.selectionAiAction,
+            selectionAiSelectedText = workspace.selectionAiSelectedText,
+            selectionAiPageNumber = workspace.selectionAiPageNumber,
+            selectionAiResult = workspace.selectionAiResult,
+            isRunningSelectionAi = workspace.isRunningSelectionAi,
+            selectionAiError = workspace.selectionAiError,
             onPreviousPage = {
                 val prev = (workspace.currentPageNumber - 1).coerceAtLeast(1)
                 onPageChange(prev)
@@ -417,10 +442,13 @@ fun SubjectWorkspaceScreen(
             },
             onSelectPage = onPageChange,
             onVisiblePageScrolled = onVisiblePageScrolled,
+            onReadingViewportChanged = onReadingViewportChanged,
+            onFlushReadingPositions = onFlushReadingPositions,
             onExplainThisPage = handleExplainVisiblePage,
             onExplainSelectedSnippet = handleExplainSnippet,
             onAnalyzePageOcr = onRunPageOcr,
             onAddAnnotation = onAddAnnotation,
+            onUpdateAnnotation = onUpdateAnnotation,
             onDeleteAnnotations = onDeleteAnnotations,
             onReplaceAnnotations = onReplaceAnnotations,
             onClearPageAnnotations = onClearPageAnnotations,
@@ -428,6 +456,9 @@ fun SubjectWorkspaceScreen(
             onUpdateHandwritingSettings = onUpdateHandwritingSettings,
             onUndoAnnotation = onUndoAnnotation,
             onRedoAnnotation = onRedoAnnotation,
+            onRunSelectionAiAction = onRunSelectionAiAction,
+            onDismissSelectionAiResult = onDismissSelectionAiResult,
+            onSaveExtractedSelectionNote = onSaveExtractedSelectionNote,
             onExportAnnotatedPdf = onExportAnnotatedPdf,
             onDismissSourceHighlight = onDismissSourceHighlight,
             onReturnToPreviousPosition = onReturnToPreviousPdfPosition,
@@ -665,7 +696,7 @@ fun SubjectWorkspaceScreen(
                                 onAddPagesIncrementallyToKnowledgeBase(docId, missingPages, false)
                             },
                             deepTeachingReaderActions = deepTeachingReaderActions,
-                            onSelectPdfFile = { fileId -> onSelectPdf(fileId, 1) },
+                            onSelectPdfFile = { fileId -> onSelectPdf(fileId, null) },
                             onSelectExplanationVersion = onSelectExplanationVersion,
                             onReexplainTopic = onReexplainTopic
                         )
@@ -1061,8 +1092,7 @@ fun SubjectWorkspaceScreen(
                                 language = language,
                                 onToggleSidebar = { showFilesSidebar = !showFilesSidebar },
                                 onSelectFile = { fileId ->
-                                    val targetFile = pdfFiles.firstOrNull { it.id == fileId }
-                                    onSelectPdf(fileId, targetFile?.lastReadPage?.coerceAtLeast(1) ?: 1)
+                                    onSelectPdf(fileId, null)
                                 }
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
@@ -1153,7 +1183,7 @@ fun SubjectWorkspaceScreen(
                                 pdfFiles = pdfFiles,
                                 selectedFileId = selectedPdf?.id,
                                 knowledgeBase = knowledgeBase,
-                                onSelectPdf = { onSelectPdf(it.id, it.lastReadPage.coerceAtLeast(1)) },
+                                onSelectPdf = { onSelectPdf(it.id, null) },
                                 onRenamePdf = { pdfToRename = it },
                                 onReplacePdf = onReplacePdf,
                                 onReorderPdf = onReorderPdf,
@@ -1194,7 +1224,7 @@ fun SubjectWorkspaceScreen(
                             strings = strings,
                             pdfFiles = pdfFiles,
                             selectedFileId = selectedPdf?.id,
-                            onSelectPdf = { onSelectPdf(it.id, it.lastReadPage.coerceAtLeast(1)) },
+                            onSelectPdf = { onSelectPdf(it.id, null) },
                             onRenamePdf = { pdfToRename = it },
                             onReplacePdf = onReplacePdf,
                             onReorderPdf = onReorderPdf,

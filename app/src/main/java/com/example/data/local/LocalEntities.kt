@@ -115,8 +115,31 @@ data class PdfAnnotationEntity(
     val opacity: Float,
     val pointsJson: String,
     val isUnderlineMarkup: Boolean = false,
+    val isStrikethroughMarkup: Boolean = false,
+    val isStickyNote: Boolean = false,
+    val noteTitle: String = "",
+    val anchoredText: String = "",
     val textSnippet: String = "",
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "pdf_reading_positions",
+    indices = [
+        Index(value = ["subjectId"]),
+        Index(value = ["lastOpenedAtMillis"])
+    ]
+)
+data class PdfReadingPositionEntity(
+    @PrimaryKey val documentId: String,
+    val subjectId: String,
+    val pageNumber: Int = 1,
+    val visiblePageNumber: Int = 1,
+    val scrollOffsetPx: Int = 0,
+    val scrollOffsetFraction: Float = 0f,
+    val horizontalOffsetPx: Int = 0,
+    val zoomScale: Float = 1f,
+    val lastOpenedAtMillis: Long = System.currentTimeMillis()
 )
 

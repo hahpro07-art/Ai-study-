@@ -250,7 +250,9 @@ enum class EraserBehaviorMode(val arLabel: String, val enLabel: String) {
 
 enum class MarkupSubTool(val arLabel: String, val enLabel: String) {
     TEXT_HIGHLIGHT("تظليل نص", "Highlight Text"),
-    TEXT_UNDERLINE("تسطير نص", "Underline Text");
+    TEXT_UNDERLINE("تسطير نص", "Underline Text"),
+    TEXT_STRIKETHROUGH("يتوسطه خط", "Strikethrough"),
+    STICKY_NOTE("ملاحظة لاصقة", "Sticky Note");
 
     val titleAr: String get() = arLabel
     val titleEn: String get() = enLabel
@@ -441,6 +443,10 @@ data class PdfPageAnnotation(
     val pressureSensitive: Boolean = tool.supportsPressure,
     val points: List<NormalizedStrokePoint> = emptyList(),
     val isUnderlineMarkup: Boolean = false,
+    val isStrikethroughMarkup: Boolean = false,
+    val isStickyNote: Boolean = false,
+    val noteTitle: String = "",
+    val anchoredText: String = "",
     val textOverlay: String = "",
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis()
@@ -456,6 +462,10 @@ data class PdfPageAnnotation(
         opacity: Float,
         points: List<NormalizedStrokePoint>,
         isUnderlineMarkup: Boolean = false,
+        isStrikethroughMarkup: Boolean = false,
+        isStickyNote: Boolean = false,
+        noteTitle: String = "",
+        anchoredText: String = "",
         textSnippet: String = "",
         createdAtMillis: Long = System.currentTimeMillis(),
         updatedAtMillis: Long = System.currentTimeMillis()
@@ -471,6 +481,10 @@ data class PdfPageAnnotation(
         pressureSensitive = toolType.supportsPressure,
         points = points,
         isUnderlineMarkup = isUnderlineMarkup,
+        isStrikethroughMarkup = isStrikethroughMarkup,
+        isStickyNote = isStickyNote,
+        noteTitle = noteTitle,
+        anchoredText = anchoredText,
         textOverlay = textSnippet,
         createdAtMillis = createdAtMillis,
         updatedAtMillis = updatedAtMillis
@@ -482,11 +496,33 @@ data class PdfPageAnnotation(
     val textSnippet: String
         get() = textOverlay
 
+    val isAnchoredHighlightMarkup: Boolean
+        get() = tool == PdfAnnotationTool.HIGHLIGHTER &&
+            !isUnderlineMarkup &&
+            !isStrikethroughMarkup &&
+            !isStickyNote &&
+            textOverlay.isBlank() &&
+            anchoredText.isNotBlank() &&
+            points.size >= 2
+
+    val isMultiSegmentLineMarkup: Boolean
+        get() = points.size >= 2 &&
+            points.size % 2 == 0 &&
+            (isUnderlineMarkup || isStrikethroughMarkup || isAnchoredHighlightMarkup)
+
     val boundingBox: NormalizedPdfRect
         get() = computeBoundingBox()
 
     fun computeBoundingBox(): NormalizedPdfRect {
         if (points.isEmpty()) return NormalizedPdfRect(0f, 0f, 0.02f, 0.02f)
+        if (isStickyNote || textOverlay.isNotBlank()) {
+            val p = points.first()
+            val w = if (isStickyNote) 0.075f else 0.24f
+            val h = if (isStickyNote) 0.058f else 0.09f
+            val x = (p.x - w * 0.2f).coerceIn(0f, 1f - w)
+            val y = (p.y - h * 0.2f).coerceIn(0f, 1f - h)
+            return NormalizedPdfRect(x, y, w, h)
+        }
         var minX = 1f
         var minY = 1f
         var maxX = 0f
@@ -651,6 +687,36 @@ data class LassoSelectionState(
  */
 object PdfAnnotationGeometry {
 
+    fun hitTestTapAnnotation(
+        annotations: List<PdfPageAnnotation>,
+        tapX: Float,
+        tapY: Float
+    ): PdfPageAnnotation? {
+        val pt = NormalizedStrokePoint(tapX.coerceIn(0f, 1f), tapY.coerceIn(0f, 1f))
+        // Prioritize sticky notes and text notes first (top-most first)
+        for (i in annotations.indices.reversed()) {
+            val ann = annotations[i]
+            if (ann.isStickyNote || ann.textOverlay.isNotBlank()) {
+                val box = ann.computeBoundingBox()
+                val padX = 0.018f
+                val padY = 0.016f
+                if (pt.x in (box.x - padX)..(box.x + box.width + padX) &&
+                    pt.y in (box.y - padY)..(box.y + box.height + padY)
+                ) {
+                    return ann
+                }
+            }
+        }
+        // Then text markups (highlight / underline / strikethrough)
+        for (i in annotations.indices.reversed()) {
+            val ann = annotations[i]
+            if (ann.isMultiSegmentLineMarkup && hitsStroke(ann, pt, eraserRadiusNorm = 0.018f)) {
+                return ann
+            }
+        }
+        return null
+    }
+
     fun hitTestStroke(
         annotation: PdfPageAnnotation,
         testX: Float,
@@ -670,9 +736,24 @@ object PdfAnnotationGeometry {
         eraserPoint: NormalizedStrokePoint,
         eraserRadiusNorm: Float = 0.026f
     ): Boolean {
-        val threshold = eraserRadiusNorm + annotation.strokeWidthNormalized * 0.5f
         val pts = annotation.points
         if (pts.isEmpty()) return false
+        if (annotation.isStickyNote || annotation.textOverlay.isNotBlank()) {
+            val box = annotation.computeBoundingBox()
+            return eraserPoint.x in (box.x - eraserRadiusNorm)..(box.x + box.width + eraserRadiusNorm) &&
+                eraserPoint.y in (box.y - eraserRadiusNorm)..(box.y + box.height + eraserRadiusNorm)
+        }
+        val threshold = eraserRadiusNorm + annotation.strokeWidthNormalized * 0.55f
+        if (annotation.isMultiSegmentLineMarkup) {
+            var i = 0
+            while (i + 1 < pts.size) {
+                if (distancePointToSegment(eraserPoint, pts[i], pts[i + 1]) <= threshold) {
+                    return true
+                }
+                i += 2
+            }
+            return false
+        }
         if (pts.size == 1) {
             return hypot(pts[0].x - eraserPoint.x, pts[0].y - eraserPoint.y) <= threshold
         }
@@ -708,6 +789,10 @@ object PdfAnnotationGeometry {
         eraserRadiusNorm: Float = 0.022f
     ): List<PdfPageAnnotation> {
         if (eraserPoints.isEmpty() || annotation.points.isEmpty()) return listOf(annotation)
+        if (annotation.isStickyNote || annotation.textOverlay.isNotBlank() || annotation.isMultiSegmentLineMarkup) {
+            val hit = eraserPoints.any { ep -> hitsStroke(annotation, ep, eraserRadiusNorm) }
+            return if (hit) emptyList() else listOf(annotation)
+        }
         val threshold = (eraserRadiusNorm + annotation.strokeWidthNormalized * 0.45f).coerceAtLeast(0.012f)
 
         // Subdivide long segments first so erasing through the middle of a straight line splits cleanly

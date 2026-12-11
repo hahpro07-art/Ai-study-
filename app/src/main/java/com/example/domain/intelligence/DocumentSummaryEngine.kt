@@ -94,7 +94,8 @@ class DocumentSummaryEngine(
                 cached.workflowType == WORKFLOW_DOCUMENT_SUMMARY &&
                 cached.fullMarkdown.isNotBlank() &&
                 cached.modelUsed.isNotBlank() &&
-                (cached.materialHash == summaryHash || cached.languageCode == language.code)
+                cached.materialHash == summaryHash &&
+                cached.languageCode == language.code
             ) {
                 return cached
             }
@@ -194,14 +195,35 @@ class DocumentSummaryEngine(
         }
 
         currentCoroutineContext().ensureActive()
+        val totalPagesCount = pdfFile.pageCount.coerceAtLeast(coveredPages.size).coerceAtLeast(1)
+        val pendingOcrPages = docPages
+            .filter { DocumentStructureExtractor.pageNeedsVisionOcr(it) }
+            .map { it.pageNumber }
+            .distinct()
+            .sorted()
+        val unprocessedPages = (1..totalPagesCount)
+            .filter { it !in coveredPages }
+        val completedBlocks = blocks.filter { it.extractionStatus == BlockExtractionStatus.COMPLETED }
+        val hasTables = completedBlocks.any { it.blockType == DocumentBlockType.TABLE }
+        val hasEquations = completedBlocks.any { it.blockType == DocumentBlockType.EQUATION }
+        val hasFigures = completedBlocks.any {
+            it.blockType == DocumentBlockType.FIGURE || it.blockType == DocumentBlockType.CAPTION
+        } || docPages.any { it.hasDiagramOrImage }
+
         val finalMarkdown = aiService.generateComprehensiveDocumentSummary(
             documentName = pdfFile.displayName,
-            totalPages = pdfFile.pageCount.coerceAtLeast(coveredPages.size),
+            totalPages = totalPagesCount,
             knowledgeMapBlueprint = knowledgeMapBlueprint,
             documentSourceMaterial = synthesisMaterial,
             language = language,
             userSelectedModel = userSelectedModel,
             regenerationReason = regenerationReason,
+            coveredPageNumbers = coveredPages,
+            unprocessedPageNumbers = unprocessedPages,
+            ocrPendingPageNumbers = pendingOcrPages,
+            hasTables = hasTables,
+            hasEquations = hasEquations,
+            hasFigures = hasFigures,
             auditContext = AiCallAuditContext(
                 documentId = pdfFile.id,
                 documentFingerprint = pdfFile.contentHash.ifBlank { pdfFile.id },
@@ -219,15 +241,9 @@ class DocumentSummaryEngine(
             )
         }
 
-        val completedBlockIds = blocks
-            .filter { it.extractionStatus == BlockExtractionStatus.COMPLETED }
+        val completedBlockIds = completedBlocks
             .map { it.blockId }
             .distinct()
-        val pendingOcrPages = docPages
-            .filter { DocumentStructureExtractor.pageNeedsVisionOcr(it) }
-            .map { it.pageNumber }
-            .distinct()
-            .sorted()
 
         return persistSummaryAtomically(
             pdfFile = pdfFile,
@@ -237,6 +253,9 @@ class DocumentSummaryEngine(
             coveredPages = coveredPages,
             completedBlockIds = completedBlockIds,
             pendingOcrPages = pendingOcrPages,
+            unprocessedPages = unprocessedPages,
+            hasTables = hasTables,
+            hasEquations = hasEquations,
             materialHash = summaryHash,
             regenerationReason = regenerationReason.trim()
         )
@@ -354,8 +373,8 @@ class DocumentSummaryEngine(
         val mergedCoveredPages = (
             DocumentStructureExtractor.parseJsonIntList(existing.sourcePageNumbersJson) + cleanAffected
             ).distinct().sorted()
-        val completedBlockIds = blocks
-            .filter { it.extractionStatus == BlockExtractionStatus.COMPLETED }
+        val completedBlocks = blocks.filter { it.extractionStatus == BlockExtractionStatus.COMPLETED }
+        val completedBlockIds = completedBlocks
             .map { it.blockId }
             .distinct()
         val pendingOcrPages = docPages
@@ -363,6 +382,10 @@ class DocumentSummaryEngine(
             .map { it.pageNumber }
             .distinct()
             .sorted()
+        val totalPagesCount = pdfFile.pageCount.coerceAtLeast(mergedCoveredPages.size).coerceAtLeast(1)
+        val unprocessedPages = (1..totalPagesCount).filter { it !in mergedCoveredPages }
+        val hasTables = completedBlocks.any { it.blockType == DocumentBlockType.TABLE }
+        val hasEquations = completedBlocks.any { it.blockType == DocumentBlockType.EQUATION }
         val newHash = computeDocumentSummaryHash(
             pdfFile = pdfFile,
             pages = docPages,
@@ -383,6 +406,9 @@ class DocumentSummaryEngine(
             coveredPages = mergedCoveredPages,
             completedBlockIds = completedBlockIds,
             pendingOcrPages = pendingOcrPages,
+            unprocessedPages = unprocessedPages,
+            hasTables = hasTables,
+            hasEquations = hasEquations,
             materialHash = newHash,
             regenerationReason = updateReason
         )
@@ -396,6 +422,9 @@ class DocumentSummaryEngine(
         coveredPages: List<Int>,
         completedBlockIds: List<String>,
         pendingOcrPages: List<Int>,
+        unprocessedPages: List<Int>,
+        hasTables: Boolean,
+        hasEquations: Boolean,
         materialHash: String,
         regenerationReason: String
     ): TopicExplanationEntity {
@@ -440,23 +469,28 @@ class DocumentSummaryEngine(
         val totalVersionsCount = dao.getVersionCountForExplanation(explanationId) + 1
 
         val totalPageCount = pdfFile.pageCount.coerceAtLeast(coveredPages.size).coerceAtLeast(1)
-        val coveragePct = ((coveredPages.size * 100) / totalPageCount).coerceIn(0, 100)
-        val uncoveredReasons = if (pendingOcrPages.isNotEmpty()) {
-            listOf(
-                if (language == AppLanguage.AR) {
-                    "صفحات تحتوي على صور/مسح ضوئي قد تحتاج OCR لإثراء الملخص: ${pendingOcrPages.joinToString(", ")}"
-                } else {
-                    "Scanned/diagram pages that may benefit from Vision OCR: ${pendingOcrPages.joinToString(", ")}"
-                }
-            )
-        } else {
-            emptyList()
-        }
+        val verification = DocumentSummaryVerifier.verifyAndSanitize(
+            rawMarkdown = markdown,
+            documentName = pdfFile.displayName,
+            totalPages = totalPageCount,
+            coveredPages = coveredPages,
+            ocrPendingPages = pendingOcrPages,
+            unprocessedPages = unprocessedPages,
+            language = language,
+            hasTables = hasTables,
+            hasEquations = hasEquations
+        )
+        val verifiedMarkdown = verification.sanitizedMarkdown.ifBlank { markdown }
+        val coveragePct = verification.verifiedCoveragePercent
+        val uncoveredReasons = buildList {
+            verification.incompletePagesWarning?.let { add(it) }
+            addAll(verification.warnings)
+        }.distinct()
 
         val sectionsJson = encodeSummarySectionsJson(
             title = summaryTitle,
             coveredPages = coveredPages,
-            markdown = markdown,
+            markdown = verifiedMarkdown,
             coveredBlockIds = completedBlockIds
         )
         val encodedPages = DocumentStructureExtractor.encodeIntList(coveredPages)
@@ -474,7 +508,7 @@ class DocumentSummaryEngine(
             materialHash = materialHash,
             languageCode = language.code,
             title = summaryTitle,
-            fullMarkdown = markdown,
+            fullMarkdown = verifiedMarkdown,
             sectionsJson = sectionsJson,
             sourcePageNumbersJson = encodedPages,
             retrievedBlockIdsJson = encodedBlocks,
@@ -499,7 +533,7 @@ class DocumentSummaryEngine(
             workflowType = WORKFLOW_DOCUMENT_SUMMARY,
             versionNumber = nextVersionNumber,
             languageCode = language.code,
-            fullMarkdown = markdown,
+            fullMarkdown = verifiedMarkdown,
             sectionsJson = sectionsJson,
             sourcePageNumbersJson = encodedPages,
             retrievedBlockIdsJson = encodedBlocks,
@@ -522,6 +556,7 @@ class DocumentSummaryEngine(
 
     companion object {
         const val WORKFLOW_DOCUMENT_SUMMARY = "DOCUMENT_SUMMARY"
+        const val SUMMARY_ENGINE_VERSION = 2
 
         private const val SINGLE_PROMPT_MAX_SOURCE_CHARS = 24_000
         private const val SINGLE_PROMPT_MAX_PAGES = 20
@@ -589,7 +624,7 @@ class DocumentSummaryEngine(
                 .sortedBy { it.topicId }
                 .joinToString(",") { "${it.topicId}:${it.pageNumbersJson.hashCode()}:${it.summary.hashCode()}" }
             return TokenEstimator.shortSha256(
-                "DOC_SUMMARY|v${ProcessingPipelineVersion.CURRENT}|${language.code}|$baseMaterialHash|$topicSignature"
+                "DOC_SUMMARY|engine=$SUMMARY_ENGINE_VERSION|v${ProcessingPipelineVersion.CURRENT}|${language.code}|$baseMaterialHash|$topicSignature"
             )
         }
 
@@ -606,16 +641,31 @@ class DocumentSummaryEngine(
                 .sorted()
             val pageByNum = pages.associateBy { it.pageNumber }
             return pageNumbers.mapNotNull { pageNum ->
-                val blockText = blocksByPage[pageNum]
+                val pageBlocks = blocksByPage[pageNum]
                     ?.sortedBy { it.readingOrder }
-                    ?.joinToString("\n") { it.content.trim() }
                     .orEmpty()
+                val blockText = pageBlocks.joinToString("\n") { block ->
+                    val prefix = when (block.blockType) {
+                        DocumentBlockType.TABLE -> "[TABLE] "
+                        DocumentBlockType.EQUATION -> "[EQUATION] "
+                        DocumentBlockType.FIGURE -> "[FIGURE] "
+                        else -> ""
+                    }
+                    "$prefix${block.content.trim()}"
+                }
                 val rawPageText = pageByNum[pageNum]?.extractedText?.trim().orEmpty()
-                val bestText = if (blockText.length >= rawPageText.length * 0.75 && blockText.isNotBlank()) {
+                val baseText = if (blockText.length >= rawPageText.length * 0.75 && blockText.isNotBlank()) {
                     blockText
                 } else {
                     rawPageText.ifBlank { blockText }
                 }.trim()
+                val hasFigureMarker = pageByNum[pageNum]?.hasDiagramOrImage == true &&
+                    !baseText.contains("[FIGURE]")
+                val bestText = if (hasFigureMarker && baseText.isNotBlank()) {
+                    "$baseText\n[FIGURE] Page contains visual diagram/figure."
+                } else {
+                    baseText
+                }
                 if (bestText.length < 12) null else PageTextEntry(pageNumber = pageNum, text = bestText)
             }
         }

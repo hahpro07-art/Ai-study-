@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FormatStrikethrough
 import androidx.compose.material.icons.filled.FormatUnderlined
 import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.Highlight
@@ -400,10 +401,11 @@ fun PdfAnnotationToolbar(
                             },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = if (subTool == MarkupSubTool.TEXT_HIGHLIGHT) {
-                                        Icons.Default.Highlight
-                                    } else {
-                                        Icons.Default.FormatUnderlined
+                                    imageVector = when (subTool) {
+                                        MarkupSubTool.TEXT_HIGHLIGHT -> Icons.Default.Highlight
+                                        MarkupSubTool.TEXT_UNDERLINE -> Icons.Default.FormatUnderlined
+                                        MarkupSubTool.TEXT_STRIKETHROUGH -> Icons.Default.FormatStrikethrough
+                                        MarkupSubTool.STICKY_NOTE -> Icons.Default.StickyNote2
                                     },
                                     contentDescription = subTool.titleAr,
                                     modifier = Modifier.size(15.dp)

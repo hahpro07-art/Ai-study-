@@ -1268,7 +1268,20 @@ private fun drawAnnotationToAndroidCanvas(
     val rawArgb = annotation.colorArgb.toInt()
     val alphaInt = (annotation.opacity.coerceIn(0.08f, 1f) * 255f).roundToInt().coerceIn(18, 255)
 
-    // Render sticky Text Note annotations directly on the PDF page
+    // Render Sticky Notes or inline Text Notes directly on the PDF page
+    if (annotation.isStickyNote) {
+        drawStickyNoteOnAndroidCanvas(
+            canvas = canvas,
+            title = annotation.noteTitle,
+            text = annotation.textOverlay.ifBlank { annotation.anchoredText },
+            anchor = pts.first(),
+            colorArgb = rawArgb,
+            canvasW = canvasW,
+            canvasH = canvasH,
+            paint = paint
+        )
+        return
+    }
     if (annotation.textOverlay.isNotBlank()) {
         drawTextNoteOnAndroidCanvas(
             canvas = canvas,
@@ -1295,13 +1308,34 @@ private fun drawAnnotationToAndroidCanvas(
     paint.strokeJoin = Paint.Join.ROUND
     paint.strokeCap = Paint.Cap.ROUND
 
-    if (annotation.isUnderlineMarkup && pts.size >= 2) {
-        val first = pts.first()
-        val last = pts.last()
-        val y = ((first.y + last.y) * 0.5f) * canvasH
-        paint.alpha = 235
-        paint.strokeWidth = max(2.4f, baseWidthPx * 0.42f)
-        canvas.drawLine(first.x * canvasW, y, last.x * canvasW, y, paint)
+    if (annotation.isMultiSegmentLineMarkup) {
+        if (annotation.isAnchoredHighlightMarkup) {
+            paint.alpha = (annotation.opacity.coerceIn(0.16f, 0.45f) * 255f).roundToInt()
+            paint.strokeWidth = (annotation.strokeWidthNormalized * canvasH).coerceIn(10f, 54f)
+            paint.strokeCap = Paint.Cap.BUTT
+            paint.strokeJoin = Paint.Join.BEVEL
+            paint.xfermode = HIGHLIGHTER_XFERMODE
+            var i = 0
+            while (i + 1 < pts.size) {
+                val p0 = pts[i]
+                val p1 = pts[i + 1]
+                val y = ((p0.y + p1.y) * 0.5f) * canvasH
+                canvas.drawLine(p0.x * canvasW, y, p1.x * canvasW, y, paint)
+                i += 2
+            }
+            paint.xfermode = null
+        } else {
+            paint.alpha = 235
+            paint.strokeWidth = max(2.4f, baseWidthPx * 0.42f)
+            var i = 0
+            while (i + 1 < pts.size) {
+                val p0 = pts[i]
+                val p1 = pts[i + 1]
+                val y = ((p0.y + p1.y) * 0.5f) * canvasH
+                canvas.drawLine(p0.x * canvasW, y, p1.x * canvasW, y, paint)
+                i += 2
+            }
+        }
         return
     }
 
@@ -1466,6 +1500,68 @@ internal fun drawTextNoteOnAndroidCanvas(
     canvas.restore()
 }
 
+internal fun drawStickyNoteOnAndroidCanvas(
+    canvas: AndroidCanvas,
+    title: String,
+    text: String,
+    anchor: NormalizedStrokePoint,
+    colorArgb: Int,
+    canvasW: Float,
+    canvasH: Float,
+    paint: Paint
+) {
+    val baseDim = min(canvasW, canvasH).coerceAtLeast(1f)
+    val badgeW = (canvasW * 0.068f).coerceIn(28f, 44f)
+    val badgeH = (badgeW * 0.88f).coerceIn(24f, 40f)
+    val cx = (anchor.x * canvasW).coerceIn(badgeW * 0.5f + 4f, max(badgeW * 0.5f + 4f, canvasW - badgeW * 0.5f - 4f))
+    val cy = (anchor.y * canvasH).coerceIn(badgeH * 0.5f + 4f, max(badgeH * 0.5f + 4f, canvasH - badgeH * 0.5f - 4f))
+    val left = cx - badgeW * 0.5f
+    val top = cy - badgeH * 0.5f
+    val rect = RectF(left, top, left + badgeW, top + badgeH)
+    val cornerR = (badgeW * 0.2f).coerceIn(4f, 10f)
+
+    // Soft drop shadow
+    paint.reset()
+    paint.isAntiAlias = true
+    paint.style = Paint.Style.FILL
+    paint.color = AndroidColor.argb(42, 15, 23, 42)
+    canvas.drawRoundRect(
+        RectF(rect.left + 1.5f, rect.top + 2.5f, rect.right + 1.5f, rect.bottom + 2.5f),
+        cornerR,
+        cornerR,
+        paint
+    )
+
+    // Warm tinted note fill using accent color blended toward bright cream-amber
+    val r = ((AndroidColor.red(colorArgb) * 0.28f) + 255f * 0.72f).roundToInt().coerceIn(0, 255)
+    val g = ((AndroidColor.green(colorArgb) * 0.28f) + 247f * 0.72f).roundToInt().coerceIn(0, 255)
+    val b = ((AndroidColor.blue(colorArgb) * 0.28f) + 205f * 0.72f).roundToInt().coerceIn(0, 255)
+    paint.color = AndroidColor.argb(246, r, g, b)
+    canvas.drawRoundRect(rect, cornerR, cornerR, paint)
+
+    // Crisp colored top pin strip + border
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = max(1.6f, baseDim * 0.0028f)
+    paint.color = AndroidColor.argb(
+        225,
+        AndroidColor.red(colorArgb),
+        AndroidColor.green(colorArgb),
+        AndroidColor.blue(colorArgb)
+    )
+    canvas.drawRoundRect(rect, cornerR, cornerR, paint)
+
+    // Mini note lines inside the sticky badge
+    paint.strokeCap = Paint.Cap.ROUND
+    paint.strokeWidth = max(1.3f, badgeH * 0.08f)
+    val lineLeft = left + badgeW * 0.22f
+    val lineRight = left + badgeW * 0.78f
+    canvas.drawLine(lineLeft, top + badgeH * 0.34f, lineRight, top + badgeH * 0.34f, paint)
+    canvas.drawLine(lineLeft, top + badgeH * 0.56f, lineLeft + badgeW * 0.44f, top + badgeH * 0.56f, paint)
+    if (title.isNotBlank() || text.isNotBlank()) {
+        canvas.drawLine(lineLeft, top + badgeH * 0.76f, lineLeft + badgeW * 0.34f, top + badgeH * 0.76f, paint)
+    }
+}
+
 private fun fillPolylineAndroidPath(
     path: AndroidPath,
     points: List<NormalizedStrokePoint>,
@@ -1562,6 +1658,9 @@ private class PageVectorStrokeCache {
         sig = sig * 31L + smoothingLevel.ordinal
         sig = sig * 31L + annotation.strokeWidthNormalized.toBits()
         sig = sig * 31L + annotation.tool.ordinal
+        sig = sig * 31L + (if (annotation.isUnderlineMarkup) 1L else 0L)
+        sig = sig * 31L + (if (annotation.isStrikethroughMarkup) 2L else 0L)
+        sig = sig * 31L + (if (annotation.isAnchoredHighlightMarkup) 4L else 0L)
 
         val existing = entries[annotation.id]
         if (existing != null && existing.signature == sig) {
@@ -1573,10 +1672,7 @@ private class PageVectorStrokeCache {
         val path = existing?.path ?: Path()
         path.rewind()
 
-        if (annotation.isUnderlineMarkup && pts.size >= 2) {
-            val first = pts.first()
-            val last = pts.last()
-            val y = ((first.y + last.y) * 0.5f) * canvasH
+        if (annotation.isMultiSegmentLineMarkup) {
             return CachedVectorStroke(
                 signature = sig,
                 path = path,
@@ -1585,10 +1681,14 @@ private class PageVectorStrokeCache {
                 dotX = 0f,
                 dotY = 0f,
                 dotRadius = 0f,
-                isUnderline = true,
-                underlineStart = Offset(first.x * canvasW, y),
-                underlineEnd = Offset(last.x * canvasW, y),
-                baseWidthPx = baseWidthPx,
+                isUnderline = !annotation.isAnchoredHighlightMarkup,
+                underlineStart = Offset(pts.first().x * canvasW, pts.first().y * canvasH),
+                underlineEnd = Offset(pts[1].x * canvasW, pts[1].y * canvasH),
+                baseWidthPx = if (annotation.isAnchoredHighlightMarkup) {
+                    (annotation.strokeWidthNormalized * canvasH).coerceIn(10f, 54f)
+                } else {
+                    baseWidthPx
+                },
                 avgTilt = 0f
             ).also { entries[annotation.id] = it }
         }
@@ -1672,6 +1772,22 @@ private fun DrawScope.drawCachedCompletedPdfAnnotation(
     val pts = annotation.points
     if (pts.isEmpty()) return
 
+    if (annotation.isStickyNote) {
+        drawIntoCanvas { canvas ->
+            drawStickyNoteOnAndroidCanvas(
+                canvas = canvas.nativeCanvas,
+                title = annotation.noteTitle,
+                text = annotation.textOverlay.ifBlank { annotation.anchoredText },
+                anchor = pts.first(),
+                colorArgb = annotation.colorArgb.toInt(),
+                canvasW = canvasW,
+                canvasH = canvasH,
+                paint = SHARED_TEXT_NOTE_PAINT
+            )
+        }
+        return
+    }
+
     if (annotation.textOverlay.isNotBlank()) {
         drawIntoCanvas { canvas ->
             drawTextNoteOnAndroidCanvas(
@@ -1692,14 +1808,42 @@ private fun DrawScope.drawCachedCompletedPdfAnnotation(
         alpha = annotation.opacity.coerceIn(0.08f, 1f)
     )
 
-    if (entry.isUnderline) {
-        drawLine(
-            color = baseColor.copy(alpha = 0.92f),
-            start = entry.underlineStart,
-            end = entry.underlineEnd,
-            strokeWidth = max(2.4f, entry.baseWidthPx * 0.42f),
-            cap = StrokeCap.Round
-        )
+    if (annotation.isMultiSegmentLineMarkup) {
+        if (annotation.isAnchoredHighlightMarkup) {
+            val bandAlpha = annotation.opacity.coerceIn(0.16f, 0.45f)
+            val bandWidth = entry.baseWidthPx
+            var i = 0
+            while (i + 1 < pts.size) {
+                val p0 = pts[i]
+                val p1 = pts[i + 1]
+                val y = ((p0.y + p1.y) * 0.5f) * canvasH
+                drawLine(
+                    color = Color(annotation.colorArgb).copy(alpha = bandAlpha),
+                    start = Offset(p0.x * canvasW, y),
+                    end = Offset(p1.x * canvasW, y),
+                    strokeWidth = bandWidth,
+                    cap = StrokeCap.Butt,
+                    blendMode = BlendMode.Darken
+                )
+                i += 2
+            }
+        } else {
+            val strokeW = max(2.4f, entry.baseWidthPx * 0.42f)
+            var i = 0
+            while (i + 1 < pts.size) {
+                val p0 = pts[i]
+                val p1 = pts[i + 1]
+                val y = ((p0.y + p1.y) * 0.5f) * canvasH
+                drawLine(
+                    color = baseColor.copy(alpha = 0.92f),
+                    start = Offset(p0.x * canvasW, y),
+                    end = Offset(p1.x * canvasW, y),
+                    strokeWidth = strokeW,
+                    cap = StrokeCap.Round
+                )
+                i += 2
+            }
+        }
         return
     }
 
@@ -1788,7 +1932,22 @@ private fun DrawScope.drawLivePdfAnnotation(
 ) {
     if (pointsOverride.isEmpty()) return
 
-    // Render sticky Text Note annotations cleanly in Compose draw phase
+    // Render Sticky Notes or inline Text Notes cleanly in Compose draw phase
+    if (annotation.isStickyNote) {
+        drawIntoCanvas { canvas ->
+            drawStickyNoteOnAndroidCanvas(
+                canvas = canvas.nativeCanvas,
+                title = annotation.noteTitle,
+                text = annotation.textOverlay.ifBlank { annotation.anchoredText },
+                anchor = pointsOverride.first(),
+                colorArgb = annotation.colorArgb.toInt(),
+                canvasW = canvasW,
+                canvasH = canvasH,
+                paint = SHARED_TEXT_NOTE_PAINT
+            )
+        }
+        return
+    }
     if (annotation.textOverlay.isNotBlank()) {
         drawIntoCanvas { canvas ->
             drawTextNoteOnAndroidCanvas(
@@ -1810,17 +1969,43 @@ private fun DrawScope.drawLivePdfAnnotation(
         alpha = annotation.opacity.coerceIn(0.08f, 1f)
     )
 
-    if (annotation.isUnderlineMarkup && pointsOverride.size >= 2) {
-        val first = pointsOverride.first()
-        val last = pointsOverride.last()
-        val y = ((first.y + last.y) * 0.5f) * canvasH
-        drawLine(
-            color = baseColor.copy(alpha = 0.92f),
-            start = Offset(first.x * canvasW, y),
-            end = Offset(last.x * canvasW, y),
-            strokeWidth = max(2.4f, baseWidthPx * 0.42f),
-            cap = StrokeCap.Round
-        )
+    if (annotation.isMultiSegmentLineMarkup) {
+        val pts = pointsOverride
+        if (annotation.isAnchoredHighlightMarkup) {
+            val bandAlpha = annotation.opacity.coerceIn(0.16f, 0.45f)
+            val bandWidth = (annotation.strokeWidthNormalized * canvasH).coerceIn(10f, 54f)
+            var i = 0
+            while (i + 1 < pts.size) {
+                val p0 = pts[i]
+                val p1 = pts[i + 1]
+                val y = ((p0.y + p1.y) * 0.5f) * canvasH
+                drawLine(
+                    color = Color(annotation.colorArgb).copy(alpha = bandAlpha),
+                    start = Offset(p0.x * canvasW, y),
+                    end = Offset(p1.x * canvasW, y),
+                    strokeWidth = bandWidth,
+                    cap = StrokeCap.Butt,
+                    blendMode = BlendMode.Darken
+                )
+                i += 2
+            }
+        } else {
+            val strokeW = max(2.4f, baseWidthPx * 0.42f)
+            var i = 0
+            while (i + 1 < pts.size) {
+                val p0 = pts[i]
+                val p1 = pts[i + 1]
+                val y = ((p0.y + p1.y) * 0.5f) * canvasH
+                drawLine(
+                    color = baseColor.copy(alpha = 0.92f),
+                    start = Offset(p0.x * canvasW, y),
+                    end = Offset(p1.x * canvasW, y),
+                    strokeWidth = strokeW,
+                    cap = StrokeCap.Round
+                )
+                i += 2
+            }
+        }
         return
     }
 

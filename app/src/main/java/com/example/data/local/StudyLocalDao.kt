@@ -120,6 +120,9 @@ interface StudyLocalDao {
     @Query("SELECT * FROM pdf_annotations WHERE pdfFileId = :pdfFileId AND pageNumber = :pageNumber ORDER BY createdAtMillis ASC")
     suspend fun getAnnotationsForPage(pdfFileId: String, pageNumber: Int): List<PdfAnnotationEntity>
 
+    @Query("SELECT * FROM pdf_annotations WHERE id = :annotationId LIMIT 1")
+    suspend fun getAnnotationById(annotationId: String): PdfAnnotationEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAnnotation(annotation: PdfAnnotationEntity)
 
@@ -134,6 +137,19 @@ interface StudyLocalDao {
 
     @Query("DELETE FROM pdf_annotations WHERE pdfFileId = :pdfFileId AND pageNumber = :pageNumber")
     suspend fun deleteAnnotationsForPage(pdfFileId: String, pageNumber: Int)
+
+    // PDF Reading Positions (Independent per-document persistence)
+    @Query("SELECT * FROM pdf_reading_positions WHERE documentId = :documentId LIMIT 1")
+    suspend fun getPdfReadingPosition(documentId: String): PdfReadingPositionEntity?
+
+    @Query("SELECT * FROM pdf_reading_positions WHERE subjectId = :subjectId ORDER BY lastOpenedAtMillis DESC")
+    suspend fun getPdfReadingPositionsForSubject(subjectId: String): List<PdfReadingPositionEntity>
+
+    @Upsert
+    suspend fun upsertPdfReadingPosition(position: PdfReadingPositionEntity)
+
+    @Query("DELETE FROM pdf_reading_positions WHERE documentId = :documentId")
+    suspend fun deletePdfReadingPosition(documentId: String)
 
     // --- BACKUP & RESTORE QUERIES ---
     @Query("SELECT * FROM pdf_files ORDER BY addedAtMillis ASC")

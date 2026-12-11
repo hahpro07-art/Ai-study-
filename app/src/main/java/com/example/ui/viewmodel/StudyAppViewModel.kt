@@ -66,8 +66,11 @@ import com.example.data.local.PdfChunkEntity
 import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
 import com.example.data.local.DocumentIntelligenceDao
+import com.example.data.local.PdfReadingPositionEntity
 import com.example.data.local.PdfStorageManager
+import com.example.data.local.ReadingPositionRepository
 import com.example.data.local.StudyLocalDao
+import com.example.domain.pdf.PdfSelectionAiAction
 import com.example.data.local.TopicMasteryEntity
 import com.example.data.local.TutorConversation
 import com.example.domain.intelligence.DeepTeachingProgress
@@ -337,7 +340,15 @@ data class WorkspaceUiState(
     val isExportingAnnotatedPdf: Boolean = false,
     val selectedStudyTopicIds: Set<String> = emptySet(),
     val wholeStudyProgress: com.example.domain.intelligence.WholeStudyProgressUpdate? = null,
-    val wholeStudyPartialResumeAvailable: Boolean = false
+    val wholeStudyPartialResumeAvailable: Boolean = false,
+    val activeReadingPosition: PdfReadingPositionEntity? = null,
+    val readingPositionRestoreNonce: Long = 0L,
+    val selectionAiAction: PdfSelectionAiAction? = null,
+    val selectionAiSelectedText: String = "",
+    val selectionAiPageNumber: Int = 1,
+    val selectionAiResult: String = "",
+    val isRunningSelectionAi: Boolean = false,
+    val selectionAiError: String? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -358,6 +369,8 @@ class StudyAppViewModel(
 ) : ViewModel() {
 
     private val navStateController = com.example.domain.pdf.PdfNavigationStateController()
+    private val readingPositionRepository = ReadingPositionRepository(localDao)
+    private val readingPositionRestoreNonceCounter = java.util.concurrent.atomic.AtomicLong(0L)
 
     private val backgroundOwnerUserId: String
         get() = currentUserId?.takeIf { it.isNotBlank() } ?: "local_guest"
@@ -409,6 +422,7 @@ class StudyAppViewModel(
     private var knowledgeMapIndexingJob: Job? = null
     private var deepTopicTeachingJob: Job? = null
     private var duplicateAnalysisJob: Job? = null
+    private var selectionAiJob: Job? = null
     private val analyzedDuplicateHashes = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     val preferences: StateFlow<AppPreferences> = prefsRepo.preferencesFlow
@@ -877,6 +891,7 @@ class StudyAppViewModel(
 
     // --- SUBJECT NAVIGATION & CRUD ---
     fun openSubject(subjectId: String, initialPdfFileId: String? = null) {
+        readingPositionRepository.flushAllPendingAsync()
         _workspace.update { prev ->
             val defaultMode = StudyMode.EXPLAIN
             val key = modeStateKey(subjectId, defaultMode)
@@ -907,7 +922,7 @@ class StudyAppViewModel(
             val target = initialPdfFileId?.let { id -> files.firstOrNull { it.id == id } }
                 ?: files.firstOrNull()
             if (target != null) {
-                selectPdfFile(target.id, target.lastReadPage.coerceIn(1, target.pageCount.coerceAtLeast(1)))
+                selectPdfFile(target.id, pageNumber = null, isExplicitNavigation = true)
             }
             // Hydrate synced Knowledge Maps / Topics / Explanations from Firestore if signed in
             launch(Dispatchers.IO) {
@@ -927,6 +942,9 @@ class StudyAppViewModel(
 
     fun closeSubject() {
         val closingSubjectId = _workspace.value.activeSubjectId
+        readingPositionRepository.flushAllPendingAsync()
+        selectionAiJob?.cancel()
+        selectionAiJob = null
         autonomousObserversJob?.cancel()
         autonomousObserversJob = null
         syllabusPipelineJob?.cancel()
@@ -1438,7 +1456,7 @@ class StudyAppViewModel(
             if (_workspace.value.selectedPdfFileId == pdfFile.id) {
                 val next = remaining.firstOrNull()
                 if (next != null) {
-                    selectPdfFile(next.id, next.lastReadPage.coerceAtLeast(1))
+                    selectPdfFile(next.id, pageNumber = null, isExplicitNavigation = true)
                 } else {
                     _workspace.update {
                         it.copy(
@@ -1490,6 +1508,7 @@ class StudyAppViewModel(
 
     fun permanentlyDeletePdf(pdfFile: PdfFileEntity) {
         viewModelScope.launch {
+            readingPositionRepository.clearForDocument(pdfFile.id)
             pageRenderer.closeSession(File(pdfFile.localPath))
             storageManager.deleteLocalPdf(pdfFile.localPath)
             localDao.deletePdfFile(pdfFile.id)
@@ -1501,6 +1520,7 @@ class StudyAppViewModel(
         viewModelScope.launch {
             val trashed = localDao.getTrashedPdfFiles()
             trashed.forEach { file ->
+                readingPositionRepository.clearForDocument(file.id)
                 pageRenderer.closeSession(File(file.localPath))
                 storageManager.deleteLocalPdf(file.localPath)
                 cloudRepo.deleteDocumentAiMemory(file.id)
@@ -1514,15 +1534,48 @@ class StudyAppViewModel(
     private var lastCloudProgressSyncMs: Long = 0L
 
     // --- PDF VIEWER & PAGE RENDERING ---
-    fun selectPdfFile(pdfFileId: String, pageNumber: Int = 1, isExplicitNavigation: Boolean = true) {
+    fun selectPdfFile(
+        pdfFileId: String,
+        pageNumber: Int? = null,
+        isExplicitNavigation: Boolean = pageNumber != null
+    ) {
         selectPdfPageJob?.cancel()
         scrollPageSettleJob?.cancel()
         selectPdfPageJob = viewModelScope.launch {
+            val previousFileId = _workspace.value.selectedPdfFileId
+            if (!previousFileId.isNullOrBlank() && previousFileId != pdfFileId) {
+                readingPositionRepository.flushDocumentNow(previousFileId)
+            }
+
             val file = withContext(Dispatchers.IO) { localDao.getPdfFileById(pdfFileId) } ?: return@launch
             val totalPages = file.pageCount.coerceAtLeast(1)
-            val clampedPage = pageNumber.coerceIn(1, totalPages)
-            val format = DocumentFormat.fromStored(file.docFormat)
             val isSameFile = _workspace.value.selectedPdfFileId == pdfFileId
+
+            val savedPosition = if (pageNumber == null) {
+                readingPositionRepository.getPosition(
+                    documentId = pdfFileId,
+                    subjectId = file.subjectId,
+                    fallbackLastReadPage = file.lastReadPage,
+                    maxPageCount = totalPages
+                )
+            } else {
+                val explicitClamped = pageNumber.coerceIn(1, totalPages)
+                PdfReadingPositionEntity(
+                    documentId = pdfFileId,
+                    subjectId = file.subjectId,
+                    pageNumber = explicitClamped,
+                    visiblePageNumber = explicitClamped,
+                    scrollOffsetPx = 0,
+                    scrollOffsetFraction = 0f,
+                    horizontalOffsetPx = 0,
+                    zoomScale = 1f,
+                    lastOpenedAtMillis = System.currentTimeMillis()
+                )
+            }
+
+            val clampedPage = savedPosition.pageNumber.coerceIn(1, totalPages)
+            val format = DocumentFormat.fromStored(file.docFormat)
+            val restoreNonce = readingPositionRestoreNonceCounter.incrementAndGet()
 
             val navSnapshot = if (!isSameFile) {
                 navStateController.onDocumentOpened(
@@ -1550,8 +1603,15 @@ class StudyAppViewModel(
                     selectedPdfFileId = pdfFileId,
                     currentPageNumber = navSnapshot.authoritativePage,
                     explicitPageNavNonce = if (isExplicitNavigation || !isSameFile) navSnapshot.sequenceToken else it.explicitPageNavNonce,
+                    activeReadingPosition = savedPosition,
+                    readingPositionRestoreNonce = if (!isSameFile || pageNumber != null) restoreNonce else it.readingPositionRestoreNonce,
                     isRenderingPage = needsFallbackBitmap,
-                    renderedBitmap = if (isSameFile) it.renderedBitmap else null
+                    renderedBitmap = if (isSameFile) it.renderedBitmap else null,
+                    selectionAiAction = if (isSameFile) it.selectionAiAction else null,
+                    selectionAiSelectedText = if (isSameFile) it.selectionAiSelectedText else "",
+                    selectionAiResult = if (isSameFile) it.selectionAiResult else "",
+                    isRunningSelectionAi = if (isSameFile) it.isRunningSelectionAi else false,
+                    selectionAiError = if (isSameFile) it.selectionAiError else null
                 )
             }
 
@@ -1875,6 +1935,169 @@ class StudyAppViewModel(
         val fileId = _workspace.value.selectedPdfFileId ?: return
         viewModelScope.launch {
             repo.redo(fileId)
+        }
+    }
+
+    fun updatePdfAnnotation(annotation: PdfPageAnnotation) {
+        val repo = annotationRepository ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            repo.updateAnnotation(annotation, recordUndo = true)
+            scheduleDebouncedAnnotationMutationNotice()
+        }
+    }
+
+    // --- PER-DOCUMENT PERSISTENT READING POSITION ---
+    fun onReadingViewportChanged(
+        documentId: String,
+        subjectId: String,
+        pageNumber: Int,
+        visiblePageNumber: Int,
+        scrollOffsetPx: Int,
+        scrollOffsetFraction: Float,
+        horizontalOffsetPx: Int,
+        zoomScale: Float,
+        immediate: Boolean = false
+    ) {
+        if (documentId.isBlank() || _workspace.value.selectedPdfFileId != documentId) return
+        val position = PdfReadingPositionEntity(
+            documentId = documentId,
+            subjectId = subjectId,
+            pageNumber = pageNumber.coerceAtLeast(1),
+            visiblePageNumber = visiblePageNumber.coerceAtLeast(1),
+            scrollOffsetPx = scrollOffsetPx.coerceAtLeast(0),
+            scrollOffsetFraction = scrollOffsetFraction.coerceIn(0f, 1f),
+            horizontalOffsetPx = horizontalOffsetPx,
+            zoomScale = zoomScale.coerceIn(1f, 4f),
+            lastOpenedAtMillis = System.currentTimeMillis()
+        )
+        if (immediate) {
+            viewModelScope.launch {
+                readingPositionRepository.savePositionNow(position)
+            }
+        } else {
+            readingPositionRepository.scheduleDebouncedSave(position)
+        }
+    }
+
+    fun flushPendingReadingPositions() {
+        readingPositionRepository.flushAllPendingAsync()
+    }
+
+    // --- CONTEXTUAL PDF SELECTION AI ACTIONS (IN-PLACE WITHOUT LEAVING READER) ---
+    fun dismissSelectionAiPopup() {
+        selectionAiJob?.cancel()
+        _workspace.update {
+            it.copy(
+                selectionAiAction = null,
+                selectionAiSelectedText = "",
+                selectionAiResult = "",
+                isRunningSelectionAi = false,
+                selectionAiError = null
+            )
+        }
+    }
+
+    fun runDocumentSelectionAiAction(
+        action: PdfSelectionAiAction,
+        selectedText: String,
+        pageNumber: Int,
+        surroundingPageText: String
+    ) {
+        val clean = selectedText.trim()
+        if (clean.isEmpty()) return
+        val fileId = _workspace.value.selectedPdfFileId ?: return
+        val lang = preferences.value.language
+        val model = preferences.value.selectedModel
+        val docEntity = subjectPdfFiles.value.firstOrNull { it.id == fileId }
+        val docName = docEntity?.displayName ?: "Document"
+
+        selectionAiJob?.cancel()
+        _workspace.update {
+            it.copy(
+                selectionAiAction = action,
+                selectionAiSelectedText = clean,
+                selectionAiPageNumber = pageNumber,
+                selectionAiResult = "",
+                isRunningSelectionAi = true,
+                selectionAiError = null
+            )
+        }
+
+        selectionAiJob = viewModelScope.launch {
+            try {
+                val pageCtx = surroundingPageText.ifBlank {
+                    withContext(Dispatchers.IO) {
+                        localDao.getPage(fileId, pageNumber)?.extractedText.orEmpty()
+                    }
+                }
+                val result = aiService.quickDocumentSelectionAction(
+                    action = action,
+                    selectedText = clean,
+                    documentName = docName,
+                    pageNumber = pageNumber,
+                    surroundingPageContext = pageCtx,
+                    language = lang,
+                    userSelectedModel = model,
+                    auditContext = com.example.domain.ai.AiCallAuditContext(
+                        documentId = fileId,
+                        documentFingerprint = docEntity?.contentHash.orEmpty(),
+                        stage = "PDF_SELECTION_${action.name}",
+                        pageNumbersCsv = pageNumber.toString()
+                    )
+                )
+                _workspace.update {
+                    it.copy(
+                        isRunningSelectionAi = false,
+                        selectionAiResult = result.ifBlank {
+                            if (lang == AppLanguage.AR) "لم يرجع الذكاء الاصطناعي نتيجة نصية." else "No text response returned."
+                        },
+                        selectionAiError = null
+                    )
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                _workspace.update {
+                    it.copy(
+                        isRunningSelectionAi = false,
+                        selectionAiError = formatDetailedError(
+                            e = e,
+                            fallbackAr = "تعذر تنفيذ طلب الذكاء الاصطناعي للنص المحدد.",
+                            fallbackEn = "Could not complete AI action for the selected text."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun saveExtractedSelectionNote(
+        documentName: String,
+        pageNumber: Int,
+        extractedText: String
+    ) {
+        val clean = extractedText.trim()
+        val fileId = _workspace.value.selectedPdfFileId ?: return
+        if (clean.isEmpty()) return
+        val lang = preferences.value.language
+        val noteTitle = if (lang == AppLanguage.AR) {
+            "مقتطف • $documentName (ص $pageNumber)"
+        } else {
+            "Excerpt • $documentName (p.$pageNumber)"
+        }
+        addDocumentMemoryNote(
+            title = noteTitle,
+            content = clean,
+            pageHint = pageNumber,
+            pdfFileId = fileId
+        )
+        _workspace.update {
+            it.copy(
+                statusBannerMessage = if (lang == AppLanguage.AR) {
+                    "تم حفظ المقتطف في ملاحظات المستند (ص $pageNumber)."
+                } else {
+                    "Saved excerpt to document notes (p.$pageNumber)."
+                }
+            )
         }
     }
 
@@ -8528,7 +8751,7 @@ class StudyAppViewModel(
         if (documentId.isNotBlank()) {
             selectPdfFile(
                 pdfFileId = documentId,
-                pageNumber = (pageNumber ?: 1).coerceAtLeast(1),
+                pageNumber = pageNumber?.coerceAtLeast(1),
                 isExplicitNavigation = true
             )
         }
@@ -8572,8 +8795,10 @@ class StudyAppViewModel(
         knowledgeMapIndexingJob?.cancel()
         deepTopicTeachingJob?.cancel()
         duplicateAnalysisJob?.cancel()
-        // Release all open native PdfRenderer / ParcelFileDescriptor sessions & cached page bitmaps cleanly
+        selectionAiJob?.cancel()
+        // Flush any dirty reading positions & release open native PdfRenderer sessions cleanly
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { readingPositionRepository.flushAllPending() }
             runCatching { pageRenderer.closeAllSessions() }
             runCatching { pageRenderer.renderCache.clear() }
         }

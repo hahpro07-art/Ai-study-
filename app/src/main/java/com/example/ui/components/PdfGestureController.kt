@@ -27,6 +27,7 @@ import com.example.domain.pdf.ContinuousPdfStylusMapper
 import com.example.domain.pdf.HandwritingToolSettings
 import com.example.domain.pdf.NormalizedStrokePoint
 import com.example.domain.pdf.PageViewportRect
+import com.example.domain.pdf.PdfInputSourcePolicy
 import com.example.domain.pdf.PdfInteractionMode
 import com.example.domain.pdf.PdfZoomAnchorMath
 import com.example.domain.pdf.PdfZoomPinchAnchor
@@ -105,6 +106,7 @@ class PdfGestureState(
     var basePageWidthPx by mutableFloatStateOf(0f)
     var isMultiTouchActive by mutableStateOf(false)
     var isStylusWritingActive by mutableStateOf(false)
+    var isSelectingTextOrHandle by mutableStateOf(false)
     var lastStylusContactUpMs: Long = 0L
     var lastStylusHoverOrContactMs: Long = 0L
 
@@ -269,6 +271,7 @@ fun Modifier.pdfViewportZoomPanRouter(
                         // Double-tap zoom in READ mode (quick finger tap — anchored to exact page & tap point!)
                         if (!inMultiTouch &&
                             singleTouchWasFinger &&
+                            !gestureState.isSelectingTextOrHandle &&
                             gestureState.interactionMode == PdfInteractionMode.READ &&
                             singleTouchDownPos != Offset.Unspecified &&
                             singleTouchMaxTravel <= 18f &&
@@ -422,12 +425,16 @@ fun Modifier.pdfViewportZoomPanRouter(
                     }
 
                     // 2. SINGLE FINGER PAN:
-                    // Active in READ mode, OR in PEN mode when Palm Rejection (Stylus-Only Drawing) is enabled!
-                    val allowFingerNavigation = gestureState.interactionMode == PdfInteractionMode.READ ||
-                        (gestureState.interactionMode == PdfInteractionMode.PEN && currentPalmRejection)
+                    // Active in READ, PEN, and MARKUP modes unless dragging a text selection handle or active selection!
+                    val allowFingerNavigation = !gestureState.isSelectingTextOrHandle
 
                     if (allowFingerNavigation) {
                         val primary = pressed.first()
+                        val hardwareSource = PdfInputSourcePolicy.classifyPointerType(primary.type)
+                        if (hardwareSource.isStylusOrEraser) {
+                            prevSingleTouchPos = null
+                            continue
+                        }
                         if (singleTouchDownPos == Offset.Unspecified) {
                             singleTouchDownPos = primary.position
                             singleTouchDownTimeMs = System.currentTimeMillis()
@@ -441,7 +448,7 @@ fun Modifier.pdfViewportZoomPanRouter(
                             singleTouchMaxTravel = max(singleTouchMaxTravel, d)
                         }
 
-                        if (gestureState.zoomScale > 1.01f) {
+                        if (gestureState.zoomScale > 1.01f && !gestureState.isSelectingTextOrHandle) {
                             val prevPos = prevSingleTouchPos
                             if (prevPos != null && primary.positionChanged()) {
                                 val dx = primary.position.x - prevPos.x
@@ -710,12 +717,8 @@ fun Modifier.pdfPageGestureRouter(
                         continue
                     }
 
-                    // Stylus-Only Palm Rejection mode: in PEN mode, let fingers scroll/pan instead of drawing!
-                    if (gestureState.interactionMode == PdfInteractionMode.PEN &&
-                        latestSettings.palmRejectionStylusOnly &&
-                        stylusPointer == null &&
-                        !activePointerIsStylus
-                    ) {
+                    // Strict Finger vs Stylus separation: Finger touches NEVER start ink strokes even in PEN mode.
+                    if (stylusPointer == null && !activePointerIsStylus) {
                         continue
                     }
 
@@ -1237,16 +1240,14 @@ fun Modifier.pdfDocumentStylusDispatcher(
                     }
                     val effectiveMode = gestureState.interactionMode
 
-                    // Strict Stylus vs Finger Separation:
-                    // - Stylus ALWAYS writes/erases and is NEVER passed to LazyColumn as scroll!
-                    // - Finger in READ mode or PEN+PalmRejection passes straight through to LazyColumn scroll.
-                    val shouldDraw = when {
-                        isStylus -> true
-                        effectiveMode == PdfInteractionMode.READ -> false
-                        effectiveMode == PdfInteractionMode.MARKUP -> true
-                        effectiveMode == PdfInteractionMode.PEN -> !settings.palmRejectionStylusOnly
-                        else -> false
-                    }
+                    // Strict Hardware Stylus vs Finger Separation:
+                    // - Stylus / Eraser ALWAYS draws/erases and is NEVER passed to LazyColumn or text selection.
+                    // - Finger NEVER draws handwriting ink lines (even when PEN mode is active!).
+                    val hardwareSource = PdfInputSourcePolicy.classifyPointerType(primary.type)
+                    val shouldDraw = PdfInputSourcePolicy.canDrawOrEraseInk(
+                        source = hardwareSource,
+                        interactionMode = effectiveMode
+                    )
                     if (!shouldDraw) {
                         continue
                     }

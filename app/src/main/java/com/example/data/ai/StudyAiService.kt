@@ -17,6 +17,8 @@ import com.example.domain.ai.AiTaskProfile
 import com.example.domain.ai.GeminiThinkingConfigResolver
 import com.example.domain.ai.StreamingUsageAccumulator
 import com.example.domain.ai.TokenEstimator
+import com.example.domain.intelligence.DocumentSummaryPromptBuilder
+import com.example.domain.pdf.PdfSelectionAiAction
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -4832,25 +4834,15 @@ class StudyAiService(
         auditContext: AiCallAuditContext = AiCallAuditContext(stage = "DOCUMENT_SUMMARY_DISTILL")
     ): String {
         val model = DocumentIntelligenceModelConfig.batchIndexingModel(userSelectedModel, denseBatch = true)
-        val citationFmt = if (language == AppLanguage.AR) {
-            "[$documentName - صفحة X]"
-        } else {
-            "[$documentName - p. X]"
-        }
-        val prompt = """
-            You are an expert academic knowledge distiller analyzing Part ${windowIndex + 1} of $totalWindows ($pageRangeLabel) of "$documentName".
-            ${languagePrompt(language, windowContent.take(1000))}
-
-            TASK:
-            Extract ONLY the highest-value academic, scientific, and exam-critical knowledge from this page range so it can be merged into a master whole-document summary.
-            - Prioritize genuine educational & exam value over equal-length coverage of minor filler.
-            - Capture: main ideas, precise definitions & terminology (keep English technical terms in parentheses), laws/formulas/equations (preserve exact symbols), mechanisms/stages/steps, comparisons/contrasts, and high-yield clinical/practical/exam facts.
-            - ALWAYS attach exact page citations using $citationFmt next to every key point or fact.
-            - Keep output concise, structured with bullet points grouped by concept/page, and 100% grounded in the provided pages.
-
-            SOURCE PAGES ($pageRangeLabel):
-            $windowContent
-        """.trimIndent()
+        val prompt = DocumentSummaryPromptBuilder.buildWindowDistillationPrompt(
+            documentName = documentName,
+            windowIndex = windowIndex,
+            totalWindows = totalWindows,
+            pageRangeLabel = pageRangeLabel,
+            windowContent = windowContent,
+            language = language,
+            languagePromptHeader = languagePrompt(language, windowContent.take(1000))
+        )
 
         var accumulated = ""
         streamWithResilientFallback(
@@ -4880,62 +4872,30 @@ class StudyAiService(
         language: AppLanguage,
         userSelectedModel: GeminiModelOption,
         regenerationReason: String = "",
+        coveredPageNumbers: List<Int> = emptyList(),
+        unprocessedPageNumbers: List<Int> = emptyList(),
+        ocrPendingPageNumbers: List<Int> = emptyList(),
+        hasTables: Boolean = false,
+        hasEquations: Boolean = false,
+        hasFigures: Boolean = false,
         auditContext: AiCallAuditContext = AiCallAuditContext(stage = "DOCUMENT_SUMMARY")
     ): String {
         val model = DocumentIntelligenceModelConfig.crossTopicSynthesisModel(userSelectedModel)
-        val citationFmt = if (language == AppLanguage.AR) {
-            "[$documentName - صفحة X]"
-        } else {
-            "[$documentName - p. X]"
-        }
-        val sectionTemplate = if (language == AppLanguage.AR) {
-            """
-            نظّم الملخص بعناوين رئيسية واضحة (`##`) وعناوين فرعية (`###`) بترتيب منطقي متدرج (احذف أي قسم غير منطبق فعلياً على محتوى الملف ولا تختلق محتوى فارغاً):
-            - `## 🧭 الصورة الشاملة والأفكار الرئيسية` — الفكرة المركزية للملف والأهداف التعليمية الأساسية التي يبني عليها كامل المحتوى.
-            - `## 📘 المفاهيم الأساسية والتعريفات والمصطلحات` — أهم التعريفات الدقيقة والمصطلحات العلمية (مع إبقاء المصطلح الإنجليزي بين قوسين) مرتبة حسب الأهمية.
-            - `## ⚙️ الآليات والمراحل والعمليات الأساسية` — التسلسل المنطقي للآليات والخطوات (السبب ← الآلية ← النتيجة) عند وجودها.
-            - `## 📐 القوانين والمعادلات والعلاقات الكمية` — المعادلات والقوانين المهمة على أسطر ${'$'}${'$'} ... ${'$'}${'$'} مستقلة مع معنى كل رمز وشروط تطبيقها (فقط إذا وردت في الملف).
-            - `## ⚖️ المقارنات والفروقات الجوهرية` — الفروقات والمقارنات الحاسمة التي تُسأل في الامتحانات (باستخدام نقاط واضحة أو جداول Markdown عند الحاجة).
-            - `## 🔗 العلاقات والروابط بين مواضيع الملف` — كيف ترتبط المواضيع المختلفة الموزعة عبر صفحات الملف معاً في منظومة واحدة.
-            - `## 🎯 نقاط المراجعة السريعة ومواضع الامتحانات` — أهم الاستنتاجات، الأرقام/الاستثناءات الحرجة، والأخطاء الشائعة التي يجب الانتباه لها قبل الامتحان.
-            """.trimIndent()
-        } else {
-            """
-            Organize the summary with crisp top-level (`##`) and secondary (`###`) headings in logical study order (omit any section that genuinely does not apply to this document):
-            - `## 🧭 Big Picture & Core Ideas` — central thesis, scope, and foundational takeaways across the entire document.
-            - `## 📘 Essential Concepts, Definitions & Terminology` — high-value definitions and scientific/technical terms ranked by academic importance.
-            - `## ⚙️ Key Mechanisms, Stages & Processes` — logical step-by-step cause → mechanism → outcome flows where present.
-            - `## 📐 Laws, Formulas & Equations` — standalone ${'$'}${'$'} ... ${'$'}${'$'} equations with symbol meanings and conditions (only when present in the file).
-            - `## ⚖️ Critical Comparisons & Differences` — decisive contrasts and comparison tables/bullets frequently tested in exams.
-            - `## 🔗 Cross-Topic Relationships` — how concepts scattered across different sections and pages of this document connect into one coherent framework.
-            - `## 🎯 High-Yield Exam & Revision Takeaways` — must-know exam facts, exceptions, critical numbers, and common pitfalls.
-            """.trimIndent()
-        }
-        val regenDirective = if (regenerationReason.isNotBlank()) {
-            "\nUSER UPDATE/REFINEMENT REQUEST: $regenerationReason\n"
-        } else {
-            ""
-        }
-        val prompt = """
-            You are an elite academic synthesizer creating the standalone "Document Summary / ملخص الملف" inside ScholarAI's Knowledge Base for "$documentName" ($totalPages pages).
-            ${languagePrompt(language, documentSourceMaterial.take(1200))}
-
-            CORE MANDATE (CRITICAL):
-            1. This is an INDEPENDENT, WHOLE-DOCUMENT, HIGH-SIGNAL SUMMARY — NOT a mechanical equal-length list of every heading and NOT a dump of raw pages.
-            2. Prioritize **scientific, academic, and exam value**: spend more space on high-impact concepts, definitions, laws, mechanisms, comparisons, and cross-page insights, and compress minor or repetitive material cleanly.
-            3. Synthesize information scattered across non-consecutive pages into unified, clear explanations so the student grasps the ENTIRE file as one connected whole.
-            4. PAGE CITATIONS ARE MANDATORY: Every key fact, definition, equation, comparison, or claim MUST include its exact clickable page citation in the format $citationFmt so tapping it jumps directly to the original PDF page!
-            5. Stay 100% grounded in the provided document content and Knowledge Map — NEVER invent facts, numbers, or pages that are not in the file.
-            6. Write clean, readable, well-spaced Markdown (short paragraphs, crisp bullet points, clean Unicode symbols in prose such as →, ⇌, ±, Δ, α, β). Never mention internal IDs or prompt rules.
-            $regenDirective
-            $sectionTemplate
-
-            KNOWLEDGE MAP, EXTRACTED TOPICS & CROSS-TOPIC RELATIONSHIPS:
-            $knowledgeMapBlueprint
-
-            COMPLETE DOCUMENT SOURCE MATERIAL (ALL PAGES / DISTILLED WINDOWS):
-            $documentSourceMaterial
-        """.trimIndent()
+        val prompt = DocumentSummaryPromptBuilder.buildMasterExamSummaryPrompt(
+            documentName = documentName,
+            totalPages = totalPages,
+            coveredPageNumbers = coveredPageNumbers,
+            unprocessedPageNumbers = unprocessedPageNumbers,
+            ocrPendingPageNumbers = ocrPendingPageNumbers,
+            hasTables = hasTables,
+            hasEquations = hasEquations,
+            hasFigures = hasFigures,
+            knowledgeMapBlueprint = knowledgeMapBlueprint,
+            documentSourceMaterial = documentSourceMaterial,
+            language = language,
+            languagePromptHeader = languagePrompt(language, documentSourceMaterial.take(1200)),
+            regenerationReason = regenerationReason
+        )
 
         var accumulated = ""
         streamWithResilientFallback(
@@ -5005,6 +4965,93 @@ class StudyAiService(
             textPrompt = prompt,
             taskLabel = "DocumentSummaryIncrementalUpdate",
             taskProfile = AiTaskProfile.STUDY_MODE,
+            auditContext = auditContext
+        ).collect { partial ->
+            accumulated = partial
+        }
+        return accumulated.trim()
+    }
+
+    /**
+     * Instant contextual AI action (Translate / Define / Explain) for text selected directly inside
+     * the interactive PDF reader without losing the user's current PDF page, scroll, or zoom state.
+     */
+    suspend fun quickDocumentSelectionAction(
+        action: PdfSelectionAiAction,
+        selectedText: String,
+        documentName: String,
+        pageNumber: Int,
+        surroundingPageContext: String = "",
+        language: AppLanguage,
+        userSelectedModel: GeminiModelOption,
+        auditContext: AiCallAuditContext = AiCallAuditContext(stage = "PDF_SELECTION_ACTION")
+    ): String {
+        val cleanSelection = selectedText.trim()
+        if (cleanSelection.isEmpty()) return ""
+        val taskInstruction = when (action) {
+            PdfSelectionAiAction.TRANSLATE -> if (language == AppLanguage.AR) {
+                """
+                ترجم النص المحدد بدقة علمية واضحة إلى العربية الفصحى التعليمية (مع إبقاء المصطلحات العلمية الدقيقة بين قوسين بالإنجليزية إذا كانت مهمة)، وإذا كان النص عربياً فأعد صياغته/ترجمته للإنجليزية الأكاديمية الواضحة أو اشرح معناه العلمي.
+                أظهر الترجمة مباشرة دون مقدمات مطولة.
+                """.trimIndent()
+            } else {
+                """
+                Provide a clear, accurate academic translation into English (preserving key technical terms). If the text is already in English, provide a concise Arabic + plain-English equivalent.
+                """.trimIndent()
+            }
+            PdfSelectionAiAction.DEFINE -> if (language == AppLanguage.AR) {
+                """
+                عرّف المصطلح أو العبارة المحددة تعريفاً علمياً دقيقاً ومركزاً للطالب الجامعي:
+                1) التعريف العلمي الدقيق (مع إبقاء المصطلح الإنجليزي بين قوسين).
+                2) الوظيفة / الأهمية أو الفكرة الجوهرية في سياق الصفحة.
+                3) مثال سريع أو نقطة امتحان مميزة إن وجدت.
+                """.trimIndent()
+            } else {
+                """
+                Define the selected term or phrase clearly for a university student:
+                1) Concise scientific definition.
+                2) Role/significance in the page context.
+                3) Key distinction or exam tip if relevant.
+                """.trimIndent()
+            }
+            PdfSelectionAiAction.EXPLAIN -> if (language == AppLanguage.AR) {
+                """
+                اشرح المقطع المحدد شرحاً أكاديمياً مبسطاً وواضحاً للطالب:
+                - وضّح المعنى والآلية خطوة بخطوة إذا تضمّن عملية أو قاعدة.
+                - احتفظ بالمصطلحات العلمية الدقيقة بالإنجليزية بين قوسين.
+                - ركّز على الفهم العملي السريع.
+                """.trimIndent()
+            } else {
+                """
+                Explain the selected passage clearly and concisely:
+                - Break down the core idea and any mechanism or rule step by step.
+                - Keep technical terminology accurate and focus on fast comprehension.
+                """.trimIndent()
+            }
+        }
+
+        val contextExcerpt = surroundingPageContext.trim().take(1800)
+        val prompt = """
+            You are ScholarAI's fast in-reader academic assistant helping a student reading "$documentName" (Page $pageNumber).
+            ${languagePrompt(language, cleanSelection)}
+
+            ACTION REQUESTED: ${action.name}
+            $taskInstruction
+
+            SELECTED TEXT:
+            "$cleanSelection"
+
+            ${if (contextExcerpt.isNotBlank()) "SURROUNDING PAGE CONTEXT (Page $pageNumber):\n$contextExcerpt" else ""}
+        """.trimIndent()
+
+        var accumulated = ""
+        streamWithResilientFallback(
+            selectedModel = userSelectedModel,
+            pdfSources = emptyList(),
+            pageSnapshots = emptyList(),
+            textPrompt = prompt,
+            taskLabel = "PdfSelection_${action.name}",
+            taskProfile = AiTaskProfile.TUTOR_CHAT,
             auditContext = auditContext
         ).collect { partial ->
             accumulated = partial

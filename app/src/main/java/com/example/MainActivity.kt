@@ -256,6 +256,8 @@ class MainActivity : ComponentActivity() {
 
     private var appWentToBackground: Boolean = false
     private var lastForegroundUpdateCheckMs: Long = 0L
+    @Volatile
+    internal var flushReadingPositionsCallback: (() -> Unit)? = null
 
     override fun onResume() {
         super.onResume()
@@ -277,10 +279,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         appWentToBackground = true
+        flushReadingPositionsCallback?.invoke()
         super.onStop()
     }
 
     override fun onPause() {
+        flushReadingPositionsCallback?.invoke()
         unregisterOemStylusBroadcastReceiver()
         super.onPause()
     }
@@ -1042,6 +1046,17 @@ private fun StudyAppShell(
 
     // Handle deep-link navigation when user taps a foreground or completion notification
     val mainActivity = context as? MainActivity
+    DisposableEffect(mainActivity, viewModel) {
+        mainActivity?.flushReadingPositionsCallback = {
+            viewModel.flushPendingReadingPositions()
+        }
+        onDispose {
+            viewModel.flushPendingReadingPositions()
+            if (mainActivity?.flushReadingPositionsCallback != null) {
+                mainActivity.flushReadingPositionsCallback = null
+            }
+        }
+    }
     val pendingTaskIntent by (mainActivity?.pendingTaskNavigationIntent
         ?: remember { kotlinx.coroutines.flow.MutableStateFlow<Intent?>(null) }).collectAsStateWithLifecycle()
     LaunchedEffect(pendingTaskIntent) {
@@ -1371,17 +1386,48 @@ private fun StudyAppShell(
             onSelectPdf = { id, page -> viewModel.selectPdfFile(id, page) },
             onPageChange = { page -> viewModel.goToPage(page) },
             onVisiblePageScrolled = { page -> viewModel.onVisiblePageScrolled(page) },
+            onReadingViewportChanged = { docId, subjectId, pageNum, visiblePageNum, scrollPx, scrollFraction, horizPx, zoom, immediate ->
+                viewModel.onReadingViewportChanged(
+                    documentId = docId,
+                    subjectId = subjectId,
+                    pageNumber = pageNum,
+                    visiblePageNumber = visiblePageNum,
+                    scrollOffsetPx = scrollPx,
+                    scrollOffsetFraction = scrollFraction,
+                    horizontalOffsetPx = horizPx,
+                    zoomScale = zoom,
+                    immediate = immediate
+                )
+            },
+            onFlushReadingPositions = { viewModel.flushPendingReadingPositions() },
             onJumpToCitation = { fileName, page -> viewModel.jumpToCitation(fileName, page) },
             onNavigateToSourceAnchor = { anchor -> viewModel.navigateToSourceAnchor(anchor) },
             onDismissSourceHighlight = { viewModel.dismissSourceHighlight() },
             onReturnToPreviousPdfPosition = { viewModel.returnToPreviousPdfPosition() },
             onAddAnnotation = { viewModel.addPdfAnnotation(it) },
+            onUpdateAnnotation = { viewModel.updatePdfAnnotation(it) },
             onDeleteAnnotations = { viewModel.deletePdfAnnotations(it) },
             onReplaceAnnotations = { oldList, newList -> viewModel.replacePdfAnnotations(oldList, newList) },
             onClearPageAnnotations = { pageNum -> viewModel.clearPageAnnotations(pageNum) },
             onUpdatePenToolSettings = { viewModel.updatePenToolSettings(it) },
             onUndoAnnotation = { viewModel.undoPdfAnnotation() },
             onRedoAnnotation = { viewModel.redoPdfAnnotation() },
+            onRunSelectionAiAction = { action, selectedText, pageNum, surroundingText ->
+                viewModel.runDocumentSelectionAiAction(
+                    action = action,
+                    selectedText = selectedText,
+                    pageNumber = pageNum,
+                    surroundingPageText = surroundingText
+                )
+            },
+            onDismissSelectionAiResult = { viewModel.dismissSelectionAiPopup() },
+            onSaveExtractedSelectionNote = { docName, pageNum, text ->
+                viewModel.saveExtractedSelectionNote(
+                    documentName = docName,
+                    pageNumber = pageNum,
+                    extractedText = text
+                )
+            },
             onExportAnnotatedPdf = {
                 viewModel.exportCurrentAnnotatedPdf { exportedFile ->
                     runCatching {
