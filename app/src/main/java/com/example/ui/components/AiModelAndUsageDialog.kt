@@ -64,7 +64,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -1877,7 +1876,7 @@ private fun GeminiModelOptionCard(
 }
 
 @Composable
-private fun OcrEngineQuotaStatusCard(
+internal fun OcrEngineQuotaStatusCard(
     isArabic: Boolean,
     snapshot: BaiduQuotaSnapshot,
     lastIngestionAudit: com.example.domain.pdf.IngestionOcrAuditReport? = null
@@ -1885,7 +1884,7 @@ private fun OcrEngineQuotaStatusCard(
     val context = LocalContext.current
     val modelManager = remember(context) { LocalUnlimitedOcrRegistry.getModelManager(context) }
     val gpuEngine = remember(context) { LocalUnlimitedOcrRegistry.getEngine(context) }
-    val localStatus by modelManager.statusFlow.collectAsStateWithLifecycle()
+    val localStatus by modelManager.statusFlow.collectAsState()
 
     LaunchedEffect(modelManager) {
         modelManager.refreshDiskState()
@@ -1922,10 +1921,12 @@ private fun OcrEngineQuotaStatusCard(
         else -> if (isArabic) "غير مهيأ • Gemini احتياطي" else "Not Configured • Gemini Fallback"
     }
     val resetFormatted = remember(snapshot.nextMonthlyResetAtMs, isArabic) {
-        val sdf = SimpleDateFormat("yyyy-MM-dd (UTC+8)", Locale.US).apply {
-            timeZone = java.util.TimeZone.getTimeZone("Asia/Shanghai")
-        }
-        sdf.format(Date(snapshot.nextMonthlyResetAtMs))
+        runCatching {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                timeZone = java.util.TimeZone.getTimeZone("Asia/Shanghai")
+            }
+            "${sdf.format(Date(snapshot.nextMonthlyResetAtMs))} (UTC+8)"
+        }.getOrDefault("UTC+8")
     }
     val remainingValue = snapshot.effectiveRemainingPages?.let { rem ->
         if (isArabic) "$rem صفحة" else "$rem pages"
@@ -2238,7 +2239,7 @@ private fun OcrEngineQuotaStatusCard(
 
                             LocalOcrModelState.READY -> {
                                 OutlinedButton(
-                                    onClick = { importModelLauncher.launch(arrayOf("*/*")) },
+                                    onClick = { runCatching { importModelLauncher.launch(arrayOf("*/*")) } },
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier
                                         .weight(1f)
@@ -2301,7 +2302,7 @@ private fun OcrEngineQuotaStatusCard(
                                     )
                                 }
                                 OutlinedButton(
-                                    onClick = { importModelLauncher.launch(arrayOf("*/*")) },
+                                    onClick = { runCatching { importModelLauncher.launch(arrayOf("*/*")) } },
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)

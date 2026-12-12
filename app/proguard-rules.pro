@@ -52,6 +52,11 @@
 -dontwarn java.awt.**
 -dontwarn javax.imageio.**
 
+# On-device LiteRT-LM GPU OCR runtime (JNI callbacks & native bindings)
+-keep class com.google.ai.edge.litertlm.** { *; }
+-dontwarn com.google.ai.edge.litertlm.**
+-keep class com.example.domain.ocr.** { *; }
+
 # Kotlin Coroutines & Metadata
 -keepclassmembers class kotlinx.coroutines.android.AndroidDispatcherFactory { *; }
 -keepclassmembers class kotlinx.coroutines.android.AndroidExceptionPreHandler { *; }
