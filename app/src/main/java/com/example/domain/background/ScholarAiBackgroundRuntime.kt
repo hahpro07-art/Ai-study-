@@ -115,50 +115,14 @@ class ScholarAiBackgroundRuntime private constructor(
         }
     )
 
-    val baiduQuotaManager: com.example.domain.ocr.BaiduQuotaManager =
-        com.example.domain.ocr.BaiduQuotaManager(
-            persistence = prefsRepo.asOcrQuotaPersistence(),
-            configuredMonthlyLimitProvider = {
-                com.example.data.ai.BaiduUnlimitedOcrConfig().configuredMonthlyQuotaPages
-            },
-            isBaiduConfiguredProvider = {
-                com.example.data.ai.BaiduUnlimitedOcrConfig().isConfigured
-            }
-        )
-
-    val ocrManager: com.example.domain.ocr.ScholarOcrManager =
-        com.example.domain.ocr.ScholarOcrManager.fromStudyAiService(
-            quotaManager = baiduQuotaManager,
-            baiduTransport = com.example.data.ai.BaiduUnlimitedOcrClient {
-                com.example.data.ai.BaiduUnlimitedOcrConfig(
-                    firebaseIdTokenProvider = { fetchCurrentFirebaseIdToken() }
-                )
-            },
-            aiService = aiService,
-            localGpuDelegate = com.example.domain.ocr.LocalUnlimitedOcrRegistry.getEngine(appContext)
-        )
-
     val ingestionEngine: PdfIngestionEngine = PdfIngestionEngine(
         storageManager = storageManager,
         localDao = localDao,
         pageRenderer = pageRenderer,
         textExtractor = textExtractor,
         aiService = aiService,
-        docIntelligenceDao = docIntelligenceDao,
-        ocrManager = ocrManager
+        docIntelligenceDao = docIntelligenceDao
     )
-
-    private suspend fun fetchCurrentFirebaseIdToken(): String? =
-        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
-            val user = runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser }.getOrNull()
-            if (user == null) {
-                if (cont.isActive) cont.resume(null) {}
-                return@suspendCancellableCoroutine
-            }
-            user.getIdToken(false)
-                .addOnSuccessListener { res -> if (cont.isActive) cont.resume(res.token) {} }
-                .addOnFailureListener { if (cont.isActive) cont.resume(null) {} }
-        }
 
     val documentIntelligenceEngine: DocumentIntelligenceEngine = DocumentIntelligenceEngine(
         dao = docIntelligenceDao,

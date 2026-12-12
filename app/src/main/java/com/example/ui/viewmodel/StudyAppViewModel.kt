@@ -431,17 +431,6 @@ class StudyAppViewModel(
     val aiUsageStats: StateFlow<AiUsageStats> = prefsRepo.usageStatsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), AiUsageStats())
 
-    val ocrQuotaSnapshot: StateFlow<com.example.domain.ocr.BaiduQuotaSnapshot> = prefsRepo.ocrQuotaFlow
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(5000L),
-            com.example.domain.ocr.BaiduQuotaSnapshot()
-        )
-
-    private val _lastIngestionAuditReport = MutableStateFlow<com.example.domain.pdf.IngestionOcrAuditReport?>(null)
-    val lastIngestionAuditReport: StateFlow<com.example.domain.pdf.IngestionOcrAuditReport?> =
-        _lastIngestionAuditReport.asStateFlow()
-
     val aiUsageLogs: StateFlow<List<AiUsageLogEntity>> = cloudRepo.observeAiUsageLogs()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
@@ -1388,13 +1377,7 @@ class StudyAppViewModel(
                         fallbackEn = "File imported, but automatic Vision OCR could not process scanned pages."
                     )
                 }
-                if (summary.auditReport.totalPdfPages > 0) {
-                    _lastIngestionAuditReport.value = summary.auditReport
-                }
-                val auditNotice = summary.auditReport
-                    .takeIf { it.totalPdfPages > 0 }
-                    ?.formatConciseSummary(isArabic = lang == AppLanguage.AR)
-                val combinedNotice = listOfNotNull(failNotice, ocrNotice, auditNotice)
+                val combinedNotice = listOfNotNull(failNotice, ocrNotice)
                     .filter { it.isNotBlank() }
                     .joinToString("\n\n")
                     .ifBlank { null }

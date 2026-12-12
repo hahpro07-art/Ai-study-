@@ -207,7 +207,6 @@ class PreferencesRepository(private val context: Context) {
         fun modelTokensKey(modelId: String) = longPreferencesKey("ai_tokens_${modelId.replace('.', '_').replace('-', '_')}")
         fun modelRequestsKey(modelId: String) = longPreferencesKey("ai_reqs_${modelId.replace('.', '_').replace('-', '_')}")
         val EXHAUSTED_MODELS_JSON = stringPreferencesKey("ai_exhausted_models_json")
-        val BAIDU_OCR_QUOTA_JSON = stringPreferencesKey("baidu_ocr_quota_snapshot_json")
 
         // Persistent Account Identity (Phase 2 — NEVER stores tokens or passwords)
         val LAST_AUTH_UID = stringPreferencesKey("auth_last_uid")
@@ -513,64 +512,6 @@ class PreferencesRepository(private val context: Context) {
             perModelRequests = perModelRequests
         )
     }.distinctUntilChanged().flowOn(Dispatchers.IO)
-
-    val ocrQuotaFlow: Flow<com.example.domain.ocr.BaiduQuotaSnapshot> = context.studyPrefsDataStore.data.map { prefs ->
-        val cfg = com.example.data.ai.BaiduUnlimitedOcrConfig()
-        val parsed = com.example.domain.ocr.BaiduQuotaSnapshot.fromJson(prefs[Keys.BAIDU_OCR_QUOTA_JSON])
-        val base = parsed ?: com.example.domain.ocr.BaiduQuotaSnapshot(
-            monthlyQuotaLimitPages = cfg.configuredMonthlyQuotaPages,
-            state = if (cfg.isConfigured) {
-                com.example.domain.ocr.BaiduQuotaState.AVAILABLE
-            } else {
-                com.example.domain.ocr.BaiduQuotaState.NOT_CONFIGURED
-            },
-            activeRoutingMode = if (cfg.isConfigured) "BAIDU_PRIMARY" else "GEMINI_FALLBACK"
-        )
-        val currentCycle = com.example.domain.ocr.BaiduQuotaSnapshot.currentBeijingMonthKey()
-        if (base.billingCycleKeyUtc8 != currentCycle) {
-            base.copy(
-                billingCycleKeyUtc8 = currentCycle,
-                baiduPagesProcessedThisMonth = 0,
-                apiReportedRemainingPages = null,
-                state = if (cfg.isConfigured) {
-                    com.example.domain.ocr.BaiduQuotaState.AVAILABLE
-                } else {
-                    com.example.domain.ocr.BaiduQuotaState.NOT_CONFIGURED
-                },
-                nextMonthlyResetAtMs = com.example.domain.ocr.BaiduQuotaSnapshot.computeNextBeijingMonthResetMs(),
-                quotaExhaustedConfirmedAtMs = 0L,
-                activeRoutingMode = if (cfg.isConfigured) "BAIDU_PRIMARY" else "GEMINI_FALLBACK"
-            )
-        } else if (!cfg.isConfigured && base.state != com.example.domain.ocr.BaiduQuotaState.NOT_CONFIGURED) {
-            base.copy(
-                state = com.example.domain.ocr.BaiduQuotaState.NOT_CONFIGURED,
-                activeRoutingMode = "GEMINI_FALLBACK"
-            )
-        } else {
-            base
-        }
-    }.distinctUntilChanged().flowOn(Dispatchers.IO)
-
-    suspend fun loadOcrQuotaSnapshotNow(): com.example.domain.ocr.BaiduQuotaSnapshot? {
-        val prefs = context.studyPrefsDataStore.data.first()
-        return com.example.domain.ocr.BaiduQuotaSnapshot.fromJson(prefs[Keys.BAIDU_OCR_QUOTA_JSON])
-    }
-
-    suspend fun saveOcrQuotaSnapshot(snapshot: com.example.domain.ocr.BaiduQuotaSnapshot) {
-        context.studyPrefsDataStore.edit { prefs ->
-            prefs[Keys.BAIDU_OCR_QUOTA_JSON] = snapshot.toJson()
-        }
-    }
-
-    fun asOcrQuotaPersistence(): com.example.domain.ocr.OcrQuotaPersistence =
-        object : com.example.domain.ocr.OcrQuotaPersistence {
-            override suspend fun loadSnapshot(): com.example.domain.ocr.BaiduQuotaSnapshot? =
-                loadOcrQuotaSnapshotNow()
-
-            override suspend fun saveSnapshot(snapshot: com.example.domain.ocr.BaiduQuotaSnapshot) {
-                saveOcrQuotaSnapshot(snapshot)
-            }
-        }
 
     suspend fun setLanguage(language: AppLanguage) {
         context.studyPrefsDataStore.edit { it[Keys.LANGUAGE] = language.code }
@@ -1007,14 +948,8 @@ class PreferencesRepository(private val context: Context) {
      * Exports ONLY safe, non-sensitive user study/UI preferences for cloud backup.
      * STRICTLY EXCLUDES customGeminiApiKey, auth tokens, passwords, and device-specific Drive IDs.
      */
-    suspend fun exportSafePreferencesMap(): Map<String, String> {
-        val base = SafePreferencesBackupCodec.toSafeExportMap(getPreferencesNow()).toMutableMap()
-        val quotaSnap = loadOcrQuotaSnapshotNow()
-        if (quotaSnap != null) {
-            base["baidu_ocr_quota_snapshot_json"] = quotaSnap.toJson()
-        }
-        return base
-    }
+    suspend fun exportSafePreferencesMap(): Map<String, String> =
+        SafePreferencesBackupCodec.toSafeExportMap(getPreferencesNow())
 
     /**
      * Applies restored safe user preferences WITHOUT ever touching customGeminiApiKey or auth state.
@@ -1035,15 +970,6 @@ class PreferencesRepository(private val context: Context) {
         setHideRepeatedInformation(restored.hideRepeatedInformation)
         setPdfPenFloatingCorner(restored.pdfPenFloatingCorner)
         setPdfUndoRedoFloatingCorner(restored.pdfUndoRedoFloatingCorner)
-        val remoteQuotaJson = map["baidu_ocr_quota_snapshot_json"]
-        val remoteQuota = com.example.domain.ocr.BaiduQuotaSnapshot.fromJson(remoteQuotaJson)
-        if (remoteQuota != null) {
-            val merger = com.example.domain.ocr.BaiduQuotaManager(
-                persistence = asOcrQuotaPersistence()
-            )
-            merger.ensureInitialized()
-            merger.mergeSyncedSnapshot(remoteQuota)
-        }
     }
 }
 

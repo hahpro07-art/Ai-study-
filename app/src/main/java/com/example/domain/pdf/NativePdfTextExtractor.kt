@@ -109,14 +109,14 @@ class NativePdfTextExtractor {
                         pageNumber = pageNum,
                         extractedText = cleanText,
                         hasVisualGraphics = hasEmbeddedImage,
-                        extractionMethod = "PDFBOX",
-                        rawExtractedText = rawText
+                        extractionMethod = "PDFBOX"
                     )
-                    val readableQuality = quality.nativeTextReadable
+                    val readableQuality = !isLowQualityOrGarbledText(cleanText)
+                    val meaningfulChars = cleanText.count { it.isLetterOrDigit() }
                     results.add(
                         ExtractedPageDraft(
                             pageNumber = pageNum,
-                            text = if (readableQuality) cleanText else "",
+                            text = if (readableQuality || meaningfulChars >= 12) cleanText else "",
                             headings = if (readableQuality) extractHeadings(cleanText) else "",
                             hasDiagramOrImage = hasEmbeddedImage || quality.hasVisualGraphics,
                             needsVisionOcr = quality.requiresOcr,
@@ -244,25 +244,28 @@ class NativePdfTextExtractor {
                 }
 
                 val cleanText = cleanExtractedText(rawPageText)
+                val readableQuality = !isLowQualityOrGarbledText(cleanText)
                 val meaningfulChars = cleanText.count { it.isLetterOrDigit() }
                 val hasDiagram = pageDrawsImage ||
-                    ((imageObjectsCount > 0 || hasCompressedObjStreams) && meaningfulChars == 0)
+                    ((imageObjectsCount > 0 || hasCompressedObjStreams) && meaningfulChars < 120)
 
                 val quality = PageExtractionQualityEvaluator.evaluateNativeExtraction(
                     pageNumber = pageNum,
                     extractedText = cleanText,
                     hasVisualGraphics = hasDiagram,
-                    extractionMethod = "REGEX_FALLBACK",
-                    rawExtractedText = rawPageText
+                    extractionMethod = "REGEX_FALLBACK"
                 )
-                val readableQuality = quality.nativeTextReadable
+
+                // Trigger Vision OCR whenever quality gate flags it or garbled CID/compressed streams hid text
+                val needsOcr = quality.requiresOcr || !readableQuality ||
+                    (meaningfulChars < 45 && (hasDiagram || imageObjectsCount > 0 || customFontEncodingCount > 0 || hasCompressedObjStreams))
 
                 ExtractedPageDraft(
                     pageNumber = pageNum,
-                    text = if (readableQuality) cleanText else "",
+                    text = if (readableQuality || meaningfulChars >= 12) cleanText else "",
                     headings = if (readableQuality) extractHeadings(cleanText) else "",
                     hasDiagramOrImage = hasDiagram,
-                    needsVisionOcr = quality.requiresOcr,
+                    needsVisionOcr = needsOcr,
                     extractionMethod = "REGEX_FALLBACK",
                     qualityReport = quality
                 )
@@ -541,14 +544,13 @@ class NativePdfTextExtractor {
         fun cleanScientificPdfText(raw: String): String {
             val filtered = raw.replace('\r', '\n').filter { ch ->
                 ch == '\n' || ch == '\t' || ch == ' ' ||
-                    ch == '\u200C' || ch == '\u200D' || // Arabic/script ZWNJ/ZWJ
                     ch.code in 0x0020..0x007E || // Basic Latin
                     ch.code in 0x00A0..0x024F || // Latin-1 Supplement & Extended (±, ×, ÷, µ, °, ², ³)
-                    ch.code in 0x0300..0x03FF || // Combining diacritics + Greek & Coptic (α, β, γ, Δ, μ, Ω)
+                    ch.code in 0x0370..0x03FF || // Greek & Coptic (α, β, γ, Δ, μ, Ω)
                     ch.code in 0x0600..0x06FF || // Arabic
                     ch.code in 0x0750..0x077F || // Arabic Supplement
                     ch.code in 0x08A0..0x08FF || // Arabic Extended-A
-                    ch.code in 0x2000..0x25FF || // Punctuation, Superscripts/Subscripts, Arrows, Math, Box Drawing
+                    ch.code in 0x2000..0x23FF || // Punctuation, Superscripts/Subscripts, Arrows, Math & Technical Symbols
                     ch.code in 0xFB50..0xFDFF || // Arabic Presentation Forms-A
                     ch.code in 0xFE70..0xFEFF    // Arabic Presentation Forms-B
             }
@@ -636,17 +638,38 @@ class NativePdfTextExtractor {
         }
 
         /**
-         * Delegates directly to the authoritative [PageExtractionQualityEvaluator] so
-         * legacy callers never diverge from Strict-Native-First readability rules.
+         * Returns true when text is empty, placeholder-only, too sparse, or looks like garbled
+         * CID/Identity-H glyph noise (many disconnected 1-char fragments / symbols, no real words).
          */
         fun isLowQualityOrGarbledText(text: String): Boolean {
-            return !PageExtractionQualityEvaluator.evaluateNativeExtraction(
-                pageNumber = 1,
-                extractedText = text,
-                hasVisualGraphics = false,
-                extractionMethod = "PDFBOX",
-                rawExtractedText = text
-            ).nativeTextReadable
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) return true
+            if (trimmed.startsWith("Image document:", ignoreCase = true)) return true
+
+            val meaningfulChars = trimmed.count { it.isLetterOrDigit() }
+            if (meaningfulChars < 45) return true
+
+            val tokens = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }
+            if (tokens.isEmpty()) return true
+
+            var multiLetterWordCount = 0
+            var singleCharOrSymbolTokens = 0
+            for (token in tokens) {
+                val letterRun = token.count { it.isLetter() }
+                if (letterRun >= 2) {
+                    multiLetterWordCount++
+                } else if (token.length <= 2) {
+                    singleCharOrSymbolTokens++
+                }
+            }
+
+            if (multiLetterWordCount < 2) return true
+            val noiseRatio = singleCharOrSymbolTokens.toFloat() / tokens.size.toFloat()
+            val letterCount = trimmed.count { it.isLetter() }
+            val nonSpaceLen = trimmed.count { !it.isWhitespace() }.coerceAtLeast(1)
+            val letterRatio = letterCount.toFloat() / nonSpaceLen.toFloat()
+
+            return (noiseRatio > 0.68f && multiLetterWordCount < 5) || letterRatio < 0.30f
         }
     }
 }
