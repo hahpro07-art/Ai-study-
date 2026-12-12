@@ -46,6 +46,9 @@ android {
     buildConfigField("String", "UPDATE_MANIFEST_URL", resolveBuildConfigString("UPDATE_MANIFEST_URL"))
     buildConfigField("String", "UPDATE_MANIFEST_DRIVE_FILE_ID", resolveBuildConfigString("UPDATE_MANIFEST_DRIVE_FILE_ID"))
     buildConfigField("String", "UPDATE_SIGNING_PUBLIC_KEY_BASE64", resolveBuildConfigString("UPDATE_SIGNING_PUBLIC_KEY_BASE64"))
+    buildConfigField("String", "BAIDU_OCR_API_KEY", resolveBuildConfigString("BAIDU_OCR_API_KEY"))
+    buildConfigField("String", "BAIDU_OCR_PROXY_URL", resolveBuildConfigString("BAIDU_OCR_PROXY_URL"))
+    buildConfigField("String", "BAIDU_OCR_MONTHLY_QUOTA", resolveBuildConfigString("BAIDU_OCR_MONTHLY_QUOTA"))
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -108,6 +111,9 @@ secrets {
   ignoreList.add("UPDATE_MANIFEST_URL")
   ignoreList.add("UPDATE_MANIFEST_DRIVE_FILE_ID")
   ignoreList.add("UPDATE_SIGNING_PUBLIC_KEY_BASE64")
+  ignoreList.add("BAIDU_OCR_API_KEY")
+  ignoreList.add("BAIDU_OCR_PROXY_URL")
+  ignoreList.add("BAIDU_OCR_MONTHLY_QUOTA")
 }
 
 ksp {

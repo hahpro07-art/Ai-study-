@@ -57,11 +57,51 @@ data class IngestionProgress(
     val failedFiles: List<Pair<String, String>> = emptyList()
 )
 
+data class IngestionOcrAuditReport(
+    val totalPdfPages: Int = 0,
+    val nativeExtractedPages: Int = 0,
+    val baiduOcrPages: Int = 0,
+    val geminiOcrPages: Int = 0,
+    val cacheHitOcrPages: Int = 0,
+    val skippedNativeSufficientPages: Int = 0,
+    val visualAnalysisNeededPages: Int = 0,
+    val extractionFailurePages: Int = 0,
+    val perPageDecisions: List<PageExtractionQualityReport> = emptyList()
+) {
+    fun formatConciseSummary(isArabic: Boolean): String {
+        if (totalPdfPages <= 0) return ""
+        return if (isArabic) {
+            buildString {
+                append("ملخص استخراج PDF ($totalPdfPages صفحة): ")
+                append("نص أصلي $nativeExtractedPages • ")
+                append("تم تجاوز OCR $skippedNativeSufficientPages • ")
+                append("Baidu OCR $baiduOcrPages • ")
+                append("Gemini OCR $geminiOcrPages")
+                if (cacheHitOcrPages > 0) append(" • كاش $cacheHitOcrPages")
+                if (visualAnalysisNeededPages > 0) append(" • تحليل بصري $visualAnalysisNeededPages")
+                if (extractionFailurePages > 0) append(" • فشل $extractionFailurePages")
+            }
+        } else {
+            buildString {
+                append("PDF Extraction Audit ($totalPdfPages pages): ")
+                append("Native $nativeExtractedPages • ")
+                append("OCR Skipped $skippedNativeSufficientPages • ")
+                append("Baidu OCR $baiduOcrPages • ")
+                append("Gemini OCR $geminiOcrPages")
+                if (cacheHitOcrPages > 0) append(" • Cached $cacheHitOcrPages")
+                if (visualAnalysisNeededPages > 0) append(" • Visual Analysis $visualAnalysisNeededPages")
+                if (extractionFailurePages > 0) append(" • Failed $extractionFailurePages")
+            }
+        }
+    }
+}
+
 data class IngestionSummary(
     val succeededCount: Int,
     val totalPagesAdded: Int,
     val failedFiles: List<Pair<String, String>>,
-    val ocrFailure: Throwable? = null
+    val ocrFailure: Throwable? = null,
+    val auditReport: IngestionOcrAuditReport = IngestionOcrAuditReport()
 )
 
 class PdfIngestionEngine(
@@ -70,7 +110,21 @@ class PdfIngestionEngine(
     private val pageRenderer: PdfPageRenderer,
     private val textExtractor: NativePdfTextExtractor,
     private val aiService: StudyAiService,
-    private val docIntelligenceDao: DocumentIntelligenceDao? = null
+    private val docIntelligenceDao: DocumentIntelligenceDao? = null,
+    val ocrManager: com.example.domain.ocr.ScholarOcrManager =
+        com.example.domain.ocr.ScholarOcrManager.fromStudyAiService(
+            quotaManager = com.example.domain.ocr.BaiduQuotaManager(
+                persistence = com.example.domain.ocr.InMemoryOcrQuotaPersistence(),
+                configuredMonthlyLimitProvider = {
+                    com.example.data.ai.BaiduUnlimitedOcrConfig().configuredMonthlyQuotaPages
+                },
+                isBaiduConfiguredProvider = {
+                    com.example.data.ai.BaiduUnlimitedOcrConfig().isConfigured
+                }
+            ),
+            baiduTransport = com.example.data.ai.BaiduUnlimitedOcrClient(),
+            aiService = aiService
+        )
 ) {
     private val inFlightUriKeys = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
@@ -96,6 +150,15 @@ class PdfIngestionEngine(
         var totalPagesAdded = 0
         var lastAutoOcrError: Throwable? = null
         var anyAutoOcrSucceeded = false
+        var auditTotalPdfPages = 0
+        var auditNativeExtractedPages = 0
+        var auditBaiduOcrPages = 0
+        var auditGeminiOcrPages = 0
+        var auditCacheHitOcrPages = 0
+        var auditSkippedNativeSufficientPages = 0
+        var auditVisualAnalysisNeededPages = 0
+        var auditExtractionFailurePages = 0
+        val auditPerPageDecisions = mutableListOf<PageExtractionQualityReport>()
 
         uniqueUris.forEachIndexed { index, uri ->
             currentCoroutineContext().ensureActive()
@@ -196,14 +259,17 @@ class PdfIngestionEngine(
                                 val bmp = MultiFormatDocumentExtractor.decodeSampledImageBitmap(copied.localFile, 1280)
                                 if (bmp != null) {
                                     try {
-                                        val (ocrText, diagFound) = aiService.ocrAndAnalyzePage(
+                                        val unifiedImg = ocrManager.ocrSinglePage(
                                             bitmap = bmp,
+                                            documentId = copied.fileId,
+                                            documentFingerprint = fileHash.ifBlank { copied.fileId },
                                             fileName = displayName,
                                             pageNumber = 1,
                                             language = language,
-                                            selectedModel = selectedModel,
-                                            timeoutMs = 28_000L
+                                            selectedGeminiModel = selectedModel
                                         )
+                                        val ocrText = unifiedImg.extractedText
+                                        val diagFound = unifiedImg.hasDiagram
                                         if (ocrText.isNotBlank()) {
                                             imgText = ocrText
                                             anyOcr = true
@@ -383,11 +449,29 @@ class PdfIngestionEngine(
                         val allFinalPages = mutableListOf<PdfPageEntity>()
                         val changedChunks = mutableListOf<PdfChunkEntity>()
                         val diagramPageNums = mutableListOf<Int>()
+                        val engineTagByPage = mutableMapOf<Int, String>()
+                        val ocrReasonByPage = mutableMapOf<Int, String>()
                         var anyOcrApplied = false
 
-                        // Only run Vision OCR on changed/new genuinely scanned pages (up to 4 per import pass)
-                        val pagesNeedingOcr = drafts.filter {
-                            it.needsVisionOcr && it.pageNumber in diff.changedOrNewPageNumbers
+                        // Strict Native-First: ONLY pages where the authoritative decision engine verified
+                        // missing/unreadable/corrupted text (`quality.requiresOcr`) may enter the OCR set.
+                        // Native readable pages (even short titles, equations, tables, Arabic, or pages with images)
+                        // consume ZERO Baidu quota and ZERO Gemini OCR calls.
+                        val authoritativeReports = drafts.associate { d ->
+                            val rep = d.qualityReport ?: PageExtractionQualityEvaluator.evaluateNativeExtraction(
+                                pageNumber = d.pageNumber,
+                                extractedText = d.text,
+                                hasVisualGraphics = d.hasDiagramOrImage,
+                                extractionMethod = d.extractionMethod
+                            )
+                            d.pageNumber to rep
+                        }
+                        auditTotalPdfPages += drafts.size
+                        auditPerPageDecisions.addAll(authoritativeReports.values.sortedBy { it.pageNumber })
+
+                        val pagesNeedingOcr = drafts.filter { d ->
+                            val rep = authoritativeReports[d.pageNumber]
+                            (rep?.requiresOcr == true) && d.pageNumber in diff.changedOrNewPageNumbers
                         }.take(if (isOnline) 4 else 0)
                         val ocrSet = pagesNeedingOcr.map { it.pageNumber }.toSet()
                         var ocrCircuitBroken = false
@@ -395,10 +479,17 @@ class PdfIngestionEngine(
 
                         for (draft in drafts) {
                             currentCoroutineContext().ensureActive()
+                            val qualityReport = authoritativeReports[draft.pageNumber]
                             val existingPage = existingByNum[draft.pageNumber]
                             if (draft.pageNumber !in diff.changedOrNewPageNumbers && existingPage != null) {
                                 if (existingPage.hasDiagramOrImage) diagramPageNums.add(existingPage.pageNumber)
                                 if (existingPage.ocrProcessed) anyOcrApplied = true
+                                val existingEval = PageExtractionQualityEvaluator.evaluateStoredPage(existingPage)
+                                if (!existingEval.requiresOcr) {
+                                    auditNativeExtractedPages++
+                                    auditSkippedNativeSufficientPages++
+                                    if (existingEval.requiresVisualAnalysis) auditVisualAnalysisNeededPages++
+                                }
                                 allFinalPages.add(existingPage)
                                 continue
                             }
@@ -407,110 +498,161 @@ class PdfIngestionEngine(
                             var hasDiagram = draft.hasDiagramOrImage
                             var ocrDone = false
 
-                            val qualityReport = draft.qualityReport
                             val recommendedWidth = qualityReport?.recommendedOcrWidthPx ?: 1280
                             var ocrConfidence = 0
 
-                            if (draft.pageNumber in ocrSet && isOnline && !ocrCircuitBroken) {
+                            if (qualityReport == null || !qualityReport.requiresOcr) {
+                                auditNativeExtractedPages++
+                                auditSkippedNativeSufficientPages++
+                                if (qualityReport?.requiresVisualAnalysis == true) {
+                                    auditVisualAnalysisNeededPages++
+                                }
+                                engineTagByPage[draft.pageNumber] = draft.extractionMethod
+                            } else if (draft.pageNumber in ocrSet && isOnline && !ocrCircuitBroken) {
+                                ocrReasonByPage[draft.pageNumber] = qualityReport.ocrEligibilityReason
+                                Log.i(
+                                    INGEST_TAG,
+                                    "OCR authorized for $displayName p.${draft.pageNumber}: ${qualityReport.ocrEligibilityReason}"
+                                )
                                 onProgress(
                                     IngestionProgress(
                                         currentFileIndex = index + 1,
-                                        totalFiles = uris.size,
+                                        totalFiles = uniqueUris.size,
                                         currentFileName = "$displayName (p.${draft.pageNumber})",
                                         stage = IngestionStage.VISION_OCR,
                                         fraction = (baseFraction + stepSize * 0.68f).coerceIn(0f, 0.99f),
                                         failedFiles = failed.toList()
                                     )
                                 )
-                                val bitmap = pageRenderer.renderPageBitmap(
-                                    copied.localFile,
-                                    draft.pageNumber - 1,
-                                    targetWidthPx = recommendedWidth,
-                                    useCache = false
-                                )
-                                if (bitmap != null) {
-                                    try {
-                                        val docFp = fileHash.ifBlank { copied.fileId }
-                                        val imgFp = computeBitmapFingerprint(bitmap, draft.pageNumber)
-                                        val cacheKey = buildOcrCacheKey(docFp, draft.pageNumber, imgFp, language)
-                                        val cachedOcr = docIntelligenceDao?.getOcrCacheByKey(cacheKey)
-                                        if (cachedOcr != null && cachedOcr.extractedText.isNotBlank()) {
-                                            pageText = PageExtractionQualityEvaluator.mergeNativeAndOcrText(
-                                                draft.text,
-                                                cachedOcr.extractedText
-                                            )
-                                            ocrDone = true
-                                            ocrConfidence = cachedOcr.ocrConfidence
-                                            anyOcrApplied = true
-                                            anyAutoOcrSucceeded = true
-                                            if (cachedOcr.hasDiagram) hasDiagram = true
-                                        } else {
-                                            val (ocrText, diagramFound) = aiService.ocrAndAnalyzePage(
-                                                bitmap = bitmap,
-                                                fileName = displayName,
-                                                pageNumber = draft.pageNumber,
-                                                language = language,
-                                                selectedModel = selectedModel,
-                                                timeoutMs = 26_000L,
-                                                adaptiveWidthPx = recommendedWidth,
-                                                isEscalationPass = false,
-                                                auditContext = AiCallAuditContext(
-                                                    documentId = copied.fileId,
-                                                    documentFingerprint = docFp,
-                                                    stage = "VISION_OCR_IMPORT",
-                                                    pageNumbersCsv = draft.pageNumber.toString()
+                                val docFp = fileHash.ifBlank { copied.fileId }
+                                // Fast doc-fingerprint cache check BEFORE rendering bitmap
+                                val docLevelCached = docIntelligenceDao?.getLatestOcrCacheForPage(docFp, draft.pageNumber)
+                                    ?.takeIf { it.extractedText.isNotBlank() }
+                                if (docLevelCached != null) {
+                                    pageText = PageExtractionQualityEvaluator.mergeNativeAndOcrText(
+                                        draft.text,
+                                        docLevelCached.extractedText
+                                    )
+                                    ocrDone = true
+                                    ocrConfidence = docLevelCached.ocrConfidence
+                                    anyOcrApplied = true
+                                    anyAutoOcrSucceeded = true
+                                    auditCacheHitOcrPages++
+                                    engineTagByPage[draft.pageNumber] = com.example.domain.ocr.OcrEngineSource.CACHE.storageTag
+                                    if (docLevelCached.hasDiagram) hasDiagram = true
+                                } else {
+                                    val bitmap = pageRenderer.renderPageBitmap(
+                                        copied.localFile,
+                                        draft.pageNumber - 1,
+                                        targetWidthPx = recommendedWidth,
+                                        useCache = false
+                                    )
+                                    if (bitmap != null) {
+                                        try {
+                                            val imgFp = computeBitmapFingerprint(bitmap, draft.pageNumber)
+                                            val cacheKey = buildOcrCacheKey(docFp, draft.pageNumber, imgFp, language)
+                                            val cachedOcr = docIntelligenceDao?.getOcrCacheByKey(cacheKey)
+                                            if (cachedOcr != null && cachedOcr.extractedText.isNotBlank()) {
+                                                pageText = PageExtractionQualityEvaluator.mergeNativeAndOcrText(
+                                                    draft.text,
+                                                    cachedOcr.extractedText
                                                 )
-                                            )
-                                            if (ocrText.isNotBlank()) {
-                                                val verification = PageExtractionQualityEvaluator.evaluateOcrOutput(
-                                                    ocrText = ocrText,
-                                                    nativeFallbackText = draft.text,
-                                                    hadEquationOrTableHint = qualityReport?.let { it.hasEquationSignals || it.hasTableSignals } == true
-                                                )
-                                                pageText = PageExtractionQualityEvaluator.mergeNativeAndOcrText(draft.text, ocrText)
                                                 ocrDone = true
-                                                ocrConfidence = verification.confidenceScore
+                                                ocrConfidence = cachedOcr.ocrConfidence
                                                 anyOcrApplied = true
                                                 anyAutoOcrSucceeded = true
-                                                consecutiveOcrErrors = 0
-                                                if (diagramFound) hasDiagram = true
-                                                docIntelligenceDao?.upsertOcrCache(
-                                                    OcrResultCacheEntity(
-                                                        cacheKey = cacheKey,
+                                                auditCacheHitOcrPages++
+                                                engineTagByPage[draft.pageNumber] = com.example.domain.ocr.OcrEngineSource.CACHE.storageTag
+                                                if (cachedOcr.hasDiagram) hasDiagram = true
+                                            } else {
+                                                val unifiedImport = ocrManager.ocrSinglePage(
+                                                    bitmap = bitmap,
+                                                    documentId = copied.fileId,
+                                                    documentFingerprint = docFp,
+                                                    fileName = displayName,
+                                                    pageNumber = draft.pageNumber,
+                                                    language = language,
+                                                    selectedGeminiModel = selectedModel,
+                                                    isEscalationPass = false,
+                                                    auditContext = AiCallAuditContext(
+                                                        documentId = copied.fileId,
                                                         documentFingerprint = docFp,
-                                                        pageNumber = draft.pageNumber,
-                                                        imageFingerprint = imgFp,
-                                                        ocrModel = GeminiThinkingConfigResolver.routeOcrModel(selectedModel, false).modelId,
-                                                        ocrConfigKey = "w$recommendedWidth:${language.code}",
-                                                        processingVersion = ProcessingPipelineVersion.CURRENT,
-                                                        extractedText = ocrText,
-                                                        hasDiagram = hasDiagram,
-                                                        ocrConfidence = verification.confidenceScore,
-                                                        qualityWarningsJson = DocumentStructureExtractor.encodeStringList(verification.warnings),
-                                                        updatedAtMillis = System.currentTimeMillis()
+                                                        stage = "VISION_OCR_IMPORT",
+                                                        pageNumbersCsv = draft.pageNumber.toString()
                                                     )
                                                 )
+                                                val ocrText = unifiedImport.extractedText
+                                                val diagramFound = unifiedImport.hasDiagram
+                                                if (ocrText.isNotBlank()) {
+                                                    val verification = PageExtractionQualityEvaluator.evaluateOcrOutput(
+                                                        ocrText = ocrText,
+                                                        nativeFallbackText = draft.text,
+                                                        hadEquationOrTableHint = qualityReport.hasEquationSignals || qualityReport.hasTableSignals
+                                                    )
+                                                    pageText = PageExtractionQualityEvaluator.mergeNativeAndOcrText(draft.text, ocrText)
+                                                    ocrDone = true
+                                                    ocrConfidence = minOf(verification.confidenceScore, unifiedImport.confidenceScore)
+                                                    anyOcrApplied = true
+                                                    anyAutoOcrSucceeded = true
+                                                    consecutiveOcrErrors = 0
+                                                    engineTagByPage[draft.pageNumber] = unifiedImport.source.storageTag
+                                                    when (unifiedImport.source) {
+                                                        com.example.domain.ocr.OcrEngineSource.BAIDU_UNLIMITED_OCR_2 -> auditBaiduOcrPages++
+                                                        com.example.domain.ocr.OcrEngineSource.GEMINI_VISION -> auditGeminiOcrPages++
+                                                        com.example.domain.ocr.OcrEngineSource.CACHE -> auditCacheHitOcrPages++
+                                                        else -> Unit
+                                                    }
+                                                    if (diagramFound) hasDiagram = true
+                                                    docIntelligenceDao?.upsertOcrCache(
+                                                        OcrResultCacheEntity(
+                                                            cacheKey = cacheKey,
+                                                            documentFingerprint = docFp,
+                                                            pageNumber = draft.pageNumber,
+                                                            imageFingerprint = imgFp,
+                                                            ocrModel = unifiedImport.modelUsed,
+                                                            ocrConfigKey = "${unifiedImport.source.storageTag}:w$recommendedWidth:${language.code}",
+                                                            processingVersion = ProcessingPipelineVersion.CURRENT,
+                                                            extractedText = ocrText,
+                                                            hasDiagram = hasDiagram,
+                                                            ocrConfidence = ocrConfidence,
+                                                            qualityWarningsJson = DocumentStructureExtractor.encodeStringList(
+                                                                (verification.warnings + unifiedImport.qualityWarnings).distinct()
+                                                            ),
+                                                            updatedAtMillis = System.currentTimeMillis()
+                                                        )
+                                                    )
+                                                } else {
+                                                    auditExtractionFailurePages++
+                                                }
+                                                if (diagramFound) hasDiagram = true
                                             }
-                                            if (diagramFound) hasDiagram = true
+                                        } catch (e: TimeoutCancellationException) {
+                                            lastAutoOcrError = e
+                                            auditExtractionFailurePages++
+                                            consecutiveOcrErrors++
+                                            if (consecutiveOcrErrors >= 2) ocrCircuitBroken = true
+                                            Log.w(INGEST_TAG, "Auto Vision OCR timed out for $displayName p.${draft.pageNumber}", e)
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            lastAutoOcrError = e
+                                            auditExtractionFailurePages++
+                                            consecutiveOcrErrors++
+                                            if (StudyErrorFormatter.isAuthOrAppCheckError(e) || consecutiveOcrErrors >= 2) {
+                                                ocrCircuitBroken = true
+                                            }
+                                            Log.w(INGEST_TAG, "Auto Vision OCR skipped for $displayName p.${draft.pageNumber}", e)
+                                        } finally {
+                                            bitmap.recycle()
                                         }
-                                    } catch (e: TimeoutCancellationException) {
-                                        lastAutoOcrError = e
-                                        consecutiveOcrErrors++
-                                        if (consecutiveOcrErrors >= 2) ocrCircuitBroken = true
-                                        Log.w(INGEST_TAG, "Auto Vision OCR timed out for $displayName p.${draft.pageNumber}", e)
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (e: Exception) {
-                                        lastAutoOcrError = e
-                                        consecutiveOcrErrors++
-                                        if (StudyErrorFormatter.isAuthOrAppCheckError(e) || consecutiveOcrErrors >= 2) {
-                                            ocrCircuitBroken = true
-                                        }
-                                        Log.w(INGEST_TAG, "Auto Vision OCR skipped for $displayName p.${draft.pageNumber}", e)
-                                    } finally {
-                                        bitmap.recycle()
+                                    } else {
+                                        auditExtractionFailurePages++
                                     }
                                 }
+                            } else {
+                                // Eligible for OCR but deferred (offline or beyond initial 4-page import cap)
+                                auditExtractionFailurePages++
+                                ocrReasonByPage[draft.pageNumber] = qualityReport.ocrEligibilityReason
                             }
 
                             if (hasDiagram) diagramPageNums.add(draft.pageNumber)
@@ -520,7 +662,7 @@ class PdfIngestionEngine(
                                 extractedText = pageText,
                                 headings = draft.headings,
                                 hasDiagramOrImage = hasDiagram,
-                                extraVisualFingerprint = if (!ocrDone && draft.needsVisionOcr) "$fileHash:${draft.pageNumber}" else ""
+                                extraVisualFingerprint = if (!ocrDone && qualityReport?.requiresOcr == true) "$fileHash:${draft.pageNumber}" else ""
                             )
 
                             val entity = PdfPageEntity(
@@ -602,7 +744,11 @@ class PdfIngestionEngine(
                             val draftsByPage = drafts.associateBy { it.pageNumber }
                             val checkpoints = changedFinalPages.map { p ->
                                 val d = draftsByPage[p.pageNumber]
-                                val needsOcr = DocumentStructureExtractor.pageNeedsVisionOcr(p)
+                                val storedEval = PageExtractionQualityEvaluator.evaluateStoredPage(p)
+                                val needsOcr = storedEval.requiresOcr
+                                val methodTag = engineTagByPage[p.pageNumber]
+                                    ?: if (p.ocrProcessed) com.example.domain.ocr.OcrEngineSource.BAIDU_UNLIMITED_OCR_2.storageTag
+                                    else (d?.extractionMethod ?: "PDFBOX")
                                 PageProcessingCheckpointEntity(
                                     checkpointId = "${copied.fileId}::p${p.pageNumber}",
                                     documentId = copied.fileId,
@@ -616,10 +762,11 @@ class PdfIngestionEngine(
                                     processingVersion = ProcessingPipelineVersion.CURRENT,
                                     inputHash = p.pageHash,
                                     outputHash = p.pageHash,
-                                    extractionMethod = if (p.ocrProcessed) "VISION_OCR" else (d?.extractionMethod ?: "PDFBOX"),
-                                    extractionQualityScore = d?.qualityReport?.qualityScore ?: if (needsOcr) 20 else 90,
+                                    extractionMethod = methodTag,
+                                    extractionQualityScore = d?.qualityReport?.qualityScore ?: storedEval.qualityScore,
                                     status = if (needsOcr) "PENDING" else "COMPLETED",
                                     processCount = 1,
+                                    lastReprocessReason = ocrReasonByPage[p.pageNumber].orEmpty().take(180),
                                     updatedAtMillis = System.currentTimeMillis()
                                 )
                             }
@@ -652,11 +799,27 @@ class PdfIngestionEngine(
             )
         )
 
+        val auditReport = IngestionOcrAuditReport(
+            totalPdfPages = auditTotalPdfPages,
+            nativeExtractedPages = auditNativeExtractedPages,
+            baiduOcrPages = auditBaiduOcrPages,
+            geminiOcrPages = auditGeminiOcrPages,
+            cacheHitOcrPages = auditCacheHitOcrPages,
+            skippedNativeSufficientPages = auditSkippedNativeSufficientPages,
+            visualAnalysisNeededPages = auditVisualAnalysisNeededPages,
+            extractionFailurePages = auditExtractionFailurePages,
+            perPageDecisions = auditPerPageDecisions.toList()
+        )
+        if (auditTotalPdfPages > 0) {
+            Log.i(INGEST_TAG, auditReport.formatConciseSummary(isArabic = false))
+        }
+
         return IngestionSummary(
             succeededCount = succeeded,
             totalPagesAdded = totalPagesAdded,
             failedFiles = failed,
-            ocrFailure = if (!anyAutoOcrSucceeded) lastAutoOcrError else null
+            ocrFailure = if (!anyAutoOcrSucceeded) lastAutoOcrError else null,
+            auditReport = auditReport
         )
     }
 
@@ -673,7 +836,8 @@ class PdfIngestionEngine(
         pageNumber: Int,
         language: AppLanguage,
         selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
-        bypassCache: Boolean = false
+        bypassCache: Boolean = false,
+        forceEngine: com.example.domain.ocr.OcrEngineSource? = null
     ): String {
         val file = File(pdfFile.localPath)
         if (!file.exists()) {
@@ -681,12 +845,35 @@ class PdfIngestionEngine(
         }
         val existingPage = localDao.getPage(pdfFile.id, pageNumber)
         val existingNativeText = existingPage?.extractedText.orEmpty()
-        val nativeQuality = PageExtractionQualityEvaluator.evaluateNativeExtraction(
+        val nativeQuality = existingPage?.let {
+            PageExtractionQualityEvaluator.evaluateStoredPage(it)
+        } ?: PageExtractionQualityEvaluator.evaluateNativeExtraction(
             pageNumber = pageNumber,
             extractedText = existingNativeText,
-            hasVisualGraphics = existingPage?.hasDiagramOrImage ?: true,
-            extractionMethod = "STORED"
+            hasVisualGraphics = true,
+            extractionMethod = "PDFBOX"
         )
+
+        // Strict Native-First Quota Protection Gate:
+        // Never send a readable native PDF page to Baidu or Gemini OCR unless explicitly forced by the user.
+        if (!bypassCache &&
+            forceEngine == null &&
+            !pdfFile.docFormat.equals("IMAGE", ignoreCase = true) &&
+            existingPage != null &&
+            !nativeQuality.requiresOcr
+        ) {
+            Log.i(
+                INGEST_TAG,
+                "Quota protection: skipping OCR for ${pdfFile.displayName} p.$pageNumber (${nativeQuality.ocrEligibilityReason})"
+            )
+            return existingNativeText
+        }
+
+        Log.i(
+            INGEST_TAG,
+            "OCR authorized for ${pdfFile.displayName} p.$pageNumber (force=${forceEngine?.storageTag ?: "auto"}, bypassCache=$bypassCache): ${nativeQuality.ocrEligibilityReason}"
+        )
+
         val adaptiveWidth = if (pdfFile.docFormat.equals("IMAGE", ignoreCase = true)) {
             1440
         } else {
@@ -694,20 +881,52 @@ class PdfIngestionEngine(
         }
         val hadEquationOrTableHint = nativeQuality.hasEquationSignals || nativeQuality.hasTableSignals
 
+        val docFingerprint = pdfFile.contentHash.ifBlank { pdfFile.id }
+        val existingCheckpoint = docIntelligenceDao?.getPageCheckpoint(pdfFile.id, pageNumber)
+
+        // Fast doc-fingerprint cache check BEFORE even rendering the bitmap
+        if (!bypassCache && forceEngine == null) {
+            val fastDocCached = docIntelligenceDao?.getLatestOcrCacheForPage(docFingerprint, pageNumber)
+                ?.takeIf { it.extractedText.isNotBlank() }
+            if (fastDocCached != null) {
+                Log.i(INGEST_TAG, "OCR cache hit (doc fingerprint) for ${pdfFile.displayName} p.$pageNumber — 0 quota consumed")
+                val mergedCached = PageExtractionQualityEvaluator.mergeNativeAndOcrText(
+                    nativeText = existingNativeText,
+                    ocrText = fastDocCached.extractedText.trim()
+                )
+                val newPageHash = ContentHashUtil.computePageHash(
+                    pageNumber = pageNumber,
+                    extractedText = mergedCached,
+                    headings = existingPage?.headings.orEmpty(),
+                    hasDiagramOrImage = fastDocCached.hasDiagram || (existingPage?.hasDiagramOrImage == true)
+                )
+                if (existingPage != null) {
+                    localDao.insertPages(
+                        listOf(
+                            existingPage.copy(
+                                extractedText = mergedCached,
+                                hasDiagramOrImage = fastDocCached.hasDiagram || existingPage.hasDiagramOrImage,
+                                ocrProcessed = true,
+                                pageHash = newPageHash
+                            )
+                        )
+                    )
+                }
+                return mergedCached
+            }
+        }
+
         val bitmap = if (pdfFile.docFormat.equals("IMAGE", ignoreCase = true)) {
             MultiFormatDocumentExtractor.decodeSampledImageBitmap(file, adaptiveWidth)
         } else {
             pageRenderer.renderPageBitmap(file, pageNumber - 1, targetWidthPx = adaptiveWidth, useCache = false)
         } ?: throw IllegalStateException("Could not render page or image for Vision OCR.")
 
-        val docFingerprint = pdfFile.contentHash.ifBlank { pdfFile.id }
-        val existingCheckpoint = docIntelligenceDao?.getPageCheckpoint(pdfFile.id, pageNumber)
-
         return try {
             val imageFingerprint = computeBitmapFingerprint(bitmap, pageNumber)
             val cacheKey = buildOcrCacheKey(docFingerprint, pageNumber, imageFingerprint, language)
 
-            val cachedEntry = if (!bypassCache) {
+            val cachedEntry = if (!bypassCache && forceEngine == null) {
                 docIntelligenceDao?.getOcrCacheByKey(cacheKey)
                     ?: docIntelligenceDao?.getLatestOcrCacheForPage(docFingerprint, pageNumber)
                         ?.takeIf { it.imageFingerprint == imageFingerprint && it.extractedText.isNotBlank() }
@@ -717,6 +936,7 @@ class PdfIngestionEngine(
             val hasDiagram: Boolean
             val ocrConfidence: Int
             val ocrModelUsed: String
+            val extractionEngineTag: String
             val needsReview: Boolean
             val wasCacheHit: Boolean
 
@@ -725,19 +945,21 @@ class PdfIngestionEngine(
                 hasDiagram = cachedEntry.hasDiagram
                 ocrConfidence = cachedEntry.ocrConfidence.coerceAtLeast(80)
                 ocrModelUsed = "${cachedEntry.ocrModel} (cache)"
+                extractionEngineTag = com.example.domain.ocr.OcrEngineSource.CACHE.storageTag
                 needsReview = false
                 wasCacheHit = true
             } else {
                 wasCacheHit = false
-                val primaryResult = aiService.ocrAndAnalyzePage(
+                val primaryResult = ocrManager.ocrSinglePage(
                     bitmap = bitmap,
+                    documentId = pdfFile.id,
+                    documentFingerprint = docFingerprint,
                     fileName = pdfFile.displayName,
                     pageNumber = pageNumber,
                     language = language,
-                    selectedModel = selectedModel,
-                    timeoutMs = 45_000L,
-                    adaptiveWidthPx = adaptiveWidth,
+                    selectedGeminiModel = selectedModel,
                     isEscalationPass = false,
+                    forceEngine = forceEngine,
                     auditContext = AiCallAuditContext(
                         documentId = pdfFile.id,
                         documentFingerprint = docFingerprint,
@@ -745,31 +967,42 @@ class PdfIngestionEngine(
                         pageNumbersCsv = pageNumber.toString()
                     )
                 )
-                var bestText = primaryResult.first.trim()
-                var bestDiagram = primaryResult.second
+                var bestText = primaryResult.extractedText.trim()
+                var bestDiagram = primaryResult.hasDiagram
                 var verification = PageExtractionQualityEvaluator.evaluateOcrOutput(
                     ocrText = bestText,
                     nativeFallbackText = existingNativeText,
                     hadEquationOrTableHint = hadEquationOrTableHint
                 )
-                var usedModel = GeminiThinkingConfigResolver.routeOcrModel(selectedModel, isEscalationPass = false).modelId
+                var usedModel = primaryResult.modelUsed
+                var usedSource = primaryResult.source
+                var combinedWarnings = (verification.warnings + primaryResult.qualityWarnings).distinct()
 
                 // Escalate ONLY this single page if post-OCR verification flags poor quality / refusal / missing equations
-                if (verification.shouldEscalateToStrongerModel) {
-                    Log.i(INGEST_TAG, "Escalating OCR for ${pdfFile.displayName} p.$pageNumber (score=${verification.confidenceScore}): ${verification.warnings.joinToString("; ")}")
+                if (verification.shouldEscalateToStrongerModel ||
+                    primaryResult.status == com.example.domain.ocr.OcrProcessingStatus.COMPLETED_LOW_QUALITY
+                ) {
+                    val alternateEngine = if (usedSource == com.example.domain.ocr.OcrEngineSource.BAIDU_UNLIMITED_OCR_2) {
+                        com.example.domain.ocr.OcrEngineSource.GEMINI_VISION
+                    } else {
+                        null
+                    }
+                    Log.i(INGEST_TAG, "Escalating OCR for ${pdfFile.displayName} p.$pageNumber (score=${verification.confidenceScore}, source=$usedSource): ${combinedWarnings.joinToString("; ")}")
                     val highResBitmap = if (!pdfFile.docFormat.equals("IMAGE", ignoreCase = true) && adaptiveWidth < 1440) {
                         pageRenderer.renderPageBitmap(file, pageNumber - 1, targetWidthPx = 1440, useCache = false)
                     } else null
                     try {
-                        val escalationResult = aiService.ocrAndAnalyzePage(
+                        val escalationResult = ocrManager.ocrSinglePage(
                             bitmap = highResBitmap ?: bitmap,
+                            documentId = pdfFile.id,
+                            documentFingerprint = docFingerprint,
                             fileName = pdfFile.displayName,
                             pageNumber = pageNumber,
                             language = language,
-                            selectedModel = selectedModel,
-                            timeoutMs = 50_000L,
-                            adaptiveWidthPx = 1440,
+                            selectedGeminiModel = selectedModel,
                             isEscalationPass = true,
+                            forceEngine = alternateEngine ?: com.example.domain.ocr.OcrEngineSource.GEMINI_VISION,
+                            allowQualityAutoFallbackToGemini = false,
                             auditContext = AiCallAuditContext(
                                 documentId = pdfFile.id,
                                 documentFingerprint = docFingerprint,
@@ -777,7 +1010,7 @@ class PdfIngestionEngine(
                                 pageNumbersCsv = pageNumber.toString()
                             )
                         )
-                        val escText = escalationResult.first.trim()
+                        val escText = escalationResult.extractedText.trim()
                         val escVerification = PageExtractionQualityEvaluator.evaluateOcrOutput(
                             ocrText = escText,
                             nativeFallbackText = existingNativeText,
@@ -785,9 +1018,11 @@ class PdfIngestionEngine(
                         )
                         if (escText.isNotEmpty() && escVerification.confidenceScore >= verification.confidenceScore) {
                             bestText = escText
-                            bestDiagram = bestDiagram || escalationResult.second
+                            bestDiagram = bestDiagram || escalationResult.hasDiagram
                             verification = escVerification
-                            usedModel = GeminiThinkingConfigResolver.routeOcrModel(selectedModel, isEscalationPass = true).modelId
+                            usedModel = escalationResult.modelUsed
+                            usedSource = escalationResult.source
+                            combinedWarnings = (escVerification.warnings + escalationResult.qualityWarnings).distinct()
                         }
                     } catch (escErr: Exception) {
                         if (escErr is CancellationException && escErr !is TimeoutCancellationException) throw escErr
@@ -803,10 +1038,10 @@ class PdfIngestionEngine(
 
                 chosenOcrText = bestText
                 hasDiagram = bestDiagram
-                ocrConfidence = verification.confidenceScore
+                ocrConfidence = minOf(verification.confidenceScore, primaryResult.confidenceScore.coerceAtLeast(verification.confidenceScore))
                 ocrModelUsed = usedModel
+                extractionEngineTag = usedSource.storageTag
                 needsReview = verification.needsManualReview
-
                 docIntelligenceDao?.upsertOcrCache(
                     OcrResultCacheEntity(
                         cacheKey = cacheKey,
@@ -814,12 +1049,12 @@ class PdfIngestionEngine(
                         pageNumber = pageNumber,
                         imageFingerprint = imageFingerprint,
                         ocrModel = usedModel,
-                        ocrConfigKey = "w$adaptiveWidth:${language.code}",
+                        ocrConfigKey = "${usedSource.storageTag}:w$adaptiveWidth:${language.code}",
                         processingVersion = ProcessingPipelineVersion.CURRENT,
                         extractedText = chosenOcrText,
                         hasDiagram = hasDiagram,
                         ocrConfidence = ocrConfidence,
-                        qualityWarningsJson = DocumentStructureExtractor.encodeStringList(verification.warnings),
+                        qualityWarningsJson = DocumentStructureExtractor.encodeStringList(combinedWarnings),
                         updatedAtMillis = System.currentTimeMillis()
                     )
                 )
@@ -900,16 +1135,18 @@ class PdfIngestionEngine(
                     inputHash = imageFingerprint,
                     outputHash = newPageHash,
                     indexedContentHash = existingCheckpoint?.indexedContentHash.orEmpty(),
-                    extractionMethod = if (wasCacheHit) "VISION_OCR_CACHE" else "VISION_OCR",
+                    extractionMethod = extractionEngineTag,
                     extractionQualityScore = nativeQuality.qualityScore,
                     ocrConfidence = ocrConfidence,
                     modelUsed = ocrModelUsed,
                     status = if (needsReview) "NEEDS_REVIEW" else "COMPLETED",
                     retryCount = existingCheckpoint?.retryCount ?: 0,
                     processCount = (existingCheckpoint?.processCount ?: 0) + if (wasCacheHit) 0 else 1,
-                    lastReprocessReason = if (existingCheckpoint != null && !wasCacheHit && existingCheckpoint.processCount > 0) {
-                        if (bypassCache) "manual_re_ocr" else "ocr_refresh"
-                    } else existingCheckpoint?.lastReprocessReason.orEmpty(),
+                    lastReprocessReason = when {
+                        existingCheckpoint != null && !wasCacheHit && existingCheckpoint.processCount > 0 ->
+                            if (bypassCache) "manual_re_ocr" else "ocr_refresh"
+                        else -> nativeQuality.ocrEligibilityReason.take(180)
+                    },
                     lastError = "",
                     updatedAtMillis = System.currentTimeMillis()
                 )
@@ -1172,6 +1409,118 @@ class PdfIngestionEngine(
         maxConcurrency: Int,
         onPageProgress: (processedInWave: Int, waveTotal: Int, pageNumber: Int, totalRemainingBeforeWave: Int) -> Unit
     ): DocumentOcrWaveResult {
+        val file = File(pdfFile.localPath)
+        val routingDecision = ocrManager.quotaManager.evaluateRoutingDecision(pagesNeeded = allPending.size)
+
+        // Multi-page Baidu Unlimited-OCR 2 fast path: submits ONLY genuinely eligible, uncached pending PDF pages
+        // together without unnecessary single-page splitting, persists every completed page immediately, and
+        // seamlessly finishes any remaining pages via Gemini if Baidu quota exhausts mid-document!
+        if (pdfFile.docFormat.equals("PDF", ignoreCase = true) &&
+            file.exists() &&
+            routingDecision.engine == com.example.domain.ocr.OcrEngineSource.BAIDU_UNLIMITED_OCR_2
+        ) {
+            val wavePageLimit = maxPages.coerceAtLeast(1).coerceAtLeast(24).coerceAtMost(40)
+            val wave = allPending.take(wavePageLimit)
+            val docFingerprint = pdfFile.contentHash.ifBlank { pdfFile.id }
+            val completedInWave = AtomicInteger(0)
+            onPageProgress(1, wave.size, wave.first().pageNumber, allPending.size)
+
+            // Pre-filter via OCR Cache so unchanged pages NEVER consume Baidu quota again!
+            val cachedHandledPages = mutableSetOf<Int>()
+            val uncachedPendingNums = mutableListOf<Int>()
+            for (p in wave) {
+                val cached = docIntelligenceDao?.getLatestOcrCacheForPage(docFingerprint, p.pageNumber)
+                    ?.takeIf { it.extractedText.isNotBlank() }
+                if (cached != null) {
+                    val cachedUnified = com.example.domain.ocr.UnifiedOcrParser.buildUnifiedPageResult(
+                        pageNumber = p.pageNumber,
+                        rawText = cached.extractedText,
+                        source = com.example.domain.ocr.OcrEngineSource.CACHE,
+                        modelUsed = "${cached.ocrModel} (cache)",
+                        hasDiagramHint = cached.hasDiagram,
+                        usedCache = true
+                    ).copy(
+                        status = com.example.domain.ocr.OcrProcessingStatus.COMPLETED,
+                        confidenceScore = cached.ocrConfidence.coerceAtLeast(80)
+                    )
+                    persistUnifiedPageResult(
+                        pdfFile = pdfFile,
+                        docFingerprint = docFingerprint,
+                        language = language,
+                        unified = cachedUnified
+                    )
+                    cachedHandledPages += p.pageNumber
+                    val step = completedInWave.incrementAndGet().coerceAtMost(wave.size)
+                    onPageProgress(step, wave.size, p.pageNumber, allPending.size)
+                } else {
+                    uncachedPendingNums += p.pageNumber
+                }
+            }
+
+            if (uncachedPendingNums.isEmpty()) {
+                val remainingAfterCache = (allPending.size - cachedHandledPages.size).coerceAtLeast(0)
+                return DocumentOcrWaveResult(
+                    processedPages = cachedHandledPages.size,
+                    remainingPendingPages = remainingAfterCache
+                )
+            }
+
+            val batchOutcome = ocrManager.ocrDocumentPages(
+                pdfFile = file,
+                totalPdfPages = pdfFile.pageCount.coerceAtLeast(wave.maxOf { it.pageNumber }),
+                documentId = pdfFile.id,
+                documentFingerprint = docFingerprint,
+                fileName = pdfFile.displayName,
+                pendingPageNumbers = uncachedPendingNums,
+                language = language,
+                selectedGeminiModel = selectedModel,
+                pageBitmapProvider = { pageNum ->
+                    pageRenderer.renderPageBitmap(file, pageNum - 1, targetWidthPx = 1280, useCache = false)
+                },
+                onPageCompleted = { unified ->
+                    persistUnifiedPageResult(
+                        pdfFile = pdfFile,
+                        docFingerprint = docFingerprint,
+                        language = language,
+                        unified = unified
+                    )
+                    val step = completedInWave.incrementAndGet().coerceAtMost(wave.size)
+                    onPageProgress(step, wave.size, unified.pageNumber, allPending.size)
+                }
+            )
+
+            // Record checkpoint failures for any failed pages in this wave without overwriting successful ones
+            if (batchOutcome.failedPageNumbers.isNotEmpty()) {
+                val errSummary = batchOutcome.lastError?.localizedMessage?.take(300) ?: "OCR batch failed"
+                batchOutcome.failedPageNumbers.forEach { failedPage ->
+                    val existingCp = docIntelligenceDao?.getPageCheckpoint(pdfFile.id, failedPage)
+                    docIntelligenceDao?.upsertPageCheckpoint(
+                        (existingCp ?: PageProcessingCheckpointEntity(
+                            checkpointId = "${pdfFile.id}::p$failedPage",
+                            documentId = pdfFile.id,
+                            subjectId = pdfFile.subjectId,
+                            pageNumber = failedPage
+                        )).copy(
+                            stage = PageProcessingStage.FAILED,
+                            status = "FAILED",
+                            retryCount = (existingCp?.retryCount ?: 0) + 1,
+                            lastError = errSummary,
+                            updatedAtMillis = System.currentTimeMillis()
+                        )
+                    )
+                }
+            }
+
+            val done = batchOutcome.resultsByPage.size + cachedHandledPages.size
+            val remaining = (allPending.size - done - batchOutcome.failedPageNumbers.size).coerceAtLeast(0)
+            return DocumentOcrWaveResult(
+                processedPages = done,
+                remainingPendingPages = remaining,
+                lastError = batchOutcome.lastError,
+                failedPageNumbers = batchOutcome.failedPageNumbers
+            )
+        }
+
         val wave = allPending.take(maxPages.coerceAtLeast(1))
         val processedCount = AtomicInteger(0)
         val completedOrTried = AtomicInteger(0)
@@ -1241,8 +1590,207 @@ class PdfIngestionEngine(
     }
 
     /**
+     * Persists a [com.example.domain.ocr.UnifiedOcrPageResult] produced by multi-page Baidu OCR
+     * or automatic Gemini fallback into Room (`PdfPageEntity`, `PdfChunkEntity`, `OcrResultCacheEntity`,
+     * and `PageProcessingCheckpointEntity`) preserving exact page order and recording which engine processed it.
+     */
+    private suspend fun persistUnifiedPageResult(
+        pdfFile: PdfFileEntity,
+        docFingerprint: String,
+        language: AppLanguage,
+        unified: com.example.domain.ocr.UnifiedOcrPageResult
+    ) {
+        val pageNumber = unified.pageNumber
+        val existingPage = localDao.getPage(pdfFile.id, pageNumber)
+        val existingNativeText = existingPage?.extractedText.orEmpty()
+        val nativeQuality = PageExtractionQualityEvaluator.evaluateNativeExtraction(
+            pageNumber = pageNumber,
+            extractedText = existingNativeText,
+            hasVisualGraphics = existingPage?.hasDiagramOrImage ?: true,
+            extractionMethod = "STORED"
+        )
+        val mergedText = PageExtractionQualityEvaluator.mergeNativeAndOcrText(
+            nativeText = existingNativeText,
+            ocrText = unified.extractedText
+        )
+        val newPageHash = ContentHashUtil.computePageHash(
+            pageNumber = pageNumber,
+            extractedText = mergedText,
+            headings = existingPage?.headings.orEmpty(),
+            hasDiagramOrImage = unified.hasDiagram
+        )
+
+        if (existingPage != null) {
+            localDao.insertPages(
+                listOf(
+                    existingPage.copy(
+                        extractedText = mergedText,
+                        hasDiagramOrImage = unified.hasDiagram || existingPage.hasDiagramOrImage,
+                        ocrProcessed = true,
+                        pageHash = newPageHash
+                    )
+                )
+            )
+        } else {
+            localDao.insertPages(
+                listOf(
+                    PdfPageEntity(
+                        subjectId = pdfFile.subjectId,
+                        pdfFileId = pdfFile.id,
+                        fileName = pdfFile.displayName,
+                        pageNumber = pageNumber,
+                        extractedText = mergedText,
+                        headings = "",
+                        hasDiagramOrImage = unified.hasDiagram,
+                        ocrProcessed = true,
+                        pageHash = newPageHash
+                    )
+                )
+            )
+        }
+
+        localDao.deleteChunksForPage(pdfFile.id, pageNumber)
+        val newChunks = RagRetriever.chunkPageText(
+            subjectId = pdfFile.subjectId,
+            pdfFileId = pdfFile.id,
+            fileName = pdfFile.displayName,
+            pageNumber = pageNumber,
+            pageText = mergedText
+        )
+        if (newChunks.isNotEmpty()) {
+            localDao.insertChunks(newChunks)
+        }
+
+        val latestFile = localDao.getPdfFileById(pdfFile.id) ?: pdfFile
+        val updatedDiagrams = if (unified.hasDiagram) {
+            (latestFile.diagramPages() + pageNumber).distinct().sorted().joinToString(",")
+        } else {
+            latestFile.diagramPageNumbersCsv
+        }
+        localDao.updatePdfOcrMetadata(
+            pdfFileId = pdfFile.id,
+            ocrApplied = true,
+            diagramCsv = updatedDiagrams
+        )
+
+        val cacheKey = buildOcrCacheKey(docFingerprint, pageNumber, "docpdf:$docFingerprint:p$pageNumber", language)
+        docIntelligenceDao?.upsertOcrCache(
+            OcrResultCacheEntity(
+                cacheKey = cacheKey,
+                documentFingerprint = docFingerprint,
+                pageNumber = pageNumber,
+                imageFingerprint = "docpdf:$docFingerprint:p$pageNumber",
+                ocrModel = unified.modelUsed,
+                ocrConfigKey = "${unified.source.storageTag}:batch:${language.code}",
+                processingVersion = ProcessingPipelineVersion.CURRENT,
+                extractedText = unified.extractedText,
+                hasDiagram = unified.hasDiagram,
+                ocrConfidence = unified.confidenceScore,
+                qualityWarningsJson = DocumentStructureExtractor.encodeStringList(unified.qualityWarnings),
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+
+        val existingCheckpoint = docIntelligenceDao?.getPageCheckpoint(pdfFile.id, pageNumber)
+        val needsReview = unified.status == com.example.domain.ocr.OcrProcessingStatus.COMPLETED_LOW_QUALITY
+        docIntelligenceDao?.upsertPageCheckpoint(
+            PageProcessingCheckpointEntity(
+                checkpointId = "${pdfFile.id}::p$pageNumber",
+                documentId = pdfFile.id,
+                subjectId = pdfFile.subjectId,
+                pageNumber = pageNumber,
+                stage = if (needsReview) PageProcessingStage.NEEDS_REVIEW else PageProcessingStage.OCR_VERIFIED,
+                processingVersion = ProcessingPipelineVersion.CURRENT,
+                inputHash = "docpdf:$docFingerprint:p$pageNumber",
+                outputHash = newPageHash,
+                indexedContentHash = existingCheckpoint?.indexedContentHash.orEmpty(),
+                extractionMethod = unified.source.storageTag,
+                extractionQualityScore = nativeQuality.qualityScore,
+                ocrConfidence = unified.confidenceScore,
+                modelUsed = unified.modelUsed,
+                status = if (needsReview) "NEEDS_REVIEW" else "COMPLETED",
+                retryCount = existingCheckpoint?.retryCount ?: 0,
+                processCount = (existingCheckpoint?.processCount ?: 0) + 1,
+                lastReprocessReason = existingCheckpoint?.lastReprocessReason.orEmpty(),
+                lastError = "",
+                updatedAtMillis = System.currentTimeMillis()
+            )
+        )
+    }
+
+    /**
+     * Dedicated Visual-Analysis path (SEPARATE from full-page OCR).
+     * Used ONLY when a page already has clean readable native text (`!report.requiresOcr`)
+     * AND contains a diagram, chart, or figure (`report.requiresVisualAnalysis`) that explicitly
+     * needs visual interpretation.
+     *
+     * Guarantees:
+     * - NEVER consumes Baidu Unlimited-OCR 2 quota.
+     * - NEVER discards or overwrites the clean native PDF text; appends a demarcated
+     *   `[VISUAL_DIAGRAM_ANALYSIS]` section alongside the original native text.
+     */
+    suspend fun analyzePageVisualsOnly(
+        pdfFile: PdfFileEntity,
+        pageNumber: Int,
+        language: AppLanguage,
+        selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH
+    ): String {
+        val file = File(pdfFile.localPath)
+        if (!file.exists()) {
+            throw IllegalStateException("Source document file is missing on disk.")
+        }
+        val existingPage = localDao.getPage(pdfFile.id, pageNumber)
+            ?: throw IllegalStateException("Page $pageNumber not found for visual analysis.")
+        val report = PageExtractionQualityEvaluator.evaluateStoredPage(existingPage)
+        if (!report.requiresVisualAnalysis) {
+            return existingPage.extractedText
+        }
+        if (existingPage.extractedText.contains("[VISUAL_DIAGRAM_ANALYSIS]")) {
+            return existingPage.extractedText
+        }
+
+        val bitmap = pageRenderer.renderPageBitmap(file, pageNumber - 1, targetWidthPx = 1280, useCache = false)
+            ?: throw IllegalStateException("Could not render page for visual diagram analysis.")
+        val docFingerprint = pdfFile.contentHash.ifBlank { pdfFile.id }
+
+        return try {
+            val (diagramNotes, _) = aiService.ocrAndAnalyzePage(
+                bitmap = bitmap,
+                fileName = "${pdfFile.displayName} [DIAGRAM_VISUAL_ANALYSIS_ONLY]",
+                pageNumber = pageNumber,
+                language = language,
+                selectedModel = selectedModel,
+                auditContext = AiCallAuditContext(
+                    documentId = pdfFile.id,
+                    documentFingerprint = docFingerprint,
+                    stage = "VISUAL_DIAGRAM_ANALYSIS",
+                    pageNumbersCsv = pageNumber.toString()
+                )
+            )
+            val cleanNotes = diagramNotes.trim()
+            if (cleanNotes.isEmpty()) return existingPage.extractedText
+            val augmented = buildString {
+                append(existingPage.extractedText.trim())
+                append("\n\n[VISUAL_DIAGRAM_ANALYSIS]\n")
+                append(cleanNotes)
+            }.trim()
+            val newHash = ContentHashUtil.computePageHash(
+                pageNumber = pageNumber,
+                extractedText = augmented,
+                headings = existingPage.headings,
+                hasDiagramOrImage = true
+            )
+            localDao.insertPages(listOf(existingPage.copy(extractedText = augmented, pageHash = newHash)))
+            augmented
+        } finally {
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
+    }
+
+    /**
      * Computes a truthful extraction completeness report across all files and pages of a subject,
-     * explicitly listing any pages that could not be extracted or contain garbled CID/placeholder text.
+     * using the authoritative [PageExtractionQualityEvaluator.evaluateStoredPage] engine so
+     * short readable title/equation/Arabic pages are never miscounted as unextractable.
      */
     suspend fun computeExtractionReport(subjectId: String): MaterialExtractionReportEntity {
         val files = localDao.getPdfFiles(subjectId)
@@ -1253,14 +1801,11 @@ class PdfIngestionEngine(
         val unextractableArr = JSONArray()
 
         for (page in pages) {
-            val trimmed = page.extractedText.trim()
-            val cleanLen = trimmed.length
             if (page.ocrProcessed) {
                 ocrPages++
             }
-            val isPlaceholder = trimmed.startsWith("Image document:", ignoreCase = true)
-            val isGarbled = cleanLen >= 45 && NativePdfTextExtractor.isLowQualityOrGarbledText(trimmed)
-            if (cleanLen >= 25 && !isPlaceholder && !isGarbled) {
+            val evaluation = PageExtractionQualityEvaluator.evaluateStoredPage(page)
+            if (!evaluation.requiresOcr && evaluation.nativeTextReadable) {
                 extractedTextPages++
             } else {
                 unextractableArr.put("${page.fileName} - p.${page.pageNumber}")

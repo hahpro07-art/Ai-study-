@@ -937,13 +937,45 @@ private fun StudyAppShell(
                         }
                     }
                 )
+                val baiduQuotaManager = com.example.domain.ocr.BaiduQuotaManager(
+                    persistence = prefsRepo.asOcrQuotaPersistence(),
+                    configuredMonthlyLimitProvider = {
+                        com.example.data.ai.BaiduUnlimitedOcrConfig().configuredMonthlyQuotaPages
+                    },
+                    isBaiduConfiguredProvider = {
+                        com.example.data.ai.BaiduUnlimitedOcrConfig().isConfigured
+                    }
+                )
+                val ocrManager = com.example.domain.ocr.ScholarOcrManager.fromStudyAiService(
+                    quotaManager = baiduQuotaManager,
+                    baiduTransport = com.example.data.ai.BaiduUnlimitedOcrClient {
+                        com.example.data.ai.BaiduUnlimitedOcrConfig(
+                            firebaseIdTokenProvider = {
+                                kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+                                    val user = runCatching {
+                                        com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+                                    }.getOrNull()
+                                    if (user == null) {
+                                        if (cont.isActive) cont.resume(null) {}
+                                        return@suspendCancellableCoroutine
+                                    }
+                                    user.getIdToken(false)
+                                        .addOnSuccessListener { res -> if (cont.isActive) cont.resume(res.token) {} }
+                                        .addOnFailureListener { if (cont.isActive) cont.resume(null) {} }
+                                }
+                            }
+                        )
+                    },
+                    aiService = aiService
+                )
                 val ingestionEngine = PdfIngestionEngine(
                     storageManager = storageManager,
                     localDao = localDao,
                     pageRenderer = pageRenderer,
                     textExtractor = textExtractor,
                     aiService = aiService,
-                    docIntelligenceDao = docIntelligenceDao
+                    docIntelligenceDao = docIntelligenceDao,
+                    ocrManager = ocrManager
                 )
                 val annotationRepo = PdfAnnotationRepository(
                     context = app,
@@ -2043,12 +2075,16 @@ private fun StudyAppShell(
 
     if (showAiEngineDialog) {
         val aiUsageLogs by viewModel.aiUsageLogs.collectAsStateWithLifecycle()
+        val ocrQuotaSnapshot by viewModel.ocrQuotaSnapshot.collectAsStateWithLifecycle()
+        val lastIngestionAudit by viewModel.lastIngestionAuditReport.collectAsStateWithLifecycle()
         AiModelAndUsageDialog(
             strings = strings,
             language = prefs.language,
             selectedModel = prefs.selectedModel,
             usageStats = aiUsageStats,
             usageLogs = aiUsageLogs,
+            ocrQuotaSnapshot = ocrQuotaSnapshot,
+            lastIngestionAudit = lastIngestionAudit,
             customApiKey = prefs.customGeminiApiKey,
             providerApiKeys = prefs.providerApiKeys,
             onSaveApiKey = { viewModel.saveCustomGeminiApiKey(it) },

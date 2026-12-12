@@ -708,31 +708,22 @@ object DocumentStructureExtractor {
      * while still rejecting blank, placeholder, or symbol-garbled pages as OCR_PENDING.
      */
     internal fun isCleanConciseSlideText(text: String): Boolean {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty() || trimmed.startsWith("Image document:", ignoreCase = true)) return false
-        val meaningfulChars = trimmed.count { it.isLetterOrDigit() }
-        if (meaningfulChars < 20) return false
-        val tokens = trimmed.split(Regex("\\s+")).filter { it.isNotBlank() }
-        if (tokens.size < 3) return false
-        val multiLetterWords = tokens.count { tok -> tok.count { it.isLetter() } >= 2 }
-        if (multiLetterWords < 3) return false
-        val letterCount = trimmed.count { it.isLetter() }
-        val nonSpaceLen = trimmed.count { !it.isWhitespace() }.coerceAtLeast(1)
-        val letterRatio = letterCount.toFloat() / nonSpaceLen.toFloat()
-        val singleCharNoise = tokens.count { tok -> tok.length == 1 && !tok[0].isDigit() }
-        val noiseRatio = singleCharNoise.toFloat() / tokens.size.toFloat()
-        return letterRatio >= 0.45f && noiseRatio <= 0.35f
+        return com.example.domain.pdf.PageExtractionQualityEvaluator.evaluateNativeExtraction(
+            pageNumber = 1,
+            extractedText = text,
+            hasVisualGraphics = false,
+            extractionMethod = "PDFBOX",
+            rawExtractedText = text
+        ).nativeTextReadable
     }
 
     /**
-     * Single source of truth for whether a stored [PdfPageEntity] requires Vision OCR.
-     * Shared identically by [extractStructureForDocument] and [com.example.domain.pdf.PdfIngestionEngine]
-     * so coverage counts and OCR waves never diverge.
+     * Single source of truth for whether a stored [PdfPageEntity] requires OCR.
+     * Delegates directly to [com.example.domain.pdf.PageExtractionQualityEvaluator.evaluateStoredPage]
+     * so initial ingestion (`draft.needsVisionOcr`), pending-page OCR waves, KB indexing,
+     * Deep Explanation, Document Summaries, and single-page OCR NEVER make conflicting decisions.
      */
     fun pageNeedsVisionOcr(page: PdfPageEntity): Boolean {
-        val rawText = page.extractedText.replace('\r', '\n').trim()
-        val isPlaceholder = rawText.startsWith("Image document:", ignoreCase = true)
-        return rawText.isBlank() || isPlaceholder ||
-            (!page.ocrProcessed && !isCleanConciseSlideText(rawText) && NativePdfTextExtractor.isLowQualityOrGarbledText(rawText))
+        return com.example.domain.pdf.PageExtractionQualityEvaluator.evaluateStoredPage(page).requiresOcr
     }
 }

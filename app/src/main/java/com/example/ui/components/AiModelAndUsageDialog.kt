@@ -97,6 +97,8 @@ import com.example.data.ai.ModelQuotaStatus
 import com.example.data.ai.ProviderApiKeys
 import com.example.data.local.AiUsageLogEntity
 import com.example.domain.ai.TokenDiagnosticsAggregator
+import com.example.domain.ocr.BaiduQuotaSnapshot
+import com.example.domain.ocr.BaiduQuotaState
 import com.example.ui.theme.MidnightNavy
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ScholarAmberLight
@@ -171,6 +173,8 @@ fun AiModelAndUsageDialog(
     selectedModel: GeminiModelOption,
     usageStats: AiUsageStats,
     usageLogs: List<AiUsageLogEntity> = emptyList(),
+    ocrQuotaSnapshot: BaiduQuotaSnapshot = BaiduQuotaSnapshot(),
+    lastIngestionAudit: com.example.domain.pdf.IngestionOcrAuditReport? = null,
     customApiKey: String = "",
     providerApiKeys: ProviderApiKeys = ProviderApiKeys(geminiKey = customApiKey),
     onSaveApiKey: (String) -> Unit = {},
@@ -287,6 +291,13 @@ fun AiModelAndUsageDialog(
                         isArabic = isAr,
                         selectedModel = selectedModel,
                         usageStats = usageStats
+                    )
+
+                    // Section 1.05: OCR Engine & Quota Diagnostics Card (Baidu Unlimited-OCR 2 -> Gemini Fallback)
+                    OcrEngineQuotaStatusCard(
+                        isArabic = isAr,
+                        snapshot = ocrQuotaSnapshot,
+                        lastIngestionAudit = lastIngestionAudit
                     )
 
                     // Section 1.1: Collapsible Token & Pipeline Diagnostics (Stage Breakdown + Anomalies)
@@ -1854,3 +1865,255 @@ private fun GeminiModelOptionCard(
         }
     }
 }
+
+@Composable
+private fun OcrEngineQuotaStatusCard(
+    isArabic: Boolean,
+    snapshot: BaiduQuotaSnapshot,
+    lastIngestionAudit: com.example.domain.pdf.IngestionOcrAuditReport? = null
+) {
+    val semantic = MaterialTheme.scholarColors
+    val statusColor = when (snapshot.state) {
+        BaiduQuotaState.AVAILABLE -> SuccessGreen
+        BaiduQuotaState.APPROACHING_LIMIT -> ScholarAmberLight
+        BaiduQuotaState.EXHAUSTED -> MaterialTheme.colorScheme.error
+        BaiduQuotaState.RATE_LIMITED -> ScholarAmberLight
+        BaiduQuotaState.TRANSIENT_ERROR -> ScholarAmberLight
+        BaiduQuotaState.AUTH_OR_CONFIG_ERROR -> MaterialTheme.colorScheme.error
+        BaiduQuotaState.NOT_CONFIGURED -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val statusLabel = when (snapshot.state) {
+        BaiduQuotaState.AVAILABLE -> if (isArabic) "متاح" else "Available"
+        BaiduQuotaState.APPROACHING_LIMIT -> if (isArabic) "يقترب من الحد" else "Approaching Limit"
+        BaiduQuotaState.EXHAUSTED -> if (isArabic) "نفدت الحصة • Gemini نشط" else "Quota Exhausted • Gemini Active"
+        BaiduQuotaState.RATE_LIMITED -> if (isArabic) "حد السرعة المؤقت" else "Rate Limited (Retry)"
+        BaiduQuotaState.TRANSIENT_ERROR -> if (isArabic) "خطأ مؤقت (إعادة محاولة)" else "Transient Error (Retry)"
+        BaiduQuotaState.AUTH_OR_CONFIG_ERROR -> if (isArabic) "خطأ اعتماد/إعداد" else "Auth / Config Error"
+        BaiduQuotaState.NOT_CONFIGURED -> if (isArabic) "غير مهيأ • Gemini احتياطي" else "Not Configured • Gemini Fallback"
+    }
+    val resetFormatted = remember(snapshot.nextMonthlyResetAtMs, isArabic) {
+        val sdf = SimpleDateFormat("yyyy-MM-dd (UTC+8)", Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("Asia/Shanghai")
+        }
+        sdf.format(Date(snapshot.nextMonthlyResetAtMs))
+    }
+    val remainingValue = snapshot.effectiveRemainingPages?.let { rem ->
+        if (isArabic) "$rem صفحة" else "$rem pages"
+    } ?: if (snapshot.state == BaiduQuotaState.EXHAUSTED) {
+        if (isArabic) "0 صفحة" else "0 pages"
+    } else {
+        if (isArabic) "عبر Baidu API" else "Tracked via API"
+    }
+
+    Card(
+        shape = RoundedCornerShape(ScholarRadius.md),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        border = studioHairlineBorder(0.75f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("ocr_engine_quota_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(ScholarRadius.xs),
+                        color = semantic.brassOnDark.copy(alpha = 0.14f),
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Hub,
+                                contentDescription = if (isArabic) "محرك OCR" else "OCR Engine",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = if (isArabic) "محرك استخراج النصوص (OCR)" else "OCR Engine & Quota",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (isArabic) {
+                                "الأساسي: Baidu Unlimited-OCR 2 • الاحتياطي: Gemini"
+                            } else {
+                                "Primary: Baidu Unlimited-OCR 2 • Fallback: Gemini"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(ScholarRadius.xs),
+                    color = statusColor.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f)),
+                    modifier = Modifier.testTag("ocr_baidu_status_badge")
+                ) {
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = statusColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OcrMetricTile(
+                    label = if (isArabic) "صفحات Baidu (الشهر)" else "Baidu Pages (Month)",
+                    value = snapshot.baiduPagesProcessedThisMonth.toString(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("ocr_baidu_pages_metric")
+                )
+                OcrMetricTile(
+                    label = if (isArabic) "صفحات Gemini الاحتياطي" else "Gemini Fallback",
+                    value = snapshot.geminiFallbackPagesProcessed.toString(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("ocr_gemini_fallback_metric")
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OcrMetricTile(
+                    label = if (isArabic) "الحصة المتبقية" else "Remaining Quota",
+                    value = remainingValue,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("ocr_remaining_quota_metric")
+                )
+                OcrMetricTile(
+                    label = if (isArabic) "إعادة التعيين الشهرية" else "Next Monthly Reset",
+                    value = resetFormatted,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("ocr_next_reset_metric")
+                )
+            }
+
+            if (lastIngestionAudit != null && lastIngestionAudit.totalPdfPages > 0) {
+                Surface(
+                    shape = RoundedCornerShape(ScholarRadius.xs),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = studioHairlineBorder(0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ocr_last_ingestion_audit_summary")
+                ) {
+                    Text(
+                        text = lastIngestionAudit.formatConciseSummary(isArabic = isArabic),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
+            if (snapshot.lastErrorCode.isNotBlank() || snapshot.lastErrorMessage.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(ScholarRadius.xs),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("ocr_last_error_banner")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = if (isArabic) "آخر خطأ OCR" else "Last OCR Error",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = buildString {
+                                if (snapshot.lastErrorCode.isNotBlank()) {
+                                    append("[")
+                                    append(snapshot.lastErrorCode)
+                                    append("] ")
+                                }
+                                append(snapshot.lastErrorMessage.ifBlank { snapshot.lastErrorCode })
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OcrMetricTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(ScholarRadius.xs),
+        color = MaterialTheme.colorScheme.surface,
+        border = studioHairlineBorder(0.55f),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
