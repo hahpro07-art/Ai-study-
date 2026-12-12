@@ -966,7 +966,8 @@ private fun StudyAppShell(
                             }
                         )
                     },
-                    aiService = aiService
+                    aiService = aiService,
+                    localGpuDelegate = com.example.domain.ocr.LocalUnlimitedOcrRegistry.getEngine(app)
                 )
                 val ingestionEngine = PdfIngestionEngine(
                     storageManager = storageManager,

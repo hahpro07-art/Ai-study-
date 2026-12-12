@@ -134,7 +134,8 @@ class ScholarAiBackgroundRuntime private constructor(
                     firebaseIdTokenProvider = { fetchCurrentFirebaseIdToken() }
                 )
             },
-            aiService = aiService
+            aiService = aiService,
+            localGpuDelegate = com.example.domain.ocr.LocalUnlimitedOcrRegistry.getEngine(appContext)
         )
 
     val ingestionEngine: PdfIngestionEngine = PdfIngestionEngine(

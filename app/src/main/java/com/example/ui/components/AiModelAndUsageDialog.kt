@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,7 +30,9 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DataUsage
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Memory
@@ -45,9 +49,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -58,6 +64,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -99,6 +106,9 @@ import com.example.data.local.AiUsageLogEntity
 import com.example.domain.ai.TokenDiagnosticsAggregator
 import com.example.domain.ocr.BaiduQuotaSnapshot
 import com.example.domain.ocr.BaiduQuotaState
+import com.example.domain.ocr.LocalOcrAcceleratorPreference
+import com.example.domain.ocr.LocalOcrModelState
+import com.example.domain.ocr.LocalUnlimitedOcrRegistry
 import com.example.ui.theme.MidnightNavy
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ScholarAmberLight
@@ -1872,24 +1882,44 @@ private fun OcrEngineQuotaStatusCard(
     snapshot: BaiduQuotaSnapshot,
     lastIngestionAudit: com.example.domain.pdf.IngestionOcrAuditReport? = null
 ) {
-    val semantic = MaterialTheme.scholarColors
-    val statusColor = when (snapshot.state) {
-        BaiduQuotaState.AVAILABLE -> SuccessGreen
-        BaiduQuotaState.APPROACHING_LIMIT -> ScholarAmberLight
-        BaiduQuotaState.EXHAUSTED -> MaterialTheme.colorScheme.error
-        BaiduQuotaState.RATE_LIMITED -> ScholarAmberLight
-        BaiduQuotaState.TRANSIENT_ERROR -> ScholarAmberLight
-        BaiduQuotaState.AUTH_OR_CONFIG_ERROR -> MaterialTheme.colorScheme.error
-        BaiduQuotaState.NOT_CONFIGURED -> MaterialTheme.colorScheme.onSurfaceVariant
+    val context = LocalContext.current
+    val modelManager = remember(context) { LocalUnlimitedOcrRegistry.getModelManager(context) }
+    val gpuEngine = remember(context) { LocalUnlimitedOcrRegistry.getEngine(context) }
+    val localStatus by modelManager.statusFlow.collectAsStateWithLifecycle()
+
+    LaunchedEffect(modelManager) {
+        modelManager.refreshDiskState()
     }
-    val statusLabel = when (snapshot.state) {
-        BaiduQuotaState.AVAILABLE -> if (isArabic) "متاح" else "Available"
-        BaiduQuotaState.APPROACHING_LIMIT -> if (isArabic) "يقترب من الحد" else "Approaching Limit"
-        BaiduQuotaState.EXHAUSTED -> if (isArabic) "نفدت الحصة • Gemini نشط" else "Quota Exhausted • Gemini Active"
-        BaiduQuotaState.RATE_LIMITED -> if (isArabic) "حد السرعة المؤقت" else "Rate Limited (Retry)"
-        BaiduQuotaState.TRANSIENT_ERROR -> if (isArabic) "خطأ مؤقت (إعادة محاولة)" else "Transient Error (Retry)"
-        BaiduQuotaState.AUTH_OR_CONFIG_ERROR -> if (isArabic) "خطأ اعتماد/إعداد" else "Auth / Config Error"
-        BaiduQuotaState.NOT_CONFIGURED -> if (isArabic) "غير مهيأ • Gemini احتياطي" else "Not Configured • Gemini Fallback"
+
+    val importModelLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            gpuEngine.unload()
+            modelManager.importModelFromUri(uri)
+        }
+    }
+
+    val semantic = MaterialTheme.scholarColors
+    val statusColor = when {
+        localStatus.isReady -> SuccessGreen
+        snapshot.state == BaiduQuotaState.AVAILABLE -> SuccessGreen
+        snapshot.state == BaiduQuotaState.APPROACHING_LIMIT -> ScholarAmberLight
+        snapshot.state == BaiduQuotaState.EXHAUSTED -> MaterialTheme.colorScheme.error
+        snapshot.state == BaiduQuotaState.RATE_LIMITED -> ScholarAmberLight
+        snapshot.state == BaiduQuotaState.TRANSIENT_ERROR -> ScholarAmberLight
+        snapshot.state == BaiduQuotaState.AUTH_OR_CONFIG_ERROR -> MaterialTheme.colorScheme.error
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val statusLabel = when {
+        localStatus.isReady -> if (isArabic) "GPU محلي نشط • بدون API" else "On-Device GPU Active"
+        snapshot.state == BaiduQuotaState.AVAILABLE -> if (isArabic) "متاح" else "Available"
+        snapshot.state == BaiduQuotaState.APPROACHING_LIMIT -> if (isArabic) "يقترب من الحد" else "Approaching Limit"
+        snapshot.state == BaiduQuotaState.EXHAUSTED -> if (isArabic) "نفدت الحصة • Gemini نشط" else "Quota Exhausted • Gemini Active"
+        snapshot.state == BaiduQuotaState.RATE_LIMITED -> if (isArabic) "حد السرعة المؤقت" else "Rate Limited (Retry)"
+        snapshot.state == BaiduQuotaState.TRANSIENT_ERROR -> if (isArabic) "خطأ مؤقت (إعادة محاولة)" else "Transient Error (Retry)"
+        snapshot.state == BaiduQuotaState.AUTH_OR_CONFIG_ERROR -> if (isArabic) "خطأ اعتماد/إعداد" else "Auth / Config Error"
+        else -> if (isArabic) "غير مهيأ • Gemini احتياطي" else "Not Configured • Gemini Fallback"
     }
     val resetFormatted = remember(snapshot.nextMonthlyResetAtMs, isArabic) {
         val sdf = SimpleDateFormat("yyyy-MM-dd (UTC+8)", Locale.US).apply {
@@ -1947,16 +1977,24 @@ private fun OcrEngineQuotaStatusCard(
                     }
                     Column {
                         Text(
-                            text = if (isArabic) "محرك استخراج النصوص (OCR)" else "OCR Engine & Quota",
+                            text = if (isArabic) "محرك استخراج النصوص (OCR)" else "OCR Engine & On-Device GPU",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = if (isArabic) {
-                                "الأساسي: Baidu Unlimited-OCR 2 • الاحتياطي: Gemini"
+                            text = if (localStatus.isReady) {
+                                if (isArabic) {
+                                    "الأساسي: Unlimited-OCR 2 على GPU الجهاز (بدون API) • الاحتياطي: Gemini"
+                                } else {
+                                    "Primary: Unlimited-OCR 2 (On-Device GPU, Zero API) • Fallback: Gemini"
+                                }
                             } else {
-                                "Primary: Baidu Unlimited-OCR 2 • Fallback: Gemini"
+                                if (isArabic) {
+                                    "الأساسي: Unlimited-OCR 2 (GPU محلي أو Cloud) • الاحتياطي: Gemini"
+                                } else {
+                                    "Primary: Unlimited-OCR 2 (On-Device GPU / Cloud) • Fallback: Gemini"
+                                }
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1978,6 +2016,311 @@ private fun OcrEngineQuotaStatusCard(
                         color = statusColor,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
+                }
+            }
+
+            // ── On-Device GPU Unlimited-OCR 2 (LiteRT-LM, Zero API) Control Panel ──
+            val localBadgeColor = when (localStatus.state) {
+                LocalOcrModelState.READY -> SuccessGreen
+                LocalOcrModelState.DOWNLOADING, LocalOcrModelState.IMPORTING -> MaterialTheme.colorScheme.primary
+                LocalOcrModelState.ERROR -> MaterialTheme.colorScheme.error
+                LocalOcrModelState.NOT_DOWNLOADED -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            val localBadgeText = when (localStatus.state) {
+                LocalOcrModelState.READY -> if (isArabic) "GPU جاهز ✓" else "GPU Ready ✓"
+                LocalOcrModelState.DOWNLOADING -> "${(localStatus.progressFraction * 100f).toInt()}%"
+                LocalOcrModelState.IMPORTING -> if (isArabic) "استيراد..." else "Importing..."
+                LocalOcrModelState.ERROR -> if (isArabic) "خطأ" else "Error"
+                LocalOcrModelState.NOT_DOWNLOADED -> if (isArabic) "غير محمّل (~3.8 GB)" else "Not Downloaded (~3.8 GB)"
+            }
+            Surface(
+                shape = RoundedCornerShape(ScholarRadius.sm),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    1.dp,
+                    if (localStatus.isReady) SuccessGreen.copy(alpha = 0.45f)
+                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("local_gpu_ocr_panel")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Memory,
+                                contentDescription = if (isArabic) "GPU محلي" else "On-Device GPU",
+                                tint = localBadgeColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (isArabic) {
+                                    "Unlimited-OCR 2 على GPU الجهاز (بدون API)"
+                                } else {
+                                    "On-Device GPU Unlimited-OCR 2 (No API)"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(ScholarRadius.xs),
+                            color = localBadgeColor.copy(alpha = 0.14f),
+                            modifier = Modifier.testTag("local_gpu_ocr_status_badge")
+                        ) {
+                            Text(
+                                text = localBadgeText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = localBadgeColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = if (isArabic) {
+                            "يشغّل نموذج Baidu Unlimited-OCR 2 (int8) محلياً بالكامل عبر LiteRT-LM على GPU الجهاز (OpenCL) بدون أي مفتاح API أو إنترنت أو حصة سحابية. الصفحات الرقمية تُستخرج أولاً بدون استهلاك GPU."
+                        } else {
+                            "Runs Baidu Unlimited-OCR 2 (int8) 100% locally via LiteRT-LM on your device GPU (OpenCL) with zero API keys, zero internet, and zero quota. Digital PDF pages still use native text first."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    // Hardware accelerator selector chips (GPU OpenCL / Hybrid / CPU)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        LocalOcrAcceleratorPreference.entries.forEach { pref ->
+                            val selected = localStatus.preferredAccelerator == pref
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    if (!selected) {
+                                        modelManager.updatePreferredAccelerator(pref)
+                                        gpuEngine.unload()
+                                    }
+                                },
+                                label = {
+                                    Text(
+                                        text = if (isArabic) pref.labelAr else pref.labelEn,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1
+                                    )
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("local_ocr_accel_${pref.storageKey}")
+                            )
+                        }
+                    }
+
+                    // Active transfer progress bar (Download / Import)
+                    if (localStatus.state == LocalOcrModelState.DOWNLOADING ||
+                        localStatus.state == LocalOcrModelState.IMPORTING
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            LinearProgressIndicator(
+                                progress = { localStatus.progressFraction },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .testTag("local_gpu_ocr_progress_bar")
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = localStatus.formattedSizeProgress(),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "${(localStatus.progressFraction * 100f).toInt()}%",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+
+                    // Installed metrics row when Ready
+                    if (localStatus.isReady) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OcrMetricTile(
+                                label = if (isArabic) "حجم النموذج / المسار" else "Installed Model",
+                                value = "${localStatus.formattedInstalledSize()} • ${
+                                    localStatus.activeAcceleratorLabel.ifBlank {
+                                        if (isArabic) localStatus.preferredAccelerator.labelAr
+                                        else localStatus.preferredAccelerator.labelEn
+                                    }
+                                }",
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("local_gpu_ocr_installed_info")
+                            )
+                            OcrMetricTile(
+                                label = if (isArabic) "صفحات GPU محلي" else "Local GPU Pages",
+                                value = localStatus.localGpuPagesProcessed.toString(),
+                                modifier = Modifier
+                                    .weight(0.6f)
+                                    .testTag("local_gpu_ocr_pages_metric")
+                            )
+                        }
+                    }
+
+                    // Local model error banner (if any)
+                    if (localStatus.state == LocalOcrModelState.ERROR && localStatus.errorMessage.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(ScholarRadius.xs),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = localStatus.errorMessage,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+
+                    // Action buttons (Download/Resume, Cancel, Import .litertlm, Delete)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        when (localStatus.state) {
+                            LocalOcrModelState.DOWNLOADING, LocalOcrModelState.IMPORTING -> {
+                                OutlinedButton(
+                                    onClick = { modelManager.cancelActiveTransfer() },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("local_gpu_ocr_cancel_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(if (isArabic) "إيقاف مؤقت / إلغاء" else "Pause / Cancel")
+                                }
+                            }
+
+                            LocalOcrModelState.READY -> {
+                                OutlinedButton(
+                                    onClick = { importModelLauncher.launch(arrayOf("*/*")) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("local_gpu_ocr_import_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FolderOpen,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isArabic) "استبدال ملف .litertlm" else "Replace .litertlm",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        modelManager.deleteInstalledModel { gpuEngine.unload() }
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("local_gpu_ocr_delete_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = if (isArabic) "حذف النموذج المحلي" else "Delete Local Model",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+
+                            LocalOcrModelState.NOT_DOWNLOADED, LocalOcrModelState.ERROR -> {
+                                val hasPartial = localStatus.downloadedBytes > 0L
+                                Button(
+                                    onClick = { modelManager.startOrResumeDownload() },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("local_gpu_ocr_download_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = when {
+                                            hasPartial && isArabic -> "استكمال (${(localStatus.progressFraction * 100f).toInt()}%)"
+                                            hasPartial -> "Resume (${(localStatus.progressFraction * 100f).toInt()}%)"
+                                            isArabic -> "تحميل النموذج (~3.8 GB)"
+                                            else -> "Download (~3.8 GB)"
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { importModelLauncher.launch(arrayOf("*/*")) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("local_gpu_ocr_import_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FolderOpen,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = if (isArabic) "استيراد" else "Import",
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

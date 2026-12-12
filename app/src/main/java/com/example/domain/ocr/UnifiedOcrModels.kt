@@ -11,7 +11,8 @@ import java.util.TimeZone
  * Authoritative source engine that produced an OCR page result.
  */
 enum class OcrEngineSource(val storageTag: String, val displayLabel: String) {
-    BAIDU_UNLIMITED_OCR_2("BAIDU_UNLIMITED_OCR_2", "Baidu Unlimited-OCR 2"),
+    BAIDU_LOCAL_GPU_OCR("BAIDU_LOCAL_GPU_OCR", "Unlimited-OCR 2 (On-Device GPU)"),
+    BAIDU_UNLIMITED_OCR_2("BAIDU_UNLIMITED_OCR_2", "Baidu Unlimited-OCR 2 (Cloud)"),
     GEMINI_VISION("GEMINI_VISION", "Gemini Vision"),
     CACHE("VISION_OCR_CACHE", "Persistent OCR Cache")
 }

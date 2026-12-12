@@ -60,6 +60,7 @@ data class IngestionProgress(
 data class IngestionOcrAuditReport(
     val totalPdfPages: Int = 0,
     val nativeExtractedPages: Int = 0,
+    val localGpuOcrPages: Int = 0,
     val baiduOcrPages: Int = 0,
     val geminiOcrPages: Int = 0,
     val cacheHitOcrPages: Int = 0,
@@ -75,6 +76,7 @@ data class IngestionOcrAuditReport(
                 append("ملخص استخراج PDF ($totalPdfPages صفحة): ")
                 append("نص أصلي $nativeExtractedPages • ")
                 append("تم تجاوز OCR $skippedNativeSufficientPages • ")
+                if (localGpuOcrPages > 0) append("GPU محلي $localGpuOcrPages • ")
                 append("Baidu OCR $baiduOcrPages • ")
                 append("Gemini OCR $geminiOcrPages")
                 if (cacheHitOcrPages > 0) append(" • كاش $cacheHitOcrPages")
@@ -86,6 +88,7 @@ data class IngestionOcrAuditReport(
                 append("PDF Extraction Audit ($totalPdfPages pages): ")
                 append("Native $nativeExtractedPages • ")
                 append("OCR Skipped $skippedNativeSufficientPages • ")
+                if (localGpuOcrPages > 0) append("Local GPU OCR $localGpuOcrPages • ")
                 append("Baidu OCR $baiduOcrPages • ")
                 append("Gemini OCR $geminiOcrPages")
                 if (cacheHitOcrPages > 0) append(" • Cached $cacheHitOcrPages")
@@ -152,6 +155,7 @@ class PdfIngestionEngine(
         var anyAutoOcrSucceeded = false
         var auditTotalPdfPages = 0
         var auditNativeExtractedPages = 0
+        var auditLocalGpuOcrPages = 0
         var auditBaiduOcrPages = 0
         var auditGeminiOcrPages = 0
         var auditCacheHitOcrPages = 0
@@ -159,6 +163,7 @@ class PdfIngestionEngine(
         var auditVisualAnalysisNeededPages = 0
         var auditExtractionFailurePages = 0
         val auditPerPageDecisions = mutableListOf<PageExtractionQualityReport>()
+        val canRunOcrNow = isOnline || ocrManager.isLocalGpuOcrReady()
 
         uniqueUris.forEachIndexed { index, uri ->
             currentCoroutineContext().ensureActive()
@@ -245,7 +250,7 @@ class PdfIngestionEngine(
                         DocumentFormat.IMAGE -> {
                             var imgText = ""
                             var hasDiag = true
-                            if (isOnline) {
+                            if (canRunOcrNow) {
                                 onProgress(
                                     IngestionProgress(
                                         currentFileIndex = index + 1,
@@ -472,7 +477,7 @@ class PdfIngestionEngine(
                         val pagesNeedingOcr = drafts.filter { d ->
                             val rep = authoritativeReports[d.pageNumber]
                             (rep?.requiresOcr == true) && d.pageNumber in diff.changedOrNewPageNumbers
-                        }.take(if (isOnline) 4 else 0)
+                        }.take(if (canRunOcrNow) 4 else 0)
                         val ocrSet = pagesNeedingOcr.map { it.pageNumber }.toSet()
                         var ocrCircuitBroken = false
                         var consecutiveOcrErrors = 0
@@ -508,7 +513,7 @@ class PdfIngestionEngine(
                                     auditVisualAnalysisNeededPages++
                                 }
                                 engineTagByPage[draft.pageNumber] = draft.extractionMethod
-                            } else if (draft.pageNumber in ocrSet && isOnline && !ocrCircuitBroken) {
+                            } else if (draft.pageNumber in ocrSet && canRunOcrNow && !ocrCircuitBroken) {
                                 ocrReasonByPage[draft.pageNumber] = qualityReport.ocrEligibilityReason
                                 Log.i(
                                     INGEST_TAG,
@@ -597,6 +602,7 @@ class PdfIngestionEngine(
                                                     consecutiveOcrErrors = 0
                                                     engineTagByPage[draft.pageNumber] = unifiedImport.source.storageTag
                                                     when (unifiedImport.source) {
+                                                        com.example.domain.ocr.OcrEngineSource.BAIDU_LOCAL_GPU_OCR -> auditLocalGpuOcrPages++
                                                         com.example.domain.ocr.OcrEngineSource.BAIDU_UNLIMITED_OCR_2 -> auditBaiduOcrPages++
                                                         com.example.domain.ocr.OcrEngineSource.GEMINI_VISION -> auditGeminiOcrPages++
                                                         com.example.domain.ocr.OcrEngineSource.CACHE -> auditCacheHitOcrPages++
@@ -802,6 +808,7 @@ class PdfIngestionEngine(
         val auditReport = IngestionOcrAuditReport(
             totalPdfPages = auditTotalPdfPages,
             nativeExtractedPages = auditNativeExtractedPages,
+            localGpuOcrPages = auditLocalGpuOcrPages,
             baiduOcrPages = auditBaiduOcrPages,
             geminiOcrPages = auditGeminiOcrPages,
             cacheHitOcrPages = auditCacheHitOcrPages,
@@ -1412,12 +1419,14 @@ class PdfIngestionEngine(
         val file = File(pdfFile.localPath)
         val routingDecision = ocrManager.quotaManager.evaluateRoutingDecision(pagesNeeded = allPending.size)
 
-        // Multi-page Baidu Unlimited-OCR 2 fast path: submits ONLY genuinely eligible, uncached pending PDF pages
-        // together without unnecessary single-page splitting, persists every completed page immediately, and
-        // seamlessly finishes any remaining pages via Gemini if Baidu quota exhausts mid-document!
+        // Multi-page On-Device GPU / Baidu Unlimited-OCR 2 fast path: submits ONLY genuinely eligible,
+        // uncached pending PDF pages without unnecessary overhead, persists every completed page immediately,
+        // works 100% offline when On-Device GPU Unlimited-OCR 2 is installed, and seamlessly falls back to
+        // cloud/Gemini if needed!
         if (pdfFile.docFormat.equals("PDF", ignoreCase = true) &&
             file.exists() &&
-            routingDecision.engine == com.example.domain.ocr.OcrEngineSource.BAIDU_UNLIMITED_OCR_2
+            (ocrManager.isLocalGpuOcrReady() ||
+                routingDecision.engine == com.example.domain.ocr.OcrEngineSource.BAIDU_UNLIMITED_OCR_2)
         ) {
             val wavePageLimit = maxPages.coerceAtLeast(1).coerceAtLeast(24).coerceAtMost(40)
             val wave = allPending.take(wavePageLimit)

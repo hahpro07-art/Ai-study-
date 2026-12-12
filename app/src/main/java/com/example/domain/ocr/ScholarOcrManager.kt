@@ -119,12 +119,15 @@ class ScholarOcrManager(
     val quotaManager: BaiduQuotaManager,
     private val baiduTransport: BaiduOcrTransport,
     private val geminiDelegate: GeminiOcrFallbackDelegate,
+    private val localGpuDelegate: LocalOnDeviceOcrDelegate? = null,
     private val pdfChunkSlicer: PdfChunkSlicer = PdfBoxChunkSlicer,
     private val maxTransientRetries: Int = 2,
     private val baseRetryDelayMs: Long = 1_200L,
     private val maxPagesPerBaiduPdfChunk: Int = 40,
     private val maxRawPdfChunkBytes: Long = 18L * 1024L * 1024L
 ) {
+    /** True when the on-device `Unlimited-OCR-2_int8.litertlm` model is installed locally for zero-API GPU OCR. */
+    fun isLocalGpuOcrReady(): Boolean = localGpuDelegate?.isModelReady() == true
     /**
      * Unified single-page or image OCR entry point.
      * Supports [forceEngine] for single-page re-OCR using the alternate engine without reprocessing the whole file.
@@ -143,6 +146,60 @@ class ScholarOcrManager(
         auditContext: AiCallAuditContext? = null
     ): UnifiedOcrPageResult {
         val idempotencyKey = "$documentFingerprint::p$pageNumber"
+
+        // Phase 0 (Zero-API On-Device GPU Primary):
+        // Whenever Unlimited-OCR 2 is installed locally on the device, run directly on device GPU/CPU
+        // with ZERO API calls, ZERO API keys, and ZERO cloud quota!
+        val localEngine = localGpuDelegate
+        val shouldTryLocalGpu = localEngine != null &&
+            localEngine.isModelReady() &&
+            (forceEngine == null || forceEngine == OcrEngineSource.BAIDU_LOCAL_GPU_OCR)
+        if (shouldTryLocalGpu) {
+            try {
+                val rawLocalText = localEngine!!.ocrPageBitmap(
+                    bitmap = bitmap,
+                    pageNumber = pageNumber,
+                    language = language
+                )
+                val accelTag = localEngine.activeAcceleratorLabel.ifBlank { "On-Device GPU" }
+                val unifiedLocal = UnifiedOcrParser.buildUnifiedPageResult(
+                    pageNumber = pageNumber,
+                    rawText = rawLocalText,
+                    source = OcrEngineSource.BAIDU_LOCAL_GPU_OCR,
+                    modelUsed = "Unlimited-OCR-2 ($accelTag)"
+                )
+                if (unifiedLocal.status != OcrProcessingStatus.FAILED) {
+                    if (unifiedLocal.status == OcrProcessingStatus.COMPLETED_LOW_QUALITY &&
+                        allowQualityAutoFallbackToGemini &&
+                        forceEngine != OcrEngineSource.BAIDU_LOCAL_GPU_OCR
+                    ) {
+                        Log.i(OCR_MGR_TAG, "Local GPU OCR returned low quality for $fileName p.$pageNumber; trying Gemini rescue.")
+                        val rescued = runCatching {
+                            runGeminiSinglePage(
+                                bitmap = bitmap,
+                                idempotencyKey = idempotencyKey,
+                                fileName = fileName,
+                                pageNumber = pageNumber,
+                                language = language,
+                                selectedGeminiModel = selectedGeminiModel,
+                                isEscalationPass = isEscalationPass,
+                                auditContext = auditContext
+                            )
+                        }.getOrNull()
+                        if (rescued != null && rescued.confidenceScore > unifiedLocal.confidenceScore) {
+                            return rescued
+                        }
+                    }
+                    return unifiedLocal
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                if (forceEngine == OcrEngineSource.BAIDU_LOCAL_GPU_OCR) throw t
+                Log.w(OCR_MGR_TAG, "On-device GPU Unlimited-OCR 2 failed for $fileName p.$pageNumber (${t.message}); falling back to next OCR engine.")
+            }
+        }
+
         val decision = when (forceEngine) {
             OcrEngineSource.GEMINI_VISION -> OcrRoutingDecision(
                 engine = OcrEngineSource.GEMINI_VISION,
@@ -287,6 +344,63 @@ class ScholarOcrManager(
         var lastError: Throwable? = null
 
         val remainingQueue = ArrayDeque(orderedPending)
+
+        // Phase 0: On-Device GPU Unlimited-OCR 2 (Zero API, 100% offline on device GPU/CPU!)
+        val localEngine = localGpuDelegate
+        if (localEngine != null && localEngine.isModelReady()) {
+            var consecutiveLocalErrors = 0
+            while (remainingQueue.isNotEmpty() && consecutiveLocalErrors < 2) {
+                currentCoroutineContext().ensureActive()
+                val pageNum = remainingQueue.first()
+                val bmp = pageBitmapProvider(pageNum)
+                if (bmp == null) {
+                    remainingQueue.removeFirst()
+                    failedPages += pageNum
+                    continue
+                }
+                try {
+                    val rawLocalText = localEngine.ocrPageBitmap(
+                        bitmap = bmp,
+                        pageNumber = pageNum,
+                        language = language
+                    )
+                    val accelTag = localEngine.activeAcceleratorLabel.ifBlank { "On-Device GPU" }
+                    val unified = UnifiedOcrParser.buildUnifiedPageResult(
+                        pageNumber = pageNum,
+                        rawText = rawLocalText,
+                        source = OcrEngineSource.BAIDU_LOCAL_GPU_OCR,
+                        modelUsed = "Unlimited-OCR-2 ($accelTag)"
+                    )
+                    if (unified.status != OcrProcessingStatus.FAILED) {
+                        remainingQueue.removeFirst()
+                        completedResults[pageNum] = unified
+                        baiduPagesDone++
+                        consecutiveLocalErrors = 0
+                        onPageCompleted(unified)
+                    } else {
+                        consecutiveLocalErrors++
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    lastError = t
+                    consecutiveLocalErrors++
+                    Log.w(OCR_MGR_TAG, "On-device GPU OCR failed on $fileName p.$pageNum (${t.message})")
+                } finally {
+                    if (!bmp.isRecycled) bmp.recycle()
+                }
+            }
+            if (remainingQueue.isEmpty()) {
+                return DocumentOcrBatchOutcome(
+                    resultsByPage = completedResults.toSortedMap(),
+                    failedPageNumbers = failedPages.toSet(),
+                    baiduCompletedPages = baiduPagesDone,
+                    geminiFallbackPages = 0,
+                    switchedToGeminiMidDocument = false,
+                    lastError = lastError
+                )
+            }
+        }
 
         // Phase 1: Primary Baidu Unlimited-OCR 2 multi-page batch processing
         while (remainingQueue.isNotEmpty()) {
@@ -692,7 +806,8 @@ class ScholarOcrManager(
         fun fromStudyAiService(
             quotaManager: BaiduQuotaManager,
             baiduTransport: BaiduOcrTransport,
-            aiService: StudyAiService
+            aiService: StudyAiService,
+            localGpuDelegate: LocalOnDeviceOcrDelegate? = null
         ): ScholarOcrManager = ScholarOcrManager(
             quotaManager = quotaManager,
             baiduTransport = baiduTransport,
@@ -711,7 +826,8 @@ class ScholarOcrManager(
                         pageNumbersCsv = pageNumber.toString()
                     )
                 )
-            }
+            },
+            localGpuDelegate = localGpuDelegate
         )
     }
 }
