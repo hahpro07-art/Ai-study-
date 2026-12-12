@@ -26,7 +26,7 @@ import java.security.Signature
 import java.util.Base64
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class AppUpdateManagerTest {
 
     private lateinit var context: Context

@@ -20,7 +20,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
+@Config(sdk = [36])
 class DocumentIntelligenceUnitTest {
 
     private fun samplePdfFile(id: String = "pdf_bio_180", pages: Int = 180) = PdfFileEntity(

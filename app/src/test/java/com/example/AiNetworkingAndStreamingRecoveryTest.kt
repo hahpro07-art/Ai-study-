@@ -418,6 +418,7 @@ class AiNetworkingAndStreamingRecoveryTest {
 
     @Test
     fun scenario05_midStreamDisconnect_preservesValidPartialText() = runBlocking {
+        val partialDeliveredLatch = java.util.concurrent.CountDownLatch(1)
         handler = { ex, _ ->
             ex.responseHeaders.add("Content-Type", "text/event-stream; charset=UTF-8")
             ex.sendResponseHeaders(200, 0)
@@ -426,6 +427,9 @@ class AiNetworkingAndStreamingRecoveryTest {
                 out.flush()
                 out.write("data: {\"choices\":[{\"delta\":{\"content\":\"مهم جداً.\"}}]}\n\n".toByteArray(Charsets.UTF_8))
                 out.flush()
+                // Wait until the collector has drained the partial chunks before injecting mid-stream error,
+                // avoiding flowOn(Dispatchers.IO) channel-cancellation race on slower CI runners.
+                partialDeliveredLatch.await(3, java.util.concurrent.TimeUnit.SECONDS)
                 // Provider emits an in-stream server error mid-generation!
                 out.write("data: {\"error\":{\"message\":\"Upstream stream reset\",\"code\":500}}\n\n".toByteArray(Charsets.UTF_8))
                 out.flush()
@@ -441,13 +445,19 @@ class AiNetworkingAndStreamingRecoveryTest {
                 modelCandidates = listOf("openrouter/free"),
                 inlineParts = emptyList(),
                 textPrompt = "Explain photosynthesis"
-            ) { _, _ -> }.collect { receivedChunks.add(it) }
+            ) { _, _ -> }.collect { chunk ->
+                receivedChunks.add(chunk)
+                if (chunk == "الجزء الأول من الشرح مهم جداً.") {
+                    partialDeliveredLatch.countDown()
+                }
+            }
         } catch (e: AiStreamingInterruptedException) {
             caughtInterrupted = e
         }
 
         assertNotNull("Expected AiStreamingInterruptedException preserving partial text", caughtInterrupted)
         assertEquals("الجزء الأول من الشرح مهم جداً.", caughtInterrupted!!.partialText)
+        assertTrue("Collector should have received partial chunks before disconnect", receivedChunks.isNotEmpty())
         assertEquals("الجزء الأول من الشرح مهم جداً.", receivedChunks.last())
         val diag = AiErrorDiagnostics.classify(caughtInterrupted)
         assertEquals(AiNetworkErrorCategory.STREAMING_INTERRUPTED, diag.category)
