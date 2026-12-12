@@ -39,6 +39,9 @@ class AiSettingsDialogCrashReproTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("local_gpu_ocr_panel").assertExists()
+        composeRule.onNodeWithTag("local_ocr_compatibility_card").assertExists()
+        composeRule.onNodeWithTag("local_ocr_profile_battery_saver").performClick()
+        composeRule.onNodeWithTag("local_ocr_only_mode_toggle").performClick()
         composeRule.onNodeWithTag("local_ocr_accel_hybrid_gpu_vision").performClick()
         composeRule.waitForIdle()
     }

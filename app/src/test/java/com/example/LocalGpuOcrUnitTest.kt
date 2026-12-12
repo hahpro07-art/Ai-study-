@@ -239,12 +239,12 @@ class LocalGpuOcrUnitTest {
     fun modelManager_detectsInstalledModelSwitchesAcceleratorAndDeletesCleanly() {
         val manager = LocalUnlimitedOcrModelManager(context, modelsDirOverride = tempModelDir)
 
-        // Initially not downloaded
+        // Initially not downloaded (safe CPU_ONLY default when hardware lacks verified OpenCL GPU)
         assertFalse(manager.isModelInstalled())
         assertEquals(LocalOcrModelState.NOT_DOWNLOADED, manager.currentStatus.state)
-        assertEquals(LocalOcrAcceleratorPreference.GPU_FIRST, manager.currentStatus.preferredAccelerator)
+        assertEquals(LocalOcrAcceleratorPreference.CPU_ONLY, manager.currentStatus.preferredAccelerator)
 
-        // Switch accelerator preference (GPU -> Hybrid -> CPU)
+        // Switch accelerator preference (CPU -> Hybrid)
         manager.updatePreferredAccelerator(LocalOcrAcceleratorPreference.HYBRID_GPU_VISION)
         assertEquals(LocalOcrAcceleratorPreference.HYBRID_GPU_VISION, manager.currentStatus.preferredAccelerator)
 
@@ -256,7 +256,7 @@ class LocalGpuOcrUnitTest {
 
         assertTrue(manager.isModelInstalled())
         assertEquals(LocalOcrModelState.READY, manager.currentStatus.state)
-        assertTrue(manager.currentStatus.isReady)
+        assertTrue(manager.currentStatus.isModelFilePresent)
         assertEquals(LocalOcrAcceleratorPreference.HYBRID_GPU_VISION, manager.currentStatus.preferredAccelerator)
 
         // Counter increments cleanly

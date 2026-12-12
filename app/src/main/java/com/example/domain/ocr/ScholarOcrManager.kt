@@ -126,8 +126,16 @@ class ScholarOcrManager(
     private val maxPagesPerBaiduPdfChunk: Int = 40,
     private val maxRawPdfChunkBytes: Long = 18L * 1024L * 1024L
 ) {
-    /** True when the on-device `Unlimited-OCR-2_int8.litertlm` model is installed locally for zero-API GPU OCR. */
+    /** True when the on-device `Unlimited-OCR-2_int8.litertlm` model is installed and verified safe to load. */
     fun isLocalGpuOcrReady(): Boolean = localGpuDelegate?.isModelReady() == true
+
+    /** True when strict Local-Only Mode is active (must NEVER silently send pages to cloud OCR). */
+    fun isLocalOnlyModeEnabled(): Boolean = localGpuDelegate?.isLocalOnlyMode == true
+
+    /** Adaptive page render width in px based on the active performance profile (960 / 1152 / 1344). */
+    fun recommendedLocalRenderWidthPx(): Int =
+        localGpuDelegate?.recommendedRenderWidthPx() ?: LocalOcrPerformanceProfile.BALANCED.maxImageSidePx
+
     /**
      * Unified single-page or image OCR entry point.
      * Supports [forceEngine] for single-page re-OCR using the alternate engine without reprocessing the whole file.
@@ -146,22 +154,21 @@ class ScholarOcrManager(
         auditContext: AiCallAuditContext? = null
     ): UnifiedOcrPageResult {
         val idempotencyKey = "$documentFingerprint::p$pageNumber"
-
-        // Phase 0 (Zero-API On-Device GPU Primary):
-        // Whenever Unlimited-OCR 2 is installed locally on the device, run directly on device GPU/CPU
-        // with ZERO API calls, ZERO API keys, and ZERO cloud quota!
         val localEngine = localGpuDelegate
+        val localOnly = localEngine?.isLocalOnlyMode == true
+
+        // Phase 0 (Zero-API On-Device Primary — only if verified compatible & safely loadable):
         val shouldTryLocalGpu = localEngine != null &&
             localEngine.isModelReady() &&
             (forceEngine == null || forceEngine == OcrEngineSource.BAIDU_LOCAL_GPU_OCR)
         if (shouldTryLocalGpu) {
             try {
-                val rawLocalText = localEngine!!.ocrPageBitmap(
+                val rawLocalText = localEngine.ocrPageBitmap(
                     bitmap = bitmap,
                     pageNumber = pageNumber,
                     language = language
                 )
-                val accelTag = localEngine.activeAcceleratorLabel.ifBlank { "On-Device GPU" }
+                val accelTag = localEngine.activeAcceleratorLabel.ifBlank { "On-Device" }
                 val unifiedLocal = UnifiedOcrParser.buildUnifiedPageResult(
                     pageNumber = pageNumber,
                     rawText = rawLocalText,
@@ -171,9 +178,10 @@ class ScholarOcrManager(
                 if (unifiedLocal.status != OcrProcessingStatus.FAILED) {
                     if (unifiedLocal.status == OcrProcessingStatus.COMPLETED_LOW_QUALITY &&
                         allowQualityAutoFallbackToGemini &&
+                        !localOnly &&
                         forceEngine != OcrEngineSource.BAIDU_LOCAL_GPU_OCR
                     ) {
-                        Log.i(OCR_MGR_TAG, "Local GPU OCR returned low quality for $fileName p.$pageNumber; trying Gemini rescue.")
+                        Log.i(OCR_MGR_TAG, "Local OCR returned low quality for $fileName p.$pageNumber; trying Gemini rescue.")
                         val rescued = runCatching {
                             runGeminiSinglePage(
                                 bitmap = bitmap,
@@ -195,9 +203,19 @@ class ScholarOcrManager(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                if (forceEngine == OcrEngineSource.BAIDU_LOCAL_GPU_OCR) throw t
-                Log.w(OCR_MGR_TAG, "On-device GPU Unlimited-OCR 2 failed for $fileName p.$pageNumber (${t.message}); falling back to next OCR engine.")
+                if (forceEngine == OcrEngineSource.BAIDU_LOCAL_GPU_OCR || localOnly) throw t
+                Log.w(OCR_MGR_TAG, "On-device Unlimited-OCR 2 stopped for $fileName p.$pageNumber (${t.message}); falling back to next OCR engine.")
+            } finally {
+                localEngine.onBatchCompleted()
             }
+        }
+
+        // Strict Local-Only Mode guard (Section 10): NEVER silently transmit pages to any cloud OCR!
+        if (localOnly && forceEngine != OcrEngineSource.BAIDU_UNLIMITED_OCR_2 && forceEngine != OcrEngineSource.GEMINI_VISION) {
+            throw LocalOcrSafetyException(
+                stopReason = LocalOcrSafetyException.StopReason.LOCAL_ONLY_CLOUD_BLOCKED,
+                message = "Local-Only OCR mode is enabled, and on-device Unlimited-OCR-2 is unavailable or paused for device safety. Cloud OCR fallback is blocked."
+            )
         }
 
         val decision = when (forceEngine) {
@@ -345,52 +363,76 @@ class ScholarOcrManager(
 
         val remainingQueue = ArrayDeque(orderedPending)
 
-        // Phase 0: On-Device GPU Unlimited-OCR 2 (Zero API, 100% offline on device GPU/CPU!)
+        // Phase 0: On-Device Unlimited-OCR 2 (Zero API, 1-page-at-a-time sequential with thermal/RAM safety!)
         val localEngine = localGpuDelegate
+        val localOnly = localEngine?.isLocalOnlyMode == true
         if (localEngine != null && localEngine.isModelReady()) {
             var consecutiveLocalErrors = 0
-            while (remainingQueue.isNotEmpty() && consecutiveLocalErrors < 2) {
-                currentCoroutineContext().ensureActive()
-                val pageNum = remainingQueue.first()
-                val bmp = pageBitmapProvider(pageNum)
-                if (bmp == null) {
-                    remainingQueue.removeFirst()
-                    failedPages += pageNum
-                    continue
-                }
-                try {
-                    val rawLocalText = localEngine.ocrPageBitmap(
-                        bitmap = bmp,
-                        pageNumber = pageNum,
-                        language = language
-                    )
-                    val accelTag = localEngine.activeAcceleratorLabel.ifBlank { "On-Device GPU" }
-                    val unified = UnifiedOcrParser.buildUnifiedPageResult(
-                        pageNumber = pageNum,
-                        rawText = rawLocalText,
-                        source = OcrEngineSource.BAIDU_LOCAL_GPU_OCR,
-                        modelUsed = "Unlimited-OCR-2 ($accelTag)"
-                    )
-                    if (unified.status != OcrProcessingStatus.FAILED) {
-                        remainingQueue.removeFirst()
-                        completedResults[pageNum] = unified
-                        baiduPagesDone++
-                        consecutiveLocalErrors = 0
-                        onPageCompleted(unified)
-                    } else {
-                        consecutiveLocalErrors++
+            try {
+                while (remainingQueue.isNotEmpty() && consecutiveLocalErrors < 2) {
+                    currentCoroutineContext().ensureActive()
+                    localEngine.awaitSessionResumedOrCancel()
+
+                    val safety = localEngine.checkPrePageSafety()
+                    if (safety != null && !safety.allowedToProceed) {
+                        lastError = LocalOcrSafetyException(
+                            stopReason = safety.stopReason ?: LocalOcrSafetyException.StopReason.LOW_MEMORY,
+                            message = safety.humanMessageEn
+                        )
+                        Log.w(OCR_MGR_TAG, "Stopping local OCR safely before page ${remainingQueue.first()}: ${safety.humanMessageEn}")
+                        break
                     }
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    lastError = t
-                    consecutiveLocalErrors++
-                    Log.w(OCR_MGR_TAG, "On-device GPU OCR failed on $fileName p.$pageNum (${t.message})")
-                } finally {
-                    if (!bmp.isRecycled) bmp.recycle()
+
+                    val pageNum = remainingQueue.first()
+                    val bmp = pageBitmapProvider(pageNum)
+                    if (bmp == null) {
+                        remainingQueue.removeFirst()
+                        failedPages += pageNum
+                        continue
+                    }
+                    try {
+                        val rawLocalText = localEngine.ocrPageBitmap(
+                            bitmap = bmp,
+                            pageNumber = pageNum,
+                            language = language
+                        )
+                        val accelTag = localEngine.activeAcceleratorLabel.ifBlank { "On-Device" }
+                        val unified = UnifiedOcrParser.buildUnifiedPageResult(
+                            pageNumber = pageNum,
+                            rawText = rawLocalText,
+                            source = OcrEngineSource.BAIDU_LOCAL_GPU_OCR,
+                            modelUsed = "Unlimited-OCR-2 ($accelTag)"
+                        )
+                        if (unified.status != OcrProcessingStatus.FAILED) {
+                            remainingQueue.removeFirst()
+                            completedResults[pageNum] = unified
+                            baiduPagesDone++
+                            consecutiveLocalErrors = 0
+                            onPageCompleted(unified)
+                        } else {
+                            consecutiveLocalErrors++
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (safetyEx: LocalOcrSafetyException) {
+                        // Safety stop (OOM / thermal / pause-cancel / incompatible): DO NOT hammer retries!
+                        lastError = safetyEx
+                        Log.w(OCR_MGR_TAG, "Local OCR safety stop on $fileName p.$pageNum: ${safetyEx.message}")
+                        break
+                    } catch (t: Throwable) {
+                        lastError = t
+                        consecutiveLocalErrors++
+                        Log.w(OCR_MGR_TAG, "On-device OCR failed on $fileName p.$pageNum (${t.message})")
+                    } finally {
+                        if (!bmp.isRecycled) bmp.recycle()
+                    }
                 }
+            } finally {
+                // Always release weights on Battery Saver / Balanced after document batch completes
+                localEngine.onBatchCompleted()
             }
-            if (remainingQueue.isEmpty()) {
+            if (remainingQueue.isEmpty() || localOnly || lastError is LocalOcrSafetyException) {
+                failedPages.addAll(remainingQueue)
                 return DocumentOcrBatchOutcome(
                     resultsByPage = completedResults.toSortedMap(),
                     failedPageNumbers = failedPages.toSet(),
@@ -400,6 +442,18 @@ class ScholarOcrManager(
                     lastError = lastError
                 )
             }
+        } else if (localOnly) {
+            return DocumentOcrBatchOutcome(
+                resultsByPage = emptyMap(),
+                failedPageNumbers = orderedPending.toSet(),
+                baiduCompletedPages = 0,
+                geminiFallbackPages = 0,
+                switchedToGeminiMidDocument = false,
+                lastError = LocalOcrSafetyException(
+                    stopReason = LocalOcrSafetyException.StopReason.LOCAL_ONLY_CLOUD_BLOCKED,
+                    message = "Local-Only OCR mode is enabled, and on-device Unlimited-OCR-2 is not ready/compatible right now. Cloud fallback is blocked."
+                )
+            )
         }
 
         // Phase 1: Primary Baidu Unlimited-OCR 2 multi-page batch processing

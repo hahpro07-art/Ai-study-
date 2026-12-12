@@ -105,6 +105,7 @@ import com.example.data.local.AiUsageLogEntity
 import com.example.domain.ai.TokenDiagnosticsAggregator
 import com.example.domain.ocr.BaiduQuotaSnapshot
 import com.example.domain.ocr.BaiduQuotaState
+import com.example.domain.ocr.DeviceCompatibilityOutcome
 import com.example.domain.ocr.LocalOcrAcceleratorPreference
 import com.example.domain.ocr.LocalOcrModelState
 import com.example.domain.ocr.LocalUnlimitedOcrRegistry
@@ -1888,6 +1889,7 @@ internal fun OcrEngineQuotaStatusCard(
 
     LaunchedEffect(modelManager) {
         modelManager.refreshDiskState()
+        modelManager.refreshCompatibilityReport()
     }
 
     val importModelLauncher = rememberLauncherForActivityResult(
@@ -1899,9 +1901,14 @@ internal fun OcrEngineQuotaStatusCard(
         }
     }
 
+    val compatReport = localStatus.compatibilityReport
+    val isHardIncompatible = compatReport?.outcome == DeviceCompatibilityOutcome.NOT_COMPATIBLE &&
+        localStatus.loadFailureBlockedReason.isBlank()
+
     val semantic = MaterialTheme.scholarColors
     val statusColor = when {
         localStatus.isReady -> SuccessGreen
+        localStatus.localOnlyMode -> MaterialTheme.colorScheme.primary
         snapshot.state == BaiduQuotaState.AVAILABLE -> SuccessGreen
         snapshot.state == BaiduQuotaState.APPROACHING_LIMIT -> ScholarAmberLight
         snapshot.state == BaiduQuotaState.EXHAUSTED -> MaterialTheme.colorScheme.error
@@ -1911,7 +1918,8 @@ internal fun OcrEngineQuotaStatusCard(
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
     val statusLabel = when {
-        localStatus.isReady -> if (isArabic) "GPU محلي نشط • بدون API" else "On-Device GPU Active"
+        localStatus.isReady -> if (isArabic) "محلي نشط • بدون API" else "On-Device Active"
+        localStatus.localOnlyMode -> if (isArabic) "وضع محلي فقط" else "Local-Only Mode"
         snapshot.state == BaiduQuotaState.AVAILABLE -> if (isArabic) "متاح" else "Available"
         snapshot.state == BaiduQuotaState.APPROACHING_LIMIT -> if (isArabic) "يقترب من الحد" else "Approaching Limit"
         snapshot.state == BaiduQuotaState.EXHAUSTED -> if (isArabic) "نفدت الحصة • Gemini نشط" else "Quota Exhausted • Gemini Active"
@@ -2096,12 +2104,59 @@ internal fun OcrEngineQuotaStatusCard(
 
                     Text(
                         text = if (isArabic) {
-                            "يشغّل نموذج Baidu Unlimited-OCR 2 (int8) محلياً بالكامل عبر LiteRT-LM على GPU الجهاز (OpenCL) بدون أي مفتاح API أو إنترنت أو حصة سحابية. الصفحات الرقمية تُستخرج أولاً بدون استهلاك GPU."
+                            "يشغّل نموذج Baidu Unlimited-OCR 2 (int8) محلياً بالكامل عبر LiteRT-LM بدون أي مفتاح API أو حصة سحابية. على أجهزة Huawei/HarmonyOS يستخدم وضع ARM64 CPU الآمن افتراضياً لتجنب التجمد. الصفحات الرقمية تُستخرج أولاً بدون تشغيل OCR."
                         } else {
-                            "Runs Baidu Unlimited-OCR 2 (int8) 100% locally via LiteRT-LM on your device GPU (OpenCL) with zero API keys, zero internet, and zero quota. Digital PDF pages still use native text first."
+                            "Runs Baidu Unlimited-OCR 2 (int8) 100% locally via LiteRT-LM with zero API keys and zero cloud quota. On Huawei/HarmonyOS devices it safely defaults to sequential ARM64 CPU mode to avoid GPU freezes. Digital PDF pages always use native text first."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (compatReport != null) {
+                        LocalOcrDeviceCompatibilityPanel(
+                            isArabic = isArabic,
+                            report = compatReport,
+                            onRefreshDiagnostics = { modelManager.refreshCompatibilityReport() }
+                        )
+                    }
+
+                    LocalOcrGovernanceControls(
+                        isArabic = isArabic,
+                        localStatus = localStatus,
+                        onToggleAutoProfile = { enabled ->
+                            modelManager.setAutoSelectProfile(enabled)
+                            gpuEngine.unload()
+                        },
+                        onSelectProfile = { profile ->
+                            modelManager.updatePerformanceProfile(profile, autoSelect = false)
+                            gpuEngine.unload()
+                        },
+                        onToggleLocalOnlyMode = { enabled ->
+                            modelManager.setLocalOnlyMode(enabled)
+                        },
+                        onClearCircuitBreaker = {
+                            modelManager.clearLoadFailureCircuitBreaker()
+                        },
+                        onPauseSession = {
+                            modelManager.sessionController.pause()
+                            modelManager.updateTelemetry {
+                                it.copy(sessionState = com.example.domain.ocr.LocalOcrSessionState.PAUSED_BY_USER)
+                            }
+                        },
+                        onResumeSession = {
+                            modelManager.sessionController.resume()
+                            modelManager.updateTelemetry {
+                                it.copy(sessionState = com.example.domain.ocr.LocalOcrSessionState.RUNNING)
+                            }
+                        },
+                        onCancelSession = {
+                            modelManager.sessionController.cancel()
+                            gpuEngine.unload()
+                        },
+                        onUnloadModelRam = {
+                            gpuEngine.unload()
+                            modelManager.refreshCompatibilityReport()
+                        }
                     )
 
                     // Hardware accelerator selector chips (GPU OpenCL / Hybrid / CPU)
@@ -2278,6 +2333,7 @@ internal fun OcrEngineQuotaStatusCard(
                                 val hasPartial = localStatus.downloadedBytes > 0L
                                 Button(
                                     onClick = { modelManager.startOrResumeDownload() },
+                                    enabled = !isHardIncompatible,
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier
                                         .weight(1f)
@@ -2292,6 +2348,8 @@ internal fun OcrEngineQuotaStatusCard(
                                     Spacer(Modifier.width(6.dp))
                                     Text(
                                         text = when {
+                                            isHardIncompatible && isArabic -> "الجهاز غير متوافق"
+                                            isHardIncompatible -> "Device Incompatible"
                                             hasPartial && isArabic -> "استكمال (${(localStatus.progressFraction * 100f).toInt()}%)"
                                             hasPartial -> "Resume (${(localStatus.progressFraction * 100f).toInt()}%)"
                                             isArabic -> "تحميل النموذج (~3.8 GB)"

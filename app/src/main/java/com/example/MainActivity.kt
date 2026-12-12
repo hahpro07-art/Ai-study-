@@ -222,6 +222,20 @@ class MainActivity : ComponentActivity() {
         captureTaskNavigationIntentIfPresent(intent)
     }
 
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        com.example.domain.ocr.LocalUnlimitedOcrRegistry.onTrimMemory(level)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        com.example.domain.ocr.LocalUnlimitedOcrRegistry.onTrimMemory(
+            android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        )
+    }
+
     private fun captureTaskNavigationIntentIfPresent(intent: Intent?) {
         if (intent == null) return
         val hasTaskExtras = intent.getBooleanExtra(

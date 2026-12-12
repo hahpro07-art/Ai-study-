@@ -546,10 +546,13 @@ class PdfIngestionEngine(
                                     engineTagByPage[draft.pageNumber] = com.example.domain.ocr.OcrEngineSource.CACHE.storageTag
                                     if (docLevelCached.hasDiagram) hasDiagram = true
                                 } else {
+                                    val effectiveRenderWidth = if (ocrManager.isLocalGpuOcrReady()) {
+                                        minOf(recommendedWidth, ocrManager.recommendedLocalRenderWidthPx())
+                                    } else recommendedWidth
                                     val bitmap = pageRenderer.renderPageBitmap(
                                         copied.localFile,
                                         draft.pageNumber - 1,
-                                        targetWidthPx = recommendedWidth,
+                                        targetWidthPx = effectiveRenderWidth,
                                         useCache = false
                                     )
                                     if (bitmap != null) {
@@ -1426,6 +1429,7 @@ class PdfIngestionEngine(
         if (pdfFile.docFormat.equals("PDF", ignoreCase = true) &&
             file.exists() &&
             (ocrManager.isLocalGpuOcrReady() ||
+                ocrManager.isLocalOnlyModeEnabled() ||
                 routingDecision.engine == com.example.domain.ocr.OcrEngineSource.BAIDU_UNLIMITED_OCR_2)
         ) {
             val wavePageLimit = maxPages.coerceAtLeast(1).coerceAtLeast(24).coerceAtMost(40)
@@ -1484,7 +1488,10 @@ class PdfIngestionEngine(
                 language = language,
                 selectedGeminiModel = selectedModel,
                 pageBitmapProvider = { pageNum ->
-                    pageRenderer.renderPageBitmap(file, pageNum - 1, targetWidthPx = 1280, useCache = false)
+                    val adaptiveWidth = if (ocrManager.isLocalGpuOcrReady()) {
+                        ocrManager.recommendedLocalRenderWidthPx()
+                    } else 1280
+                    pageRenderer.renderPageBitmap(file, pageNum - 1, targetWidthPx = adaptiveWidth, useCache = false)
                 },
                 onPageCompleted = { unified ->
                     persistUnifiedPageResult(

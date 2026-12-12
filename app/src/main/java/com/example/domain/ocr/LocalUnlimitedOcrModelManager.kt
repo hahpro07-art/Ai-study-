@@ -56,7 +56,13 @@ data class LocalOcrModelStatus(
     val downloadedBytes: Long = 0L,
     val totalBytes: Long = LocalUnlimitedOcrModelManager.ESTIMATED_TOTAL_BYTES,
     val activeAcceleratorLabel: String = "",
-    val preferredAccelerator: LocalOcrAcceleratorPreference = LocalOcrAcceleratorPreference.GPU_FIRST,
+    val preferredAccelerator: LocalOcrAcceleratorPreference = LocalOcrAcceleratorPreference.CPU_ONLY,
+    val performanceProfile: LocalOcrPerformanceProfile = LocalOcrPerformanceProfile.BALANCED,
+    val autoSelectProfile: Boolean = true,
+    val localOnlyMode: Boolean = false,
+    val loadFailureBlockedReason: String = "",
+    val compatibilityReport: DeviceOcrCompatibilityReport? = null,
+    val telemetry: LocalOcrTelemetrySnapshot = LocalOcrTelemetrySnapshot(),
     val localGpuPagesProcessed: Long = 0L,
     val errorMessage: String = ""
 ) {
@@ -64,6 +70,12 @@ data class LocalOcrModelStatus(
         get() = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
 
     val isReady: Boolean
+        get() = state == LocalOcrModelState.READY &&
+            modelPath.isNotBlank() &&
+            loadFailureBlockedReason.isBlank() &&
+            compatibilityReport?.outcome != DeviceCompatibilityOutcome.NOT_COMPATIBLE
+
+    val isModelFilePresent: Boolean
         get() = state == LocalOcrModelState.READY && modelPath.isNotBlank()
 
     fun formattedSizeProgress(): String {
@@ -115,6 +127,10 @@ class LocalUnlimitedOcrModelManager(
     val partialFile: File
         get() = File(modelsDir, "$MODEL_FILE_NAME.part")
 
+    val sessionController = LocalOcrSessionController()
+
+    val appContext: Context get() = context.applicationContext
+
     private val _status = MutableStateFlow(inspectInitialDiskState())
     val statusFlow: StateFlow<LocalOcrModelStatus> = _status.asStateFlow()
 
@@ -125,22 +141,110 @@ class LocalUnlimitedOcrModelManager(
         return f.exists() && f.length() >= MIN_VALID_MODEL_BYTES
     }
 
+    fun refreshCompatibilityReport(): DeviceOcrCompatibilityReport {
+        val prev = _status.value
+        val report = LocalOcrDeviceDiagnostics.inspect(
+            context = context,
+            isModelAlreadyInstalled = isModelInstalled(),
+            modelsDir = modelsDir,
+            loadFailureBlockedReason = prev.loadFailureBlockedReason
+        )
+        val resolvedAccel = if (prev.autoSelectProfile) report.recommendedAccelerator else prev.preferredAccelerator
+        val resolvedProfile = if (prev.autoSelectProfile) report.recommendedProfile else prev.performanceProfile
+        _status.value = prev.copy(
+            compatibilityReport = report,
+            preferredAccelerator = resolvedAccel,
+            performanceProfile = resolvedProfile,
+            telemetry = prev.telemetry.copy(
+                lastAvailableRamMb = report.capabilities.availableRamBytes / (1024L * 1024L),
+                lastThermalLevel = report.capabilities.thermalLevel,
+                effectiveProfile = resolvedProfile
+            )
+        )
+        return report
+    }
+
     fun refreshDiskState() {
         val prev = _status.value
         if (prev.state == LocalOcrModelState.DOWNLOADING || prev.state == LocalOcrModelState.IMPORTING) return
         _status.value = inspectInitialDiskState(
             preferred = prev.preferredAccelerator,
+            profile = prev.performanceProfile,
+            autoSelect = prev.autoSelectProfile,
+            localOnly = prev.localOnlyMode,
+            blockedReason = prev.loadFailureBlockedReason,
             activeAccel = prev.activeAcceleratorLabel,
-            localPages = prev.localGpuPagesProcessed
+            localPages = prev.localGpuPagesProcessed,
+            telemetry = prev.telemetry
         )
     }
 
     fun updatePreferredAccelerator(pref: LocalOcrAcceleratorPreference) {
-        _status.value = _status.value.copy(preferredAccelerator = pref)
+        _status.value = _status.value.copy(
+            preferredAccelerator = pref,
+            autoSelectProfile = false
+        )
+    }
+
+    fun updatePerformanceProfile(profile: LocalOcrPerformanceProfile, autoSelect: Boolean = false) {
+        val prev = _status.value
+        val nextAccel = if (profile.preferCpuOnly) LocalOcrAcceleratorPreference.CPU_ONLY else prev.preferredAccelerator
+        _status.value = prev.copy(
+            performanceProfile = profile,
+            autoSelectProfile = autoSelect,
+            preferredAccelerator = nextAccel,
+            telemetry = prev.telemetry.copy(effectiveProfile = profile)
+        )
+    }
+
+    fun setAutoSelectProfile(enabled: Boolean) {
+        val prev = _status.value
+        _status.value = prev.copy(autoSelectProfile = enabled)
+        if (enabled) refreshCompatibilityReport()
+    }
+
+    fun setLocalOnlyMode(enabled: Boolean) {
+        _status.value = _status.value.copy(localOnlyMode = enabled)
+    }
+
+    fun recordLoadFailure(reason: String) {
+        val prev = _status.value
+        val cleaned = reason.trim().ifBlank { "Model failed to initialize safely on this hardware." }
+        _status.value = prev.copy(
+            loadFailureBlockedReason = cleaned,
+            errorMessage = cleaned,
+            telemetry = prev.telemetry.copy(
+                sessionState = LocalOcrSessionState.BLOCKED_INCOMPATIBLE,
+                lastSafetyNotice = cleaned
+            )
+        )
+        refreshCompatibilityReport()
+    }
+
+    fun clearLoadFailureCircuitBreaker() {
+        val prev = _status.value
+        _status.value = prev.copy(
+            loadFailureBlockedReason = "",
+            errorMessage = "",
+            telemetry = prev.telemetry.copy(
+                sessionState = LocalOcrSessionState.IDLE,
+                lastSafetyNotice = ""
+            )
+        )
+        refreshCompatibilityReport()
+    }
+
+    fun updateTelemetry(transform: (LocalOcrTelemetrySnapshot) -> LocalOcrTelemetrySnapshot) {
+        val prev = _status.value
+        _status.value = prev.copy(telemetry = transform(prev.telemetry))
     }
 
     fun reportActiveAccelerator(label: String) {
-        _status.value = _status.value.copy(activeAcceleratorLabel = label)
+        val prev = _status.value
+        _status.value = prev.copy(
+            activeAcceleratorLabel = label,
+            telemetry = prev.telemetry.copy(activeBackendLabel = label)
+        )
     }
 
     fun incrementLocalPagesProcessed(count: Int = 1) {
@@ -151,19 +255,46 @@ class LocalUnlimitedOcrModelManager(
     }
 
     private fun inspectInitialDiskState(
-        preferred: LocalOcrAcceleratorPreference = LocalOcrAcceleratorPreference.GPU_FIRST,
+        preferred: LocalOcrAcceleratorPreference? = null,
+        profile: LocalOcrPerformanceProfile? = null,
+        autoSelect: Boolean = true,
+        localOnly: Boolean = false,
+        blockedReason: String = "",
         activeAccel: String = "",
-        localPages: Long = 0L
+        localPages: Long = 0L,
+        telemetry: LocalOcrTelemetrySnapshot = LocalOcrTelemetrySnapshot()
     ): LocalOcrModelStatus {
         val installed = modelFile
-        if (installed.exists() && installed.length() >= MIN_VALID_MODEL_BYTES) {
+        val isInstalled = installed.exists() && installed.length() >= MIN_VALID_MODEL_BYTES
+        val report = runCatching {
+            LocalOcrDeviceDiagnostics.inspect(
+                context = context,
+                isModelAlreadyInstalled = isInstalled,
+                modelsDir = modelsDir,
+                loadFailureBlockedReason = blockedReason
+            )
+        }.getOrNull()
+        val chosenAccel = preferred ?: report?.recommendedAccelerator ?: LocalOcrAcceleratorPreference.CPU_ONLY
+        val chosenProfile = profile ?: report?.recommendedProfile ?: LocalOcrPerformanceProfile.BALANCED
+        val updatedTelemetry = telemetry.copy(
+            effectiveProfile = chosenProfile,
+            lastAvailableRamMb = (report?.capabilities?.availableRamBytes ?: 0L) / (1024L * 1024L),
+            lastThermalLevel = report?.capabilities?.thermalLevel ?: DeviceThermalLevel.UNKNOWN
+        )
+        if (isInstalled) {
             return LocalOcrModelStatus(
                 state = LocalOcrModelState.READY,
                 modelPath = installed.absolutePath,
                 downloadedBytes = installed.length(),
                 totalBytes = installed.length(),
                 activeAcceleratorLabel = activeAccel,
-                preferredAccelerator = preferred,
+                preferredAccelerator = chosenAccel,
+                performanceProfile = chosenProfile,
+                autoSelectProfile = autoSelect,
+                localOnlyMode = localOnly,
+                loadFailureBlockedReason = blockedReason,
+                compatibilityReport = report,
+                telemetry = updatedTelemetry,
                 localGpuPagesProcessed = localPages
             )
         }
@@ -174,7 +305,13 @@ class LocalUnlimitedOcrModelManager(
             downloadedBytes = partBytes,
             totalBytes = ESTIMATED_TOTAL_BYTES,
             activeAcceleratorLabel = "",
-            preferredAccelerator = preferred,
+            preferredAccelerator = chosenAccel,
+            performanceProfile = chosenProfile,
+            autoSelectProfile = autoSelect,
+            localOnlyMode = localOnly,
+            loadFailureBlockedReason = blockedReason,
+            compatibilityReport = report,
+            telemetry = updatedTelemetry,
             localGpuPagesProcessed = localPages
         )
     }
@@ -418,11 +555,22 @@ class LocalUnlimitedOcrModelManager(
         runCatching { modelFile.delete() }
         runCatching { partialFile.delete() }
         clearShaderCache()
+        val prev = _status.value
         _status.value = LocalOcrModelStatus(
             state = LocalOcrModelState.NOT_DOWNLOADED,
-            preferredAccelerator = _status.value.preferredAccelerator,
-            localGpuPagesProcessed = _status.value.localGpuPagesProcessed
+            preferredAccelerator = prev.preferredAccelerator,
+            performanceProfile = prev.performanceProfile,
+            autoSelectProfile = prev.autoSelectProfile,
+            localOnlyMode = prev.localOnlyMode,
+            loadFailureBlockedReason = "",
+            compatibilityReport = prev.compatibilityReport,
+            telemetry = prev.telemetry.copy(
+                sessionState = LocalOcrSessionState.IDLE,
+                activeBackendLabel = ""
+            ),
+            localGpuPagesProcessed = prev.localGpuPagesProcessed
         )
+        refreshCompatibilityReport()
     }
 
     private fun clearShaderCache() {
