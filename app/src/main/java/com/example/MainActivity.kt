@@ -1502,6 +1502,10 @@ private fun StudyAppShell(
             onSaveCustomPenPreset = { viewModel.saveCustomPenPreset(it) },
             onDeleteCustomPenPreset = { viewModel.deleteCustomPenPreset(it) },
             onToggleFavoritePenColor = { viewModel.toggleFavoritePenColor(it) },
+            pdfPenFloatingCorner = prefs.pdfPenFloatingCorner,
+            pdfUndoRedoFloatingCorner = prefs.pdfUndoRedoFloatingCorner,
+            onPdfPenFloatingCornerChanged = { viewModel.setPdfPenFloatingCorner(it) },
+            onPdfUndoRedoFloatingCornerChanged = { viewModel.setPdfUndoRedoFloatingCorner(it) },
             classroomActions = memoizedClassroomActions
         )
     } else {

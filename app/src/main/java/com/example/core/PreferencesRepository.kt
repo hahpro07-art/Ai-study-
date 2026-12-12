@@ -98,6 +98,10 @@ data class AppPreferences(
     val workspaceSplitDisplayMode: String = "SPLIT",
     val workspaceSplitRatio: Float = 0.56f,
     val hideRepeatedInformation: Boolean = false,
+    val pdfPenFloatingCorner: com.example.domain.pdf.PdfFloatingCorner =
+        com.example.domain.pdf.PdfFloatingCorner.BOTTOM_RIGHT,
+    val pdfUndoRedoFloatingCorner: com.example.domain.pdf.PdfFloatingCorner =
+        com.example.domain.pdf.PdfFloatingCorner.BOTTOM_LEFT,
     val accountIdentity: AccountIdentityPreferences = AccountIdentityPreferences(),
     val cloudBackup: CloudBackupPreferences = CloudBackupPreferences()
 ) {
@@ -170,6 +174,8 @@ class PreferencesRepository(private val context: Context) {
 
         val CUSTOM_PEN_PRESETS_JSON = stringPreferencesKey("pdf_custom_pen_presets_json")
         val FAVORITE_PEN_COLORS_CSV = stringPreferencesKey("pdf_favorite_pen_colors_csv")
+        val PDF_PEN_FLOATING_CORNER = stringPreferencesKey("pdf_pen_floating_corner")
+        val PDF_UNDO_REDO_FLOATING_CORNER = stringPreferencesKey("pdf_undo_redo_floating_corner")
 
         val TOTAL_REQUESTS = longPreferencesKey("ai_total_requests")
         val TOTAL_PROMPT_TOKENS = longPreferencesKey("ai_total_prompt_tokens")
@@ -453,6 +459,12 @@ class PreferencesRepository(private val context: Context) {
             workspaceSplitDisplayMode = prefs[Keys.WORKSPACE_SPLIT_MODE] ?: "SPLIT",
             workspaceSplitRatio = (prefs[Keys.WORKSPACE_SPLIT_RATIO] ?: 0.56f).coerceIn(0.25f, 0.75f),
             hideRepeatedInformation = prefs[Keys.HIDE_REPEATED_INFORMATION] ?: false,
+            pdfPenFloatingCorner = com.example.domain.pdf.PdfFloatingCorner.entries
+                .firstOrNull { it.name == prefs[Keys.PDF_PEN_FLOATING_CORNER] }
+                ?: com.example.domain.pdf.PdfFloatingCorner.BOTTOM_RIGHT,
+            pdfUndoRedoFloatingCorner = com.example.domain.pdf.PdfFloatingCorner.entries
+                .firstOrNull { it.name == prefs[Keys.PDF_UNDO_REDO_FLOATING_CORNER] }
+                ?: com.example.domain.pdf.PdfFloatingCorner.BOTTOM_LEFT,
             accountIdentity = identityPrefs,
             cloudBackup = cloudBackupPrefs
         )
@@ -582,6 +594,18 @@ class PreferencesRepository(private val context: Context) {
         val safe = colors.distinct().take(12)
         context.studyPrefsDataStore.edit { prefs ->
             prefs[Keys.FAVORITE_PEN_COLORS_CSV] = safe.joinToString(",")
+        }
+    }
+
+    suspend fun setPdfPenFloatingCorner(corner: com.example.domain.pdf.PdfFloatingCorner) {
+        context.studyPrefsDataStore.edit { prefs ->
+            prefs[Keys.PDF_PEN_FLOATING_CORNER] = corner.name
+        }
+    }
+
+    suspend fun setPdfUndoRedoFloatingCorner(corner: com.example.domain.pdf.PdfFloatingCorner) {
+        context.studyPrefsDataStore.edit { prefs ->
+            prefs[Keys.PDF_UNDO_REDO_FLOATING_CORNER] = corner.name
         }
     }
 
@@ -720,19 +744,22 @@ class PreferencesRepository(private val context: Context) {
                 prefs[Keys.TOTAL_ACTUAL_TOKENS] = (prefs[Keys.TOTAL_ACTUAL_TOKENS] ?: 0L) + safeTotal.toLong()
                 prefs[Keys.TOTAL_TOKENS] = (prefs[Keys.TOTAL_TOKENS] ?: 0L) + safeTotal.toLong()
             }
-            prefs[Keys.LAST_MODEL_ID] = event.modelId
-            prefs[Keys.LAST_REQUESTED_MODEL_ID] = event.requestedModelId.ifBlank { event.modelId }
-            prefs[Keys.LAST_WAS_FALLBACK] = event.wasFallback
-            prefs[Keys.LAST_WAS_ROUTED] = event.wasRouted
-            prefs[Keys.LAST_ROUTING_NOTE] = event.routingNote.take(180)
-            prefs[Keys.LAST_TASK_LABEL] = event.taskLabel
-            prefs[Keys.LAST_PROMPT_TOKENS] = safePrompt
-            prefs[Keys.LAST_OUTPUT_TOKENS] = safeOutput
-            prefs[Keys.LAST_THOUGHTS_TOKENS] = safeThoughts
-            prefs[Keys.LAST_CACHED_TOKENS] = safeCached
-            prefs[Keys.LAST_TOTAL_TOKENS] = safeTotal
-            prefs[Keys.LAST_HAS_ACTUAL_METADATA] = event.usageMetadataAvailable
-            prefs[Keys.LAST_USED_CACHE] = event.usedCache
+            // Only update "last successful operation" metadata when the request actually succeeded!
+            if (!isFailure) {
+                prefs[Keys.LAST_MODEL_ID] = event.modelId
+                prefs[Keys.LAST_REQUESTED_MODEL_ID] = event.requestedModelId.ifBlank { event.modelId }
+                prefs[Keys.LAST_WAS_FALLBACK] = event.wasFallback
+                prefs[Keys.LAST_WAS_ROUTED] = event.wasRouted
+                prefs[Keys.LAST_ROUTING_NOTE] = event.routingNote.take(180)
+                prefs[Keys.LAST_TASK_LABEL] = event.taskLabel
+                prefs[Keys.LAST_PROMPT_TOKENS] = safePrompt
+                prefs[Keys.LAST_OUTPUT_TOKENS] = safeOutput
+                prefs[Keys.LAST_THOUGHTS_TOKENS] = safeThoughts
+                prefs[Keys.LAST_CACHED_TOKENS] = safeCached
+                prefs[Keys.LAST_TOTAL_TOKENS] = safeTotal
+                prefs[Keys.LAST_HAS_ACTUAL_METADATA] = event.usageMetadataAvailable
+                prefs[Keys.LAST_USED_CACHE] = event.usedCache
+            }
 
             if (apiCount > 0 && event.modelId.isNotBlank()) {
                 val mTokKey = Keys.modelTokensKey(event.modelId)
@@ -941,6 +968,8 @@ class PreferencesRepository(private val context: Context) {
         setFavoritePenColors(restored.favoritePenColors)
         setWorkspaceSplitLayout(restored.workspaceSplitDisplayMode, restored.workspaceSplitRatio)
         setHideRepeatedInformation(restored.hideRepeatedInformation)
+        setPdfPenFloatingCorner(restored.pdfPenFloatingCorner)
+        setPdfUndoRedoFloatingCorner(restored.pdfUndoRedoFloatingCorner)
     }
 }
 
@@ -993,7 +1022,9 @@ object SafePreferencesBackupCodec {
         "pdf_custom_pen_presets_json" to runCatching {
             com.example.domain.pdf.CustomPenPreset.encodeList(prefs.customPenPresets)
         }.getOrDefault(""),
-        "pdf_favorite_pen_colors_csv" to prefs.favoritePenColors.joinToString(",")
+        "pdf_favorite_pen_colors_csv" to prefs.favoritePenColors.joinToString(","),
+        "pdf_pen_floating_corner" to prefs.pdfPenFloatingCorner.name,
+        "pdf_undo_redo_floating_corner" to prefs.pdfUndoRedoFloatingCorner.name
     ).filterKeys { isSafePreferenceKey(it) }
 
     fun applySafeExportMap(current: AppPreferences, rawMap: Map<String, String>): AppPreferences {
@@ -1090,6 +1121,13 @@ object SafePreferencesBackupCodec {
             ?.takeIf { it.isNotEmpty() }
             ?: current.favoritePenColors
 
+        val restoredPenCorner = safeMap["pdf_pen_floating_corner"]
+            ?.let { name -> com.example.domain.pdf.PdfFloatingCorner.entries.firstOrNull { it.name == name } }
+            ?: current.pdfPenFloatingCorner
+        val restoredUndoCorner = safeMap["pdf_undo_redo_floating_corner"]
+            ?.let { name -> com.example.domain.pdf.PdfFloatingCorner.entries.firstOrNull { it.name == name } }
+            ?: current.pdfUndoRedoFloatingCorner
+
         // Preserve all local provider API keys (Gemini/OpenAI/DeepSeek/Anthropic), accountIdentity, and cloudBackup untouched!
         return current.copy(
             language = lang,
@@ -1102,7 +1140,9 @@ object SafePreferencesBackupCodec {
             favoritePenColors = restoredColors,
             workspaceSplitDisplayMode = splitMode,
             workspaceSplitRatio = splitRatio,
-            hideRepeatedInformation = hideRepeatedInfo
+            hideRepeatedInformation = hideRepeatedInfo,
+            pdfPenFloatingCorner = restoredPenCorner,
+            pdfUndoRedoFloatingCorner = restoredUndoCorner
         )
     }
 }

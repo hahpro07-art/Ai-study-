@@ -714,7 +714,10 @@ object StudyErrorFormatter {
         val diag = com.example.data.ai.AiErrorDiagnostics.classify(error)
         if (diag.category == com.example.data.ai.AiNetworkErrorCategory.HTTP_413_PAYLOAD_TOO_LARGE ||
             diag.category == com.example.data.ai.AiNetworkErrorCategory.STREAMING_INTERRUPTED ||
-            diag.category == com.example.data.ai.AiNetworkErrorCategory.INVALID_JSON_RESPONSE
+            diag.category == com.example.data.ai.AiNetworkErrorCategory.INVALID_JSON_RESPONSE ||
+            diag.category == com.example.data.ai.AiNetworkErrorCategory.EMPTY_RESPONSE_BLOCKED ||
+            diag.category == com.example.data.ai.AiNetworkErrorCategory.EMPTY_RESPONSE_THOUGHT_ONLY ||
+            diag.category == com.example.data.ai.AiNetworkErrorCategory.EMPTY_RESPONSE_NO_CONTENT
         ) {
             val hint = if (isArabic) diag.userMessageAr else diag.userMessageEn
             return "$base\n$hint"

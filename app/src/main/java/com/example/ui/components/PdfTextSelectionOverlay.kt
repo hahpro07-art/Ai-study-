@@ -109,6 +109,7 @@ import kotlin.math.roundToInt
 fun Modifier.pdfFingerPageInteraction(
     gestureState: PdfGestureState,
     pageNumber: Int,
+    isScrollInProgress: () -> Boolean = { false },
     onLongPressSelectWord: (normX: Float, normY: Float) -> Unit,
     onLongPressDragExpand: (normX: Float, normY: Float) -> Unit,
     onFingerTap: (normX: Float, normY: Float) -> Unit
@@ -116,10 +117,12 @@ fun Modifier.pdfFingerPageInteraction(
     val latestOnLongPress by rememberUpdatedState(onLongPressSelectWord)
     val latestOnDragExpand by rememberUpdatedState(onLongPressDragExpand)
     val latestOnTap by rememberUpdatedState(onFingerTap)
+    val latestIsScrolling by rememberUpdatedState(isScrollInProgress)
     val haptics = LocalHapticFeedback.current
 
     this.pointerInput(gestureState, pageNumber) {
         val touchSlop = viewConfiguration.touchSlop
+        val maxMoveSlop = minOf(touchSlop * 0.65f, 16f).coerceAtLeast(6f)
         val longPressTimeoutMs = viewConfiguration.longPressTimeoutMillis
 
         awaitEachGesture {
@@ -128,21 +131,33 @@ fun Modifier.pdfFingerPageInteraction(
             if (!PdfInputSourcePolicy.canStartTextSelection(source)) {
                 return@awaitEachGesture
             }
-            if (gestureState.isStylusWritingActive || gestureState.isMultiTouchActive) {
+            val nowAtDownMs = System.currentTimeMillis()
+            if (down.isConsumed ||
+                latestIsScrolling() ||
+                gestureState.isStylusWritingActive ||
+                gestureState.isMultiTouchActive ||
+                gestureState.isSelectingTextOrHandle ||
+                (nowAtDownMs - gestureState.lastMultiTouchEndMs) in 0L..260L
+            ) {
                 return@awaitEachGesture
             }
 
             val downPos = down.position
             var triggeredLongPress = false
-            var cancelledByMoveOrMultiTouch = false
+            var cancelledByMoveOrScroll = false
             var liftedEarly = false
 
             val longPressResult = withTimeoutOrNull(longPressTimeoutMs) {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Main)
                     val pressed = event.changes.filter { it.pressed }
-                    if (pressed.size > 1 || gestureState.isStylusWritingActive || gestureState.isMultiTouchActive) {
-                        cancelledByMoveOrMultiTouch = true
+                    if (pressed.size > 1 ||
+                        gestureState.isStylusWritingActive ||
+                        gestureState.isMultiTouchActive ||
+                        gestureState.isSelectingTextOrHandle ||
+                        latestIsScrolling()
+                    ) {
+                        cancelledByMoveOrScroll = true
                         return@withTimeoutOrNull false
                     }
                     val tracked = event.changes.firstOrNull { it.id == down.id } ?: pressed.firstOrNull()
@@ -150,16 +165,26 @@ fun Modifier.pdfFingerPageInteraction(
                         liftedEarly = true
                         return@withTimeoutOrNull false
                     }
+                    if (tracked.isConsumed) {
+                        cancelledByMoveOrScroll = true
+                        return@withTimeoutOrNull false
+                    }
                     val dist = hypot(tracked.position.x - downPos.x, tracked.position.y - downPos.y)
-                    if (dist > touchSlop) {
-                        cancelledByMoveOrMultiTouch = true
+                    if (dist > maxMoveSlop) {
+                        cancelledByMoveOrScroll = true
                         return@withTimeoutOrNull false
                     }
                 }
             }
 
-            // Timeout elapsed while finger stayed steady within slop -> activate long-press word selection!
-            if (longPressResult == null && !cancelledByMoveOrMultiTouch && !liftedEarly) {
+            // Timeout elapsed while finger stayed completely stationary on a page (never scrolling/panning)
+            if (longPressResult == null &&
+                !cancelledByMoveOrScroll &&
+                !liftedEarly &&
+                !latestIsScrolling() &&
+                !gestureState.isMultiTouchActive &&
+                !gestureState.isStylusWritingActive
+            ) {
                 triggeredLongPress = true
                 val w = size.width.toFloat().coerceAtLeast(1f)
                 val h = size.height.toFloat().coerceAtLeast(1f)
@@ -191,7 +216,7 @@ fun Modifier.pdfFingerPageInteraction(
                 } finally {
                     gestureState.isSelectingTextOrHandle = false
                 }
-            } else if (!triggeredLongPress && liftedEarly && !cancelledByMoveOrMultiTouch) {
+            } else if (!triggeredLongPress && liftedEarly && !cancelledByMoveOrScroll && !latestIsScrolling()) {
                 val w = size.width.toFloat().coerceAtLeast(1f)
                 val h = size.height.toFloat().coerceAtLeast(1f)
                 val tapNormX = (downPos.x / w).coerceIn(0f, 1f)
@@ -205,6 +230,9 @@ fun Modifier.pdfFingerPageInteraction(
 /**
  * Renders selected line highlights and draggable teardrop Start / End handles strictly responding to
  * Finger (`PointerType.Touch` / `Mouse`) and completely transparent to Stylus/Eraser strokes.
+ *
+ * Handle dragging runs in the stationary parent page coordinate space (with initial finger-to-caret
+ * offset compensation) so the moving teardrop never fights its own coordinate origin.
  */
 @Composable
 fun PdfPageTextSelectionLayer(
@@ -212,6 +240,8 @@ fun PdfPageTextSelectionLayer(
     selection: PdfTextSelectionRange,
     gestureState: PdfGestureState,
     onDragHandle: (isStartHandle: Boolean, normX: Float, normY: Float) -> Unit,
+    onHandleDragStart: (isStartHandle: Boolean) -> Unit = {},
+    onHandleDragEnd: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val lineRects = remember(layout, selection) {
@@ -228,6 +258,7 @@ fun PdfPageTextSelectionLayer(
         startWord.bounds.x.coerceIn(0f, 1f)
     }
     val startAnchorNormY = (startWord.bounds.y + startWord.bounds.height).coerceIn(0f, 1f)
+    val startCaretMidNormY = (startWord.bounds.y + startWord.bounds.height * 0.5f).coerceIn(0f, 1f)
 
     val endAnchorNormX = if (endWord.isRtl) {
         endWord.bounds.x.coerceIn(0f, 1f)
@@ -235,170 +266,211 @@ fun PdfPageTextSelectionLayer(
         (endWord.bounds.x + endWord.bounds.width).coerceIn(0f, 1f)
     }
     val endAnchorNormY = (endWord.bounds.y + endWord.bounds.height).coerceIn(0f, 1f)
+    val endCaretMidNormY = (endWord.bounds.y + endWord.bounds.height * 0.5f).coerceIn(0f, 1f)
 
     val selectionColor = MaterialTheme.colorScheme.primary
+    val haptics = LocalHapticFeedback.current
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val density = LocalDensity.current
         val pageWidthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
         val pageHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
-        val handleTouchSize = 48.dp
-        val handleTouchPx = with(density) { handleTouchSize.toPx() }
+        val handleVisualSize = 26.dp
+        val handleVisualPx = with(density) { handleVisualSize.toPx() }
+        val dropGapPx = with(density) { 14.dp.toPx() }
+        val handleHitRadiusPx = with(density) { 32.dp.toPx() }
 
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            if (w <= 1f || h <= 1f) return@Canvas
+        // Separate Start & End teardrops slightly outward when they sit close together (e.g. single short word)
+        val rawStartX = (startAnchorNormX * pageWidthPx).coerceIn(0f, pageWidthPx)
+        val rawStartY = (startAnchorNormY * pageHeightPx).coerceIn(0f, pageHeightPx)
+        val rawEndX = (endAnchorNormX * pageWidthPx).coerceIn(0f, pageWidthPx)
+        val rawEndY = (endAnchorNormY * pageHeightPx).coerceIn(0f, pageHeightPx)
+        val sameLineSingleGap = kotlin.math.abs(rawStartY - rawEndY) < with(density) { 12.dp.toPx() } &&
+            kotlin.math.abs(rawEndX - rawStartX) < with(density) { 26.dp.toPx() }
+        val spreadPx = if (sameLineSingleGap) with(density) { 8.dp.toPx() } else 0f
+        val startDirSign = if (startWord.isRtl) 1f else -1f
+        val endDirSign = if (endWord.isRtl) -1f else 1f
 
-            for (rect in lineRects) {
-                val left = (rect.x * w).coerceIn(0f, w)
-                val top = (rect.y * h).coerceIn(0f, h)
-                val rw = (rect.width * w).coerceIn(4f, (w - left).coerceAtLeast(4f))
-                val rh = (rect.height * h).coerceIn(8f, (h - top).coerceAtLeast(8f))
-                drawRoundRect(
-                    color = selectionColor.copy(alpha = 0.28f),
-                    topLeft = Offset(left, top),
-                    size = Size(rw, rh),
-                    cornerRadius = CornerRadius(4f, 4f)
+        val startHandleCenterPx = Offset(
+            x = (rawStartX + startDirSign * spreadPx).coerceIn(handleVisualPx * 0.3f, pageWidthPx - handleVisualPx * 0.3f),
+            y = (rawStartY + dropGapPx).coerceIn(0f, pageHeightPx)
+        )
+        val endHandleCenterPx = Offset(
+            x = (rawEndX + endDirSign * spreadPx).coerceIn(handleVisualPx * 0.3f, pageWidthPx - handleVisualPx * 0.3f),
+            y = (rawEndY + dropGapPx).coerceIn(0f, pageHeightPx)
+        )
+
+        val latestStartHandleCenter by rememberUpdatedState(startHandleCenterPx)
+        val latestEndHandleCenter by rememberUpdatedState(endHandleCenterPx)
+        val latestStartCaretTarget by rememberUpdatedState(
+            Offset(startAnchorNormX * pageWidthPx, startCaretMidNormY * pageHeightPx)
+        )
+        val latestEndCaretTarget by rememberUpdatedState(
+            Offset(endAnchorNormX * pageWidthPx, endCaretMidNormY * pageHeightPx)
+        )
+        val latestOnDragHandle by rememberUpdatedState(onDragHandle)
+        val latestOnHandleDragStart by rememberUpdatedState(onHandleDragStart)
+        val latestOnHandleDragEnd by rememberUpdatedState(onHandleDragEnd)
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(gestureState, pageWidthPx, pageHeightPx) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val source = PdfInputSourcePolicy.classifyPointerType(down.type)
+                        if (!PdfInputSourcePolicy.canDragSelectionHandle(source)) {
+                            return@awaitEachGesture
+                        }
+
+                        val startCenter = latestStartHandleCenter
+                        val endCenter = latestEndHandleCenter
+                        val distToStart = hypot(down.position.x - startCenter.x, down.position.y - startCenter.y)
+                        val distToEnd = hypot(down.position.x - endCenter.x, down.position.y - endCenter.y)
+
+                        val grabbedStart: Boolean = when {
+                            distToStart <= handleHitRadiusPx && distToEnd <= handleHitRadiusPx -> distToStart < distToEnd
+                            distToStart <= handleHitRadiusPx -> true
+                            distToEnd <= handleHitRadiusPx -> false
+                            else -> return@awaitEachGesture
+                        }
+
+                        down.consume()
+                        gestureState.isSelectingTextOrHandle = true
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        latestOnHandleDragStart(grabbedStart)
+
+                        // Lock fixed finger-to-caret offset so the selection tracks the line cleanly above the finger
+                        val initialCaretTarget = if (grabbedStart) latestStartCaretTarget else latestEndCaretTarget
+                        val grabOffset = initialCaretTarget - down.position
+
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                    ?: event.changes.firstOrNull { it.pressed }
+                                if (change == null || !change.pressed) {
+                                    break
+                                }
+                                if (PdfInputSourcePolicy.canDragSelectionHandle(
+                                        PdfInputSourcePolicy.classifyPointerType(change.type)
+                                    )
+                                ) {
+                                    change.consume()
+                                    val targetPx = change.position + grabOffset
+                                    val nx = (targetPx.x / pageWidthPx).coerceIn(0f, 1f)
+                                    val ny = (targetPx.y / pageHeightPx).coerceIn(0f, 1f)
+                                    latestOnDragHandle(grabbedStart, nx, ny)
+                                }
+                            }
+                        } finally {
+                            gestureState.isSelectingTextOrHandle = false
+                            latestOnHandleDragEnd()
+                        }
+                    }
+                }
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                if (w <= 1f || h <= 1f) return@Canvas
+
+                for (rect in lineRects) {
+                    val left = (rect.x * w).coerceIn(0f, w)
+                    val top = (rect.y * h).coerceIn(0f, h)
+                    val rw = (rect.width * w).coerceIn(4f, (w - left).coerceAtLeast(4f))
+                    val rh = (rect.height * h).coerceIn(8f, (h - top).coerceAtLeast(8f))
+                    drawRoundRect(
+                        color = selectionColor.copy(alpha = 0.28f),
+                        topLeft = Offset(left, top),
+                        size = Size(rw, rh),
+                        cornerRadius = CornerRadius(4f, 4f)
+                    )
+                }
+
+                // Crisp carets connecting text boundaries to Start & End teardrop handles
+                val startTopY = (startWord.bounds.y * h).coerceIn(0f, h)
+                val startBotY = (startAnchorNormY * h).coerceIn(startTopY + 4f, h)
+                val startX = startAnchorNormX * w
+                drawLine(
+                    color = selectionColor,
+                    start = Offset(startX, startTopY),
+                    end = Offset(startX, startBotY),
+                    strokeWidth = 4f
+                )
+
+                val endTopY = (endWord.bounds.y * h).coerceIn(0f, h)
+                val endBotY = (endAnchorNormY * h).coerceIn(endTopY + 4f, h)
+                val endX = endAnchorNormX * w
+                drawLine(
+                    color = selectionColor,
+                    start = Offset(endX, endTopY),
+                    end = Offset(endX, endBotY),
+                    strokeWidth = 4f
                 )
             }
 
-            // Crisp carets at Start and End word boundaries
-            val startTopY = (startWord.bounds.y * h).coerceIn(0f, h)
-            val startBotY = (startAnchorNormY * h).coerceIn(startTopY + 4f, h)
-            val startX = startAnchorNormX * w
-            drawLine(
-                color = selectionColor,
-                start = Offset(startX, startTopY),
-                end = Offset(startX, startBotY),
-                strokeWidth = 3f
+            SelectionTeardropHandleVisual(
+                isStart = true,
+                pointTowardsRtl = startWord.isRtl,
+                centerPx = startHandleCenterPx,
+                visualSize = handleVisualSize,
+                visualPx = handleVisualPx,
+                accentColor = selectionColor,
+                testTagName = "pdf_selection_handle_start"
             )
 
-            val endTopY = (endWord.bounds.y * h).coerceIn(0f, h)
-            val endBotY = (endAnchorNormY * h).coerceIn(endTopY + 4f, h)
-            val endX = endAnchorNormX * w
-            drawLine(
-                color = selectionColor,
-                start = Offset(endX, endTopY),
-                end = Offset(endX, endBotY),
-                strokeWidth = 3f
+            SelectionTeardropHandleVisual(
+                isStart = false,
+                pointTowardsRtl = endWord.isRtl,
+                centerPx = endHandleCenterPx,
+                visualSize = handleVisualSize,
+                visualPx = handleVisualPx,
+                accentColor = selectionColor,
+                testTagName = "pdf_selection_handle_end"
             )
         }
-
-        // Draggable Start Teardrop Handle (48dp touch target, Finger-only)
-        SelectionTeardropHandle(
-            isStart = true,
-            anchorNormX = startAnchorNormX,
-            anchorNormY = startAnchorNormY,
-            pageWidthPx = pageWidthPx,
-            pageHeightPx = pageHeightPx,
-            touchSizePx = handleTouchPx,
-            accentColor = selectionColor,
-            gestureState = gestureState,
-            onDragNormalized = { nx, ny -> onDragHandle(true, nx, ny) },
-            testTagName = "pdf_selection_handle_start"
-        )
-
-        // Draggable End Teardrop Handle (48dp touch target, Finger-only)
-        SelectionTeardropHandle(
-            isStart = false,
-            anchorNormX = endAnchorNormX,
-            anchorNormY = endAnchorNormY,
-            pageWidthPx = pageWidthPx,
-            pageHeightPx = pageHeightPx,
-            touchSizePx = handleTouchPx,
-            accentColor = selectionColor,
-            gestureState = gestureState,
-            onDragNormalized = { nx, ny -> onDragHandle(false, nx, ny) },
-            testTagName = "pdf_selection_handle_end"
-        )
     }
 }
 
 @Composable
-private fun SelectionTeardropHandle(
+private fun SelectionTeardropHandleVisual(
     isStart: Boolean,
-    anchorNormX: Float,
-    anchorNormY: Float,
-    pageWidthPx: Float,
-    pageHeightPx: Float,
-    touchSizePx: Float,
+    pointTowardsRtl: Boolean,
+    centerPx: Offset,
+    visualSize: androidx.compose.ui.unit.Dp,
+    visualPx: Float,
     accentColor: Color,
-    gestureState: PdfGestureState,
-    onDragNormalized: (Float, Float) -> Unit,
     testTagName: String
 ) {
-    val latestOnDrag by rememberUpdatedState(onDragNormalized)
-    val latestAnchorX by rememberUpdatedState(anchorNormX)
-    val latestAnchorY by rememberUpdatedState(anchorNormY)
-
-    val centerX = (anchorNormX * pageWidthPx).coerceIn(0f, pageWidthPx)
-    val centerY = (anchorNormY * pageHeightPx).coerceIn(0f, pageHeightPx)
-    val offsetX = (centerX - touchSizePx * 0.5f).roundToInt()
-    val offsetY = (centerY - touchSizePx * 0.16f).roundToInt()
+    val offsetX = (centerPx.x - visualPx * 0.5f).roundToInt()
+    val offsetY = (centerPx.y - visualPx * 0.5f).roundToInt()
 
     Box(
         modifier = Modifier
             .offset { IntOffset(offsetX, offsetY) }
-            .size(48.dp)
-            .testTag(testTagName)
-            .pointerInput(gestureState, isStart, pageWidthPx, pageHeightPx) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                    val source = PdfInputSourcePolicy.classifyPointerType(down.type)
-                    if (!PdfInputSourcePolicy.canDragSelectionHandle(source)) {
-                        return@awaitEachGesture
-                    }
-                    down.consume()
-                    gestureState.isSelectingTextOrHandle = true
-                    var trackedAnchorX = latestAnchorX
-                    var trackedAnchorY = latestAnchorY
-                    var prevPos = down.position
-                    try {
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            val change = event.changes.firstOrNull { it.id == down.id }
-                                ?: event.changes.firstOrNull { it.pressed }
-                            if (change == null || !change.pressed) {
-                                break
-                            }
-                            if (PdfInputSourcePolicy.canDragSelectionHandle(
-                                    PdfInputSourcePolicy.classifyPointerType(change.type)
-                                )
-                            ) {
-                                val delta = change.position - prevPos
-                                prevPos = change.position
-                                change.consume()
-                                trackedAnchorX = (trackedAnchorX + delta.x / pageWidthPx).coerceIn(0f, 1f)
-                                trackedAnchorY = (trackedAnchorY + delta.y / pageHeightPx).coerceIn(0f, 1f)
-                                latestOnDrag(trackedAnchorX, trackedAnchorY)
-                            }
-                        }
-                    } finally {
-                        gestureState.isSelectingTextOrHandle = false
-                    }
-                }
-            },
-        contentAlignment = Alignment.TopCenter
+            .size(visualSize)
+            .testTag(testTagName),
+        contentAlignment = Alignment.Center
     ) {
-        Canvas(
-            modifier = Modifier
-                .padding(top = 6.dp)
-                .size(20.dp)
-        ) {
-            val r = size.minDimension * 0.36f
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val r = size.minDimension * 0.34f
             val cx = size.width * 0.5f
-            val cy = size.height * 0.62f
-            val tipX = if (isStart) cx + r * 0.85f else cx - r * 0.85f
+            val cy = size.height * 0.58f
+            val pointRight = (isStart && !pointTowardsRtl) || (!isStart && pointTowardsRtl)
+            val tipX = if (pointRight) cx + r * 0.92f else cx - r * 0.92f
+            val tipY = size.height * 0.08f
             val path = Path().apply {
-                moveTo(tipX, 1f)
+                moveTo(tipX, tipY)
                 lineTo(cx + r, cy)
                 lineTo(cx - r, cy)
                 close()
             }
+            // Crisp white halo so handles stay visible over dark/highlighted text
+            drawCircle(color = Color.White, radius = r + 2.2f, center = Offset(cx, cy))
             drawCircle(color = accentColor, radius = r, center = Offset(cx, cy))
             drawPath(path = path, color = accentColor)
-            drawCircle(color = Color.White, radius = r * 0.42f, center = Offset(cx, cy))
+            drawCircle(color = Color.White, radius = r * 0.36f, center = Offset(cx, cy))
         }
     }
 }

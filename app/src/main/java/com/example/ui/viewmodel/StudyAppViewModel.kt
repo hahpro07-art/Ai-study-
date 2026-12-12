@@ -2130,6 +2130,18 @@ class StudyAppViewModel(
         }
     }
 
+    fun setPdfPenFloatingCorner(corner: com.example.domain.pdf.PdfFloatingCorner) {
+        viewModelScope.launch {
+            prefsRepo.setPdfPenFloatingCorner(corner)
+        }
+    }
+
+    fun setPdfUndoRedoFloatingCorner(corner: com.example.domain.pdf.PdfFloatingCorner) {
+        viewModelScope.launch {
+            prefsRepo.setPdfUndoRedoFloatingCorner(corner)
+        }
+    }
+
     // --- 4-TIER AI MEMORY & CUSTOM INSTRUCTIONS ---
     fun updateGlobalAiMemory(config: GlobalAiMemoryConfig) {
         viewModelScope.launch {

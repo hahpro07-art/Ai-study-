@@ -752,6 +752,8 @@ class ScholarAiLongTaskWorker(
             TaskCompletion(summary, requestedPages.size, requestedPages.size, pdf.id)
         } else {
             var totalDone = 0
+            val failedPagesInRun = linkedSetOf<Int>()
+            var lastWaveError: Throwable? = null
             val maxWaves = ((pdf.pageCount.coerceAtLeast(1) + 8) / 9).coerceIn(1, 60) + 2
             for (waveIdx in 0 until maxWaves) {
                 currentCoroutineContext().ensureActive()
@@ -762,6 +764,7 @@ class ScholarAiLongTaskWorker(
                     maxPages = 9,
                     maxConcurrency = 3,
                     holdLock = true,
+                    excludePages = failedPagesInRun.toSet(),
                     onPageProgress = { inWave, _, pageNum, totalPending ->
                         val doneBefore = (pdf.pageCount - totalPending).coerceAtLeast(0)
                         val frac = ((doneBefore + inWave).toFloat() / pdf.pageCount.coerceAtLeast(1)).coerceIn(0.05f, 0.96f)
@@ -775,16 +778,33 @@ class ScholarAiLongTaskWorker(
                     }
                 )
                 totalDone += wave.processedPages
+                if (wave.failedPageNumbers.isNotEmpty()) {
+                    failedPagesInRun.addAll(wave.failedPageNumbers)
+                }
+                if (wave.lastError != null) {
+                    lastWaveError = wave.lastError
+                }
                 if (wave.processedPages == 0) {
-                    wave.lastError?.let { throw it }
+                    if (totalDone == 0 && lastWaveError != null) {
+                        throw lastWaveError
+                    }
                     break
                 }
                 if (wave.remainingPendingPages <= 0) break
             }
-            val summary = if (language == AppLanguage.AR) {
-                "اكتملت القراءة البصرية للمستند ($totalDone صفحة)"
+            val summary = if (failedPagesInRun.isNotEmpty()) {
+                val skippedCsv = failedPagesInRun.sorted().take(6).joinToString(", ")
+                if (language == AppLanguage.AR) {
+                    "اكتملت القراءة البصرية لـ $totalDone صفحة (تعذّرت ${failedPagesInRun.size} صفحة: $skippedCsv)"
+                } else {
+                    "Vision OCR completed $totalDone page(s) (${failedPagesInRun.size} page(s) failed: $skippedCsv)"
+                }
             } else {
-                "Document Vision OCR complete ($totalDone page(s))"
+                if (language == AppLanguage.AR) {
+                    "اكتملت القراءة البصرية للمستند ($totalDone صفحة)"
+                } else {
+                    "Document Vision OCR complete ($totalDone page(s))"
+                }
             }
             TaskCompletion(summary, totalDone.coerceAtLeast(1), pdf.pageCount.coerceAtLeast(1), pdf.id)
         }

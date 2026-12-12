@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.BorderColor
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
@@ -128,6 +129,7 @@ import com.example.domain.pdf.MarkupSubTool
 import com.example.domain.pdf.NormalizedStrokePoint
 import com.example.domain.pdf.PdfAnnotationGeometry
 import com.example.domain.pdf.PdfAnnotationTool
+import com.example.domain.pdf.PdfFloatingCorner
 import com.example.domain.pdf.PdfInteractionMode
 import com.example.domain.pdf.PdfNavigationUndoEntry
 import com.example.domain.pdf.PdfPageAnnotation
@@ -247,6 +249,10 @@ fun PdfViewerPane(
     onSaveCustomPenPreset: (CustomPenPreset) -> Unit = {},
     onDeleteCustomPenPreset: (String) -> Unit = {},
     onToggleFavoritePenColor: (Long) -> Unit = {},
+    penFloatingCorner: PdfFloatingCorner = PdfFloatingCorner.BOTTOM_RIGHT,
+    undoRedoFloatingCorner: PdfFloatingCorner = PdfFloatingCorner.BOTTOM_LEFT,
+    onPenFloatingCornerChanged: (PdfFloatingCorner) -> Unit = {},
+    onUndoRedoFloatingCornerChanged: (PdfFloatingCorner) -> Unit = {},
     isSplitResizing: Boolean = false,
     onProgrammaticNavigationSettled: (Long) -> Unit = {},
     onLayoutResizeAnchorLock: (Boolean) -> Unit = {},
@@ -272,6 +278,10 @@ fun PdfViewerPane(
     var textNoteDraft by remember { mutableStateOf("") }
     var floatingToolbarOffsetX by remember { mutableFloatStateOf(0f) }
     var floatingToolbarOffsetY by remember { mutableFloatStateOf(0f) }
+    var localPenCorner by remember { mutableStateOf(penFloatingCorner) }
+    var localUndoRedoCorner by remember { mutableStateOf(undoRedoFloatingCorner) }
+    LaunchedEffect(penFloatingCorner) { localPenCorner = penFloatingCorner }
+    LaunchedEffect(undoRedoFloatingCorner) { localUndoRedoCorner = undoRedoFloatingCorner }
     var stylusToastMessage by remember { mutableStateOf<String?>(null) }
 
     // Interactive Text Selection, Sticky Note & Annotation Editor state (strictly isolated per file!)
@@ -280,6 +290,7 @@ fun PdfViewerPane(
     }
     var activeSelection by remember(selectedFile?.id) { mutableStateOf<PdfTextSelectionRange?>(null) }
     var selectionAnchorWordIdx by remember(selectedFile?.id) { mutableIntStateOf(-1) }
+    var handleDragPivotWordIdx by remember(selectedFile?.id) { mutableIntStateOf(-1) }
     var editingAnnotation by remember { mutableStateOf<PdfPageAnnotation?>(null) }
     var pendingStickyNoteAnchor by remember { mutableStateOf<Triple<Int, NormalizedStrokePoint, String>?>(null) }
     var showInDocSearchDialog by remember { mutableStateOf(false) }
@@ -925,11 +936,17 @@ fun PdfViewerPane(
                                     modifier = Modifier.size(17.dp)
                                 )
                             }
-                            Text(
-                                text = "$currentPageNumber/$safeTotalPages",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
+                            PdfHeaderPageJumpBox(
+                                currentPageNumber = currentPageNumber,
+                                totalPages = safeTotalPages,
+                                isAr = isAr,
+                                onJumpToPage = { targetPage ->
+                                    activeSelection = null
+                                    onSelectPage(targetPage)
+                                },
+                                onInvalidPageInput = { msg ->
+                                    stylusToastMessage = msg
+                                },
                                 modifier = Modifier.padding(horizontal = 2.dp)
                             )
                             IconButton(
@@ -1906,7 +1923,9 @@ fun PdfViewerPane(
                                         activeSourceHighlight = activeSourceHighlight?.takeIf { it.anchor.pageNumber == pageNum },
                                         pageTextLayout = loadedPageLayouts[pageNum],
                                         activeSelection = activeSelection?.takeIf { it.pageNumber == pageNum },
+                                        isScrollInProgress = { listState.isScrollInProgress },
                                         onLongPressSelectWord = { targetPage, normX, normY ->
+                                            if (listState.isScrollInProgress) return@PdfContinuousPageSurface
                                             coroutineScope.launch {
                                                 val fallbackOcr = pagesByNumber[targetPage]?.extractedText.orEmpty()
                                                 val layout = loadedPageLayouts[targetPage]
@@ -1924,11 +1943,17 @@ fun PdfViewerPane(
                                                         "No selectable text — run OCR from Tools"
                                                     }
                                                 } else {
-                                                    val hitWord = PdfTextSelectionEngine.findWordAt(layout, normX, normY)
-                                                    val wordIdx = hitWord?.indexInPage
-                                                        ?: PdfTextSelectionEngine.findNearestWordIndex(layout, normX, normY)
-                                                    if (wordIdx != null) {
+                                                    // Strict exact-word hit test: never snap to distant words when long-pressing margins/whitespace
+                                                    val hitWord = PdfTextSelectionEngine.findWordAt(
+                                                        layout = layout,
+                                                        normX = normX,
+                                                        normY = normY,
+                                                        maxRadiusNorm = 0.012f
+                                                    )
+                                                    if (hitWord != null) {
+                                                        val wordIdx = hitWord.indexInPage
                                                         selectionAnchorWordIdx = wordIdx
+                                                        handleDragPivotWordIdx = -1
                                                         activeSelection = PdfTextSelectionRange(
                                                             pdfFileId = selectedFile.id,
                                                             pageNumber = targetPage,
@@ -1949,10 +1974,22 @@ fun PdfViewerPane(
                                             activeSelection = PdfTextSelectionRange(
                                                 pdfFileId = selectedFile.id,
                                                 pageNumber = targetPage,
-                                                startWordIndex = anchorIdx,
-                                                endWordIndex = nearestIdx,
+                                                startWordIndex = min(anchorIdx, nearestIdx),
+                                                endWordIndex = max(anchorIdx, nearestIdx),
                                                 scope = PdfSelectionScope.WORD
                                             )
+                                        },
+                                        onHandleDragStart = { targetPage, isStartHandle ->
+                                            val currentSel = activeSelection?.takeIf { it.pageNumber == targetPage }
+                                            if (currentSel != null) {
+                                                // Lock the opposite handle as fixed pivot so moving start only moves start,
+                                                // moving end only moves end, and crossing over swaps smoothly without jumping
+                                                handleDragPivotWordIdx = if (isStartHandle) {
+                                                    currentSel.normalizedEnd
+                                                } else {
+                                                    currentSel.normalizedStart
+                                                }
+                                            }
                                         },
                                         onDragSelectionHandle = { targetPage, isStartHandle, normX, normY ->
                                             val layout = loadedPageLayouts[targetPage] ?: return@PdfContinuousPageSurface
@@ -1960,20 +1997,16 @@ fun PdfViewerPane(
                                                 ?: return@PdfContinuousPageSurface
                                             val nearestIdx = PdfTextSelectionEngine.findNearestWordIndex(layout, normX, normY)
                                                 ?: return@PdfContinuousPageSurface
-                                            val curStart = currentSel.normalizedStart
-                                            val curEnd = currentSel.normalizedEnd
-                                            val newRange = if (isStartHandle) {
-                                                currentSel.copy(
-                                                    startWordIndex = nearestIdx.coerceAtMost(curEnd),
-                                                    endWordIndex = curEnd
-                                                )
-                                            } else {
-                                                currentSel.copy(
-                                                    startWordIndex = curStart,
-                                                    endWordIndex = nearestIdx.coerceAtLeast(curStart)
-                                                )
-                                            }
-                                            activeSelection = newRange
+                                            val pivot = handleDragPivotWordIdx.takeIf { it in layout.words.indices }
+                                                ?: if (isStartHandle) currentSel.normalizedEnd else currentSel.normalizedStart
+                                            activeSelection = currentSel.copy(
+                                                startWordIndex = min(pivot, nearestIdx),
+                                                endWordIndex = max(pivot, nearestIdx),
+                                                scope = PdfSelectionScope.WORD
+                                            )
+                                        },
+                                        onHandleDragEnd = {
+                                            handleDragPivotWordIdx = -1
                                         },
                                         onFingerTapPage = { targetPage, normX, normY ->
                                             val effectivePageAnns = liveDrawingState.resolveEffectivePageAnnotations(targetPage, pageAnnotations)
@@ -2006,162 +2039,209 @@ fun PdfViewerPane(
                     }
                 }
 
-                // Smart Floating, Draggable & Collapsible Writing Toolbar Overlay (0dp layout shrinkage!)
-                if (selectedFile != null && gestureState.interactionMode != PdfInteractionMode.READ) {
+                // Smart Floating, Draggable & 4-Corner Dockable Writing & Undo/Redo Overlays (0dp layout shrinkage!)
+                val floatingEdgeMarginPx = with(density) { 10.dp.toPx() }
+                val floatingStackSpacingPx = with(density) { 54.dp.toPx() }
+
+                if (selectedFile != null && gestureState.interactionMode != PdfInteractionMode.READ && showPenStripExpanded) {
                     val maxDragX = (viewportWidthPx * 0.25f).coerceAtLeast(16f)
                     val maxDragY = (viewportHeightPx - with(density) { 96.dp.toPx() }).coerceAtLeast(32f)
                     val clampedOffX = floatingToolbarOffsetX.coerceIn(-maxDragX, maxDragX)
                     val clampedOffY = floatingToolbarOffsetY.coerceIn(0f, maxDragY)
 
-                    if (showPenStripExpanded) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(horizontal = 8.dp, vertical = 8.dp)
-                                .widthIn(max = 680.dp)
-                                .offset { IntOffset(clampedOffX.roundToInt(), clampedOffY.roundToInt()) }
-                        ) {
-                            PdfAnnotationToolbar(
-                                interactionMode = gestureState.interactionMode,
-                                activeTool = activeTool,
-                                activeToolSettings = activeToolSettings,
-                                handwritingSettings = handwritingSettings,
-                                eraserBehaviorMode = eraserBehaviorMode,
-                                markupSubTool = markupSubTool,
-                                hasActiveLassoSelection = lassoSelection != null,
-                                canUndo = canUndoAnnotation,
-                                canRedo = canRedoAnnotation,
-                                onSelectTool = { tool ->
-                                    if (activeTool != tool) previousTool = activeTool
-                                    activeTool = tool
-                                    gestureState.interactionMode = PdfInteractionMode.PEN
-                                    if (tool != PdfAnnotationTool.LASSO) {
-                                        lassoSelection = null
-                                    }
-                                },
-                                onUpdateToolSettings = onUpdateToolSettings,
-                                onUpdateHandwritingSettings = onUpdateHandwritingSettings,
-                                onSelectEraserBehavior = { eraserBehaviorMode = it },
-                                onSelectMarkupSubTool = { markupSubTool = it },
-                                onClearCurrentPageAnnotations = {
-                                    onClearPageAnnotations(currentPageNumber)
-                                },
-                                onDeleteLassoSelection = {
-                                    val sel = lassoSelection ?: return@PdfAnnotationToolbar
-                                    val toDelete = fileAnnotations.filter { it.id in sel.selectedAnnotationIds }
-                                    if (toDelete.isNotEmpty()) {
-                                        liveDrawingState.recordOptimisticDeletes(sel.pageNumber, sel.selectedAnnotationIds)
-                                        onDeleteAnnotations(toDelete)
-                                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                            .widthIn(max = 680.dp)
+                            .offset { IntOffset(clampedOffX.roundToInt(), clampedOffY.roundToInt()) }
+                    ) {
+                        PdfAnnotationToolbar(
+                            interactionMode = gestureState.interactionMode,
+                            activeTool = activeTool,
+                            activeToolSettings = activeToolSettings,
+                            handwritingSettings = handwritingSettings,
+                            eraserBehaviorMode = eraserBehaviorMode,
+                            markupSubTool = markupSubTool,
+                            hasActiveLassoSelection = lassoSelection != null,
+                            canUndo = canUndoAnnotation,
+                            canRedo = canRedoAnnotation,
+                            onSelectTool = { tool ->
+                                if (activeTool != tool) previousTool = activeTool
+                                activeTool = tool
+                                gestureState.interactionMode = PdfInteractionMode.PEN
+                                if (tool != PdfAnnotationTool.LASSO) {
                                     lassoSelection = null
-                                },
-                                onClearLassoSelection = {
-                                    lassoSelection = null
-                                },
-                                onUndo = performSingleUndo,
-                                onRedo = performSingleRedo,
-                                onOpenStylusSettings = { showStylusSettingsDialog = true },
-                                activeShapeKind = activeShapeKind,
-                                onSelectShapeKind = { activeShapeKind = it },
-                                customPenPresets = customPenPresets,
-                                favoritePenColors = favoritePenColors,
-                                onApplyCustomPenPreset = { preset ->
-                                    if (activeTool != preset.settings.tool) previousTool = activeTool
-                                    activeTool = preset.settings.tool
-                                    gestureState.interactionMode = PdfInteractionMode.PEN
-                                    onUpdateToolSettings(preset.settings)
-                                },
-                                onSaveCustomPenPreset = onSaveCustomPenPreset,
-                                onDeleteCustomPenPreset = onDeleteCustomPenPreset,
-                                onToggleFavoriteColor = onToggleFavoritePenColor,
-                                hasLassoClipboard = lassoClipboard.isNotEmpty(),
-                                onCopyLassoSelection = {
-                                    val sel = lassoSelection ?: return@PdfAnnotationToolbar
-                                    val copied = fileAnnotations.filter { it.id in sel.selectedAnnotationIds }
-                                    if (copied.isNotEmpty()) {
-                                        lassoClipboard = copied
-                                        stylusToastMessage = if (isAr) "تم نسخ ${copied.size} عنصر" else "Copied ${copied.size} item(s)"
-                                    }
-                                },
-                                onPasteLassoSelection = {
-                                    if (lassoClipboard.isNotEmpty()) {
-                                        val now = System.currentTimeMillis()
-                                        val pastedList = lassoClipboard.map { orig ->
-                                            orig.translatedBy(0.03f, 0.03f).copy(
-                                                id = "ann_${UUID.randomUUID().toString().replace("-", "").take(12)}",
-                                                pageNumber = currentPageNumber,
-                                                createdAtMillis = now,
-                                                updatedAtMillis = now
-                                            )
-                                        }
-                                        pastedList.forEach { ann ->
-                                            liveDrawingState.commitStrokeOptimistically(ann)
-                                            onAddAnnotation(ann)
-                                        }
-                                        val union = NormalizedPdfRect.unionAll(pastedList.map { it.boundingBox })
-                                        lassoSelection = LassoSelectionState(
-                                            pageNumber = currentPageNumber,
-                                            lassoPolygon = emptyList(),
-                                            selectedAnnotationIds = pastedList.map { it.id }.toSet(),
-                                            selectionBounds = union
-                                        )
-                                        stylusToastMessage = if (isAr) "تم اللصق في ص $currentPageNumber" else "Pasted on p.$currentPageNumber"
-                                    }
-                                },
-                                onQuickSwapPenEraser = {
-                                    gestureState.interactionMode = PdfInteractionMode.PEN
-                                    if (activeTool == PdfAnnotationTool.ERASER) {
-                                        val restore = previousTool.takeIf { it != PdfAnnotationTool.ERASER }
-                                            ?: PdfAnnotationTool.FOUNTAIN_PEN
-                                        activeTool = restore
-                                        stylusToastMessage = if (isAr) "القلم: ${restore.titleAr}" else restore.titleEn
-                                    } else {
-                                        previousTool = activeTool
-                                        activeTool = PdfAnnotationTool.ERASER
-                                        lassoSelection = null
-                                        stylusToastMessage = if (isAr) "الممحاة (Eraser)" else "Eraser"
-                                    }
-                                },
-                                language = language,
-                                showSettingsPanel = showToolSettingsPopover,
-                                onToggleSettingsPanel = { next ->
-                                    showToolSettingsPopover = next
-                                    if (next) showBeautifyPopover = false
-                                },
-                                showBeautifyPanel = showBeautifyPopover,
-                                onToggleBeautifyPanel = { next ->
-                                    showBeautifyPopover = next
-                                    if (next) showToolSettingsPopover = false
-                                },
-                                onAddTextNote = { showAddTextNoteDialog = true },
-                                onMinimizeToolbar = { showPenStripExpanded = false },
-                                dragHandleModifier = Modifier.pointerInput(maxDragX, maxDragY) {
-                                    detectDragGestures { change, dragAmount ->
-                                        change.consume()
-                                        floatingToolbarOffsetX = (floatingToolbarOffsetX + dragAmount.x).coerceIn(-maxDragX, maxDragX)
-                                        floatingToolbarOffsetY = (floatingToolbarOffsetY + dragAmount.y).coerceIn(0f, maxDragY)
-                                    }
                                 }
-                            )
+                            },
+                            onUpdateToolSettings = onUpdateToolSettings,
+                            onUpdateHandwritingSettings = onUpdateHandwritingSettings,
+                            onSelectEraserBehavior = { eraserBehaviorMode = it },
+                            onSelectMarkupSubTool = { markupSubTool = it },
+                            onClearCurrentPageAnnotations = {
+                                onClearPageAnnotations(currentPageNumber)
+                            },
+                            onDeleteLassoSelection = {
+                                val sel = lassoSelection ?: return@PdfAnnotationToolbar
+                                val toDelete = fileAnnotations.filter { it.id in sel.selectedAnnotationIds }
+                                if (toDelete.isNotEmpty()) {
+                                    liveDrawingState.recordOptimisticDeletes(sel.pageNumber, sel.selectedAnnotationIds)
+                                    onDeleteAnnotations(toDelete)
+                                }
+                                lassoSelection = null
+                            },
+                            onClearLassoSelection = {
+                                lassoSelection = null
+                            },
+                            onUndo = performSingleUndo,
+                            onRedo = performSingleRedo,
+                            onOpenStylusSettings = { showStylusSettingsDialog = true },
+                            activeShapeKind = activeShapeKind,
+                            onSelectShapeKind = { activeShapeKind = it },
+                            customPenPresets = customPenPresets,
+                            favoritePenColors = favoritePenColors,
+                            onApplyCustomPenPreset = { preset ->
+                                if (activeTool != preset.settings.tool) previousTool = activeTool
+                                activeTool = preset.settings.tool
+                                gestureState.interactionMode = PdfInteractionMode.PEN
+                                onUpdateToolSettings(preset.settings)
+                            },
+                            onSaveCustomPenPreset = onSaveCustomPenPreset,
+                            onDeleteCustomPenPreset = onDeleteCustomPenPreset,
+                            onToggleFavoriteColor = onToggleFavoritePenColor,
+                            hasLassoClipboard = lassoClipboard.isNotEmpty(),
+                            onCopyLassoSelection = {
+                                val sel = lassoSelection ?: return@PdfAnnotationToolbar
+                                val copied = fileAnnotations.filter { it.id in sel.selectedAnnotationIds }
+                                if (copied.isNotEmpty()) {
+                                    lassoClipboard = copied
+                                    stylusToastMessage = if (isAr) "تم نسخ ${copied.size} عنصر" else "Copied ${copied.size} item(s)"
+                                }
+                            },
+                            onPasteLassoSelection = {
+                                if (lassoClipboard.isNotEmpty()) {
+                                    val now = System.currentTimeMillis()
+                                    val pastedList = lassoClipboard.map { orig ->
+                                        orig.translatedBy(0.03f, 0.03f).copy(
+                                            id = "ann_${UUID.randomUUID().toString().replace("-", "").take(12)}",
+                                            pageNumber = currentPageNumber,
+                                            createdAtMillis = now,
+                                            updatedAtMillis = now
+                                        )
+                                    }
+                                    pastedList.forEach { ann ->
+                                        liveDrawingState.commitStrokeOptimistically(ann)
+                                        onAddAnnotation(ann)
+                                    }
+                                    val union = NormalizedPdfRect.unionAll(pastedList.map { it.boundingBox })
+                                    lassoSelection = LassoSelectionState(
+                                        pageNumber = currentPageNumber,
+                                        lassoPolygon = emptyList(),
+                                        selectedAnnotationIds = pastedList.map { it.id }.toSet(),
+                                        selectionBounds = union
+                                    )
+                                    stylusToastMessage = if (isAr) "تم اللصق في ص $currentPageNumber" else "Pasted on p.$currentPageNumber"
+                                }
+                            },
+                            onQuickSwapPenEraser = {
+                                gestureState.interactionMode = PdfInteractionMode.PEN
+                                if (activeTool == PdfAnnotationTool.ERASER) {
+                                    val restore = previousTool.takeIf { it != PdfAnnotationTool.ERASER }
+                                        ?: PdfAnnotationTool.FOUNTAIN_PEN
+                                    activeTool = restore
+                                    stylusToastMessage = if (isAr) "القلم: ${restore.titleAr}" else restore.titleEn
+                                } else {
+                                    previousTool = activeTool
+                                    activeTool = PdfAnnotationTool.ERASER
+                                    lassoSelection = null
+                                    stylusToastMessage = if (isAr) "الممحاة (Eraser)" else "Eraser"
+                                }
+                            },
+                            language = language,
+                            showSettingsPanel = showToolSettingsPopover,
+                            onToggleSettingsPanel = { next ->
+                                showToolSettingsPopover = next
+                                if (next) showBeautifyPopover = false
+                            },
+                            showBeautifyPanel = showBeautifyPopover,
+                            onToggleBeautifyPanel = { next ->
+                                showBeautifyPopover = next
+                                if (next) showToolSettingsPopover = false
+                            },
+                            onAddTextNote = { showAddTextNoteDialog = true },
+                            onMinimizeToolbar = { showPenStripExpanded = false },
+                            dragHandleModifier = Modifier.pointerInput(maxDragX, maxDragY) {
+                                detectDragGestures(
+                                    onDragEnd = {
+                                        // Snap expanded writing strip cleanly to top or bottom edge so it never hovers mid-page
+                                        floatingToolbarOffsetY = if (floatingToolbarOffsetY > maxDragY * 0.5f) maxDragY else 0f
+                                    }
+                                ) { change, dragAmount ->
+                                    change.consume()
+                                    floatingToolbarOffsetX = (floatingToolbarOffsetX + dragAmount.x).coerceIn(-maxDragX, maxDragX)
+                                    floatingToolbarOffsetY = (floatingToolbarOffsetY + dragAmount.y).coerceIn(0f, maxDragY)
+                                }
+                            }
+                        )
+                    }
+                }
+
+                // Floating 4-Corner Dockable Pen Pill (always draggable to Top-Left, Top-Right, Bottom-Left, Bottom-Right!)
+                val showFloatingPenPill = selectedFile != null &&
+                    (gestureState.interactionMode == PdfInteractionMode.READ || !showPenStripExpanded)
+                val showFloatingUndoRedoPill = selectedFile != null &&
+                    (gestureState.interactionMode != PdfInteractionMode.READ || canUndoAnnotation || canRedoAnnotation)
+
+                if (showFloatingPenPill) {
+                    val isPenActiveNow = gestureState.interactionMode != PdfInteractionMode.READ
+                    FloatingCornerDockableOverlay(
+                        corner = localPenCorner,
+                        viewportWidthPx = viewportWidthPx,
+                        viewportHeightPx = viewportHeightPx,
+                        edgeMarginPx = floatingEdgeMarginPx,
+                        extraVerticalStackOffsetPx = 0f,
+                        onCornerSnapped = { snapped ->
+                            localPenCorner = snapped
+                            onPenFloatingCornerChanged(snapped)
                         }
-                    } else {
-                        // Ultra-compact floating Pen restore pill in corner (100% unobstructed writing area!)
+                    ) { dragMod ->
                         Surface(
-                            onClick = { showPenStripExpanded = true },
+                            onClick = {
+                                if (gestureState.interactionMode == PdfInteractionMode.READ) {
+                                    gestureState.interactionMode = PdfInteractionMode.PEN
+                                    showPenStripExpanded = true
+                                } else {
+                                    showPenStripExpanded = true
+                                }
+                            },
                             shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
-                            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                            color = if (isPenActiveNow) {
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+                            } else {
+                                MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
+                            },
+                            border = BorderStroke(
+                                width = if (isPenActiveNow) 1.3.dp else 1.dp,
+                                color = if (isPenActiveNow) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
+                                }
+                            ),
                             shadowElevation = 6.dp,
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(12.dp)
-                                .testTag("pdf_toolbar_restore_fab")
+                            modifier = dragMod.testTag("pdf_toolbar_restore_fab")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
+                                Icon(
+                                    imageVector = Icons.Default.DragIndicator,
+                                    contentDescription = if (isAr) "اسحب لنقل زر القلم لإحدى الزوايا" else "Drag pen control to any corner",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(14.dp)
+                                )
                                 Box(
                                     modifier = Modifier
                                         .size(9.dp)
@@ -2172,10 +2252,14 @@ fun PdfViewerPane(
                                     imageVector = Icons.Default.Draw,
                                     contentDescription = if (isAr) "إظهار شريط أدوات الكتابة" else "Show Writing Toolbar",
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                                 Text(
-                                    text = if (isAr) activeTool.titleAr else activeTool.titleEn,
+                                    text = if (isPenActiveNow) {
+                                        if (isAr) activeTool.titleAr else activeTool.titleEn
+                                    } else {
+                                        if (isAr) "قلم" else "Pen"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
@@ -2185,63 +2269,81 @@ fun PdfViewerPane(
                     }
                 }
 
-                // Compact Floating Undo / Redo Overlay Pill over the PDF (0dp layout shrinkage!)
-                if (selectedFile != null &&
-                    (gestureState.interactionMode != PdfInteractionMode.READ || canUndoAnnotation || canRedoAnnotation)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                        shadowElevation = 4.dp,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(10.dp)
-                            .testTag("pdf_floating_undo_redo_pill")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp)
+                // Floating 4-Corner Dockable Undo / Redo Pill (persists chosen corner & auto-avoids Pen pill overlap!)
+                if (showFloatingUndoRedoPill) {
+                    val stackOffset = if (showFloatingPenPill && localUndoRedoCorner == localPenCorner) {
+                        floatingStackSpacingPx
+                    } else {
+                        0f
+                    }
+                    FloatingCornerDockableOverlay(
+                        corner = localUndoRedoCorner,
+                        viewportWidthPx = viewportWidthPx,
+                        viewportHeightPx = viewportHeightPx,
+                        edgeMarginPx = floatingEdgeMarginPx,
+                        extraVerticalStackOffsetPx = stackOffset,
+                        onCornerSnapped = { snapped ->
+                            localUndoRedoCorner = snapped
+                            onUndoRedoFloatingCornerChanged(snapped)
+                        }
+                    ) { dragMod ->
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+                            shadowElevation = 5.dp,
+                            modifier = dragMod.testTag("pdf_floating_undo_redo_pill")
                         ) {
-                            IconButton(
-                                onClick = performSingleUndo,
-                                enabled = canUndoAnnotation,
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .testTag("pdf_floating_undo_button")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(start = 6.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Undo,
-                                    contentDescription = if (isAr) "تراجع خطوة واحدة" else "Undo one step",
-                                    tint = if (canUndoAnnotation) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.34f)
-                                    },
-                                    modifier = Modifier.size(18.dp)
+                                    imageVector = Icons.Default.DragIndicator,
+                                    contentDescription = if (isAr) "اسحب لنقل التراجع والإعادة لإحدى الزوايا" else "Drag Undo/Redo to any corner",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(14.dp)
                                 )
-                            }
-                            VerticalDivider(
-                                modifier = Modifier.height(18.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                            )
-                            IconButton(
-                                onClick = performSingleRedo,
-                                enabled = canRedoAnnotation,
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .testTag("pdf_floating_redo_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Redo,
-                                    contentDescription = if (isAr) "إعادة خطوة واحدة" else "Redo one step",
-                                    tint = if (canRedoAnnotation) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.34f)
-                                    },
-                                    modifier = Modifier.size(18.dp)
+                                IconButton(
+                                    onClick = performSingleUndo,
+                                    enabled = canUndoAnnotation,
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .testTag("pdf_floating_undo_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Undo,
+                                        contentDescription = if (isAr) "تراجع خطوة واحدة" else "Undo one step",
+                                        tint = if (canUndoAnnotation) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.34f)
+                                        },
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                VerticalDivider(
+                                    modifier = Modifier.height(18.dp),
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
                                 )
+                                IconButton(
+                                    onClick = performSingleRedo,
+                                    enabled = canRedoAnnotation,
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .testTag("pdf_floating_redo_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.Redo,
+                                        contentDescription = if (isAr) "إعادة خطوة واحدة" else "Redo one step",
+                                        tint = if (canRedoAnnotation) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.34f)
+                                        },
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -2696,9 +2798,12 @@ private fun PdfContinuousPageSurface(
     activeSourceHighlight: ActiveSourceHighlight?,
     pageTextLayout: PdfPageTextLayout?,
     activeSelection: PdfTextSelectionRange?,
+    isScrollInProgress: () -> Boolean,
     onLongPressSelectWord: (pageNumber: Int, normX: Float, normY: Float) -> Unit,
     onLongPressDragExpand: (pageNumber: Int, normX: Float, normY: Float) -> Unit,
+    onHandleDragStart: (pageNumber: Int, isStartHandle: Boolean) -> Unit,
     onDragSelectionHandle: (pageNumber: Int, isStartHandle: Boolean, normX: Float, normY: Float) -> Unit,
+    onHandleDragEnd: () -> Unit,
     onFingerTapPage: (pageNumber: Int, normX: Float, normY: Float) -> Unit,
     onAspectRatioMeasured: (Int, Float) -> Unit,
     onExpireLaserStrokes: (Long) -> Unit
@@ -2825,6 +2930,7 @@ private fun PdfContinuousPageSurface(
                 .pdfFingerPageInteraction(
                     gestureState = gestureState,
                     pageNumber = pageNumber,
+                    isScrollInProgress = isScrollInProgress,
                     onLongPressSelectWord = { nx, ny -> onLongPressSelectWord(pageNumber, nx, ny) },
                     onLongPressDragExpand = { nx, ny -> onLongPressDragExpand(pageNumber, nx, ny) },
                     onFingerTap = { nx, ny -> onFingerTapPage(pageNumber, nx, ny) }
@@ -2945,9 +3051,13 @@ private fun PdfContinuousPageSurface(
                     layout = pageTextLayout,
                     selection = activeSelection,
                     gestureState = gestureState,
+                    onHandleDragStart = { isStart ->
+                        onHandleDragStart(pageNumber, isStart)
+                    },
                     onDragHandle = { isStart, nx, ny ->
                         onDragSelectionHandle(pageNumber, isStart, nx, ny)
                     },
+                    onHandleDragEnd = onHandleDragEnd,
                     modifier = Modifier.fillMaxSize()
                 )
             }

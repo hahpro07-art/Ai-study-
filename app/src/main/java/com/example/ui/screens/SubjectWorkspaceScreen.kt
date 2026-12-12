@@ -277,6 +277,12 @@ fun SubjectWorkspaceScreen(
     onSaveCustomPenPreset: (CustomPenPreset) -> Unit = {},
     onDeleteCustomPenPreset: (String) -> Unit = {},
     onToggleFavoritePenColor: (Long) -> Unit = {},
+    pdfPenFloatingCorner: com.example.domain.pdf.PdfFloatingCorner =
+        com.example.domain.pdf.PdfFloatingCorner.BOTTOM_RIGHT,
+    pdfUndoRedoFloatingCorner: com.example.domain.pdf.PdfFloatingCorner =
+        com.example.domain.pdf.PdfFloatingCorner.BOTTOM_LEFT,
+    onPdfPenFloatingCornerChanged: (com.example.domain.pdf.PdfFloatingCorner) -> Unit = {},
+    onPdfUndoRedoFloatingCornerChanged: (com.example.domain.pdf.PdfFloatingCorner) -> Unit = {},
     classroomActions: ClassroomActions = ClassroomActions(),
     initialSplitDisplayMode: WorkspaceSplitDisplayMode = WorkspaceSplitDisplayMode.SPLIT,
     initialSplitRatio: Float = 0.56f,
@@ -469,6 +475,10 @@ fun SubjectWorkspaceScreen(
             onSaveCustomPenPreset = onSaveCustomPenPreset,
             onDeleteCustomPenPreset = onDeleteCustomPenPreset,
             onToggleFavoritePenColor = onToggleFavoritePenColor,
+            penFloatingCorner = pdfPenFloatingCorner,
+            undoRedoFloatingCorner = pdfUndoRedoFloatingCorner,
+            onPenFloatingCornerChanged = onPdfPenFloatingCornerChanged,
+            onUndoRedoFloatingCornerChanged = onPdfUndoRedoFloatingCornerChanged,
             isSplitResizing = isSplitResizing,
             onProgrammaticNavigationSettled = onProgrammaticNavigationSettled,
             onLayoutResizeAnchorLock = onLayoutResizeAnchorLock,

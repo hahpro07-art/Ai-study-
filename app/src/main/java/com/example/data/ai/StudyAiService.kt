@@ -14,6 +14,9 @@ import com.example.domain.language.LanguageQualityControlEngine
 import com.example.domain.rag.RagRetriever
 import com.example.domain.ai.AiCallAuditContext
 import com.example.domain.ai.AiTaskProfile
+import com.example.domain.ai.GeminiEmptyResponseCause
+import com.example.domain.ai.GeminiEmptyResponseException
+import com.example.domain.ai.GeminiResponseInspection
 import com.example.domain.ai.GeminiThinkingConfigResolver
 import com.example.domain.ai.StreamingUsageAccumulator
 import com.example.domain.ai.TokenEstimator
@@ -2249,7 +2252,23 @@ class StudyAiService(
                         if (altOk) return@flow
                     }
                 }
-                throw restError ?: IllegalStateException("Gemini API returned an empty response.")
+                throw restError ?: GeminiEmptyResponseException(
+                    GeminiResponseInspection(
+                        modelId = selectedModel.modelId,
+                        apiVersion = "",
+                        httpStatus = 200,
+                        candidateCount = 0,
+                        finishReason = restFinishReason,
+                        promptBlockReason = "",
+                        blockedSafetyCategories = emptyList(),
+                        visibleText = "",
+                        thoughtPartCount = 0,
+                        nonTextPartCount = 0,
+                        hasContentObject = false,
+                        isStreaming = true,
+                        cause = GeminiEmptyResponseCause.EMPTY_STREAM
+                    )
+                )
             }
             val finalRestTrunc = AiCompletenessValidator.detectTruncationReason(
                 text = accumulatedRest.toString(),
@@ -2633,7 +2652,23 @@ class StudyAiService(
                     if (altOk) return@flow
                 }
             }
-            throw lastError ?: IllegalStateException("Gemini AI returned an empty response.")
+            throw lastError ?: GeminiEmptyResponseException(
+                GeminiResponseInspection(
+                    modelId = actualModelId,
+                    apiVersion = "firebase-sdk",
+                    httpStatus = 200,
+                    candidateCount = 0,
+                    finishReason = latestFinishReason,
+                    promptBlockReason = "",
+                    blockedSafetyCategories = emptyList(),
+                    visibleText = "",
+                    thoughtPartCount = 0,
+                    nonTextPartCount = 0,
+                    hasContentObject = false,
+                    isStreaming = true,
+                    cause = GeminiEmptyResponseCause.EMPTY_STREAM
+                )
+            )
         }
         if (finalFailedOrTruncated) {
             throw IncompleteStreamException(
@@ -2817,8 +2852,9 @@ class StudyAiService(
             You are an academic OCR and scientific document reader analyzing "$fileName" (page $pageNumber).
             Transcribe ALL visible printed or handwritten text, headings, equations, and table entries accurately in their original language ($langHint).
             Preserve logical reading order (Arabic RTL paragraphs, English/scientific terms verbatim, math/chemical formulas cleanly, and tables row-by-row).
-            If the page contains a scientific diagram, chart, graph, or anatomical/circuit figure, append a concise section starting with [DIAGRAM_DETECTED] describing the key labels and relationships.
-            Output clean plain text only without markdown code fences. Never invent unseen content.
+            If the page contains a scientific diagram, chart, graph, histology/microscopy slide, or anatomical/circuit figure (even with no labels), write a concise educational description starting with [DIAGRAM_DETECTED] describing the visible structures, stains, labels, and relationships.
+            If the page is genuinely blank or a decorative divider with zero readable text and zero scientific figures, output exactly: [NO_TEXT_PAGE]
+            Never return an empty response. Output clean plain text only without markdown code fences. Never invent unseen content.
         """.trimIndent()
 
         val effectiveTimeoutMs = timeoutMs.coerceAtLeast(22_000L)
@@ -2854,7 +2890,33 @@ class StudyAiService(
                 .replace(Regex("```\\s*$"), "")
                 .trim()
             if (cleaned.isBlank()) {
-                throw IllegalStateException("Vision OCR ($modelLabel) returned empty text for $fileName p.$pageNumber")
+                throw GeminiEmptyResponseException(
+                    GeminiResponseInspection(
+                        modelId = modelLabel,
+                        apiVersion = "",
+                        httpStatus = 200,
+                        candidateCount = 1,
+                        finishReason = "STOP",
+                        promptBlockReason = "",
+                        blockedSafetyCategories = emptyList(),
+                        visibleText = "",
+                        thoughtPartCount = 0,
+                        nonTextPartCount = 0,
+                        hasContentObject = true,
+                        isStreaming = false,
+                        cause = GeminiEmptyResponseCause.NO_CONTENT_OR_PARTS
+                    )
+                )
+            }
+            if (cleaned.equals("[NO_TEXT_PAGE]", ignoreCase = true) ||
+                cleaned.contains("[NO_TEXT_PAGE]", ignoreCase = true) && cleaned.length <= 40
+            ) {
+                val marker = if (language == AppLanguage.AR) {
+                    "📄 صفحة بصرية أو فاصل بدون نص مطبوع (صفحة $pageNumber)"
+                } else {
+                    "📄 Visual or divider page with no printed text (Page $pageNumber)"
+                }
+                return marker to true
             }
             val hasDiagram = cleaned.contains("[DIAGRAM_DETECTED]", ignoreCase = true)
             val formatted = cleaned
@@ -2955,6 +3017,7 @@ class StudyAiService(
                         totalBudgetMs = primaryOcrBudgetMs,
                         taskLabel = ocrTaskLabel,
                         onAttemptFailed = { failedModel, statusCode, errMsg ->
+                            val extractedCause = Regex("""cause=([A-Z0-9_]+)""").find(errMsg)?.groupValues?.getOrNull(1)
                             emitUsageValues(
                                 modelId = failedModel,
                                 taskLabel = ocrTaskLabel,
@@ -2964,7 +3027,7 @@ class StudyAiService(
                                 usageMetadataAvailable = false,
                                 durationMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(1L),
                                 retried = false,
-                                retryReason = statusCode?.let { "HTTP $it" } ?: "OcrError",
+                                retryReason = extractedCause ?: statusCode?.let { "HTTP $it" } ?: "OcrError",
                                 estimatedInputTokens = estInputTokens,
                                 status = "FAILED",
                                 errorMessage = errMsg,
@@ -3025,13 +3088,16 @@ class StudyAiService(
 
             if (!isOnlineProvider()) throw firstError
             val firstHttpCode = (firstError as? GeminiApiHttpException)?.statusCode
+            val isDeterministicBlock = (firstError as? GeminiEmptyResponseException)
+                ?.inspection?.cause?.isDeterministicContentBlock == true
             val retryPart = if (firstHttpCode == 400 && primaryInlinePart.mimeType == "image/jpeg") {
                 if (pngFallbackPart.bytes.isNotEmpty()) pngFallbackPart else compactInlinePart
             } else {
                 compactInlinePart
             }
             val compactOcrBudgetMs = remainingOcrBudgetMs()
-            val canCompactOcrRetry = compactOcrBudgetMs >= 14_000L &&
+            val canCompactOcrRetry = !isDeterministicBlock &&
+                compactOcrBudgetMs >= 14_000L &&
                 retryPart.bytes.isNotEmpty() &&
                 firstHttpCode != 429 &&
                 firstHttpCode != 401 &&
@@ -3127,7 +3193,44 @@ class StudyAiService(
                             }
                         )
                     }
-                    val parsed = parseOcrOutcome(response.text.orEmpty(), ocrModelId)
+                    val rawSdkText = response.text.orEmpty()
+                    if (rawSdkText.isBlank()) {
+                        val sdkFinish = response.candidates.firstOrNull()?.finishReason?.name.orEmpty()
+                        val sdkBlock = response.promptFeedback?.blockReason?.name.orEmpty()
+                        val sdkCause = when {
+                            sdkBlock.isNotBlank() && !sdkBlock.equals("BLOCK_REASON_UNSPECIFIED", ignoreCase = true) ->
+                                GeminiEmptyResponseCause.PROMPT_SAFETY_BLOCKED
+                            sdkFinish.contains("SAFETY", ignoreCase = true) ||
+                                sdkFinish.contains("PROHIBITED", ignoreCase = true) ||
+                                sdkFinish.contains("BLOCKLIST", ignoreCase = true) ->
+                                GeminiEmptyResponseCause.CANDIDATE_SAFETY_BLOCKED
+                            sdkFinish.contains("RECITATION", ignoreCase = true) ->
+                                GeminiEmptyResponseCause.RECITATION_BLOCKED
+                            sdkFinish.contains("MAX_TOKENS", ignoreCase = true) ->
+                                GeminiEmptyResponseCause.MAX_TOKENS_EMPTY
+                            response.candidates.isEmpty() -> GeminiEmptyResponseCause.EMPTY_CANDIDATES
+                            else -> GeminiEmptyResponseCause.NO_CONTENT_OR_PARTS
+                        }
+                        throw GeminiEmptyResponseException(
+                            GeminiResponseInspection(
+                                modelId = ocrModelId,
+                                apiVersion = "firebase-sdk",
+                                httpStatus = 200,
+                                candidateCount = response.candidates.size,
+                                finishReason = sdkFinish,
+                                promptBlockReason = sdkBlock,
+                                blockedSafetyCategories = emptyList(),
+                                visibleText = "",
+                                thoughtPartCount = 0,
+                                nonTextPartCount = 0,
+                                hasContentObject = response.candidates.isNotEmpty(),
+                                isStreaming = false,
+                                retryCount = idx,
+                                cause = sdkCause
+                            )
+                        )
+                    }
+                    val parsed = parseOcrOutcome(rawSdkText, ocrModelId)
                     AiFallbackPolicy.markModelHealthy(ocrModelId)
                     emitUsage(
                         modelId = ocrModelId,

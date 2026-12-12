@@ -109,6 +109,7 @@ class PdfGestureState(
     var isSelectingTextOrHandle by mutableStateOf(false)
     var lastStylusContactUpMs: Long = 0L
     var lastStylusHoverOrContactMs: Long = 0L
+    var lastMultiTouchEndMs: Long = 0L
 
     fun updateViewportSize(widthPx: Float, heightPx: Float, pageBaseWidthPx: Float = widthPx) {
         if (widthPx > 0f && heightPx > 0f) {
@@ -472,6 +473,7 @@ fun Modifier.pdfViewportZoomPanRouter(
             } finally {
                 if (inMultiTouch || gestureState.isMultiTouchActive) {
                     gestureState.isMultiTouchActive = false
+                    gestureState.lastMultiTouchEndMs = System.currentTimeMillis()
                 }
             }
         }

@@ -610,20 +610,21 @@ object PdfTextSelectionEngine {
         layout: PdfPageTextLayout,
         normX: Float,
         normY: Float,
-        maxRadiusNorm: Float = 0.045f
+        maxRadiusNorm: Float = 0.012f
     ): PdfTextWord? {
         if (layout.words.isEmpty()) return null
         val x = normX.coerceIn(0f, 1f)
         val y = normY.coerceIn(0f, 1f)
 
-        // 1. Exact box hit (with tiny padding)
+        // 1. Exact word box hit (with minimal sub-character edge tolerance)
         layout.words.firstOrNull { word ->
             val b = word.bounds
-            x in (b.x - 0.008f)..(b.x + b.width + 0.008f) &&
-                y in (b.y - 0.008f)..(b.y + b.height + 0.008f)
+            x in (b.x - 0.004f)..(b.x + b.width + 0.004f) &&
+                y in (b.y - 0.004f)..(b.y + b.height + 0.004f)
         }?.let { return it }
 
-        // 2. Nearest word within touch tolerance
+        // 2. Very tight perimeter tolerance only (never snap across blank margins or distant paragraphs)
+        if (maxRadiusNorm <= 0f) return null
         var best: PdfTextWord? = null
         var bestDist = maxRadiusNorm
         for (word in layout.words) {
@@ -654,9 +655,10 @@ object PdfTextSelectionEngine {
             val b = word.bounds
             val cx = x.coerceIn(b.x, b.x + b.width)
             val cy = y.coerceIn(b.y, b.y + b.height)
-            val dx = x - cx
-            val dy = (y - cy) * 2.2f // Prefer words on the same line
-            val score = hypot(dx, dy)
+            val dx = abs(x - cx)
+            val inLineBand = y in (b.y - 0.003f)..(b.y + b.height + 0.003f)
+            val dyPenalty = if (inLineBand) 0f else abs(y - cy) * 6.5f
+            val score = hypot(dx, dyPenalty)
             if (score < bestScore) {
                 bestScore = score
                 bestIndex = word.indexInPage

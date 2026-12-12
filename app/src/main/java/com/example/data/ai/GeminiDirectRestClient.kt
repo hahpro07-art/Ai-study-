@@ -910,6 +910,11 @@ object GeminiDirectRestClient {
         if (lastError is java.net.UnknownHostException || lastError is java.net.ConnectException) {
             return false
         }
+        if (lastError is com.example.domain.ai.GeminiEmptyResponseException &&
+            lastError.inspection.cause.isDeterministicContentBlock
+        ) {
+            return false
+        }
         if (lastError is GeminiApiHttpException) {
             val code = lastError.statusCode
             if (code == 400 || code == 401 || code == 403 || code == 404 || code == 413 || code == 429) {
@@ -1080,12 +1085,18 @@ object GeminiDirectRestClient {
         val deadlineMs = startedMs + totalBudgetMs.coerceAtLeast(400L)
         fun remainingBudgetMs(): Long = (deadlineMs - System.currentTimeMillis()).coerceAtLeast(0L)
 
-        fun buildBody(useJson: Boolean, budget: Int?): String = buildRequestBodyJson(
+        fun buildBody(
+            useJson: Boolean,
+            budget: Int?,
+            tokensLimit: Int = maxOutputTokens,
+            includeSafety: Boolean = true
+        ): String = buildRequestBodyJson(
             inlineParts = inlineParts,
             textPrompt = effectivePrompt,
             useJsonMimeType = useJson,
-            maxOutputTokens = maxOutputTokens,
-            thinkingBudget = budget
+            maxOutputTokens = tokensLimit,
+            thinkingBudget = budget,
+            includeSafetySettings = includeSafety
         ).toString()
 
         val primaryRequestedModel = modelCandidates.firstOrNull()?.trim().orEmpty()
@@ -1122,13 +1133,18 @@ object GeminiDirectRestClient {
                     continue
                 }
                 val isLastModelOnKey = index == resolvedCandidates.lastIndex
+                val nextFallbackModel = resolvedCandidates.getOrNull(index + 1).orEmpty()
                 val endpoints = buildModelEndpointUrls(cleanKey, modelId, "generateContent")
                 var endpointIdx = 0
                 var strippedThinkingOn400 = false
                 var strippedJsonOn400 = false
+                var strippedSafetyOn400 = false
                 var retried429Once = false
+                var retriedThoughtExpansionOnce = false
                 var transientRetries = 0
                 var useJsonMime = !responseSchemaKey.isNullOrBlank()
+                var includeSafety = true
+                var activeMaxOutputTokens = maxOutputTokens
                 var activeThinkingBudget = if (com.example.domain.ai.GeminiThinkingConfigResolver.supportsThinkingBudget(modelId)) {
                     thinkingBudget
                 } else {
@@ -1144,13 +1160,19 @@ object GeminiDirectRestClient {
                     }
                     val endpointUrl = endpoints[endpointIdx]
                     val endpointHost = extractSafeHost(endpointUrl)
+                    val apiVersion = com.example.domain.ai.GeminiResponseInspector.extractApiVersionFromUrl(endpointUrl)
                     val attemptStartMs = System.currentTimeMillis()
                     globalAttemptCounter++
                     val effectiveReadTimeout = minOf(boundedReadTimeout.toLong(), budgetLeft).toInt().coerceAtLeast(150)
                     val effectiveConnectTimeout = minOf(boundedConnectTimeout.toLong(), budgetLeft).toInt().coerceAtLeast(150)
 
                     try {
-                        val bodyToSend = buildBody(useJsonMime, activeThinkingBudget)
+                        val bodyToSend = buildBody(
+                            useJson = useJsonMime,
+                            budget = activeThinkingBudget,
+                            tokensLimit = activeMaxOutputTokens,
+                            includeSafety = includeSafety
+                        )
                         val url = URL(endpointUrl)
                         val opened = (url.openConnection() as HttpURLConnection).apply {
                             requestMethod = "POST"
@@ -1218,6 +1240,15 @@ object GeminiDirectRestClient {
                                     Log.w(REST_TAG, "Model $modelId rejected responseMimeType (HTTP 400); retrying once with plain JSON prompt")
                                     useJsonMime = false
                                     strippedJsonOn400 = true
+                                    continue
+                                }
+                                if (!strippedSafetyOn400 &&
+                                    includeSafety &&
+                                    com.example.domain.ai.GeminiResponseInspector.isSafetySettingsRejection(errMsg)
+                                ) {
+                                    Log.w(REST_TAG, "Model $modelId rejected safetySettings (HTTP 400); retrying once without safetySettings")
+                                    includeSafety = false
+                                    strippedSafetyOn400 = true
                                     continue
                                 }
                                 throw httpEx
@@ -1321,20 +1352,72 @@ object GeminiDirectRestClient {
                                 cause = je
                             )
                         }
-                        val rawText = extractTextFromResponse(root)
+                        val rawUsage = parseUsageMetadata(root.optJSONObject("usageMetadata"))
+                        val inspection = com.example.domain.ai.GeminiResponseInspector.inspectUnaryResponse(
+                            root = root,
+                            modelId = modelId,
+                            apiVersion = apiVersion,
+                            httpStatus = code,
+                            retryCount = transientRetries + if (retriedThoughtExpansionOnce) 1 else 0,
+                            fallbackModelId = nextFallbackModel,
+                            usage = rawUsage
+                        )
                         val text = if (!responseSchemaKey.isNullOrBlank()) {
-                            extractJsonObject(rawText)
+                            extractJsonObject(inspection.visibleText)
                         } else {
-                            rawText
+                            inspection.visibleText
                         }
                         if (text.isBlank()) {
-                            val emptyMsg = "Gemini API returned an empty response for $modelId."
-                            onAttemptFailed?.invoke(modelId, code, emptyMsg)
-                            lastError = IllegalStateException(emptyMsg)
+                            val diagSummary = inspection.formatDiagnosticSummary()
+                            Log.w(REST_TAG, diagSummary)
+                            onAttemptFailed?.invoke(modelId, code, diagSummary)
+                            AiDiagnosticTraceLog.record(
+                                AiRequestTraceEntry(
+                                    taskLabel = taskLabel,
+                                    provider = "GEMINI",
+                                    modelId = modelId,
+                                    endpointHost = endpointHost,
+                                    attempt = globalAttemptCounter,
+                                    httpStatus = code,
+                                    durationMs = elapsedMs,
+                                    outcome = inspection.cause.name,
+                                    finishReason = inspection.finishReason.ifBlank { inspection.promptBlockReason },
+                                    detail = diagSummary
+                                )
+                            )
+                            lastError = com.example.domain.ai.GeminiEmptyResponseException(inspection)
+
+                            // Recovery 1: Thought-only or MAX_TOKENS empty output — expand token budget / disable thinking once
+                            if (inspection.shouldRetrySameModelWithAdjustedBudget &&
+                                !retriedThoughtExpansionOnce &&
+                                remainingBudgetMs() >= 4_000L
+                            ) {
+                                retriedThoughtExpansionOnce = true
+                                activeMaxOutputTokens = (activeMaxOutputTokens * 2).coerceIn(4096, 16_384)
+                                if (com.example.domain.ai.GeminiThinkingConfigResolver.supportsThinkingBudget(modelId) &&
+                                    com.example.domain.ai.GeminiThinkingConfigResolver.supportsZeroThinkingBudget(modelId)
+                                ) {
+                                    activeThinkingBudget = 0
+                                }
+                                Log.w(REST_TAG, "Model $modelId hit ${inspection.cause.name}; retrying once with maxOutputTokens=$activeMaxOutputTokens")
+                                continue
+                            }
+
+                            // Recovery 2: Transient empty candidates/parts — bounded backoff retry on same model before failing over
+                            if (inspection.isTransientSameModelRetryable && transientRetries < cappedTransientRetries) {
+                                val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(transientRetries)
+                                if (backoffMs + 400L < remainingBudgetMs()) {
+                                    transientRetries++
+                                    if (backoffMs > 0L) kotlinx.coroutines.delay(backoffMs)
+                                    continue
+                                }
+                            }
+
+                            failedInCascade.add(modelId.lowercase())
                             break
                         }
                         AiFallbackPolicy.markModelHealthy(modelId)
-                        val finishReason = extractFinishReason(root)
+                        val finishReason = inspection.finishReason.ifBlank { extractFinishReason(root) }
                         val reportedModelVersion = extractModelVersion(root)
                         val execResolution = AiFallbackPolicy.resolveExecutionMetadata(
                             requestedModelId = primaryRequestedModel.ifBlank { modelId },
@@ -1739,12 +1822,17 @@ object GeminiDirectRestClient {
         val streamDeadlineMs = startedMs + totalBudgetMs.coerceAtLeast(300L)
         fun remainingStreamBudgetMs(): Long = (streamDeadlineMs - System.currentTimeMillis()).coerceAtLeast(0L)
 
-        fun buildStreamBody(budget: Int?): String = buildRequestBodyJson(
+        fun buildStreamBody(
+            budget: Int?,
+            tokensLimit: Int = maxOutputTokens,
+            includeSafety: Boolean = true
+        ): String = buildRequestBodyJson(
             inlineParts = inlineParts,
             textPrompt = textPrompt,
             useJsonMimeType = false,
-            maxOutputTokens = maxOutputTokens,
-            thinkingBudget = budget
+            maxOutputTokens = tokensLimit,
+            thinkingBudget = budget,
+            includeSafetySettings = includeSafety
         ).toString()
 
         val primaryRequestedModel = modelCandidates.firstOrNull()?.trim().orEmpty()
@@ -1785,6 +1873,7 @@ object GeminiDirectRestClient {
                     continue
                 }
                 val isLastModelOnKey = modelIdx == resolvedCandidates.lastIndex
+                val nextStreamFallbackModel = resolvedCandidates.getOrNull(modelIdx + 1).orEmpty()
                 val streamEndpoints = buildModelEndpointUrls(
                     cleanKey = cleanKey,
                     modelId = modelId,
@@ -1796,8 +1885,12 @@ object GeminiDirectRestClient {
                 } else {
                     null
                 }
+                var activeStreamMaxOutputTokens = maxOutputTokens
+                var includeSafety = true
                 var epIdx = 0
                 var strippedThinkingOn400 = false
+                var strippedSafetyOn400 = false
+                var retriedThoughtExpansionOnce = false
                 var retried429Once = false
                 var transientRetries = 0
 
@@ -1810,6 +1903,7 @@ object GeminiDirectRestClient {
                     }
                     val endpointUrl = streamEndpoints[epIdx]
                     val endpointHost = extractSafeHost(endpointUrl)
+                    val streamApiVersion = com.example.domain.ai.GeminiResponseInspector.extractApiVersionFromUrl(endpointUrl)
                     val attemptStartMs = System.currentTimeMillis()
                     globalAttemptCounter++
 
@@ -1823,6 +1917,12 @@ object GeminiDirectRestClient {
                     var latestUsage = RestUsage()
                     var latestFinishReason = ""
                     var latestModelVersion = ""
+                    var latestPromptBlockReason = ""
+                    val blockedSafetyCategories = linkedSetOf<String>()
+                    var maxCandidateCount = 0
+                    var totalThoughtPartCount = 0
+                    var totalNonTextPartCount = 0
+                    var sawAnyContentObject = false
                     var emittedAny = false
                     var lastEmittedLen = 0
                     var lastEmitMs = 0L
@@ -1852,7 +1952,14 @@ object GeminiDirectRestClient {
                             setRequestProperty("x-goog-api-key", cleanKey)
                         }
                         conn = opened
-                        val (code, retryAfterHeader) = openStreamResponseCancellable(opened, buildStreamBody(activeBudget))
+                        val (code, retryAfterHeader) = openStreamResponseCancellable(
+                            opened,
+                            buildStreamBody(
+                                budget = activeBudget,
+                                tokensLimit = activeStreamMaxOutputTokens,
+                                includeSafety = includeSafety
+                            )
+                        )
                         if (code !in 200..299) {
                             val errBody = readStreamText(opened.errorStream)
                             val errMsg = parseErrorMessage(errBody, code)
@@ -1894,6 +2001,15 @@ object GeminiDirectRestClient {
                                     com.example.domain.ai.GeminiThinkingConfigResolver.markModelRejectedThinkingBudget(modelId)
                                     activeBudget = null
                                     strippedThinkingOn400 = true
+                                    continue
+                                }
+                                if (!strippedSafetyOn400 &&
+                                    includeSafety &&
+                                    com.example.domain.ai.GeminiResponseInspector.isSafetySettingsRejection(errMsg)
+                                ) {
+                                    Log.w(REST_TAG, "Streaming model $modelId rejected safetySettings (HTTP 400); retrying once without safetySettings")
+                                    includeSafety = false
+                                    strippedSafetyOn400 = true
                                     continue
                                 }
                                 throw httpEx
@@ -2013,6 +2129,27 @@ object GeminiDirectRestClient {
                                     streamEmbeddedError = embedded
                                     throw EmbeddedSseErrorAbort(embedded)
                                 }
+                                val chunkPromptBlock = com.example.domain.ai.GeminiResponseInspector.extractPromptBlockReason(chunkObj)
+                                if (chunkPromptBlock.isNotEmpty()) {
+                                    latestPromptBlockReason = chunkPromptBlock
+                                }
+                                blockedSafetyCategories.addAll(
+                                    com.example.domain.ai.GeminiResponseInspector.extractBlockedSafetyCategories(chunkObj)
+                                )
+                                val chunkInspection = com.example.domain.ai.GeminiResponseInspector.inspectUnaryResponse(
+                                    root = chunkObj,
+                                    modelId = modelId,
+                                    apiVersion = streamApiVersion,
+                                    httpStatus = code
+                                )
+                                if (chunkInspection.candidateCount > maxCandidateCount) {
+                                    maxCandidateCount = chunkInspection.candidateCount
+                                }
+                                totalThoughtPartCount += chunkInspection.thoughtPartCount
+                                totalNonTextPartCount += chunkInspection.nonTextPartCount
+                                if (chunkInspection.hasContentObject) {
+                                    sawAnyContentObject = true
+                                }
                                 chunkObj.optJSONObject("usageMetadata")?.let {
                                     latestUsage = parseUsageMetadata(it)
                                 }
@@ -2020,11 +2157,11 @@ object GeminiDirectRestClient {
                                 if (chunkVersion.isNotEmpty()) {
                                     latestModelVersion = chunkVersion
                                 }
-                                val chunkFinish = extractFinishReason(chunkObj)
+                                val chunkFinish = chunkInspection.finishReason.ifBlank { extractFinishReason(chunkObj) }
                                 if (chunkFinish.isNotEmpty()) {
                                     latestFinishReason = chunkFinish
                                 }
-                                val piece = extractTextFromResponse(chunkObj)
+                                val piece = chunkInspection.visibleText
                                 if (piece.isNotEmpty()) {
                                     emittedAny = true
                                     hadAnyPartialOutput = true
@@ -2134,9 +2271,65 @@ object GeminiDirectRestClient {
                             succeeded = true
                             break
                         } else {
-                            val emptyMsg = "Empty streaming response from $modelId"
-                            onAttemptFailed?.invoke(modelId, code, emptyMsg)
-                            lastError = IllegalStateException(emptyMsg)
+                            val streamInspection = com.example.domain.ai.GeminiResponseInspector.inspectEmptyStreamCompletion(
+                                modelId = modelId,
+                                apiVersion = streamApiVersion,
+                                httpStatus = code,
+                                maxCandidateCount = maxCandidateCount,
+                                finishReason = latestFinishReason,
+                                promptBlockReason = latestPromptBlockReason,
+                                blockedSafetyCategories = blockedSafetyCategories.toList(),
+                                thoughtPartCount = totalThoughtPartCount,
+                                nonTextPartCount = totalNonTextPartCount,
+                                hasContentObject = sawAnyContentObject,
+                                streamEventCount = readSummary.eventCount,
+                                wasInterrupted = readSummary.hitDeadline || readSummary.hadTruncatedJsonAtEof || deadlineTriggered.get(),
+                                retryCount = transientRetries + if (retriedThoughtExpansionOnce) 1 else 0,
+                                fallbackModelId = nextStreamFallbackModel,
+                                usage = latestUsage.takeIf { it.usageMetadataAvailable }
+                            )
+                            val diagSummary = streamInspection.formatDiagnosticSummary()
+                            Log.w(REST_TAG, diagSummary)
+                            onAttemptFailed?.invoke(modelId, code, diagSummary)
+                            AiDiagnosticTraceLog.record(
+                                AiRequestTraceEntry(
+                                    taskLabel = taskLabel,
+                                    provider = "GEMINI",
+                                    modelId = modelId,
+                                    endpointHost = endpointHost,
+                                    attempt = globalAttemptCounter,
+                                    httpStatus = code,
+                                    durationMs = (System.currentTimeMillis() - attemptStartMs).coerceAtLeast(1L),
+                                    outcome = streamInspection.cause.name,
+                                    finishReason = streamInspection.finishReason.ifBlank { streamInspection.promptBlockReason },
+                                    detail = diagSummary
+                                )
+                            )
+                            lastError = com.example.domain.ai.GeminiEmptyResponseException(streamInspection)
+
+                            if (streamInspection.shouldRetrySameModelWithAdjustedBudget &&
+                                !retriedThoughtExpansionOnce &&
+                                remainingStreamBudgetMs() >= 4_000L
+                            ) {
+                                retriedThoughtExpansionOnce = true
+                                activeStreamMaxOutputTokens = (activeStreamMaxOutputTokens * 2).coerceIn(4096, 16_384)
+                                if (com.example.domain.ai.GeminiThinkingConfigResolver.supportsThinkingBudget(modelId) &&
+                                    com.example.domain.ai.GeminiThinkingConfigResolver.supportsZeroThinkingBudget(modelId)
+                                ) {
+                                    activeBudget = 0
+                                }
+                                continue
+                            }
+
+                            if (streamInspection.isTransientSameModelRetryable && transientRetries < cappedTransientRetries) {
+                                val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(transientRetries)
+                                if (backoffMs + 400L < remainingStreamBudgetMs()) {
+                                    transientRetries++
+                                    if (backoffMs > 0L) kotlinx.coroutines.delay(backoffMs)
+                                    continue
+                                }
+                            }
+                            failedInCascade.add(modelId.lowercase())
                             break
                         }
                     } catch (e: CancellationException) {
@@ -2281,7 +2474,8 @@ object GeminiDirectRestClient {
         textPrompt: String,
         useJsonMimeType: Boolean,
         maxOutputTokens: Int = 8192,
-        thinkingBudget: Int? = null
+        thinkingBudget: Int? = null,
+        includeSafetySettings: Boolean = true
     ): JSONObject {
         val parts = JSONArray()
         val validInlineParts = inlineParts.filter { it.bytes.isNotEmpty() && it.mimeType.isNotBlank() }
@@ -2331,6 +2525,11 @@ object GeminiDirectRestClient {
         return JSONObject()
             .put("contents", JSONArray().put(contentObj))
             .put("generationConfig", genConfig)
+            .apply {
+                if (includeSafetySettings) {
+                    put("safetySettings", com.example.domain.ai.GeminiResponseInspector.buildAcademicSafetySettings())
+                }
+            }
     }
 
     internal fun extractTextFromResponse(root: JSONObject): String {

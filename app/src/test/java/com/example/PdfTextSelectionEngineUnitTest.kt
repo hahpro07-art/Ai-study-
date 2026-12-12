@@ -156,4 +156,133 @@ class PdfTextSelectionEngineUnitTest {
         val second = PdfTextSelectionEngine.extractPageTextLayout(pdfFile, "doc_rot_1", 1)
         assertEquals(first.words.size, second.words.size)
     }
+
+    @Test
+    fun exactHitTesting_returnsNullInBlankMarginsAndLocksHandleToCurrentLine() = runTest {
+        val pdfFile = File(tempDir, "margins_and_lines.pdf")
+        PDDocument().use { doc ->
+            val page = PDPage(PDRectangle.A4)
+            doc.addPage(page)
+            PDPageContentStream(doc, page).use { cs ->
+                cs.beginText()
+                cs.setFont(PDType1Font.HELVETICA, 12f)
+                cs.newLineAtOffset(72f, 700f)
+                cs.showText("Alpha beta gamma delta epsilon")
+                cs.newLineAtOffset(0f, -22f)
+                cs.showText("First second third fourth fifth")
+                cs.endText()
+            }
+            doc.save(pdfFile)
+        }
+
+        val layout = PdfTextSelectionEngine.extractPageTextLayout(pdfFile, "doc_strict_1", 1)
+        // Tapping far empty bottom margin must NEVER accidentally snap to distant words
+        val blankBottomHit = PdfTextSelectionEngine.findWordAt(layout, normX = 0.50f, normY = 0.85f)
+        org.junit.Assert.assertNull(blankBottomHit)
+        // Tapping blank top header must return null
+        val blankTopHit = PdfTextSelectionEngine.findWordAt(layout, normX = 0.10f, normY = 0.02f)
+        org.junit.Assert.assertNull(blankTopHit)
+
+        // Handle tracking near line 1 horizontal edge must remain locked to line 1 instead of jumping to line 2
+        val line1 = layout.lines[0]
+        val line1MidY = line1.bounds.y + line1.bounds.height * 0.5f
+        val endOfLine1WordIdx = PdfTextSelectionEngine.findNearestWordIndex(
+            layout = layout,
+            normX = (line1.bounds.right + 0.06f).coerceAtMost(0.98f),
+            normY = line1MidY
+        )
+        assertNotNull(endOfLine1WordIdx)
+        assertEquals(line1.wordIndices.last, endOfLine1WordIdx)
+
+        // Dragging vertically down to line 2 tracks cleanly to line 2
+        val line2 = layout.lines[1]
+        val line2MidY = line2.bounds.y + line2.bounds.height * 0.5f
+        val line2FirstWord = layout.words[line2.wordIndices.first]
+        val line2HitIdx = PdfTextSelectionEngine.findNearestWordIndex(
+            layout = layout,
+            normX = line2FirstWord.bounds.x + line2FirstWord.bounds.width * 0.5f,
+            normY = line2MidY
+        )
+        assertEquals(line2FirstWord.indexInPage, line2HitIdx)
+    }
+
+    @Test
+    fun pageJumpParser_handlesAsciiArabicIndicClampingAndInvalidInputs() {
+        val valid = com.example.ui.components.PdfPageJumpParser.parse("25", totalPages = 120)
+        assertEquals(com.example.ui.components.PdfPageJumpParser.Result.Jump(25, wasClamped = false), valid)
+
+        // Arabic-Indic numerals ٢٥ -> 25
+        val arabicIndic = com.example.ui.components.PdfPageJumpParser.parse("٢٥", totalPages = 120)
+        assertEquals(com.example.ui.components.PdfPageJumpParser.Result.Jump(25, wasClamped = false), arabicIndic)
+
+        // Out-of-range page clamps cleanly to totalPages
+        val clamped = com.example.ui.components.PdfPageJumpParser.parse("999", totalPages = 120)
+        assertEquals(com.example.ui.components.PdfPageJumpParser.Result.Jump(120, wasClamped = true), clamped)
+
+        // Blank, zero, negative, and non-numeric inputs are cleanly rejected
+        assertEquals(com.example.ui.components.PdfPageJumpParser.Result.Invalid, com.example.ui.components.PdfPageJumpParser.parse("", 120))
+        assertEquals(com.example.ui.components.PdfPageJumpParser.Result.Invalid, com.example.ui.components.PdfPageJumpParser.parse("0", 120))
+        assertEquals(com.example.ui.components.PdfPageJumpParser.Result.Invalid, com.example.ui.components.PdfPageJumpParser.parse("-5", 120))
+        assertEquals(com.example.ui.components.PdfPageJumpParser.Result.Invalid, com.example.ui.components.PdfPageJumpParser.parse("12abc", 120))
+
+        // Live input filter strips non-digits and converts Arabic-Indic digits
+        assertEquals("48", com.example.ui.components.PdfPageJumpParser.filterDigits("p.٤٨!"))
+    }
+
+    @Test
+    fun floatingCornerSnapAndGeometry_dockToAllFourCornersAndClampOnResize() {
+        assertEquals(
+            com.example.domain.pdf.PdfFloatingCorner.TOP_LEFT,
+            com.example.domain.pdf.PdfFloatingCorner.snapToNearest(100f, 100f, 1000f, 1600f)
+        )
+        assertEquals(
+            com.example.domain.pdf.PdfFloatingCorner.TOP_RIGHT,
+            com.example.domain.pdf.PdfFloatingCorner.snapToNearest(850f, 120f, 1000f, 1600f)
+        )
+        assertEquals(
+            com.example.domain.pdf.PdfFloatingCorner.BOTTOM_LEFT,
+            com.example.domain.pdf.PdfFloatingCorner.snapToNearest(120f, 1400f, 1000f, 1600f)
+        )
+        assertEquals(
+            com.example.domain.pdf.PdfFloatingCorner.BOTTOM_RIGHT,
+            com.example.domain.pdf.PdfFloatingCorner.snapToNearest(900f, 1400f, 1000f, 1600f)
+        )
+
+        // Same-corner vertical auto-stacking keeps both pills visible and non-overlapping inside viewport
+        val (penX, penY) = com.example.ui.components.FloatingCornerGeometry.computeCornerOffsetPx(
+            corner = com.example.domain.pdf.PdfFloatingCorner.BOTTOM_RIGHT,
+            viewportWidthPx = 800f,
+            viewportHeightPx = 1200f,
+            itemWidthPx = 160f,
+            itemHeightPx = 44f,
+            edgeMarginPx = 16f,
+            extraVerticalStackOffsetPx = 0f
+        )
+        val (undoX, undoY) = com.example.ui.components.FloatingCornerGeometry.computeCornerOffsetPx(
+            corner = com.example.domain.pdf.PdfFloatingCorner.BOTTOM_RIGHT,
+            viewportWidthPx = 800f,
+            viewportHeightPx = 1200f,
+            itemWidthPx = 140f,
+            itemHeightPx = 44f,
+            edgeMarginPx = 16f,
+            extraVerticalStackOffsetPx = 56f
+        )
+        assertEquals(800f - 160f - 16f, penX, 0.5f)
+        assertEquals(1200f - 44f - 16f, penY, 0.5f)
+        assertTrue(undoY < penY - 44f)
+        assertTrue(undoX >= 0f && undoY >= 0f)
+
+        // Split-screen compact viewport clamping never leaves negative or off-screen coordinates
+        val (clampedX, clampedY) = com.example.ui.components.FloatingCornerGeometry.computeCornerOffsetPx(
+            corner = com.example.domain.pdf.PdfFloatingCorner.BOTTOM_RIGHT,
+            viewportWidthPx = 220f,
+            viewportHeightPx = 180f,
+            itemWidthPx = 160f,
+            itemHeightPx = 44f,
+            edgeMarginPx = 16f,
+            extraVerticalStackOffsetPx = 56f
+        )
+        assertTrue(clampedX in 0f..(220f - 160f))
+        assertTrue(clampedY in 0f..(180f - 44f))
+    }
 }

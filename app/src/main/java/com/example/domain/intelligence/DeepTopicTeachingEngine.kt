@@ -82,6 +82,46 @@ data class DeepTeachingProgress(
 )
 
 /**
+ * Thread-safe resumable checkpoint store for multi-section Deep Topic Teaching runs.
+ * Preserves completed non-empty sections if a later section fails (e.g., Gemini empty response
+ * or transient interruption), resumes cleanly without regenerating or duplicating completed
+ * sections, and strictly refuses to persist empty/blank sections as valid.
+ */
+object DeepTeachingSectionCheckpointStore {
+    private val checkpoints = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.ConcurrentHashMap<Int, DeepTeachingSection>>()
+
+    fun buildKey(explanationId: String, sourceBlocksHash: String, languageCode: String): String =
+        "$explanationId::$sourceBlocksHash::$languageCode"
+
+    fun saveCompletedSection(checkpointKey: String, section: DeepTeachingSection): Boolean {
+        if (section.contentMarkdown.isBlank()) return false
+        val bucket = checkpoints.computeIfAbsent(checkpointKey) {
+            java.util.concurrent.ConcurrentHashMap()
+        }
+        bucket[section.sectionIndex] = section
+        return true
+    }
+
+    fun getCompletedSection(checkpointKey: String, sectionIndex: Int): DeepTeachingSection? =
+        checkpoints[checkpointKey]?.get(sectionIndex)?.takeIf { it.contentMarkdown.isNotBlank() }
+
+    fun getCompletedSectionsOrdered(checkpointKey: String): List<DeepTeachingSection> =
+        checkpoints[checkpointKey]
+            ?.values
+            ?.filter { it.contentMarkdown.isNotBlank() }
+            ?.sortedBy { it.sectionIndex }
+            .orEmpty()
+
+    fun clearCheckpoint(checkpointKey: String) {
+        checkpoints.remove(checkpointKey)
+    }
+
+    fun clearAll() {
+        checkpoints.clear()
+    }
+}
+
+/**
  * Detects whether a student's request is:
  * - WORKFLOW A: Page-based request ("Explain page 7", "اشرح صفحة 7")
  * - WORKFLOW B: Topic-based request ("Explain Glycolysis in extreme detail", "اشرح تحلل الجلوكوز")
@@ -358,6 +398,15 @@ class DeepTopicTeachingEngine(
             }
         }.trim()
 
+        val checkpointKey = DeepTeachingSectionCheckpointStore.buildKey(
+            explanationId = explanationId,
+            sourceBlocksHash = sourceBlocksHash,
+            languageCode = language.code
+        )
+        if (forceRegenerate) {
+            DeepTeachingSectionCheckpointStore.clearCheckpoint(checkpointKey)
+        }
+
         val generatedSections = mutableListOf<DeepTeachingSection>()
         val coveredBlockIds = linkedSetOf<String>()
 
@@ -370,6 +419,24 @@ class DeepTopicTeachingEngine(
                 "pp.${partPages.first()}–${partPages.last()}"
             }
             val secTitle = deriveSectionTitle(idx, totalSections, pkg.resolvedTitle, rangeLabel, language)
+
+            val restoredSection = DeepTeachingSectionCheckpointStore.getCompletedSection(checkpointKey, idx)
+            if (restoredSection != null) {
+                onProgress(
+                    DeepTeachingProgress(
+                        topicTitle = pkg.resolvedTitle,
+                        currentSection = idx + 1,
+                        totalSections = totalSections,
+                        statusLabel = if (language == AppLanguage.AR)
+                            "استعادة القسم المكتمل (${idx + 1}/$totalSections — $rangeLabel)..."
+                        else
+                            "Restoring completed section (${idx + 1}/$totalSections — $rangeLabel)..."
+                    )
+                )
+                coveredBlockIds.addAll(restoredSection.coveredBlockIds)
+                generatedSections += restoredSection
+                return@forEachIndexed
+            }
 
             onProgress(
                 DeepTeachingProgress(
@@ -410,9 +477,9 @@ class DeepTopicTeachingEngine(
             if (sectionMarkdown.isBlank()) {
                 throw IllegalStateException(
                     if (language == AppLanguage.AR)
-                        "لم يُرجع نموذج الذكاء الاصطناعي نصاً للشرح. يرجى المحاولة مرة أخرى."
+                        "لم يُرجع نموذج الذكاء الاصطناعي نصاً للقسم (${idx + 1}/$totalSections). تم حفظ الأقسام المكتملة سابقاً للمتابعة دون فقدان."
                     else
-                        "The AI model returned an empty explanation. Please try again."
+                        "The AI model returned empty output for section ${idx + 1}/$totalSections. Previously completed sections were preserved for resume."
                 )
             }
 
@@ -458,13 +525,15 @@ class DeepTopicTeachingEngine(
                 .map { it.blockId }
             coveredBlockIds.addAll(completedInPart)
 
-            generatedSections += DeepTeachingSection(
+            val completedSection = DeepTeachingSection(
                 sectionIndex = idx,
                 title = secTitle,
                 pageRangeLabel = rangeLabel,
                 contentMarkdown = sectionMarkdown,
                 coveredBlockIds = completedInPart
             )
+            DeepTeachingSectionCheckpointStore.saveCompletedSection(checkpointKey, completedSection)
+            generatedSections += completedSection
         }
 
         var unifiedMarkdown = if (generatedSections.size == 1) {
@@ -651,6 +720,7 @@ class DeepTopicTeachingEngine(
             createdAtMillis = now
         )
         dao.saveExplanationWithVersionAtomically(entity, versionSnapshot)
+        DeepTeachingSectionCheckpointStore.clearCheckpoint(checkpointKey)
         return entity
     }
 

@@ -35,6 +35,9 @@ enum class AiNetworkErrorCategory(
     HTTP_503_SERVICE_UNAVAILABLE(isTransientRetryable = true, isPermanentClientError = false),
     HTTP_504_GATEWAY_TIMEOUT(isTransientRetryable = true, isPermanentClientError = false),
     STREAMING_INTERRUPTED(isTransientRetryable = true, isPermanentClientError = false),
+    EMPTY_RESPONSE_BLOCKED(isTransientRetryable = false, isPermanentClientError = false),
+    EMPTY_RESPONSE_THOUGHT_ONLY(isTransientRetryable = true, isPermanentClientError = false),
+    EMPTY_RESPONSE_NO_CONTENT(isTransientRetryable = true, isPermanentClientError = false),
     INVALID_JSON_RESPONSE(isTransientRetryable = false, isPermanentClientError = false),
     NETWORK_UNAVAILABLE(isTransientRetryable = false, isPermanentClientError = false),
     UNKNOWN_PROVIDER_ERROR(isTransientRetryable = false, isPermanentClientError = false)
@@ -248,13 +251,45 @@ object AiErrorDiagnostics {
         modelId: String = ""
     ): AiDiagnosticError {
         val chain = generateSequence(error) { it.cause }.take(8).toList()
+        val emptyRespEx = chain.filterIsInstance<com.example.domain.ai.GeminiEmptyResponseException>().firstOrNull()
         val httpEx = chain.filterIsInstance<GeminiApiHttpException>().firstOrNull()
         val interruptedEx = chain.filterIsInstance<AiStreamingInterruptedException>().firstOrNull()
         val invalidJsonEx = chain.filterIsInstance<AiInvalidJsonResponseException>().firstOrNull()
-        val resolvedProvider = provider ?: interruptedEx?.provider ?: invalidJsonEx?.provider
-        val resolvedModel = modelId.ifBlank { interruptedEx?.modelId ?: invalidJsonEx?.modelId ?: "" }
+        val resolvedProvider = provider
+            ?: if (emptyRespEx != null) AiProvider.GEMINI else null
+            ?: interruptedEx?.provider
+            ?: invalidJsonEx?.provider
+        val resolvedModel = modelId.ifBlank {
+            emptyRespEx?.inspection?.modelId ?: interruptedEx?.modelId ?: invalidJsonEx?.modelId ?: ""
+        }
         val rawCombined = chain.mapNotNull { it.message?.trim() }.filter { it.isNotBlank() }.joinToString(" | ")
         val lower = rawCombined.lowercase()
+
+        if (emptyRespEx != null) {
+            val insp = emptyRespEx.inspection
+            val emptyCategory = when {
+                insp.cause.isDeterministicContentBlock -> AiNetworkErrorCategory.EMPTY_RESPONSE_BLOCKED
+                insp.cause == com.example.domain.ai.GeminiEmptyResponseCause.THOUGHT_ONLY_MAX_TOKENS ||
+                    insp.cause == com.example.domain.ai.GeminiEmptyResponseCause.THOUGHT_ONLY_STOP ||
+                    insp.cause == com.example.domain.ai.GeminiEmptyResponseCause.MAX_TOKENS_EMPTY ->
+                    AiNetworkErrorCategory.EMPTY_RESPONSE_THOUGHT_ONLY
+                insp.cause == com.example.domain.ai.GeminiEmptyResponseCause.INTERRUPTED_STREAM ->
+                    AiNetworkErrorCategory.STREAMING_INTERRUPTED
+                insp.cause == com.example.domain.ai.GeminiEmptyResponseCause.MALFORMED_JSON ->
+                    AiNetworkErrorCategory.INVALID_JSON_RESPONSE
+                else -> AiNetworkErrorCategory.EMPTY_RESPONSE_NO_CONTENT
+            }
+            return AiDiagnosticError(
+                category = emptyCategory,
+                provider = resolvedProvider ?: AiProvider.GEMINI,
+                modelId = resolvedModel,
+                httpStatusCode = insp.httpStatus.takeIf { it > 0 },
+                isRetryable = insp.cause.isTransientRetryable,
+                userMessageAr = insp.userFriendlyMessage(isAr = true),
+                userMessageEn = insp.userFriendlyMessage(isAr = false),
+                redactedTechnicalDetail = insp.formatDiagnosticSummary().take(400)
+            )
+        }
 
         val statusCode = httpEx?.statusCode ?: extractHttpStatusFromText(lower)
         val category = when {
@@ -350,6 +385,15 @@ object AiErrorDiagnostics {
         AiNetworkErrorCategory.STREAMING_INTERRUPTED ->
             "انقطع البث المباشر للرد أثناء التوليد. تم الاحتفاظ بالجزء الذي وصل إن وُجد." to
                 "The live response stream was interrupted mid-generation. Any received partial text has been preserved."
+        AiNetworkErrorCategory.EMPTY_RESPONSE_BLOCKED ->
+            "حجب فلتر الأمان في $providerAr هذه الاستجابة مؤقتاً. جرّب نموذجاً آخر أو أعد صياغة الطلب." to
+                "$providerEn safety filters blocked this response. Try another model or rephrase."
+        AiNetworkErrorCategory.EMPTY_RESPONSE_THOUGHT_ONLY ->
+            "استهلك $providerAr حد التوكنات في التفكير الداخلي دون إخراج نص ظاهر. أعد المحاولة أو بدّل النموذج." to
+                "$providerEn exhausted output tokens on internal reasoning without visible text. Retry or switch models."
+        AiNetworkErrorCategory.EMPTY_RESPONSE_NO_CONTENT ->
+            "أعاد $providerAr استجابة بدون محتوى نصي ظاهر. أعد المحاولة أو جرّب نموذجاً آخر." to
+                "$providerEn returned a response with no visible text content. Retry or switch models."
         AiNetworkErrorCategory.INVALID_JSON_RESPONSE ->
             "أعاد $providerAr استجابة غير صالحة أو غير مكتملة التنسيق. أعد المحاولة." to
                 "$providerEn returned a malformed or invalid JSON response. Please try again."

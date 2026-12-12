@@ -37,6 +37,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -916,6 +917,9 @@ class PdfIngestionEngine(
             mergedText
         } catch (err: Exception) {
             if (err !is CancellationException || err is TimeoutCancellationException) {
+                val structuredError = (err as? com.example.domain.ai.GeminiEmptyResponseException)
+                    ?.inspection?.formatDiagnosticSummary()
+                    ?: (err.localizedMessage ?: err.javaClass.simpleName)
                 docIntelligenceDao?.upsertPageCheckpoint(
                     (existingCheckpoint ?: PageProcessingCheckpointEntity(
                         checkpointId = "${pdfFile.id}::p$pageNumber",
@@ -926,7 +930,7 @@ class PdfIngestionEngine(
                         stage = PageProcessingStage.FAILED,
                         status = "FAILED",
                         retryCount = (existingCheckpoint?.retryCount ?: 0) + 1,
-                        lastError = (err.localizedMessage ?: err.javaClass.simpleName).take(300),
+                        lastError = structuredError.take(300),
                         updatedAtMillis = System.currentTimeMillis()
                     )
                 )
@@ -1112,13 +1116,16 @@ class PdfIngestionEngine(
     data class DocumentOcrWaveResult(
         val processedPages: Int,
         val remainingPendingPages: Int,
-        val lastError: Throwable? = null
+        val lastError: Throwable? = null,
+        val failedPageNumbers: Set<Int> = emptySet()
     )
 
     /**
      * Runs one fast, bounded-parallel (3 concurrent workers) resumable Vision OCR wave on pending
      * scanned / image-heavy / garbled pages belonging specifically to [pdfFile].
      * First self-heals any missing page rows so 100% of pages `1..pageCount` are covered.
+     * [excludePages] prevents re-attempting pages that already failed earlier in the same run
+     * (stopping repeated identical-payload retry loops).
      */
     suspend fun runVisionOcrForDocumentPendingPages(
         pdfFile: PdfFileEntity,
@@ -1127,11 +1134,14 @@ class PdfIngestionEngine(
         maxPages: Int = 9,
         maxConcurrency: Int = 3,
         holdLock: Boolean = true,
+        excludePages: Set<Int> = emptySet(),
         onPageProgress: (processedInWave: Int, waveTotal: Int, pageNumber: Int, totalRemainingBeforeWave: Int) -> Unit = { _, _, _, _ -> }
     ): DocumentOcrWaveResult {
         val body: suspend () -> DocumentOcrWaveResult = {
             val docPages = ensureAllPdfPageRowsExist(pdfFile)
-            val allPending = docPages.filter { p -> DocumentStructureExtractor.pageNeedsVisionOcr(p) }
+            val allPending = docPages.filter { p ->
+                p.pageNumber !in excludePages && DocumentStructureExtractor.pageNeedsVisionOcr(p)
+            }
             if (allPending.isEmpty()) {
                 DocumentOcrWaveResult(processedPages = 0, remainingPendingPages = 0)
             } else {
@@ -1168,6 +1178,7 @@ class PdfIngestionEngine(
         val consecutiveErrors = AtomicInteger(0)
         val fatalAuthError = AtomicBoolean(false)
         val lastError = AtomicReference<Throwable?>(null)
+        val failedPages = ConcurrentHashMap.newKeySet<Int>()
         val gate = Semaphore(maxConcurrency.coerceIn(1, 4))
 
         // Report wave start immediately so UI never appears stalled on page 1 of wave
@@ -1191,6 +1202,7 @@ class PdfIngestionEngine(
                         } catch (e: CancellationException) {
                             if (e is TimeoutCancellationException) {
                                 lastError.set(e)
+                                failedPages.add(page.pageNumber)
                                 consecutiveErrors.incrementAndGet()
                                 Log.w(INGEST_TAG, "Document OCR wave timed out for ${pdfFile.displayName} p.${page.pageNumber}", e)
                             } else {
@@ -1198,7 +1210,13 @@ class PdfIngestionEngine(
                             }
                         } catch (e: Exception) {
                             lastError.set(e)
-                            consecutiveErrors.incrementAndGet()
+                            failedPages.add(page.pageNumber)
+                            val isDeterministicBlock = (e as? com.example.domain.ai.GeminiEmptyResponseException)
+                                ?.inspection?.cause?.isDeterministicContentBlock == true
+                            // Deterministic single-page safety/recitation block should not abort healthy sibling pages.
+                            if (!isDeterministicBlock) {
+                                consecutiveErrors.incrementAndGet()
+                            }
                             if (StudyErrorFormatter.isAuthOrAppCheckError(e)) {
                                 fatalAuthError.set(true)
                             }
@@ -1213,11 +1231,12 @@ class PdfIngestionEngine(
         }
 
         val done = processedCount.get()
-        val remaining = (allPending.size - done).coerceAtLeast(0)
+        val remaining = (allPending.size - done - failedPages.size).coerceAtLeast(0)
         return DocumentOcrWaveResult(
             processedPages = done,
             remainingPendingPages = remaining,
-            lastError = lastError.get()
+            lastError = lastError.get(),
+            failedPageNumbers = failedPages.toSet()
         )
     }
 

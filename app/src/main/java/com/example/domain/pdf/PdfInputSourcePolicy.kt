@@ -75,3 +75,36 @@ object PdfInputSourcePolicy {
         return true
     }
 }
+
+/**
+ * Physical 4-corner docking positions inside the PDF viewport for floating Undo/Redo and Pen controls.
+ * Using physical Left/Right avoids RTL/LTR inversion bugs when snapping after a finger drag.
+ */
+enum class PdfFloatingCorner(
+    val isLeft: Boolean,
+    val isTop: Boolean
+) {
+    TOP_LEFT(isLeft = true, isTop = true),
+    TOP_RIGHT(isLeft = false, isTop = true),
+    BOTTOM_LEFT(isLeft = true, isTop = false),
+    BOTTOM_RIGHT(isLeft = false, isTop = false);
+
+    companion object {
+        fun snapToNearest(
+            centerX: Float,
+            centerY: Float,
+            containerWidth: Float,
+            containerHeight: Float
+        ): PdfFloatingCorner {
+            val left = centerX < containerWidth * 0.5f
+            val top = centerY < containerHeight * 0.5f
+            return when {
+                left && top -> TOP_LEFT
+                !left && top -> TOP_RIGHT
+                left && !top -> BOTTOM_LEFT
+                else -> BOTTOM_RIGHT
+            }
+        }
+    }
+}
+
