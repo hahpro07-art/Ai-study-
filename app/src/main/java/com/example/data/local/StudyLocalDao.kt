@@ -94,9 +94,27 @@ interface StudyLocalDao {
         hasDiagram: Boolean
     )
 
+    @Query("SELECT * FROM pdf_files WHERE isTrashed = 0 ORDER BY addedAtMillis DESC")
+    suspend fun getAllActivePdfFilesSnapshot(): List<PdfFileEntity>
+
+    @Query("SELECT COUNT(*) FROM pdf_files WHERE isTrashed = 0 AND contentHash = :contentHash AND id != :excludeDocumentId")
+    suspend fun countActiveFilesByContentHash(contentHash: String, excludeDocumentId: String): Int
+
     // Chunks
     @Query("SELECT * FROM pdf_chunks WHERE subjectId = :subjectId")
     suspend fun getChunksForSubject(subjectId: String): List<PdfChunkEntity>
+
+    @Query(
+        "SELECT c.* FROM pdf_chunks c INNER JOIN pdf_files f ON c.pdfFileId = f.id " +
+            "WHERE c.subjectId = :subjectId AND f.isTrashed = 0"
+    )
+    suspend fun getActiveChunksForSubject(subjectId: String): List<PdfChunkEntity>
+
+    @Query(
+        "SELECT c.* FROM pdf_chunks c INNER JOIN pdf_files f ON c.pdfFileId = f.id " +
+            "WHERE f.isTrashed = 0 ORDER BY c.subjectId ASC, c.pdfFileId ASC, c.pageNumber ASC, c.chunkIndex ASC"
+    )
+    suspend fun getAllActiveChunksForGlobalSearch(): List<PdfChunkEntity>
 
     @Query("SELECT * FROM pdf_chunks WHERE pdfFileId = :pdfFileId")
     suspend fun getChunksForFile(pdfFileId: String): List<PdfChunkEntity>

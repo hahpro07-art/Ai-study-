@@ -41,6 +41,12 @@ interface DocumentIntelligenceDao {
     @Query("SELECT * FROM semantic_chunks WHERE subjectId = :subjectId ORDER BY documentId ASC, chunkOrder ASC")
     suspend fun getSemanticChunksForSubject(subjectId: String): List<SemanticChunkEntity>
 
+    @Query(
+        "SELECT s.* FROM semantic_chunks s INNER JOIN pdf_files f ON s.documentId = f.id " +
+            "WHERE f.isTrashed = 0 ORDER BY s.subjectId ASC, s.documentId ASC, s.chunkOrder ASC"
+    )
+    suspend fun getAllActiveSemanticChunksForGlobalSearch(): List<SemanticChunkEntity>
+
     @Query("SELECT * FROM semantic_chunks WHERE documentId = :documentId AND batchIndex = :batchIndex ORDER BY chunkOrder ASC")
     suspend fun getSemanticChunksForBatch(documentId: String, batchIndex: Int): List<SemanticChunkEntity>
 
@@ -102,6 +108,9 @@ interface DocumentIntelligenceDao {
 
     @Query("DELETE FROM knowledge_topics WHERE mapId = :mapId")
     suspend fun deleteTopicsForMap(mapId: String)
+
+    @Query("DELETE FROM knowledge_topics WHERE documentId = :documentId")
+    suspend fun deleteTopicsForDocument(documentId: String)
 
     @Query("DELETE FROM knowledge_topics WHERE subjectId = :subjectId")
     suspend fun deleteTopicsForSubject(subjectId: String)
@@ -249,6 +258,9 @@ interface DocumentIntelligenceDao {
     @Query("DELETE FROM page_processing_checkpoints WHERE documentId = :documentId")
     suspend fun deletePageCheckpointsForDocument(documentId: String)
 
+    @Query("DELETE FROM page_processing_checkpoints WHERE subjectId = :subjectId")
+    suspend fun deletePageCheckpointsForSubject(subjectId: String)
+
     // --- LAYER 2: PAGE-LEVEL OCR RESULT CACHE ---
     @Query("SELECT * FROM ocr_result_cache WHERE cacheKey = :cacheKey LIMIT 1")
     suspend fun getOcrCacheByKey(cacheKey: String): OcrResultCacheEntity?
@@ -265,6 +277,9 @@ interface DocumentIntelligenceDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertOcrCache(entry: OcrResultCacheEntity)
+
+    @Query("DELETE FROM ocr_result_cache WHERE documentFingerprint = :fingerprint")
+    suspend fun deleteOcrCacheByFingerprint(fingerprint: String)
 
     // --- DOCUMENT PROCESSING JOBS ---
     @Query("SELECT * FROM document_processing_jobs WHERE documentId = :documentId LIMIT 1")
@@ -284,6 +299,9 @@ interface DocumentIntelligenceDao {
 
     @Query("DELETE FROM document_processing_jobs WHERE documentId = :documentId")
     suspend fun deleteProcessingJob(documentId: String)
+
+    @Query("DELETE FROM document_processing_jobs WHERE subjectId = :subjectId")
+    suspend fun deleteProcessingJobsForSubject(subjectId: String)
 
     // --- BACKUP & RESTORE QUERIES (EXCLUDES DISPOSABLE OCR CACHE) ---
     @Query("SELECT * FROM document_blocks ORDER BY documentId ASC, pageNumber ASC, readingOrder ASC")
@@ -416,13 +434,62 @@ interface DocumentIntelligenceDao {
     @Query("DELETE FROM teaching_duplicate_findings")
     suspend fun deleteAllTeachingDuplicateFindings()
 
+    @Query("DELETE FROM teaching_learning_progress WHERE documentId = :documentId")
+    suspend fun deleteLearningProgressForDocument(documentId: String)
+
+    @Query("DELETE FROM teaching_learning_progress WHERE subjectId = :subjectId")
+    suspend fun deleteLearningProgressForSubject(subjectId: String)
+
+    @Query(
+        "DELETE FROM teaching_section_progress WHERE explanationId IN " +
+            "(SELECT explanationId FROM topic_explanations WHERE documentId = :documentId)"
+    )
+    suspend fun deleteSectionProgressForDocument(documentId: String)
+
+    @Query("DELETE FROM teaching_section_progress WHERE subjectId = :subjectId")
+    suspend fun deleteSectionProgressForSubject(subjectId: String)
+
+    @Query(
+        "DELETE FROM teaching_duplicate_findings WHERE explanationId IN " +
+            "(SELECT explanationId FROM topic_explanations WHERE documentId = :documentId)"
+    )
+    suspend fun deleteDuplicateFindingsForDocument(documentId: String)
+
+    @Query("DELETE FROM teaching_duplicate_findings WHERE subjectId = :subjectId")
+    suspend fun deleteDuplicateFindingsForSubject(subjectId: String)
+
+    /**
+     * Atomically removes ALL intelligence, checkpoints, jobs, topics, explanations, and teaching
+     * progress rows linked to [documentId] so deleting or replacing a file leaves zero orphan rows.
+     */
+    @androidx.room.Transaction
+    suspend fun deleteDocumentIntelligenceAtomically(documentId: String) {
+        deleteSectionProgressForDocument(documentId)
+        deleteDuplicateFindingsForDocument(documentId)
+        deleteLearningProgressForDocument(documentId)
+        deleteExplanationVersionsForDocument(documentId)
+        deleteExplanationsForDocument(documentId)
+        deleteTopicsForDocument(documentId)
+        deleteKnowledgeMapForDocument(documentId)
+        deleteCoverageForDocument(documentId)
+        deletePageCheckpointsForDocument(documentId)
+        deleteProcessingJob(documentId)
+        deleteBlocksForDocument(documentId)
+        deleteSemanticChunksForDocument(documentId)
+    }
+
     @androidx.room.Transaction
     suspend fun deleteSubjectIntelligenceAtomically(subjectId: String) {
+        deleteSectionProgressForSubject(subjectId)
+        deleteDuplicateFindingsForSubject(subjectId)
+        deleteLearningProgressForSubject(subjectId)
         deleteKnowledgeMapsForSubject(subjectId)
         deleteTopicsForSubject(subjectId)
         deleteCoverageForSubject(subjectId)
         deleteExplanationsForSubject(subjectId)
         deleteExplanationVersionsForSubject(subjectId)
+        deletePageCheckpointsForSubject(subjectId)
+        deleteProcessingJobsForSubject(subjectId)
     }
 
     /**

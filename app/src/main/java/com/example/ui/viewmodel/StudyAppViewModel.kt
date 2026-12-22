@@ -73,12 +73,18 @@ import com.example.data.local.StudyLocalDao
 import com.example.domain.pdf.PdfSelectionAiAction
 import com.example.data.local.TopicMasteryEntity
 import com.example.data.local.TutorConversation
+import com.example.domain.core.KnowledgeQueryScope
 import com.example.domain.intelligence.DeepTeachingProgress
 import com.example.domain.intelligence.DeepTopicTeachingEngine
 import com.example.domain.intelligence.DocumentIntelligenceEngine
+import com.example.domain.intelligence.DocumentKnowledgeLifecycleManager
+import com.example.domain.intelligence.DocumentVersionTransition
 import com.example.domain.intelligence.KnowledgeMapBuildProgress
 import com.example.domain.intelligence.QueryWorkflowIntent
 import com.example.domain.intelligence.WorkflowIntentClassifier
+import com.example.domain.rag.KnowledgeSearchFilter
+import com.example.domain.rag.UnifiedKnowledgeSearchEngine
+import com.example.domain.rag.UnifiedKnowledgeSearchResult
 import com.example.data.remote.QuizResult
 import com.example.data.remote.StudyActivity
 import com.example.data.remote.StudyArtifact
@@ -371,6 +377,15 @@ class StudyAppViewModel(
     private val navStateController = com.example.domain.pdf.PdfNavigationStateController()
     private val readingPositionRepository = ReadingPositionRepository(localDao)
     private val readingPositionRestoreNonceCounter = java.util.concurrent.atomic.AtomicLong(0L)
+    private val knowledgeLifecycleManager: DocumentKnowledgeLifecycleManager? by lazy {
+        val wDao = appContext?.let { com.example.data.local.StudyLocalDatabase.getInstance(it).workspaceLocalDao() }
+        val iDao = docIntelligenceDao
+        if (wDao != null && iDao != null) {
+            DocumentKnowledgeLifecycleManager(localDao, wDao, iDao)
+        } else {
+            null
+        }
+    }
 
     private val backgroundOwnerUserId: String
         get() = currentUserId?.takeIf { it.isNotBlank() } ?: "local_guest"
@@ -1026,11 +1041,17 @@ class StudyAppViewModel(
     fun deleteSubject(subjectId: String) {
         viewModelScope.launch {
             val localFiles = localDao.getAllPdfFilesForSubjectIncludingTrash(subjectId)
+            val contentHashes = localFiles.map { it.contentHash }.filter { it.isNotBlank() }.distinct()
             localFiles.forEach { file ->
+                readingPositionRepository.clearForDocument(file.id)
                 pageRenderer.closeSession(File(file.localPath))
                 storageManager.deleteLocalPdf(file.localPath)
             }
             localDao.deletePdfFilesBySubject(subjectId)
+            knowledgeLifecycleManager?.let { lifecycle ->
+                lifecycle.purgeSubjectDerivedKnowledge(subjectId)
+                lifecycle.purgeUnreferencedOcrCache(contentHashes)
+            }
             cloudRepo.deleteSubject(subjectId)
             onLocalDataMutated()
             if (_workspace.value.activeSubjectId == subjectId) {
@@ -1292,6 +1313,9 @@ class StudyAppViewModel(
                 val lang = preferences.value.language
                 val selectedModel = preferences.value.selectedModel
                 val online = networkMonitor.isCurrentlyOnline()
+                val previousFileBeforeReplace = replaceFileId
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { localDao.getPdfFileById(it) }
                 val summary = ingestionEngine.ingestPdfs(
                     subjectId = subjectId,
                     uris = uris,
@@ -1307,6 +1331,28 @@ class StudyAppViewModel(
                 val allFiles = localDao.getPdfFiles(subjectId)
                 val allPages = localDao.getPagesForSubject(subjectId)
                 if (summary.succeededCount > 0) {
+                    if (previousFileBeforeReplace != null && !replaceFileId.isNullOrBlank()) {
+                        val updatedFile = allFiles.firstOrNull { it.id == replaceFileId }
+                            ?: localDao.getPdfFileById(replaceFileId)
+                        if (updatedFile != null) {
+                            val transition = DocumentVersionTransition(
+                                documentId = replaceFileId,
+                                subjectId = subjectId,
+                                previousFingerprint = previousFileBeforeReplace.contentHash,
+                                newFingerprint = updatedFile.contentHash,
+                                previousFileName = previousFileBeforeReplace.displayName,
+                                newFileName = updatedFile.displayName
+                            )
+                            val lifecycle = knowledgeLifecycleManager
+                            if (lifecycle != null) {
+                                lifecycle.purgeStaleDerivedKnowledgeAfterReplacement(transition)
+                            } else if (transition.contentChanged) {
+                                cloudRepo.deleteChunkEmbeddingsForDocument(replaceFileId)
+                                cloudRepo.deleteDocumentAiMemory(replaceFileId)
+                                docIntelligenceDao?.deleteDocumentIntelligenceAtomically(replaceFileId)
+                            }
+                        }
+                    }
                     cloudRepo.invalidateSubjectAnalysisCache(subjectId)
                     val updatedHash = ContentHashUtil.computeMaterialHash(allFiles, allPages, scopeFileId = null)
                     val existingMemory = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
@@ -1508,25 +1554,95 @@ class StudyAppViewModel(
 
     fun permanentlyDeletePdf(pdfFile: PdfFileEntity) {
         viewModelScope.launch {
-            readingPositionRepository.clearForDocument(pdfFile.id)
-            pageRenderer.closeSession(File(pdfFile.localPath))
-            storageManager.deleteLocalPdf(pdfFile.localPath)
-            localDao.deletePdfFile(pdfFile.id)
-            cloudRepo.deleteDocumentAiMemory(pdfFile.id)
+            val lifecycle = knowledgeLifecycleManager
+            if (lifecycle != null) {
+                lifecycle.permanentlyPurgeDocument(
+                    documentId = pdfFile.id,
+                    subjectId = pdfFile.subjectId,
+                    contentHash = pdfFile.contentHash,
+                    onBeforeRowDelete = {
+                        readingPositionRepository.clearForDocument(pdfFile.id)
+                        pageRenderer.closeSession(File(pdfFile.localPath))
+                        storageManager.deleteLocalPdf(pdfFile.localPath)
+                    }
+                )
+                cloudRepo.deleteDocumentAiMemory(pdfFile.id)
+            } else {
+                readingPositionRepository.clearForDocument(pdfFile.id)
+                pageRenderer.closeSession(File(pdfFile.localPath))
+                storageManager.deleteLocalPdf(pdfFile.localPath)
+                cloudRepo.deleteChunkEmbeddingsForDocument(pdfFile.id)
+                docIntelligenceDao?.deleteDocumentIntelligenceAtomically(pdfFile.id)
+                localDao.deletePdfFile(pdfFile.id)
+                cloudRepo.deleteDocumentAiMemory(pdfFile.id)
+            }
+            onLocalDataMutated()
         }
     }
 
     fun emptyPdfTrash() {
         viewModelScope.launch {
             val trashed = localDao.getTrashedPdfFiles()
+            val lifecycle = knowledgeLifecycleManager
             trashed.forEach { file ->
-                readingPositionRepository.clearForDocument(file.id)
-                pageRenderer.closeSession(File(file.localPath))
-                storageManager.deleteLocalPdf(file.localPath)
-                cloudRepo.deleteDocumentAiMemory(file.id)
+                if (lifecycle != null) {
+                    lifecycle.permanentlyPurgeDocument(
+                        documentId = file.id,
+                        subjectId = file.subjectId,
+                        contentHash = file.contentHash,
+                        onBeforeRowDelete = {
+                            readingPositionRepository.clearForDocument(file.id)
+                            pageRenderer.closeSession(File(file.localPath))
+                            storageManager.deleteLocalPdf(file.localPath)
+                        }
+                    )
+                    cloudRepo.deleteDocumentAiMemory(file.id)
+                } else {
+                    readingPositionRepository.clearForDocument(file.id)
+                    pageRenderer.closeSession(File(file.localPath))
+                    storageManager.deleteLocalPdf(file.localPath)
+                    cloudRepo.deleteChunkEmbeddingsForDocument(file.id)
+                    docIntelligenceDao?.deleteDocumentIntelligenceAtomically(file.id)
+                    localDao.deletePdfFile(file.id)
+                    cloudRepo.deleteDocumentAiMemory(file.id)
+                }
             }
-            localDao.deleteAllTrashedPdfFiles()
+            if (trashed.isNotEmpty()) {
+                onLocalDataMutated()
+            }
         }
+    }
+
+    /**
+     * Subject-isolated or cross-subject unified search over active (non-trashed) materials.
+     * Subject-scoped queries never leak chunks from other subjects; global queries always attach
+     * subject, file, format, version fingerprint, page, and section provenance.
+     */
+    suspend fun searchUnifiedKnowledge(
+        query: String,
+        filter: KnowledgeSearchFilter = KnowledgeSearchFilter()
+    ): UnifiedKnowledgeSearchResult = withContext(Dispatchers.IO) {
+        val activeFiles = localDao.getAllActivePdfFilesSnapshot()
+        val activeFilesById = activeFiles.associateBy { it.id }
+        val subjectTitlesById = currentSubjectsList().associate { it.id to it.title }
+        val chunks = when (val scope = filter.scope) {
+            is KnowledgeQueryScope.SubjectOnly -> localDao.getActiveChunksForSubject(scope.subjectId)
+            is KnowledgeQueryScope.SpecificFile -> localDao.getActiveChunksForSubject(scope.subjectId)
+            is KnowledgeQueryScope.AllSubjectsGlobal -> localDao.getAllActiveChunksForGlobalSearch()
+        }
+        val semanticChunks = when (val scope = filter.scope) {
+            is KnowledgeQueryScope.SubjectOnly -> docIntelligenceDao?.getSemanticChunksForSubject(scope.subjectId).orEmpty()
+            is KnowledgeQueryScope.SpecificFile -> docIntelligenceDao?.getSemanticChunksForDocument(scope.fileId).orEmpty()
+            is KnowledgeQueryScope.AllSubjectsGlobal -> docIntelligenceDao?.getAllActiveSemanticChunksForGlobalSearch().orEmpty()
+        }
+        UnifiedKnowledgeSearchEngine.search(
+            query = query,
+            filter = filter,
+            allActiveChunks = chunks,
+            activeFilesById = activeFilesById,
+            subjectTitlesById = subjectTitlesById,
+            semanticChunks = semanticChunks
+        )
     }
 
     private var selectPdfPageJob: Job? = null
