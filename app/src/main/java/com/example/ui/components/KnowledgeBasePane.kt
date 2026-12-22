@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -27,7 +28,7 @@ import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Translate
@@ -612,7 +613,7 @@ fun KnowledgeBasePane(
                     selected = activeSubTab == KnowledgeSubTab.SUMMARY,
                     onClick = { selectKbSubTab(KnowledgeSubTab.SUMMARY) },
                     label = { Text(if (isAr) "الملخص" else "Glossary") },
-                    leadingIcon = { Icon(Icons.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     modifier = Modifier.testTag("knowledge_subtab_summary")
                 )
             }
@@ -895,7 +896,7 @@ fun KnowledgeBasePane(
                         if (knowledgeBase.units.isNotEmpty() &&
                             (selectedSummaryFilter == "ALL" || selectedSummaryFilter == "UNITS")
                         ) {
-                            item { SectionHeader(Icons.Rounded.MenuBook, "${strings.unitsAndChapters} (${knowledgeBase.units.size})") }
+                            item { SectionHeader(Icons.AutoMirrored.Rounded.MenuBook, "${strings.unitsAndChapters} (${knowledgeBase.units.size})") }
                             items(knowledgeBase.units) { unit ->
                                 val anchor = remember(unit, pdfFiles) {
                                     if (unit.fileName.isBlank()) null
@@ -1305,7 +1306,10 @@ private fun CrossFileConnectedIdeasSection(
                     else "AI-Synthesized Cross-File Connections (${aiCrossFileRelations.size})"
                 )
             }
-            items(aiCrossFileRelations) { rel ->
+            itemsIndexed(
+                items = aiCrossFileRelations,
+                key = { idx, rel -> "${rel.title}:${rel.sourceFiles.joinToString(",")}:$idx" }
+            ) { _, rel ->
                 val anchors = remember(rel.sourceFiles, pdfFiles) {
                     rel.sourceFiles.map { sf ->
                         PdfSourceNavigator.resolveAnchorAgainstMaterial(

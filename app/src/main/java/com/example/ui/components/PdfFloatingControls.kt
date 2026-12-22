@@ -248,20 +248,24 @@ fun PdfHeaderPageJumpBox(
             if (isDirty) {
                 IconButton(
                     onClick = submitJump,
-                    modifier = Modifier
-                        .size(22.dp)
-                        .background(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(6.dp)
-                        )
-                        .testTag("pdf_page_jump_confirm_button")
+                    modifier = Modifier.testTag("pdf_page_jump_confirm_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = if (isAr) "انتقل للصفحة" else "Go to page",
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(13.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .background(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(com.example.ui.theme.ScholarRadius.xs)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = if (isAr) "انتقل للصفحة" else "Go to page",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
                 }
             }
         }

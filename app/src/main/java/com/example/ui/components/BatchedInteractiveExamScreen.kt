@@ -393,7 +393,10 @@ fun BatchedInteractiveExamScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.heightIn(max = 360.dp)
                 ) {
-                    items(questions.indices.toList()) { i ->
+                    items(
+                        items = questions.indices.toList(),
+                        key = { i -> questions[i].index }
+                    ) { i ->
                         val q = questions[i]
                         val answered = session.selectedAnswersByIndex[q.index].orEmpty().isNotEmpty()
                         val flagged = q.index in session.flaggedIndices

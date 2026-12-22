@@ -929,7 +929,7 @@ private fun EmbeddedProfessorBay(
                         Text(
                             text = statusLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFE2F7F2),
+                            color = com.example.ui.theme.ScholarClassroomPalette.statusInk,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -938,25 +938,23 @@ private fun EmbeddedProfessorBay(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
                     IconButton(
-                        onClick = onFlipSide,
-                        modifier = Modifier.size(30.dp)
+                        onClick = onFlipSide
                     ) {
                         Icon(
                             Icons.Rounded.SwapHoriz,
                             contentDescription = if (isAr) "تبديل جهة الأستاذ" else "Flip Side",
-                            tint = Color(0xFF94D2C7),
-                            modifier = Modifier.size(15.dp)
+                            tint = com.example.ui.theme.ScholarClassroomPalette.iconMuted,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                     IconButton(
-                        onClick = onHideProfessor,
-                        modifier = Modifier.size(30.dp)
+                        onClick = onHideProfessor
                     ) {
                         Icon(
                             Icons.Rounded.PersonOff,
                             contentDescription = if (isAr) "إخفاء الأستاذ" else "Hide Professor",
-                            tint = Color(0xFF94D2C7),
-                            modifier = Modifier.size(15.dp)
+                            tint = com.example.ui.theme.ScholarClassroomPalette.iconMuted,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -998,15 +996,15 @@ private fun EmbeddedProfessorBay(
             val caption = presentation.activeSegment?.displayCaption.orEmpty()
             if (caption.isNotBlank()) {
                 Surface(
-                    color = Color(0xFF132F2B),
-                    shape = RoundedCornerShape(10.dp),
+                    color = com.example.ui.theme.ScholarClassroomPalette.captionSurface,
+                    shape = RoundedCornerShape(com.example.ui.theme.ScholarRadius.sm),
                     border = BorderStroke(0.8.dp, ClassroomAccentGold.copy(alpha = 0.28f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = caption,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFE6F7F2),
+                        color = com.example.ui.theme.ScholarClassroomPalette.captionInk,
                         maxLines = if (compact) 2 else 6,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(8.dp)

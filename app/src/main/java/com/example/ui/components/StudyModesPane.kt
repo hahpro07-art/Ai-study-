@@ -212,12 +212,8 @@ fun StudyModesPane(
     }
     val hasFiles = pdfFiles.isNotEmpty()
 
-    var showModePickerMenu by remember { mutableStateOf(false) }
     var showScopePickerMenu by remember { mutableStateOf(false) }
     var showTopicFilterDrawer by remember { mutableStateOf(false) }
-    val activeModeLabel = remember(activeMode, modeLabels) {
-        modeLabels.firstOrNull { it.first == activeMode }?.second ?: strings.modeExplain
-    }
     val activeScopeLabel = remember(scopeFileId, pdfFiles, strings.allFilesUnified) {
         if (scopeFileId == null) strings.allFilesUnified
         else pdfFiles.firstOrNull { it.id == scopeFileId }?.displayName ?: strings.allFilesUnified
@@ -225,112 +221,13 @@ fun StudyModesPane(
     val isArLang = language == AppLanguage.AR
 
     Column(modifier = modifier.fillMaxSize()) {
-        // 1. ERGONOMIC 1-TAP STUDY MODE SWITCHER + ALL-11-MODES PICKER
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // "All 11 Modes" Compact Menu Button (preserves study_mode_grouped_picker_button & dropdown tags)
-            Box {
-                Surface(
-                    shape = RoundedCornerShape(9.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(9.dp))
-                        .clickable { showModePickerMenu = true }
-                        .testTag("study_mode_grouped_picker_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = when (activeMode) {
-                                StudyMode.WHITEBOARD -> Icons.Rounded.RecordVoiceOver
-                                StudyMode.EXPLAIN_3D -> Icons.Rounded.ViewInAr
-                                else -> Icons.Rounded.AutoAwesome
-                            },
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = activeModeLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            maxLines = 1
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                }
-
-                DropdownMenu(
-                    expanded = showModePickerMenu,
-                    onDismissRequest = { showModePickerMenu = false }
-                ) {
-                    modeLabels.forEach { (mode, label) ->
-                        val isSelected = activeMode == mode
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = label,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                )
-                            },
-                            trailingIcon = if (isSelected) {
-                                { Icon(Icons.Rounded.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp)) }
-                            } else null,
-                            onClick = {
-                                onSelectMode(mode)
-                                showModePickerMenu = false
-                            },
-                            modifier = Modifier.testTag("study_mode_${mode.key.lowercase()}")
-                        )
-                    }
-                }
-            }
-
-            // Direct 1-Tap Horizontal Pill Bar for Quick Mode Switching (No Dropdown Hunting!)
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                modeLabels.forEach { (mode, label) ->
-                    val isSelected = activeMode == mode
-                    Surface(
-                        onClick = { onSelectMode(mode) },
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary
-                        else MaterialTheme.colorScheme.onSurfaceVariant
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
-                    }
-                }
-            }
-        }
+        // 1. Grouped Study Hub Selector (Understand · Visualize · Practice — all 11 modes intact)
+        com.example.ui.screens.workspace.WorkspaceStudyModeSelector(
+            activeMode = activeMode,
+            strings = strings,
+            language = language,
+            onSelectMode = onSelectMode
+        )
 
         // 2. STICKY ACTION & SCOPE DOCK (Generate button stays pinned and never scrolls away!)
         if (activeMode != StudyMode.WHITEBOARD) {

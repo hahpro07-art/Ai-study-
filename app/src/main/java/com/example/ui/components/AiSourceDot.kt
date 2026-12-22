@@ -108,7 +108,7 @@ fun AiSourceDot(
     ) {
         Surface(
             color = containerColor,
-            shape = RoundedCornerShape(999.dp),
+            shape = RoundedCornerShape(com.example.ui.theme.ScholarRadius.pill),
             border = BorderStroke(1.dp, dotColor.copy(alpha = 0.55f))
         ) {
             Row(
@@ -128,7 +128,7 @@ fun AiSourceDot(
                 }
                 Text(
                     text = badgeText,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
                     color = dotColor,
                     maxLines = 1

@@ -145,13 +145,12 @@ fun PdfPenSettingsPopover(
                     color = MaterialTheme.colorScheme.primary
                 )
                 IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(28.dp)
+                    onClick = onDismiss
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
                         contentDescription = "إغلاق الإعدادات",
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -260,9 +259,7 @@ fun PdfPenSettingsPopover(
                 ) {
                     IconButton(
                         onClick = { onToggleFavoriteColor(activeToolSettings.colorArgb) },
-                        modifier = Modifier
-                            .size(28.dp)
-                            .testTag("pdf_toggle_favorite_color_button")
+                        modifier = Modifier.testTag("pdf_toggle_favorite_color_button")
                     ) {
                         Icon(
                             imageVector = if (isCurrentColorFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,

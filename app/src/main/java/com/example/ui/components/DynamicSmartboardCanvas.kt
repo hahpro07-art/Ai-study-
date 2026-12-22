@@ -57,10 +57,10 @@ import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Functions
-import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lightbulb
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.TableChart
@@ -1461,7 +1461,7 @@ private fun SmartboardCheckpointQuestionRenderer(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.HelpOutline,
+                    imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
                     contentDescription = null,
                     tint = gold,
                     modifier = Modifier.size(18.dp)
@@ -1615,8 +1615,8 @@ private fun iconForElementType(type: BoardElementType) = when (type) {
     BoardElementType.TABLE -> Icons.Rounded.TableChart
     BoardElementType.FLOWCHART -> Icons.Rounded.AccountTree
     BoardElementType.TEXT_NOTE -> Icons.Rounded.Lightbulb
-    BoardElementType.DEFINITION -> Icons.Rounded.MenuBook
-    BoardElementType.CHECKPOINT_QUESTION -> Icons.Rounded.HelpOutline
+    BoardElementType.DEFINITION -> Icons.AutoMirrored.Rounded.MenuBook
+    BoardElementType.CHECKPOINT_QUESTION -> Icons.AutoMirrored.Rounded.HelpOutline
     BoardElementType.ANSWER_EVALUATION -> Icons.Rounded.FactCheck
     BoardElementType.SOURCE_PAGE_SNAPSHOT -> Icons.Rounded.PictureAsPdf
     BoardElementType.AI_SCIENTIFIC_IMAGE -> Icons.Rounded.Image

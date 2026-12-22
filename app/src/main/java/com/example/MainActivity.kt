@@ -994,6 +994,7 @@ private fun StudyAppShell(
     var showPickSubjectForPdf by remember { mutableStateOf(false) }
     var showAiEngineDialog by remember { mutableStateOf(false) }
     var showTaskCenterDialog by remember { mutableStateOf(false) }
+    var toolsBatchedExamSubjectId by remember { mutableStateOf<String?>(null) }
     var hasPromptedNotifications by rememberSaveable { mutableStateOf(false) }
     var pendingUploadSubjectId by remember { mutableStateOf<String?>(null) }
     var pendingImageSubjectId by remember { mutableStateOf<String?>(null) }
@@ -1245,125 +1246,39 @@ private fun StudyAppShell(
                 onRetestWeakQuizIdeas = { viewModel.retestWeakInBoardQuizIdeas() }
             )
         }
-        SubjectWorkspaceScreen(
-            subject = activeSubject,
+        ActiveSubjectWorkspaceHost(
+            viewModel = viewModel,
+            activeSubject = activeSubject,
             strings = strings,
-            language = prefs.language,
+            prefs = prefs,
             workspace = workspace,
             autonomousTutorState = autonomousTutorState,
             documentIntelligenceState = documentIntelligenceState,
             pipelineSnapshots = pipelineSnapshots,
-            pdfFiles = subjectPdfFiles,
-            pdfPages = subjectPdfPages,
-            pdfChunks = emptyList(),
-            pdfPageRenderer = viewModel.pageRenderer,
-            fileAnnotations = activeFileAnnotations,
+            subjectPdfFiles = subjectPdfFiles,
+            subjectPdfPages = subjectPdfPages,
+            activeFileAnnotations = activeFileAnnotations,
             penToolSettingsMap = penToolSettingsMap,
             canUndoAnnotation = currentHistoryState?.canUndo == true,
             canRedoAnnotation = currentHistoryState?.canRedo == true,
-            artifacts = mergedArtifacts,
-            flashcards = subjectFlashcards,
-            quizResults = subjectQuizResults,
-            chatMessages = subjectChatMessages,
-            conversations = subjectConversations,
+            mergedArtifacts = mergedArtifacts,
+            subjectFlashcards = subjectFlashcards,
+            subjectQuizResults = subjectQuizResults,
+            subjectChatMessages = subjectChatMessages,
+            subjectConversations = subjectConversations,
             activeConversationId = activeConversationId,
             hasOlderConversationMessages = hasOlderConversationMessages,
             isOnline = isOnline,
-            selectedModel = prefs.selectedModel,
             aiUsageStats = aiUsageStats,
-            keepScreenOn = prefs.keepScreenOn,
-            handwritingSettings = prefs.handwritingSettings,
-            initialSplitDisplayMode = com.example.ui.components.WorkspaceSplitDisplayMode.entries
-                .firstOrNull { it.name.equals(prefs.workspaceSplitDisplayMode, ignoreCase = true) }
-                ?: com.example.ui.components.WorkspaceSplitDisplayMode.SPLIT,
-            initialSplitRatio = prefs.workspaceSplitRatio,
-            onPersistSplitLayout = { mode, ratio ->
-                viewModel.updateWorkspaceSplitLayout(mode.name, ratio)
-            },
-            onBuildOrResumeKnowledgeMap = { fileId, force ->
-                viewModel.buildOrResumeDocumentKnowledgeMap(pdfFileId = fileId, forceRebuild = force)
-            },
-            onCancelKnowledgeMapIndexing = { viewModel.cancelDocumentKnowledgeMapIndexing() },
-            onCancelTopicTeaching = { viewModel.cancelDeepTopicTeaching() },
-            onTeachTopicDeeply = { query, topicId, fileId, force ->
-                viewModel.teachTopicInExtremeDetail(
-                    topicQuery = query,
-                    topicId = topicId,
-                    pdfFileId = fileId,
-                    forceRegenerate = force
-                )
-            },
-            onTeachAllFileTopics = { fileId, force ->
-                viewModel.teachAllTopicsInFileDeeply(
-                    pdfFileId = fileId,
-                    forceRegenerate = force
-                )
-            },
-            onGenerateOrOpenDocumentSummary = { fileId, force, reason ->
-                viewModel.generateOrOpenDocumentSummary(
-                    pdfFileId = fileId,
-                    forceRegenerate = force,
-                    regenerationReason = reason
-                )
-            },
-            onExplainPageCompletely = { pageNum, fileId, force ->
-                viewModel.explainPageCompletely(
-                    pageNumber = pageNum,
-                    pdfFileId = fileId,
-                    forceRegenerate = force
-                )
-            },
-            onOpenCachedExplanation = { viewModel.openCachedTopicExplanation(it) },
-            onDismissActiveExplanation = { viewModel.dismissActiveTopicExplanation() },
-            onToggleExternalKnowledge = { viewModel.setIncludeExternalKnowledge(it) },
-            onSelectExplanationVersion = { viewModel.selectExplanationVersion(it) },
-            onReexplainTopic = { query, topicId, fileId, reason ->
-                viewModel.teachTopicInExtremeDetail(
-                    topicQuery = query,
-                    topicId = topicId,
-                    pdfFileId = fileId,
-                    forceRegenerate = true,
-                    regenerationReason = reason
-                )
-            },
-            deepTeachingReaderActions = memoizedDeepTeachingReaderActions,
-            onToggleKeepScreenOn = { viewModel.toggleKeepScreenOn() },
-            onUpdateHandwritingSettings = { viewModel.updateHandwritingSettings(it) },
-            onOpenAiEngineClick = { showAiEngineDialog = true },
+            activeDocumentAiMemory = activeDocumentAiMemory,
             backgroundTasks = backgroundTasks,
+            memoizedDeepTeachingReaderActions = memoizedDeepTeachingReaderActions,
+            memoizedClassroomActions = memoizedClassroomActions,
+            onOpenAiEngineClick = { showAiEngineDialog = true },
             onOpenTaskCenterClick = { showTaskCenterDialog = true },
-            onProgrammaticNavigationSettled = { token -> viewModel.onProgrammaticNavigationSettled(token) },
-            onLayoutResizeAnchorLock = { resizing -> viewModel.onLayoutResizeAnchorLock(resizing) },
-            onStylusWritingStateChanged = { writing -> viewModel.onStylusWritingStateChanged(writing) },
-            onAddPagesIncrementallyToKnowledgeBase = { docId, pages, generateExplanation ->
-                viewModel.addPagesIncrementallyToKnowledgeBase(docId, pages, generateExplanation)
-            },
-            onBack = { viewModel.closeSubject() },
             onUploadPdfs = {
                 pendingUploadSubjectId = activeSubject.id
                 multiPdfPicker.launch(MULTI_FORMAT_MIME_TYPES)
-            },
-            onCreateQuickNote = {
-                viewModel.createQuickNote(subjectId = activeSubject.id, openImmediately = true)
-            },
-            onCreateWhiteboard = { title, template, color ->
-                viewModel.createWhiteboard(
-                    subjectId = activeSubject.id,
-                    title = title,
-                    template = template,
-                    paperColor = color,
-                    openImmediately = true
-                )
-            },
-            onCreateNotebook = { title, template, color, pageCount ->
-                viewModel.createNotebook(
-                    subjectId = activeSubject.id,
-                    title = title,
-                    template = template,
-                    paperColor = color,
-                    pageCount = pageCount,
-                    openImmediately = true
-                )
             },
             onImportImages = {
                 pendingImageSubjectId = activeSubject.id
@@ -1385,54 +1300,6 @@ private fun StudyAppShell(
                 pendingReplaceTarget = file
                 replacePdfPicker.launch(MULTI_FORMAT_MIME_TYPES)
             },
-            onRenamePdf = { id, newName -> viewModel.renamePdfFile(id, newName) },
-            onReorderPdf = { id, up -> viewModel.reorderPdfFile(activeSubject.id, id, up) },
-            onDeletePdf = { file -> viewModel.deletePdfFile(activeSubject.id, file) },
-            onSelectPdf = { id, page -> viewModel.selectPdfFile(id, page) },
-            onPageChange = { page -> viewModel.goToPage(page) },
-            onVisiblePageScrolled = { page -> viewModel.onVisiblePageScrolled(page) },
-            onReadingViewportChanged = { docId, subjectId, pageNum, visiblePageNum, scrollPx, scrollFraction, horizPx, zoom, immediate ->
-                viewModel.onReadingViewportChanged(
-                    documentId = docId,
-                    subjectId = subjectId,
-                    pageNumber = pageNum,
-                    visiblePageNumber = visiblePageNum,
-                    scrollOffsetPx = scrollPx,
-                    scrollOffsetFraction = scrollFraction,
-                    horizontalOffsetPx = horizPx,
-                    zoomScale = zoom,
-                    immediate = immediate
-                )
-            },
-            onFlushReadingPositions = { viewModel.flushPendingReadingPositions() },
-            onJumpToCitation = { fileName, page -> viewModel.jumpToCitation(fileName, page) },
-            onNavigateToSourceAnchor = { anchor -> viewModel.navigateToSourceAnchor(anchor) },
-            onDismissSourceHighlight = { viewModel.dismissSourceHighlight() },
-            onReturnToPreviousPdfPosition = { viewModel.returnToPreviousPdfPosition() },
-            onAddAnnotation = { viewModel.addPdfAnnotation(it) },
-            onUpdateAnnotation = { viewModel.updatePdfAnnotation(it) },
-            onDeleteAnnotations = { viewModel.deletePdfAnnotations(it) },
-            onReplaceAnnotations = { oldList, newList -> viewModel.replacePdfAnnotations(oldList, newList) },
-            onClearPageAnnotations = { pageNum -> viewModel.clearPageAnnotations(pageNum) },
-            onUpdatePenToolSettings = { viewModel.updatePenToolSettings(it) },
-            onUndoAnnotation = { viewModel.undoPdfAnnotation() },
-            onRedoAnnotation = { viewModel.redoPdfAnnotation() },
-            onRunSelectionAiAction = { action, selectedText, pageNum, surroundingText ->
-                viewModel.runDocumentSelectionAiAction(
-                    action = action,
-                    selectedText = selectedText,
-                    pageNumber = pageNum,
-                    surroundingPageText = surroundingText
-                )
-            },
-            onDismissSelectionAiResult = { viewModel.dismissSelectionAiPopup() },
-            onSaveExtractedSelectionNote = { docName, pageNum, text ->
-                viewModel.saveExtractedSelectionNote(
-                    documentName = docName,
-                    pageNumber = pageNum,
-                    extractedText = text
-                )
-            },
             onExportAnnotatedPdf = {
                 viewModel.exportCurrentAnnotatedPdf { exportedFile ->
                     runCatching {
@@ -1444,99 +1311,7 @@ private fun StudyAppShell(
                         context.startActivity(Intent.createChooser(shareIntent, exportedFile.name))
                     }
                 }
-            },
-            onSelectScopeFile = { viewModel.setScopeFileId(it) },
-            onToggleStudyTopicSelection = { viewModel.toggleStudyTopicSelection(it) },
-            onClearStudyTopicSelection = { viewModel.clearStudyTopicSelection() },
-            onRunPageOcr = { viewModel.runOcrOnCurrentPage() },
-            onBuildKnowledgeBase = { forceRefresh -> viewModel.buildSubjectKnowledgeBase(forceRefresh) },
-            onSelectStudyMode = { viewModel.selectStudyMode(it) },
-            onGenerateStudyMode = { focus, count, forceRefresh -> viewModel.generateActiveStudyMode(focus, count, forceRefresh) },
-            onSubmitWhiteboardTurn = { idx, slide, input, isQ ->
-                viewModel.submitWhiteboardStudentTurn(idx, slide, input, isQ)
-            },
-            onConsumeLatestProfessorReplyEvent = { viewModel.consumeLatestProfessorReplyEvent() },
-            onBuildAutonomousSyllabus = { viewModel.buildFullCourseSyllabus() },
-            onRunRemainingOcr = { viewModel.runRemainingOcrForActiveSubject() },
-            onSelectAutonomousTopic = { viewModel.selectAutonomousTopic(it) },
-            onUpdateAutonomousTopicStatus = { id, status -> viewModel.updateAutonomousTopicStatus(id, status) },
-            onSelectAutonomousTeachingStyle = { viewModel.setAutonomousTeachingStyle(it) },
-            onRequestNextAutonomousTurn = { input, isInt -> viewModel.requestNextAutonomousTurn(input, isInt) },
-            onResumeFromInterrupt = { viewModel.resumeFromInterrupt() },
-            onConsumeAutonomousTurnEvent = { viewModel.consumeAutonomousTurnEvent() },
-            onTurnPresentationFinished = { viewModel.onAutonomousTurnPresentationFinished(it) },
-            onToggleAutonomousAutopilot = { viewModel.toggleAutonomousAutopilot() },
-            onToggleAutonomousVoiceAutoListen = { viewModel.toggleAutonomousVoiceAutoListen() },
-            onToggleAutonomousLessonPause = { viewModel.toggleAutonomousLessonPause() },
-            onConsumeAutoListenTrigger = { viewModel.consumeAutoListenTrigger() },
-            onListeningStateChanged = { viewModel.setAutonomousListeningState(it) },
-            onRetryScientificImage = { viewModel.retryScientificImage(it) },
-            onClearSmartboard = { viewModel.clearAutonomousSmartboard() },
-            onLoadSourcePageBitmap = { file, page -> viewModel.renderSourcePageSnapshot(file, page) },
-            onSynthesizeCloudSpeech = { text, lang -> viewModel.synthesizeProfessorCloudSpeech(text, lang) },
-            onSelectQuizAnswer = { qid, ans -> viewModel.setQuizAnswer(qid, ans) },
-            onSubmitQuiz = { viewModel.submitActiveQuiz() },
-            onResetQuiz = { viewModel.resetQuiz() },
-            onToggleFlashcardMastery = { card, m -> viewModel.toggleFlashcardMastery(card, m) },
-            onSendTutorQuestion = { viewModel.sendTutorQuestion(it) },
-            onRetryTutorQuestion = { viewModel.retryLastTutorQuestion() },
-            onClearTutorChat = { viewModel.clearSubjectChat() },
-            onSelectConversation = { viewModel.selectConversation(it) },
-            onNewConversation = { viewModel.startNewConversation() },
-            onRenameConversation = { id, title -> viewModel.renameConversation(id, title) },
-            onTogglePinConversation = { id, pinned -> viewModel.togglePinConversation(id, pinned) },
-            onDeleteConversation = { viewModel.deleteConversation(it) },
-            onLoadOlderMessages = { viewModel.loadOlderMessagesForActiveConversation() },
-            onSelectTutorStyle = { viewModel.setTutorTeachingStyle(it) },
-            onSetSelectedSnippet = { viewModel.setSelectedSnippet(it) },
-            onDismissBanner = { viewModel.dismissBanner() },
-            globalAiMemory = prefs.globalAiMemory,
-            activeDocumentAiMemory = activeDocumentAiMemory,
-            customPenPresets = prefs.customPenPresets,
-            favoritePenColors = prefs.favoritePenColors,
-            onUpdateGlobalAiMemory = { viewModel.updateGlobalAiMemory(it) },
-            onUpdateDocumentAiMemory = { instructions, enabled ->
-                viewModel.updateDocumentAiMemory(instructions, enabled)
-            },
-            onAddDocumentMemoryNote = { title, content, pageHint ->
-                viewModel.addDocumentMemoryNote(title, content, pageHint)
-            },
-            onDeleteDocumentMemoryNote = { noteId ->
-                viewModel.deleteDocumentMemoryNote(noteId)
-            },
-            onSaveCustomPenPreset = { viewModel.saveCustomPenPreset(it) },
-            onDeleteCustomPenPreset = { viewModel.deleteCustomPenPreset(it) },
-            onToggleFavoritePenColor = { viewModel.toggleFavoritePenColor(it) },
-            pdfPenFloatingCorner = prefs.pdfPenFloatingCorner,
-            pdfUndoRedoFloatingCorner = prefs.pdfUndoRedoFloatingCorner,
-            onPdfPenFloatingCornerChanged = { viewModel.setPdfPenFloatingCorner(it) },
-            onPdfUndoRedoFloatingCornerChanged = { viewModel.setPdfUndoRedoFloatingCorner(it) },
-            classroomActions = memoizedClassroomActions,
-            onCompareSelectedSnippet = { selectedText, fileName, pageNumber ->
-                viewModel.compareSelectedPdfSnippet(selectedText, fileName, pageNumber)
-            },
-            onSaveQaAsFlashcard = { qa ->
-                val cite = if (qa.sourceFileName.isNotBlank() && qa.sourcePage != null) {
-                    "${qa.sourceFileName} (p.${qa.sourcePage})"
-                } else ""
-                viewModel.saveQaAsFlashcard(qa.question, qa.answer, cite)
-            },
-            onOpenBatchedExamSheet = { viewModel.openBatchedExamSheet() },
-            onCloseBatchedExamSheet = { viewModel.closeBatchedExamSheet() },
-            onStartBatchedExam = { count ->
-                viewModel.startBatchedInteractiveExam(
-                    subjectId = activeSubject.id,
-                    requestedCount = count,
-                    scopeFileId = workspace.scopeFileId
-                )
-            },
-            onGenerateNextExamBatch = { viewModel.generateNextExamBatch() },
-            onSelectBatchedExamAnswer = { idx, sel -> viewModel.selectBatchedExamAnswer(idx, sel) },
-            onToggleBatchedExamFlag = { idx -> viewModel.toggleBatchedExamFlag(idx) },
-            onNavigateBatchedExamIndex = { idx -> viewModel.navigateBatchedExamIndex(idx) },
-            onSubmitBatchedExam = { viewModel.submitBatchedExam() },
-            onRetestWeakBatchedExamTopics = { viewModel.retestWeakBatchedExamTopics() },
-            onResumeSavedBatchedExam = { examId -> viewModel.resumeSavedBatchedExam(examId) }
+            }
         )
     } else {
         BackHandler(enabled = activeNavTab != AppNavTab.HOME) {
@@ -1796,8 +1571,6 @@ private fun StudyAppShell(
                                     onToggleLanguage = { viewModel.toggleLanguage() },
                                     isSignedIn = currentUser != null,
                                     onOpenAccountClick = { onSetShowAccountDialog(true) },
-                                    isMaterialsOnlyMode = false,
-                                    showTopBar = false,
                                     dueFlashcardsCount = dueFlashcardsCount,
                                     weakTopicsCount = weakTopicsCount,
                                     onQuickSnapSolve = { activeNavTab = AppNavTab.SOLVER },
@@ -1946,7 +1719,7 @@ private fun StudyAppShell(
                                     onOpenSubject = { viewModel.openSubject(it.id) },
                                     onOpenAiEngineClick = { showAiEngineDialog = true },
                                     onOpenBatchedExam = { subjectId ->
-                                        viewModel.openSubject(subjectId)
+                                        toolsBatchedExamSubjectId = subjectId
                                         viewModel.openBatchedExamSheet()
                                     }
                                 )
@@ -2107,13 +1880,48 @@ private fun StudyAppShell(
         )
     }
 
+    StudyAppGlobalDialogsHost(
+        viewModel = viewModel,
+        appUpdateManager = appUpdateManager,
+        updateUiState = updateUiState,
+        context = context,
+        scope = scope,
+        language = prefs.language,
+        backgroundTasks = backgroundTasks,
+        showTaskCenterDialog = showTaskCenterDialog,
+        onDismissTaskCenter = { showTaskCenterDialog = false },
+        activeSubject = activeSubject,
+        subjects = subjects,
+        workspace = workspace,
+        toolsBatchedExamSubjectId = toolsBatchedExamSubjectId,
+        onClearToolsExamSubject = { toolsBatchedExamSubjectId = null }
+    )
+}
+
+@Composable
+private fun StudyAppGlobalDialogsHost(
+    viewModel: StudyAppViewModel,
+    appUpdateManager: com.example.data.update.AppUpdateManager,
+    updateUiState: com.example.data.update.UpdateUiState,
+    context: android.content.Context,
+    scope: kotlinx.coroutines.CoroutineScope,
+    language: com.example.core.AppLanguage,
+    backgroundTasks: List<com.example.data.local.BackgroundTaskEntity>,
+    showTaskCenterDialog: Boolean,
+    onDismissTaskCenter: () -> Unit,
+    activeSubject: StudySubject?,
+    subjects: List<StudySubject>,
+    workspace: com.example.ui.viewmodel.WorkspaceUiState,
+    toolsBatchedExamSubjectId: String?,
+    onClearToolsExamSubject: () -> Unit
+) {
     if (showTaskCenterDialog) {
         com.example.ui.components.BackgroundTaskCenterDialog(
             tasks = backgroundTasks,
-            language = prefs.language,
-            onDismissDialog = { showTaskCenterDialog = false },
+            language = language,
+            onDismissDialog = onDismissTaskCenter,
             onOpenTask = { task ->
-                showTaskCenterDialog = false
+                onDismissTaskCenter()
                 viewModel.openBackgroundTaskTarget(task)
             },
             onCancelTask = { taskId -> viewModel.cancelBackgroundTask(taskId) },
@@ -2126,7 +1934,7 @@ private fun StudyAppShell(
     if (updateUiState.isDialogVisible && updateUiState.availableManifest != null) {
         com.example.ui.components.AppUpdateDialog(
             updateState = updateUiState,
-            language = prefs.language,
+            language = language,
             onUpdateNowClick = {
                 scope.launch {
                     val verifyOutcome = appUpdateManager.downloadAndVerifyUpdate()
@@ -2146,5 +1954,388 @@ private fun StudyAppShell(
             }
         )
     }
+
+    // Shared dialog host when Batched Interactive Exam is launched from Study Tools
+    // (reuses the single ViewModel state owner without ejecting the user into Subject Workspace).
+    if (activeSubject == null && workspace.showBatchedExamSheet) {
+        val examSubject = subjects.firstOrNull { it.id == toolsBatchedExamSubjectId }
+            ?: subjects.firstOrNull()
+        if (examSubject != null) {
+            ToolsBatchedExamHost(
+                viewModel = viewModel,
+                examSubject = examSubject,
+                workspace = workspace,
+                isArabic = language == com.example.core.AppLanguage.AR,
+                onClearToolsExamSubject = onClearToolsExamSubject
+            )
+        }
+    }
 }
 
+@Composable
+private fun ToolsBatchedExamHost(
+    viewModel: StudyAppViewModel,
+    examSubject: StudySubject,
+    workspace: com.example.ui.viewmodel.WorkspaceUiState,
+    isArabic: Boolean,
+    onClearToolsExamSubject: () -> Unit
+) {
+    com.example.ui.components.BatchedInteractiveExamDialog(
+        isArabic = isArabic,
+        subjectTitle = examSubject.title,
+        activeSession = workspace.activeBatchedExam,
+        savedSessions = workspace.savedBatchedExams,
+        isGeneratingBatch = workspace.isGeneratingExamBatch,
+        batchError = workspace.examBatchError,
+        onStartExam = { count ->
+            viewModel.startBatchedInteractiveExam(
+                subjectId = examSubject.id,
+                requestedCount = count,
+                scopeFileId = null
+            )
+        },
+        onGenerateNextBatch = { viewModel.generateNextExamBatch() },
+        onSelectAnswer = { idx, sel -> viewModel.selectBatchedExamAnswer(idx, sel) },
+        onToggleFlag = { idx -> viewModel.toggleBatchedExamFlag(idx) },
+        onNavigateToIndex = { idx -> viewModel.navigateBatchedExamIndex(idx) },
+        onSubmitExam = { viewModel.submitBatchedExam() },
+        onRetestWeakTopics = { viewModel.retestWeakBatchedExamTopics() },
+        onResumeSavedExam = { examId -> viewModel.resumeSavedBatchedExam(examId) },
+        onJumpToSource = { fileName, pageNumber ->
+            viewModel.closeBatchedExamSheet()
+            onClearToolsExamSubject()
+            viewModel.openSubject(examSubject.id)
+            viewModel.jumpToCitation(fileName, pageNumber)
+        },
+        onClose = {
+            viewModel.closeBatchedExamSheet()
+            onClearToolsExamSubject()
+        }
+    )
+}
+
+@Composable
+private fun ActiveSubjectWorkspaceHost(
+    viewModel: StudyAppViewModel,
+    activeSubject: StudySubject,
+    strings: com.example.core.StudyStrings,
+    prefs: AppPreferences,
+    workspace: com.example.ui.viewmodel.WorkspaceUiState,
+    autonomousTutorState: com.example.ui.viewmodel.AutonomousTutorUiState,
+    documentIntelligenceState: com.example.ui.viewmodel.DocumentIntelligenceUiState,
+    pipelineSnapshots: List<com.example.domain.background.DocumentPipelineSnapshot>,
+    subjectPdfFiles: List<com.example.data.local.PdfFileEntity>,
+    subjectPdfPages: List<com.example.data.local.PdfPageEntity>,
+    activeFileAnnotations: List<com.example.domain.pdf.PdfPageAnnotation>,
+    penToolSettingsMap: Map<com.example.domain.pdf.PdfAnnotationTool, com.example.domain.pdf.PenToolSettings>,
+    canUndoAnnotation: Boolean,
+    canRedoAnnotation: Boolean,
+    mergedArtifacts: List<com.example.data.remote.StudyArtifact>,
+    subjectFlashcards: List<com.example.data.remote.StudyFlashcard>,
+    subjectQuizResults: List<com.example.data.remote.QuizResult>,
+    subjectChatMessages: List<com.example.data.remote.TutorChatMessage>,
+    subjectConversations: List<com.example.data.local.TutorConversation>,
+    activeConversationId: String?,
+    hasOlderConversationMessages: Boolean,
+    isOnline: Boolean,
+    aiUsageStats: com.example.data.ai.AiUsageStats,
+    activeDocumentAiMemory: com.example.domain.ai.DocumentAiMemory?,
+    backgroundTasks: List<com.example.data.local.BackgroundTaskEntity>,
+    memoizedDeepTeachingReaderActions: com.example.ui.components.DeepTeachingReaderActions,
+    memoizedClassroomActions: com.example.ui.components.ClassroomActions,
+    onOpenAiEngineClick: () -> Unit,
+    onOpenTaskCenterClick: () -> Unit,
+    onUploadPdfs: () -> Unit,
+    onImportImages: () -> Unit,
+    onImportPdfOnly: () -> Unit,
+    onImportOfficeOrEpub: () -> Unit,
+    onReplacePdf: (com.example.data.local.PdfFileEntity) -> Unit,
+    onExportAnnotatedPdf: () -> Unit
+) {
+    val splitMode = remember(prefs.workspaceSplitDisplayMode) {
+        com.example.ui.components.WorkspaceSplitDisplayMode.entries
+            .firstOrNull { it.name.equals(prefs.workspaceSplitDisplayMode, ignoreCase = true) }
+            ?: com.example.ui.components.WorkspaceSplitDisplayMode.SPLIT
+    }
+
+    val data = com.example.ui.screens.workspace.WorkspaceDataBundle(
+        subject = activeSubject,
+        strings = strings,
+        language = prefs.language,
+        workspace = workspace,
+        autonomousTutorState = autonomousTutorState,
+        documentIntelligenceState = documentIntelligenceState,
+        pipelineSnapshots = pipelineSnapshots,
+        pdfFiles = subjectPdfFiles,
+        pdfPages = subjectPdfPages,
+        pdfChunks = emptyList(),
+        pdfPageRenderer = viewModel.pageRenderer,
+        fileAnnotations = activeFileAnnotations,
+        penToolSettingsMap = penToolSettingsMap,
+        canUndoAnnotation = canUndoAnnotation,
+        canRedoAnnotation = canRedoAnnotation,
+        artifacts = mergedArtifacts,
+        flashcards = subjectFlashcards,
+        quizResults = subjectQuizResults,
+        chatMessages = subjectChatMessages,
+        conversations = subjectConversations,
+        activeConversationId = activeConversationId,
+        hasOlderConversationMessages = hasOlderConversationMessages,
+        isOnline = isOnline,
+        selectedModel = prefs.selectedModel,
+        aiUsageStats = aiUsageStats,
+        keepScreenOn = prefs.keepScreenOn,
+        handwritingSettings = prefs.handwritingSettings,
+        globalAiMemory = prefs.globalAiMemory,
+        activeDocumentAiMemory = activeDocumentAiMemory,
+        customPenPresets = prefs.customPenPresets,
+        favoritePenColors = prefs.favoritePenColors,
+        pdfPenFloatingCorner = prefs.pdfPenFloatingCorner,
+        pdfUndoRedoFloatingCorner = prefs.pdfUndoRedoFloatingCorner,
+        initialSplitDisplayMode = splitMode,
+        initialSplitRatio = prefs.workspaceSplitRatio,
+        backgroundTasks = backgroundTasks
+    )
+
+    val documentActions = com.example.ui.screens.workspace.WorkspaceDocumentActions(
+        onUploadPdfs = onUploadPdfs,
+        onCreateQuickNote = { viewModel.createQuickNote(subjectId = activeSubject.id, openImmediately = true) },
+        onCreateWhiteboard = { title, template, color ->
+            viewModel.createWhiteboard(
+                subjectId = activeSubject.id,
+                title = title,
+                template = template,
+                paperColor = color,
+                openImmediately = true
+            )
+        },
+        onCreateNotebook = { title, template, color, pageCount ->
+            viewModel.createNotebook(
+                subjectId = activeSubject.id,
+                title = title,
+                template = template,
+                paperColor = color,
+                pageCount = pageCount,
+                openImmediately = true
+            )
+        },
+        onImportImages = onImportImages,
+        onImportPdfOnly = onImportPdfOnly,
+        onImportOfficeOrEpub = onImportOfficeOrEpub,
+        onReplacePdf = onReplacePdf,
+        onRenamePdf = { id, newName -> viewModel.renamePdfFile(id, newName) },
+        onReorderPdf = { id, up -> viewModel.reorderPdfFile(activeSubject.id, id, up) },
+        onDeletePdf = { file -> viewModel.deletePdfFile(activeSubject.id, file) },
+        onSelectPdf = { id, page -> viewModel.selectPdfFile(id, page) },
+        onPageChange = { page -> viewModel.goToPage(page) },
+        onVisiblePageScrolled = { page -> viewModel.onVisiblePageScrolled(page) },
+        onReadingViewportChanged = { docId, subjectId, pageNum, visiblePageNum, scrollPx, scrollFraction, horizPx, zoom, immediate ->
+            viewModel.onReadingViewportChanged(
+                documentId = docId,
+                subjectId = subjectId,
+                pageNumber = pageNum,
+                visiblePageNumber = visiblePageNum,
+                scrollOffsetPx = scrollPx,
+                scrollOffsetFraction = scrollFraction,
+                horizontalOffsetPx = horizPx,
+                zoomScale = zoom,
+                immediate = immediate
+            )
+        },
+        onFlushReadingPositions = { viewModel.flushPendingReadingPositions() },
+        onJumpToCitation = { fileName, page -> viewModel.jumpToCitation(fileName, page) },
+        onNavigateToSourceAnchor = { anchor -> viewModel.navigateToSourceAnchor(anchor) },
+        onDismissSourceHighlight = { viewModel.dismissSourceHighlight() },
+        onReturnToPreviousPdfPosition = { viewModel.returnToPreviousPdfPosition() },
+        onAddAnnotation = { viewModel.addPdfAnnotation(it) },
+        onUpdateAnnotation = { viewModel.updatePdfAnnotation(it) },
+        onDeleteAnnotations = { viewModel.deletePdfAnnotations(it) },
+        onReplaceAnnotations = { oldList, newList -> viewModel.replacePdfAnnotations(oldList, newList) },
+        onClearPageAnnotations = { pageNum -> viewModel.clearPageAnnotations(pageNum) },
+        onUpdatePenToolSettings = { viewModel.updatePenToolSettings(it) },
+        onUpdateHandwritingSettings = { viewModel.updateHandwritingSettings(it) },
+        onUndoAnnotation = { viewModel.undoPdfAnnotation() },
+        onRedoAnnotation = { viewModel.redoPdfAnnotation() },
+        onRunSelectionAiAction = { action, selectedText, pageNum, surroundingText ->
+            viewModel.runDocumentSelectionAiAction(
+                action = action,
+                selectedText = selectedText,
+                pageNumber = pageNum,
+                surroundingPageText = surroundingText
+            )
+        },
+        onDismissSelectionAiResult = { viewModel.dismissSelectionAiPopup() },
+        onSaveExtractedSelectionNote = { docName, pageNum, text ->
+            viewModel.saveExtractedSelectionNote(
+                documentName = docName,
+                pageNumber = pageNum,
+                extractedText = text
+            )
+        },
+        onExportAnnotatedPdf = onExportAnnotatedPdf,
+        onRunPageOcr = { viewModel.runOcrOnCurrentPage() },
+        onSaveCustomPenPreset = { viewModel.saveCustomPenPreset(it) },
+        onDeleteCustomPenPreset = { viewModel.deleteCustomPenPreset(it) },
+        onToggleFavoritePenColor = { viewModel.toggleFavoritePenColor(it) },
+        onPdfPenFloatingCornerChanged = { viewModel.setPdfPenFloatingCorner(it) },
+        onPdfUndoRedoFloatingCornerChanged = { viewModel.setPdfUndoRedoFloatingCorner(it) },
+        onProgrammaticNavigationSettled = { token -> viewModel.onProgrammaticNavigationSettled(token) },
+        onLayoutResizeAnchorLock = { resizing -> viewModel.onLayoutResizeAnchorLock(resizing) },
+        onStylusWritingStateChanged = { writing -> viewModel.onStylusWritingStateChanged(writing) },
+        onAddPagesIncrementallyToKnowledgeBase = { docId, pages, generateExplanation ->
+            viewModel.addPagesIncrementallyToKnowledgeBase(docId, pages, generateExplanation)
+        }
+    )
+
+    val studyActions = com.example.ui.screens.workspace.WorkspaceStudyActions(
+        onSelectScopeFile = { viewModel.setScopeFileId(it) },
+        onToggleStudyTopicSelection = { viewModel.toggleStudyTopicSelection(it) },
+        onClearStudyTopicSelection = { viewModel.clearStudyTopicSelection() },
+        onSelectStudyMode = { viewModel.selectStudyMode(it) },
+        onGenerateStudyMode = { focus, count, forceRefresh -> viewModel.generateActiveStudyMode(focus, count, forceRefresh) },
+        onSubmitWhiteboardTurn = { idx, slide, input, isQ ->
+            viewModel.submitWhiteboardStudentTurn(idx, slide, input, isQ)
+        },
+        onConsumeLatestProfessorReplyEvent = { viewModel.consumeLatestProfessorReplyEvent() },
+        onBuildAutonomousSyllabus = { viewModel.buildFullCourseSyllabus() },
+        onRunRemainingOcr = { viewModel.runRemainingOcrForActiveSubject() },
+        onSelectAutonomousTopic = { viewModel.selectAutonomousTopic(it) },
+        onUpdateAutonomousTopicStatus = { id, status -> viewModel.updateAutonomousTopicStatus(id, status) },
+        onSelectAutonomousTeachingStyle = { viewModel.setAutonomousTeachingStyle(it) },
+        onRequestNextAutonomousTurn = { input, isInt -> viewModel.requestNextAutonomousTurn(input, isInt) },
+        onResumeFromInterrupt = { viewModel.resumeFromInterrupt() },
+        onConsumeAutonomousTurnEvent = { viewModel.consumeAutonomousTurnEvent() },
+        onTurnPresentationFinished = { viewModel.onAutonomousTurnPresentationFinished(it) },
+        onToggleAutonomousAutopilot = { viewModel.toggleAutonomousAutopilot() },
+        onToggleAutonomousVoiceAutoListen = { viewModel.toggleAutonomousVoiceAutoListen() },
+        onToggleAutonomousLessonPause = { viewModel.toggleAutonomousLessonPause() },
+        onConsumeAutoListenTrigger = { viewModel.consumeAutoListenTrigger() },
+        onListeningStateChanged = { viewModel.setAutonomousListeningState(it) },
+        onRetryScientificImage = { viewModel.retryScientificImage(it) },
+        onClearSmartboard = { viewModel.clearAutonomousSmartboard() },
+        onLoadSourcePageBitmap = { file, page -> viewModel.renderSourcePageSnapshot(file, page) },
+        onSynthesizeCloudSpeech = { text, lang -> viewModel.synthesizeProfessorCloudSpeech(text, lang) },
+        onSelectQuizAnswer = { qid, ans -> viewModel.setQuizAnswer(qid, ans) },
+        onSubmitQuiz = { viewModel.submitActiveQuiz() },
+        onResetQuiz = { viewModel.resetQuiz() },
+        onToggleFlashcardMastery = { card, m -> viewModel.toggleFlashcardMastery(card, m) },
+        classroomActions = memoizedClassroomActions
+    )
+
+    val tutorActions = com.example.ui.screens.workspace.WorkspaceTutorActions(
+        onSelectTutorStyle = { viewModel.setTutorTeachingStyle(it) },
+        onSendTutorQuestion = { viewModel.sendTutorQuestion(it) },
+        onRetryTutorQuestion = { viewModel.retryLastTutorQuestion() },
+        onClearTutorChat = { viewModel.clearSubjectChat() },
+        onSelectConversation = { viewModel.selectConversation(it) },
+        onNewConversation = { viewModel.startNewConversation() },
+        onRenameConversation = { id, title -> viewModel.renameConversation(id, title) },
+        onTogglePinConversation = { id, pinned -> viewModel.togglePinConversation(id, pinned) },
+        onDeleteConversation = { viewModel.deleteConversation(it) },
+        onLoadOlderMessages = { viewModel.loadOlderMessagesForActiveConversation() },
+        onSetSelectedSnippet = { viewModel.setSelectedSnippet(it) },
+        onCompareSelectedSnippet = { selectedText, fileName, pageNumber ->
+            viewModel.compareSelectedPdfSnippet(selectedText, fileName, pageNumber)
+        },
+        onSaveQaAsFlashcard = { qa ->
+            val cite = if (qa.sourceFileName.isNotBlank() && qa.sourcePage != null) {
+                "${qa.sourceFileName} (p.${qa.sourcePage})"
+            } else ""
+            viewModel.saveQaAsFlashcard(qa.question, qa.answer, cite)
+        }
+    )
+
+    val knowledgeActions = com.example.ui.screens.workspace.WorkspaceKnowledgeActions(
+        onBuildKnowledgeBase = { forceRefresh -> viewModel.buildSubjectKnowledgeBase(forceRefresh) },
+        onBuildOrResumeKnowledgeMap = { fileId, force ->
+            viewModel.buildOrResumeDocumentKnowledgeMap(pdfFileId = fileId, forceRebuild = force)
+        },
+        onCancelKnowledgeMapIndexing = { viewModel.cancelDocumentKnowledgeMapIndexing() },
+        onCancelTopicTeaching = { viewModel.cancelDeepTopicTeaching() },
+        onTeachTopicDeeply = { query, topicId, fileId, force ->
+            viewModel.teachTopicInExtremeDetail(
+                topicQuery = query,
+                topicId = topicId,
+                pdfFileId = fileId,
+                forceRegenerate = force
+            )
+        },
+        onTeachAllFileTopics = { fileId, force ->
+            viewModel.teachAllTopicsInFileDeeply(pdfFileId = fileId, forceRegenerate = force)
+        },
+        onGenerateOrOpenDocumentSummary = { fileId, force, reason ->
+            viewModel.generateOrOpenDocumentSummary(
+                pdfFileId = fileId,
+                forceRegenerate = force,
+                regenerationReason = reason
+            )
+        },
+        onExplainPageCompletely = { pageNum, fileId, force ->
+            viewModel.explainPageCompletely(
+                pageNumber = pageNum,
+                pdfFileId = fileId,
+                forceRegenerate = force
+            )
+        },
+        onOpenCachedExplanation = { viewModel.openCachedTopicExplanation(it) },
+        onDismissActiveExplanation = { viewModel.dismissActiveTopicExplanation() },
+        onToggleExternalKnowledge = { viewModel.setIncludeExternalKnowledge(it) },
+        onSelectExplanationVersion = { viewModel.selectExplanationVersion(it) },
+        onReexplainTopic = { query, topicId, fileId, reason ->
+            viewModel.teachTopicInExtremeDetail(
+                topicQuery = query,
+                topicId = topicId,
+                pdfFileId = fileId,
+                forceRegenerate = true,
+                regenerationReason = reason
+            )
+        },
+        deepTeachingReaderActions = memoizedDeepTeachingReaderActions
+    )
+
+    val chromeActions = com.example.ui.screens.workspace.WorkspaceChromeActions(
+        onBack = { viewModel.closeSubject() },
+        onToggleKeepScreenOn = { viewModel.toggleKeepScreenOn() },
+        onOpenAiEngineClick = onOpenAiEngineClick,
+        onDismissBanner = { viewModel.dismissBanner() },
+        onOpenTaskCenterClick = onOpenTaskCenterClick,
+        onUpdateGlobalAiMemory = { viewModel.updateGlobalAiMemory(it) },
+        onUpdateDocumentAiMemory = { instructions, enabled ->
+            viewModel.updateDocumentAiMemory(instructions, enabled)
+        },
+        onAddDocumentMemoryNote = { title, content, pageHint ->
+            viewModel.addDocumentMemoryNote(title, content, pageHint)
+        },
+        onDeleteDocumentMemoryNote = { noteId ->
+            viewModel.deleteDocumentMemoryNote(noteId)
+        },
+        onPersistSplitLayout = { mode, ratio ->
+            viewModel.updateWorkspaceSplitLayout(mode.name, ratio)
+        },
+        onOpenBatchedExamSheet = { viewModel.openBatchedExamSheet() },
+        onCloseBatchedExamSheet = { viewModel.closeBatchedExamSheet() },
+        onStartBatchedExam = { count ->
+            viewModel.startBatchedInteractiveExam(
+                subjectId = activeSubject.id,
+                requestedCount = count,
+                scopeFileId = workspace.scopeFileId
+            )
+        },
+        onGenerateNextExamBatch = { viewModel.generateNextExamBatch() },
+        onSelectBatchedExamAnswer = { idx, sel -> viewModel.selectBatchedExamAnswer(idx, sel) },
+        onToggleBatchedExamFlag = { idx -> viewModel.toggleBatchedExamFlag(idx) },
+        onNavigateBatchedExamIndex = { idx -> viewModel.navigateBatchedExamIndex(idx) },
+        onSubmitBatchedExam = { viewModel.submitBatchedExam() },
+        onRetestWeakBatchedExamTopics = { viewModel.retestWeakBatchedExamTopics() },
+        onResumeSavedBatchedExam = { examId -> viewModel.resumeSavedBatchedExam(examId) }
+    )
+
+    SubjectWorkspaceScreen(
+        data = data,
+        documentActions = documentActions,
+        studyActions = studyActions,
+        tutorActions = tutorActions,
+        knowledgeActions = knowledgeActions,
+        chromeActions = chromeActions
+    )
+}

@@ -168,3 +168,14 @@ val MaterialTheme.scholarColors: ScholarSemanticColors
     @Composable
     @ReadOnlyComposable
     get() = LocalScholarColors.current
+
+/**
+ * Semantic dark-board tokens for the Classroom Board workspace,
+ * aligned with the Midnight Navy × Calm Sky Blue identity.
+ */
+object ScholarClassroomPalette {
+    val statusInk = Color(0xFFE6EFFA)
+    val iconMuted = Color(0xFF9CC5F0)
+    val captionSurface = Color(0xFF10223A)
+    val captionInk = Color(0xFFEAF2FC)
+}

@@ -1369,7 +1369,7 @@ private fun LibraryDocumentGridCard(
 
                 // Kind badge pill
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RoundedCornerShape(ScholarRadius.xs),
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
                     modifier = Modifier
                         .align(Alignment.TopStart)
@@ -1378,16 +1378,16 @@ private fun LibraryDocumentGridCard(
                     Text(
                         text = kindBadge,
                         style = MaterialTheme.typography.labelSmall,
-                        fontSize = 9.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
 
                 // Page count badge
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RoundedCornerShape(ScholarRadius.xs),
                     color = Color.Black.copy(alpha = 0.58f),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -1396,9 +1396,9 @@ private fun LibraryDocumentGridCard(
                     Text(
                         text = "${doc.pageCount}p",
                         style = MaterialTheme.typography.labelSmall,
-                        fontSize = 9.sp,
+                        fontSize = 11.sp,
                         color = Color.White,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                     )
                 }
             }
@@ -1425,14 +1425,14 @@ private fun LibraryDocumentGridCard(
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            fontSize = 10.sp
+                            fontSize = 11.sp
                         )
                     }
                     Text(
                         text = dateStr,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 10.sp
+                        fontSize = 11.sp
                     )
                     if (!isTrashView && pipelineSnapshot != null) {
                         Spacer(Modifier.height(4.dp))
@@ -1670,7 +1670,7 @@ private fun DocumentHealthStatusBadge(
             Text(
                 text = snapshot.lifecycleStatus.label(isAr),
                 style = MaterialTheme.typography.labelSmall,
-                fontSize = 9.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = fg,
                 maxLines = 1,

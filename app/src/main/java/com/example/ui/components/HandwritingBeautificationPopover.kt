@@ -17,11 +17,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -31,6 +31,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -114,9 +115,7 @@ fun HandwritingBeautificationPopover(
                 }
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .testTag("beautify_popover_close")
+                    modifier = Modifier.testTag("beautify_popover_close")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
@@ -128,7 +127,7 @@ fun HandwritingBeautificationPopover(
 
             // Card 1: Master Switch
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(com.example.ui.theme.ScholarRadius.md),
                 color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -259,7 +258,7 @@ fun HandwritingBeautificationPopover(
                                                     text = if (isAr) preset.subtitleAr else preset.subtitleEn,
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    fontSize = 10.sp
+                                                    fontSize = 11.sp
                                                 )
                                             }
                                             if (selected) {
@@ -306,7 +305,7 @@ fun HandwritingBeautificationPopover(
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 10.sp
+                                    fontSize = 11.sp
                                 )
                             }
                             Spacer(Modifier.width(8.dp))
@@ -447,7 +446,7 @@ fun HandwritingBeautificationPopover(
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 10.sp
+                                fontSize = 11.sp
                             )
                         }
                         Spacer(Modifier.width(8.dp))
@@ -486,13 +485,15 @@ fun HandwritingBeautificationPopover(
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                                 Icon(
-                                    imageVector = Icons.Rounded.HelpOutline,
+                                    imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
                                     contentDescription = if (isAr) "شرح شدة التحسين" else "Snapping intensity help",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier
-                                        .size(16.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(com.example.ui.theme.ScholarRadius.xs))
                                         .clickable { showSnappingHelp = !showSnappingHelp }
+                                        .padding(4.dp)
+                                        .size(16.dp)
                                         .testTag("beautify_snapping_help_button")
                                 )
                             }

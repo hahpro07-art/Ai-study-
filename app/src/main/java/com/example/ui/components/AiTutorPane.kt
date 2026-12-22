@@ -1063,41 +1063,38 @@ private fun ConversationHistoryDialog(
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f)
                                         )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
                                             IconButton(
-                                                onClick = { onTogglePin(conv.id, !conv.isPinned) },
-                                                modifier = Modifier.size(32.dp)
+                                                onClick = { onTogglePin(conv.id, !conv.isPinned) }
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.PushPin,
                                                     contentDescription = if (isAr) "تثبيت" else "Pin",
                                                     tint = if (conv.isPinned) MaterialTheme.colorScheme.primary
                                                     else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(16.dp)
+                                                    modifier = Modifier.size(18.dp)
                                                 )
                                             }
                                             IconButton(
                                                 onClick = {
                                                     renameTarget = conv
                                                     renameInput = conv.title
-                                                },
-                                                modifier = Modifier.size(32.dp)
+                                                }
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Edit,
                                                     contentDescription = if (isAr) "إعادة تسمية" else "Rename",
-                                                    modifier = Modifier.size(16.dp)
+                                                    modifier = Modifier.size(18.dp)
                                                 )
                                             }
                                             IconButton(
-                                                onClick = { deleteTarget = conv },
-                                                modifier = Modifier.size(32.dp)
+                                                onClick = { deleteTarget = conv }
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Delete,
                                                     contentDescription = if (isAr) "حذف" else "Delete",
                                                     tint = MaterialTheme.colorScheme.error,
-                                                    modifier = Modifier.size(16.dp)
+                                                    modifier = Modifier.size(18.dp)
                                                 )
                                             }
                                         }

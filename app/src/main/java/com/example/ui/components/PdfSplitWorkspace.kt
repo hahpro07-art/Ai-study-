@@ -209,9 +209,7 @@ fun PdfSplitWorkspace(
                             if (kotlin.math.abs(splitRatio - 0.50f) > 0.02f) {
                                 IconButton(
                                     onClick = { onSplitRatioChange(0.50f) },
-                                    modifier = Modifier
-                                        .size(28.dp)
-                                        .testTag("split_ratio_reset_button")
+                                    modifier = Modifier.testTag("split_ratio_reset_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.FullscreenExit,
@@ -224,9 +222,7 @@ fun PdfSplitWorkspace(
                     } else {
                         IconButton(
                             onClick = { onSplitDisplayModeChange(WorkspaceSplitDisplayMode.SPLIT) },
-                            modifier = Modifier
-                                .size(28.dp)
-                                .testTag("split_quick_restore_icon_button")
+                            modifier = Modifier.testTag("split_quick_restore_icon_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.FullscreenExit,

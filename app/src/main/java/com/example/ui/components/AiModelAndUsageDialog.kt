@@ -99,7 +99,6 @@ import com.example.data.local.AiUsageLogEntity
 import com.example.domain.ai.TokenDiagnosticsAggregator
 import com.example.ui.theme.MidnightNavy
 import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.ScholarAmberLight
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSpacing
 import com.example.ui.theme.SuccessGreen
@@ -1063,7 +1062,7 @@ private fun UsageSummaryHeroCard(
                     Icon(
                         imageVector = Icons.Rounded.DataUsage,
                         contentDescription = null,
-                        tint = ScholarAmberLight,
+                        tint = MaterialTheme.scholarColors.skyOnDark,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
@@ -1074,13 +1073,13 @@ private fun UsageSummaryHeroCard(
                     )
                 }
                 Surface(
-                    color = ScholarAmberLight.copy(alpha = 0.20f),
-                    shape = RoundedCornerShape(10.dp)
+                    color = MaterialTheme.scholarColors.skyOnDark.copy(alpha = 0.20f),
+                    shape = RoundedCornerShape(ScholarRadius.sm)
                 ) {
                     Text(
                         text = selectedModel.shortLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = ScholarAmberLight,
+                        color = MaterialTheme.scholarColors.skyOnDark,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
@@ -1134,7 +1133,7 @@ private fun UsageSummaryHeroCard(
                     Text(
                         text = "${strings.aiOutputTokensLabel}: ${if (noMetadataYet) strings.aiMetadataUnavailable else usageStats.formatCompactTokens(usageStats.totalOutputTokens)}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = ScholarAmberLight
+                        color = MaterialTheme.scholarColors.skyOnDark
                     )
                 }
                 Row(
@@ -1149,13 +1148,13 @@ private fun UsageSummaryHeroCard(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .weight(inputRatio.coerceAtLeast(0.05f))
-                                .background(Color(0xFF64B5F6))
+                                .background(MaterialTheme.scholarColors.info)
                         )
                         Box(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .weight((1f - inputRatio).coerceAtLeast(0.05f))
-                                .background(ScholarAmberLight)
+                                .background(MaterialTheme.scholarColors.skyOnDark)
                         )
                     }
                 }
@@ -1164,7 +1163,7 @@ private fun UsageSummaryHeroCard(
             // Last Request Breakdown
             Surface(
                 color = Color.White.copy(alpha = 0.10f),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(ScholarRadius.md),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (usageStats.lastModelId.isNotBlank()) {
@@ -1190,7 +1189,7 @@ private fun UsageSummaryHeroCard(
                             Text(
                                 text = if (isArabic) "التوجيه الفعلي: $routeLabel" else "Executed route: $routeLabel",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                color = ScholarAmberLight,
+                                color = MaterialTheme.scholarColors.skyOnDark,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -1589,7 +1588,7 @@ private fun UsageStatTile(
             Text(
                 text = subValue,
                 style = MaterialTheme.typography.labelSmall,
-                color = ScholarAmberLight.copy(alpha = 0.90f),
+                color = MaterialTheme.scholarColors.skyOnDark.copy(alpha = 0.90f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

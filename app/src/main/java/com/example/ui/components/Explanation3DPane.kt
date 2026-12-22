@@ -425,7 +425,7 @@ fun Explanation3DSceneCard(
                     scene.fallback2DStrokes.filter { it.label.isNotBlank() }.forEach { st ->
                         Surface(
                             color = Color(0xCC0F172A),
-                            shape = RoundedCornerShape(7.dp),
+                            shape = RoundedCornerShape(com.example.ui.theme.ScholarRadius.xs),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
                             modifier = Modifier.offset {
                                 IntOffset(
@@ -437,7 +437,7 @@ fun Explanation3DSceneCard(
                             Text(
                                 text = st.label,
                                 color = Color.White,
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -452,7 +452,7 @@ fun Explanation3DSceneCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(340.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(com.example.ui.theme.ScholarRadius.lg))
                         .background(
                             Brush.radialGradient(
                                 colors = listOf(Color(0xFF132C3C), Color(0xFF0A1624), Color(0xFF050B14))
@@ -598,7 +598,7 @@ fun Explanation3DSceneCard(
                                 Text(
                                     text = proj.node.label,
                                     color = if (isSelected) Color(0xFF0F172A) else Color.White,
-                                    fontSize = 10.sp,
+                                    fontSize = 11.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -611,7 +611,7 @@ fun Explanation3DSceneCard(
                     // Top-Left Mode Hint Pill
                     Surface(
                         color = Color(0xAA0F172A),
-                        shape = RoundedCornerShape(999.dp),
+                        shape = RoundedCornerShape(com.example.ui.theme.ScholarRadius.pill),
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(10.dp)

@@ -1,0 +1,600 @@
+package com.example.ui.components.pdf
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Notes
+import androidx.compose.material.icons.rounded.StickyNote2
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardOptions
+import com.example.data.local.PdfPageEntity
+import com.example.domain.pdf.PdfPageAnnotation
+import com.example.domain.pdf.PdfPageRenderer
+import com.example.ui.components.PdfPageJumpParser
+import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.scholarColors
+import java.io.File
+import kotlin.math.roundToInt
+
+private enum class PageNavigatorTab {
+    THUMBNAILS,
+    ANNOTATIONS,
+    OUTLINE
+}
+
+/**
+ * On-demand PDF Page Navigator modal sheet providing real, live data only:
+ * 1. Thumbnails grid rendered via the existing [PdfPageRenderer] + page slider & jump box
+ * 2. Annotated pages & pinned sticky notes derived strictly from live [fileAnnotations]
+ * 3. Page text index derived strictly from [allDocumentPages] (shown only when extracted text exists)
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PdfPageNavigatorSheet(
+    documentName: String,
+    pdfFileId: String,
+    pdfLocalFile: File?,
+    pdfPageRenderer: PdfPageRenderer?,
+    currentPageNumber: Int,
+    totalPages: Int,
+    fileAnnotations: List<PdfPageAnnotation>,
+    allDocumentPages: List<PdfPageEntity>,
+    isAr: Boolean,
+    onJumpToPage: (Int) -> Unit,
+    onInvalidPageInput: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val safeTotal = totalPages.coerceAtLeast(1)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var activeTab by remember { mutableStateOf(PageNavigatorTab.THUMBNAILS) }
+    var sliderPage by remember(currentPageNumber) { mutableFloatStateOf(currentPageNumber.coerceIn(1, safeTotal).toFloat()) }
+    var pageInput by remember(currentPageNumber) { mutableStateOf(currentPageNumber.coerceIn(1, safeTotal).toString()) }
+
+    val annotationsByPage = remember(fileAnnotations) {
+        fileAnnotations.groupBy { it.pageNumber }.toSortedMap()
+    }
+    val textPages = remember(allDocumentPages) {
+        allDocumentPages
+            .filter { it.extractedText.isNotBlank() }
+            .sortedBy { it.pageNumber }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 600.dp)
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp)
+                .testTag("pdf_page_navigator_sheet"),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Sheet Title
+            Column {
+                Text(
+                    text = if (isAr) "التنقل بين الصفحات" else "Page Navigator",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = documentName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Direct Jump Slider + Numeric Input
+            Surface(
+                shape = RoundedCornerShape(ScholarRadius.md),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = pageInput,
+                            onValueChange = { raw ->
+                                pageInput = PdfPageJumpParser.filterDigits(raw)
+                                val parsed = pageInput.toIntOrNull()
+                                if (parsed != null && parsed in 1..safeTotal) {
+                                    sliderPage = parsed.toFloat()
+                                }
+                            },
+                            singleLine = true,
+                            label = { Text(if (isAr) "صفحة" else "Page") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier
+                                .width(92.dp)
+                                .testTag("pdf_nav_jump_input")
+                        )
+                        Button(
+                            onClick = {
+                                when (val res = PdfPageJumpParser.parse(pageInput, safeTotal)) {
+                                    is PdfPageJumpParser.Result.Jump -> {
+                                        onJumpToPage(res.page)
+                                        onDismiss()
+                                        if (res.wasClamped) {
+                                            onInvalidPageInput(
+                                                if (isAr) "تم الانتقال إلى آخر صفحة ($safeTotal)"
+                                                else "Clamped to last page ($safeTotal)"
+                                            )
+                                        }
+                                    }
+                                    PdfPageJumpParser.Result.Invalid -> {
+                                        onInvalidPageInput(
+                                            if (isAr) "أدخل رقم صفحة بين 1 و $safeTotal"
+                                            else "Enter a page between 1 and $safeTotal"
+                                        )
+                                    }
+                                }
+                            },
+                            shape = RoundedCornerShape(ScholarRadius.sm),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("pdf_nav_jump_confirm_button")
+                        ) {
+                            Text(if (isAr) "انتقال" else "Go")
+                        }
+                        Spacer(modifier = Modifier.weight(1f))
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(
+                                text = "${sliderPage.roundToInt()} / $safeTotal",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                    }
+
+                    if (safeTotal > 1) {
+                        Slider(
+                            value = sliderPage,
+                            onValueChange = {
+                                sliderPage = it
+                                pageInput = it.roundToInt().toString()
+                            },
+                            onValueChangeFinished = {
+                                val target = sliderPage.roundToInt().coerceIn(1, safeTotal)
+                                onJumpToPage(target)
+                            },
+                            valueRange = 1f..safeTotal.toFloat(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
+
+            // Segmented Tabs (hide Outline if no extracted text pages exist)
+            val tabs = buildList {
+                add(Triple(PageNavigatorTab.THUMBNAILS, if (isAr) "الصفحات" else "Pages", Icons.Rounded.GridView))
+                add(
+                    Triple(
+                        PageNavigatorTab.ANNOTATIONS,
+                        if (isAr) "الملاحظات (${annotationsByPage.size})" else "Marks (${annotationsByPage.size})",
+                        Icons.Rounded.Bookmark
+                    )
+                )
+                if (textPages.isNotEmpty()) {
+                    add(Triple(PageNavigatorTab.OUTLINE, if (isAr) "فهرس النص" else "Text Index", Icons.Rounded.Notes))
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(ScholarRadius.sm),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    tabs.forEach { (tab, label, icon) ->
+                        val selected = activeTab == tab
+                        Surface(
+                            shape = RoundedCornerShape(ScholarRadius.xs),
+                            color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(ScholarRadius.xs))
+                                .clickable { activeTab = tab }
+                                .testTag("pdf_nav_tab_${tab.name.lowercase()}")
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = null,
+                                    tint = if (selected) MaterialTheme.colorScheme.onPrimary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.scholarColors.hairlineBorder)
+
+            when (activeTab) {
+                PageNavigatorTab.THUMBNAILS -> {
+                    val gridState = rememberLazyGridState(
+                        initialFirstVisibleItemIndex = (currentPageNumber - 1).coerceIn(0, safeTotal - 1)
+                    )
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Adaptive(minSize = 86.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        items(count = safeTotal, key = { idx -> "${pdfFileId}_thumb_${idx + 1}" }) { idx ->
+                            val pageNum = idx + 1
+                            val isCurrent = pageNum == currentPageNumber
+                            val marksCount = annotationsByPage[pageNum]?.size ?: 0
+                            PdfPageThumbnailTile(
+                                pageNumber = pageNum,
+                                isCurrent = isCurrent,
+                                marksCount = marksCount,
+                                pdfLocalFile = pdfLocalFile,
+                                pdfPageRenderer = pdfPageRenderer,
+                                onClick = {
+                                    onJumpToPage(pageNum)
+                                    onDismiss()
+                                }
+                            )
+                        }
+                    }
+                }
+
+                PageNavigatorTab.ANNOTATIONS -> {
+                    if (annotationsByPage.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (isAr) {
+                                    "لا توجد ملاحظات أو تظليلات محفوظة بعد. استخدم القلم أو التحديد لإضافة علاماتك."
+                                } else {
+                                    "No annotations or sticky notes saved yet. Use the pen or text selection to mark pages."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(bottom = 16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        ) {
+                            items(
+                                items = annotationsByPage.entries.toList(),
+                                key = { (page, _) -> "marks_page_$page" }
+                            ) { (page, anns) ->
+                                val stickyNote = anns.firstOrNull { it.isStickyNote || it.textOverlay.isNotBlank() }
+                                Surface(
+                                    shape = RoundedCornerShape(ScholarRadius.md),
+                                    color = if (page == currentPageNumber) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(ScholarRadius.md))
+                                        .clickable {
+                                            onJumpToPage(page)
+                                            onDismiss()
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (stickyNote != null) Icons.Rounded.StickyNote2 else Icons.Rounded.Bookmark,
+                                            contentDescription = null,
+                                            tint = if (stickyNote != null) MaterialTheme.scholarColors.warning
+                                            else MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (isAr) "الصفحة $page (${anns.size} علامة)" else "Page $page (${anns.size} mark${if (anns.size == 1) "" else "s"})",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            val preview = stickyNote?.noteTitle?.takeIf { it.isNotBlank() }
+                                                ?: stickyNote?.textOverlay?.takeIf { it.isNotBlank() }
+                                                ?: anns.firstOrNull { it.anchoredText.isNotBlank() }?.anchoredText
+                                            if (!preview.isNullOrBlank()) {
+                                                Text(
+                                                    text = preview,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                PageNavigatorTab.OUTLINE -> {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        items(
+                            items = textPages,
+                            key = { "outline_page_${it.pageNumber}" }
+                        ) { pageEntity ->
+                            val firstLine = remember(pageEntity.extractedText) {
+                                pageEntity.extractedText.lineSequence()
+                                    .map { it.trim() }
+                                    .firstOrNull { it.isNotEmpty() }
+                                    .orEmpty()
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(ScholarRadius.md),
+                                color = if (pageEntity.pageNumber == currentPageNumber) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(ScholarRadius.md))
+                                    .clickable {
+                                        onJumpToPage(pageEntity.pageNumber)
+                                        onDismiss()
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(ScholarRadius.xs),
+                                        color = MaterialTheme.colorScheme.secondaryContainer
+                                    ) {
+                                        Text(
+                                            text = pageEntity.pageNumber.toString(),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = firstLine.ifBlank {
+                                            if (isAr) "صفحة ${pageEntity.pageNumber}" else "Page ${pageEntity.pageNumber}"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PdfPageThumbnailTile(
+    pageNumber: Int,
+    isCurrent: Boolean,
+    marksCount: Int,
+    pdfLocalFile: File?,
+    pdfPageRenderer: PdfPageRenderer?,
+    onClick: () -> Unit
+) {
+    val thumbBitmap by produceState<Bitmap?>(
+        initialValue = pdfLocalFile?.takeIf { it.exists() }?.let { file ->
+            pdfPageRenderer?.getCachedPageBitmap(file, pageNumber, 220, 1.0f)
+        },
+        pdfLocalFile?.absolutePath,
+        pageNumber
+    ) {
+        val file = pdfLocalFile
+        val renderer = pdfPageRenderer
+        if (file != null && renderer != null && file.exists()) {
+            val rendered = renderer.renderPageToBitmap(
+                file = file,
+                pageNumber = pageNumber,
+                maxDimension = 220,
+                zoomScale = 1.0f
+            )
+            if (rendered != null && !rendered.isRecycled) {
+                value = rendered
+            }
+        }
+    }
+
+    LaunchedEffect(thumbBitmap) { /* keep reactive */ }
+
+    Surface(
+        shape = RoundedCornerShape(ScholarRadius.sm),
+        color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = if (isCurrent) 2.dp else 0.75.dp,
+            color = if (isCurrent) MaterialTheme.colorScheme.primary
+            else MaterialTheme.scholarColors.hairlineBorder
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(ScholarRadius.sm))
+            .clickable(onClick = onClick)
+            .testTag("pdf_thumbnail_$pageNumber")
+    ) {
+        Column(
+            modifier = Modifier.padding(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.707f)
+                    .clip(RoundedCornerShape(ScholarRadius.xs))
+                    .background(Color.White),
+                contentAlignment = Alignment.Center
+            ) {
+                val bmp = thumbBitmap?.takeIf { !it.isRecycled }
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "Page $pageNumber thumbnail",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                }
+
+                if (marksCount > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(ScholarRadius.pill),
+                        color = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(3.dp)
+                    ) {
+                        Text(
+                            text = marksCount.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSecondary,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = pageNumber.toString(),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                color = if (isCurrent) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}

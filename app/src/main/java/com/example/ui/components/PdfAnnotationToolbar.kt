@@ -270,10 +270,10 @@ fun PdfAnnotationToolbar(
                                     Text(
                                         text = "ON",
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontSize = 8.sp,
+                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = MaterialTheme.colorScheme.onTertiary,
-                                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 0.5.dp)
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                     )
                                 }
                             }
@@ -407,7 +407,7 @@ fun PdfAnnotationToolbar(
                                         MarkupSubTool.TEXT_STRIKETHROUGH -> Icons.Default.FormatStrikethrough
                                         MarkupSubTool.STICKY_NOTE -> Icons.Default.StickyNote2
                                     },
-                                    contentDescription = subTool.titleAr,
+                                    contentDescription = if (language == AppLanguage.AR) subTool.titleAr else subTool.titleEn,
                                     modifier = Modifier.size(15.dp)
                                 )
                             },
@@ -422,13 +422,11 @@ fun PdfAnnotationToolbar(
                 IconButton(
                     onClick = onUndo,
                     enabled = canUndo,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .testTag("pdf_annotation_undo")
+                    modifier = Modifier.testTag("pdf_annotation_undo")
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Undo,
-                        contentDescription = "تراجع (Undo)",
+                        contentDescription = if (language == AppLanguage.AR) "تراجع" else "Undo",
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -436,13 +434,11 @@ fun PdfAnnotationToolbar(
                 IconButton(
                     onClick = onRedo,
                     enabled = canRedo,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .testTag("pdf_annotation_redo")
+                    modifier = Modifier.testTag("pdf_annotation_redo")
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Redo,
-                        contentDescription = "إعادة (Redo)",
+                        contentDescription = if (language == AppLanguage.AR) "إعادة" else "Redo",
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -455,9 +451,7 @@ fun PdfAnnotationToolbar(
                             setBeautifyExpanded(false)
                             onAddTextNote()
                         },
-                        modifier = Modifier
-                            .size(34.dp)
-                            .testTag("pdf_add_text_note_button")
+                        modifier = Modifier.testTag("pdf_add_text_note_button")
                     ) {
                         Icon(
                             imageVector = Icons.Default.StickyNote2,
@@ -471,13 +465,11 @@ fun PdfAnnotationToolbar(
                 // Tool Settings & Live Smoothing Popover Toggle
                 IconButton(
                     onClick = { setSettingsExpanded(!isSettingsExpanded) },
-                    modifier = Modifier
-                        .size(34.dp)
-                        .testTag("pdf_tool_settings_toggle")
+                    modifier = Modifier.testTag("pdf_tool_settings_toggle")
                 ) {
                     Icon(
                         imageVector = Icons.Default.Tune,
-                        contentDescription = "إعدادات القلم والتنعيم",
+                        contentDescription = if (language == AppLanguage.AR) "إعدادات القلم والتنعيم" else "Pen & smoothing settings",
                         tint = if (isSettingsExpanded) {
                             MaterialTheme.colorScheme.primary
                         } else {
@@ -493,13 +485,11 @@ fun PdfAnnotationToolbar(
                         setSettingsExpanded(false)
                         onOpenStylusSettings()
                     },
-                    modifier = Modifier
-                        .size(34.dp)
-                        .testTag("pdf_open_stylus_settings_button")
+                    modifier = Modifier.testTag("pdf_open_stylus_settings_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.Gesture,
-                        contentDescription = "إعدادات الستيلس (Stylus Settings)",
+                        contentDescription = if (language == AppLanguage.AR) "إعدادات الستيلس" else "Stylus Settings",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -514,15 +504,13 @@ fun PdfAnnotationToolbar(
                             setBeautifyExpanded(false)
                             onMinimizeToolbar()
                         },
-                        modifier = Modifier
-                            .size(32.dp)
-                            .testTag("pdf_toolbar_minimize_button")
+                        modifier = Modifier.testTag("pdf_toolbar_minimize_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CloseFullscreen,
                             contentDescription = if (language == AppLanguage.AR) "تصغير شريط الأدوات" else "Minimize toolbar",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -533,17 +521,18 @@ fun PdfAnnotationToolbar(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(com.example.ui.theme.ScholarRadius.sm))
                         .background(MaterialTheme.colorScheme.secondaryContainer)
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    val isAr = language == AppLanguage.AR
                     Text(
                         text = if (hasActiveLassoSelection) {
-                            "اسحب للتحريك أو من الزاوية لتغيير الحجم"
+                            if (isAr) "اسحب للتحريك أو من الزاوية لتغيير الحجم" else "Drag to move or pull corner to resize"
                         } else {
-                            "جاهز للصق النسخة في الصفحة الحالية"
+                            if (isAr) "جاهز للصق النسخة في الصفحة الحالية" else "Ready to paste copy on current page"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -560,11 +549,11 @@ fun PdfAnnotationToolbar(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.ContentCopy,
-                                    contentDescription = "نسخ",
+                                    contentDescription = if (isAr) "نسخ" else "Copy",
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(Modifier.width(3.dp))
-                                Text("نسخ", fontSize = 11.sp)
+                                Text(if (isAr) "نسخ" else "Copy", fontSize = 11.sp)
                             }
                         }
                         if (hasLassoClipboard) {
@@ -574,11 +563,11 @@ fun PdfAnnotationToolbar(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.ContentPaste,
-                                    contentDescription = "لصق",
+                                    contentDescription = if (isAr) "لصق" else "Paste",
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Spacer(Modifier.width(3.dp))
-                                Text("لصق", fontSize = 11.sp)
+                                Text(if (isAr) "لصق" else "Paste", fontSize = 11.sp)
                             }
                         }
                         if (hasActiveLassoSelection) {
@@ -586,13 +575,13 @@ fun PdfAnnotationToolbar(
                                 onClick = onDeleteLassoSelection,
                                 modifier = Modifier.testTag("pdf_lasso_delete_button")
                             ) {
-                                Text("حذف", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                                Text(if (isAr) "حذف" else "Delete", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
                             }
                             TextButton(
                                 onClick = onClearLassoSelection,
                                 modifier = Modifier.testTag("pdf_lasso_clear_button")
                             ) {
-                                Text("إلغاء", fontSize = 11.sp)
+                                Text(if (isAr) "إلغاء" else "Cancel", fontSize = 11.sp)
                             }
                         }
                     }

@@ -779,15 +779,18 @@ fun PdfSelectionAiResultCard(
                     )
                 }
                 IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(32.dp)
+                    onClick = onDismiss
                 ) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", modifier = Modifier.size(16.dp))
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = if (isAr) "إغلاق" else "Close",
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
 
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(com.example.ui.theme.ScholarRadius.sm),
                 color = MaterialTheme.colorScheme.surfaceContainerLow
             ) {
                 Text(

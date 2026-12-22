@@ -152,8 +152,6 @@ fun HomeDashboardScreen(
     onToggleLanguage: () -> Unit,
     isSignedIn: Boolean,
     onOpenAccountClick: () -> Unit,
-    isMaterialsOnlyMode: Boolean = false,
-    showTopBar: Boolean = true,
     dueFlashcardsCount: Int = 0,
     weakTopicsCount: Int = 0,
     onQuickSnapSolve: () -> Unit = {},
@@ -252,46 +250,31 @@ fun HomeDashboardScreen(
                             .weight(if (isTablet) 2.4f else 1f)
                             .fillMaxHeight()
                     ) {
-                        if (!isMaterialsOnlyMode) {
-                            // 1. Compact Studio Status & Quick-Resume Header (No duplicate buttons here)
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                val lastStudied = remember(subjects) {
-                                    subjects.firstOrNull { it.lastFileName.isNotBlank() && it.lastPageRead > 0 }
-                                        ?: subjects.firstOrNull()
-                                }
-                                ScholarStudioHeroCard(
-                                    strings = strings,
-                                    language = language,
-                                    subjectCount = subjects.size,
-                                    totalFiles = totalFiles,
-                                    overallProgress = avgProgress,
-                                    lastStudiedSubject = lastStudied,
-                                    onResumeSubject = onOpenSubject
-                                )
+                        // 1. Compact Studio Status & Quick-Resume Header (No duplicate buttons here)
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            val lastStudied = remember(subjects) {
+                                subjects.firstOrNull { it.lastFileName.isNotBlank() && it.lastPageRead > 0 }
+                                    ?: subjects.firstOrNull()
                             }
+                            ScholarStudioHeroCard(
+                                strings = strings,
+                                language = language,
+                                subjectCount = subjects.size,
+                                totalFiles = totalFiles,
+                                overallProgress = avgProgress,
+                                lastStudiedSubject = lastStudied,
+                                onResumeSubject = onOpenSubject
+                            )
+                        }
 
-                            // 2. SM-2 Spaced Repetition & Weak Topics Learning Pulse (only when actionable)
-                            if (dueFlashcardsCount > 0 || weakTopicsCount > 0) {
-                                item(span = { GridItemSpan(maxLineSpan) }) {
-                                    LearningPulseCard(
-                                        strings = strings,
-                                        dueFlashcardsCount = dueFlashcardsCount,
-                                        weakTopicsCount = weakTopicsCount,
-                                        onOpenStudyTools = onQuickExamLab
-                                    )
-                                }
-                            }
-                        } else {
-                            // Materials Library Architectural Masthead
+                        // 2. SM-2 Spaced Repetition & Weak Topics Learning Pulse (only when actionable)
+                        if (dueFlashcardsCount > 0 || weakTopicsCount > 0) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
-                                MaterialsLibraryHeaderCard(
+                                LearningPulseCard(
                                     strings = strings,
-                                    language = language,
-                                    subjectCount = subjects.size,
-                                    totalFiles = totalFiles,
-                                    hasSubjects = subjects.isNotEmpty(),
-                                    onAddSubjectClick = onAddSubjectClick,
-                                    onUploadMaterialsClick = onAddPdfsToExistingClick
+                                    dueFlashcardsCount = dueFlashcardsCount,
+                                    weakTopicsCount = weakTopicsCount,
+                                    onOpenStudyTools = onQuickExamLab
                                 )
                             }
                         }
@@ -326,28 +309,6 @@ fun HomeDashboardScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        if (isMaterialsOnlyMode && subjects.isNotEmpty()) {
-                                            FilledTonalButton(
-                                                onClick = onAddPdfsToExistingClick,
-                                                shape = RoundedCornerShape(ScholarRadius.sm),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                                modifier = Modifier
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("add_pdfs_to_existing_button")
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.UploadFile,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Spacer(Modifier.width(5.dp))
-                                                Text(
-                                                    text = if (isAr) "رفع PDF" else "Add PDF",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                            }
-                                        }
                                         Button(
                                             onClick = onAddSubjectClick,
                                             shape = RoundedCornerShape(ScholarRadius.sm),
@@ -539,7 +500,7 @@ fun HomeDashboardScreen(
                         }
 
                         // 6. On Phones/Compact screens, show Recent Activity as a clean collapsible drawer card
-                        if (!isTablet && !isMaterialsOnlyMode && activities.isNotEmpty()) {
+                        if (!isTablet && activities.isNotEmpty()) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 Spacer(Modifier.height(ScholarSpacing.xs))
                                 RecentActivitySection(
@@ -554,7 +515,7 @@ fun HomeDashboardScreen(
                     }
 
                     // Tablet Supporting Pane: Recent Activity Feed
-                    if (isTablet && !isMaterialsOnlyMode) {
+                    if (isTablet) {
                         VerticalDivider(
                             thickness = 1.dp,
                             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
@@ -607,82 +568,7 @@ fun HomeDashboardScreen(
         }
     }
 
-    if (showTopBar) {
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            ScholarAtelierMonogram(size = 36.dp)
-                            Column {
-                                Text(
-                                    text = strings.appTitle,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = strings.appSubtitle,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    },
-                    actions = {
-                        GeminiModelUsageChip(
-                            selectedModel = selectedModel,
-                            usageStats = aiUsageStats,
-                            onClick = onOpenAiEngineClick,
-                            modifier = Modifier.padding(end = 4.dp)
-                        )
-                        TextButton(
-                            onClick = onToggleLanguage,
-                            modifier = Modifier.testTag("dashboard_language_toggle")
-                        ) {
-                            Icon(Icons.Rounded.Language, contentDescription = strings.toggleLanguage, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(strings.toggleLanguage, style = MaterialTheme.typography.labelMedium)
-                        }
-                        IconButton(
-                            onClick = onToggleTheme,
-                            modifier = Modifier.testTag("dashboard_theme_toggle")
-                        ) {
-                            Icon(
-                                imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                contentDescription = strings.toggleTheme
-                            )
-                        }
-                        IconButton(
-                            onClick = onOpenAccountClick,
-                            modifier = Modifier.testTag("dashboard_account_button")
-                        ) {
-                            Icon(
-                                imageVector = if (isSignedIn) Icons.Rounded.CloudDone else Icons.Rounded.AccountCircle,
-                                contentDescription = if (isSignedIn) strings.signOut else strings.signInWithGoogle,
-                                tint = if (isSignedIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    )
-                )
-            }
-        ) { innerPadding ->
-            dashboardBody(
-                Modifier
-                    .padding(innerPadding)
-                    .navigationBarsPadding()
-            )
-        }
-    } else {
-        dashboardBody(Modifier)
-    }
+    dashboardBody(Modifier)
 
     subjectToDelete?.let { subj ->
         AlertDialog(
@@ -1342,66 +1228,6 @@ private fun LearningPulseCard(
                     .testTag("pulse_open_tools_button")
             ) {
                 Text(strings.navTools, style = MaterialTheme.typography.labelLarge)
-            }
-        }
-    }
-}
-
-@Composable
-private fun MaterialsLibraryHeaderCard(
-    strings: StudyStrings,
-    language: AppLanguage,
-    subjectCount: Int,
-    totalFiles: Int,
-    hasSubjects: Boolean,
-    onAddSubjectClick: () -> Unit,
-    onUploadMaterialsClick: () -> Unit
-) {
-    val semantic = MaterialTheme.scholarColors
-    val isAr = language == AppLanguage.AR
-
-    ScholarArchitecturalMasthead(
-        eyebrow = if (isAr) "أرشيف المقررات • ARCHIVE" else "COURSE ARCHIVE • FOLIO VAULT",
-        title = strings.navMaterials,
-        subtitle = "${strings.subjects}: $subjectCount  •  ${strings.filesCount(totalFiles)}  •  PDF, DOCX, PPTX, TXT",
-        backgroundArtRes = R.drawable.img_atelier_hero_banner_1796856357139
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
-        ) {
-            Button(
-                onClick = onAddSubjectClick,
-                shape = RoundedCornerShape(ScholarRadius.sm),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = semantic.brassOnDark,
-                    contentColor = semantic.obsidianSurface
-                ),
-                modifier = Modifier
-                    .height(ScholarSizes.buttonHeight)
-                    .testTag("materials_add_subject_button")
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(strings.addSubject, fontWeight = FontWeight.Bold)
-            }
-            if (hasSubjects) {
-                OutlinedButton(
-                    onClick = onUploadMaterialsClick,
-                    shape = RoundedCornerShape(ScholarRadius.sm),
-                    border = BorderStroke(1.dp, semantic.onObsidian.copy(alpha = 0.35f)),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        containerColor = semantic.obsidianSurfaceElevated.copy(alpha = 0.55f),
-                        contentColor = semantic.onObsidian
-                    ),
-                    modifier = Modifier
-                        .height(ScholarSizes.buttonHeight)
-                        .testTag("materials_upload_files_button")
-                ) {
-                    Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(strings.uploadMaterials)
-                }
             }
         }
     }
