@@ -414,21 +414,6 @@ internal fun PdfContinuousPageSurface(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-
-            // Subtle corner page tag
-            Surface(
-                shape = RoundedCornerShape(bottomStart = ScholarRadius.xs),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.58f),
-                modifier = Modifier.align(Alignment.TopEnd)
-            ) {
-                Text(
-                    text = "$pageNumber / $totalPages",
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                )
-            }
         }
     }
 }

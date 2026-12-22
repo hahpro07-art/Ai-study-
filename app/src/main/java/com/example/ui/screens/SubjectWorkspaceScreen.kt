@@ -1,6 +1,13 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -12,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -61,8 +70,8 @@ import com.example.ui.screens.workspace.WorkspaceFilesBottomSheet
 import com.example.ui.screens.workspace.WorkspaceFilesSidebar
 import com.example.ui.screens.workspace.WorkspaceKnowledgeActions
 import com.example.ui.screens.workspace.WorkspaceModalHost
+import com.example.ui.screens.workspace.WorkspacePhoneAssistantHeader
 import com.example.ui.screens.workspace.WorkspaceStudyActions
-import com.example.ui.screens.workspace.WorkspaceTopBar
 import com.example.ui.screens.workspace.WorkspaceTutorActions
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.scholarColors
@@ -127,10 +136,10 @@ fun SubjectWorkspaceScreen(
     }
 
     BackHandler {
-        if (isPdfFullscreen) {
-            isPdfFullscreen = false
-        } else {
-            chromeActions.onBack()
+        when {
+            showFilesDrawer -> showFilesDrawer = false
+            isPdfFullscreen -> isPdfFullscreen = false
+            else -> chromeActions.onBack()
         }
     }
 
@@ -304,6 +313,21 @@ fun SubjectWorkspaceScreen(
                     documentActions.onAddPagesIncrementallyToKnowledgeBase(fid, pages, generateExplanation)
                 }
             },
+            subjectTitle = data.subject.title,
+            workspaceFiles = data.pdfFiles,
+            onBack = chromeActions.onBack,
+            onSelectWorkspaceFile = { fileId -> documentActions.onSelectPdf(fileId, null) },
+            onToggleFilesDrawer = { showFilesDrawer = !showFilesDrawer },
+            onCreateQuickNote = documentActions.onCreateQuickNote,
+            onOpenWhiteboardCreator = { showWhiteboardDialog = true },
+            onOpenNotebookCreator = { showNotebookDialog = true },
+            onImportImages = documentActions.onImportImages,
+            onImportPdfOnly = documentActions.onImportPdfOnly,
+            onImportOfficeOrEpub = documentActions.onImportOfficeOrEpub,
+            showWorkspaceSplitControls = true,
+            splitDisplayMode = splitDisplayMode,
+            splitRatio = splitRatio,
+            onSelectSplitMode = updateSplitMode,
             modifier = panelModifier
         )
     }
@@ -526,40 +550,11 @@ fun SubjectWorkspaceScreen(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWideWorkspace = maxWidth >= 720.dp || maxWidth > maxHeight
 
-        Column(modifier = Modifier.fillMaxSize()) {
-            if (!isPdfFullscreen) {
-                WorkspaceTopBar(
-                    subjectTitle = data.subject.title,
-                    pdfFiles = data.pdfFiles,
-                    selectedPdf = selectedPdf,
-                    currentPageNumber = workspace.currentPageNumber,
-                    language = language,
-                    isWideWorkspace = isWideWorkspace,
-                    showFilesDrawer = showFilesDrawer,
-                    keepScreenOn = data.keepScreenOn,
-                    hasActiveAiMemory = hasActiveAiMemory,
-                    selectedModel = data.selectedModel,
-                    aiUsageStats = data.aiUsageStats,
-                    backgroundTasks = data.backgroundTasks,
-                    splitDisplayMode = splitDisplayMode,
-                    splitRatio = splitRatio,
-                    onBack = chromeActions.onBack,
-                    onToggleFilesDrawer = { showFilesDrawer = !showFilesDrawer },
-                    onSelectFile = { fileId -> documentActions.onSelectPdf(fileId, null) },
-                    onOpenTaskCenter = chromeActions.onOpenTaskCenterClick,
-                    onCreateQuickNote = documentActions.onCreateQuickNote,
-                    onOpenWhiteboardCreator = { showWhiteboardDialog = true },
-                    onOpenNotebookCreator = { showNotebookDialog = true },
-                    onImportImages = documentActions.onImportImages,
-                    onImportPdfOnly = documentActions.onImportPdfOnly,
-                    onImportOfficeOrEpub = documentActions.onImportOfficeOrEpub,
-                    onToggleKeepScreenOn = chromeActions.onToggleKeepScreenOn,
-                    onSelectSplitMode = updateSplitMode,
-                    onOpenBatchedExam = chromeActions.onOpenBatchedExamSheet,
-                    onOpenAiMemory = { showAiMemoryDialog = true },
-                    onOpenAiEngine = chromeActions.onOpenAiEngineClick
-                )
-            }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+        ) {
 
             if (!data.isOnline) {
                 Surface(
@@ -618,38 +613,13 @@ fun SubjectWorkspaceScreen(
                 }
 
                 isWideWorkspace -> {
-                    Row(
+                    Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
                             .navigationBarsPadding()
-                            .padding(horizontal = 6.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
                     ) {
-                        if (showFilesDrawer) {
-                            WorkspaceFilesSidebar(
-                                strings = strings,
-                                language = language,
-                                pdfFiles = data.pdfFiles,
-                                selectedFileId = selectedPdf?.id,
-                                knowledgeBase = knowledgeBase,
-                                onSelectPdf = { documentActions.onSelectPdf(it.id, null) },
-                                onImportClick = documentActions.onUploadPdfs,
-                                onRenamePdf = { pdfToRename = it },
-                                onReplacePdf = documentActions.onReplacePdf,
-                                onReorderPdf = documentActions.onReorderPdf,
-                                onDeletePdf = documentActions.onDeletePdf,
-                                onJumpToUnit = { fileName, page ->
-                                    navigateToSourceAnchor(
-                                        PdfSourceAnchor(documentName = fileName, pageNumber = page)
-                                    )
-                                },
-                                modifier = Modifier
-                                    .width(248.dp)
-                                    .fillMaxHeight()
-                            )
-                        }
-
                         PdfSplitWorkspace(
                             splitDisplayMode = splitDisplayMode,
                             splitRatio = splitRatio,
@@ -661,14 +631,37 @@ fun SubjectWorkspaceScreen(
                                 Surface(
                                     color = MaterialTheme.colorScheme.background,
                                     shape = RoundedCornerShape(ScholarRadius.md),
-                                    border = studioHairlineBorder(),
+                                    border = studioHairlineBorder(0.45f),
                                     modifier = aiModifier
                                 ) {
                                     Column(modifier = Modifier.fillMaxSize()) {
                                         WorkspaceAssistantTabs(
                                             activeDestination = assistantTab,
                                             strings = strings,
-                                            onSelectDestination = { assistantTab = it }
+                                            onSelectDestination = { assistantTab = it },
+                                            language = language,
+                                            backgroundTasks = data.backgroundTasks,
+                                            showBackAndFilesControls = splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_AI,
+                                            keepScreenOn = data.keepScreenOn,
+                                            hasActiveAiMemory = hasActiveAiMemory,
+                                            selectedModel = data.selectedModel,
+                                            aiUsageStats = data.aiUsageStats,
+                                            splitDisplayMode = splitDisplayMode,
+                                            splitRatio = splitRatio,
+                                            onBack = chromeActions.onBack,
+                                            onToggleFilesDrawer = { showFilesDrawer = !showFilesDrawer },
+                                            onOpenTaskCenter = chromeActions.onOpenTaskCenterClick,
+                                            onCreateQuickNote = documentActions.onCreateQuickNote,
+                                            onOpenWhiteboardCreator = { showWhiteboardDialog = true },
+                                            onOpenNotebookCreator = { showNotebookDialog = true },
+                                            onImportImages = documentActions.onImportImages,
+                                            onImportPdfOnly = documentActions.onImportPdfOnly,
+                                            onImportOfficeOrEpub = documentActions.onImportOfficeOrEpub,
+                                            onToggleKeepScreenOn = chromeActions.onToggleKeepScreenOn,
+                                            onSelectSplitMode = updateSplitMode,
+                                            onOpenBatchedExam = chromeActions.onOpenBatchedExamSheet,
+                                            onOpenAiMemory = { showAiMemoryDialog = true },
+                                            onOpenAiEngine = chromeActions.onOpenAiEngineClick
                                         )
                                         Box(modifier = Modifier.weight(1f)) {
                                             assistantContent(assistantTab, Modifier.fillMaxSize())
@@ -681,10 +674,62 @@ fun SubjectWorkspaceScreen(
                                 isSplitResizing = resizing
                                 documentActions.onLayoutResizeAnchorLock(resizing)
                             },
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
+                            modifier = Modifier.fillMaxSize()
                         )
+
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showFilesDrawer,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = 0.28f))
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) { showFilesDrawer = false }
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(ScholarRadius.md),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shadowElevation = 8.dp,
+                                    border = BorderStroke(0.75.dp, MaterialTheme.scholarColors.hairlineBorder),
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .width(284.dp)
+                                        .fillMaxHeight()
+                                        .padding(4.dp)
+                                ) {
+                                    WorkspaceFilesSidebar(
+                                        strings = strings,
+                                        language = language,
+                                        pdfFiles = data.pdfFiles,
+                                        selectedFileId = selectedPdf?.id,
+                                        knowledgeBase = knowledgeBase,
+                                        onSelectPdf = {
+                                            documentActions.onSelectPdf(it.id, null)
+                                            showFilesDrawer = false
+                                        },
+                                        onImportClick = documentActions.onUploadPdfs,
+                                        onRenamePdf = { pdfToRename = it },
+                                        onReplacePdf = documentActions.onReplacePdf,
+                                        onReorderPdf = documentActions.onReorderPdf,
+                                        onDeletePdf = documentActions.onDeletePdf,
+                                        onJumpToUnit = { fileName, page ->
+                                            showFilesDrawer = false
+                                            navigateToSourceAnchor(
+                                                PdfSourceAnchor(documentName = fileName, pageNumber = page)
+                                            )
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -704,10 +749,38 @@ fun SubjectWorkspaceScreen(
                             Surface(
                                 color = MaterialTheme.colorScheme.background,
                                 shape = RoundedCornerShape(ScholarRadius.md),
-                                border = studioHairlineBorder(0.6f),
+                                border = studioHairlineBorder(0.5f),
                                 modifier = Modifier.fillMaxSize()
                             ) {
-                                assistantContent(phoneDestination, Modifier.fillMaxSize())
+                                Column(modifier = Modifier.fillMaxSize()) {
+                                    WorkspacePhoneAssistantHeader(
+                                        subjectTitle = data.subject.title,
+                                        selectedPdf = selectedPdf,
+                                        pdfFiles = data.pdfFiles,
+                                        language = language,
+                                        keepScreenOn = data.keepScreenOn,
+                                        hasActiveAiMemory = hasActiveAiMemory,
+                                        selectedModel = data.selectedModel,
+                                        aiUsageStats = data.aiUsageStats,
+                                        backgroundTasks = data.backgroundTasks,
+                                        onBack = chromeActions.onBack,
+                                        onToggleFilesDrawer = { showFilesDrawer = !showFilesDrawer },
+                                        onOpenTaskCenter = chromeActions.onOpenTaskCenterClick,
+                                        onCreateQuickNote = documentActions.onCreateQuickNote,
+                                        onOpenWhiteboardCreator = { showWhiteboardDialog = true },
+                                        onOpenNotebookCreator = { showNotebookDialog = true },
+                                        onImportImages = documentActions.onImportImages,
+                                        onImportPdfOnly = documentActions.onImportPdfOnly,
+                                        onImportOfficeOrEpub = documentActions.onImportOfficeOrEpub,
+                                        onToggleKeepScreenOn = chromeActions.onToggleKeepScreenOn,
+                                        onOpenBatchedExam = chromeActions.onOpenBatchedExamSheet,
+                                        onOpenAiMemory = { showAiMemoryDialog = true },
+                                        onOpenAiEngine = chromeActions.onOpenAiEngineClick
+                                    )
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        assistantContent(phoneDestination, Modifier.fillMaxSize())
+                                    }
+                                }
                             }
                         }
                     }

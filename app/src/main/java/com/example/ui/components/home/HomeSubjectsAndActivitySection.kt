@@ -209,42 +209,22 @@ fun HomeSubjectCard(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                shape = RoundedCornerShape(ScholarRadius.xs)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.PictureAsPdf,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(13.dp),
-                                        tint = accent
-                                    )
-                                    Text(
-                                        text = strings.filesCount(subject.fileCount),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                shape = RoundedCornerShape(ScholarRadius.xs)
-                            ) {
-                                Text(
-                                    text = strings.pagesCount(subject.totalPages),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
+                            Icon(
+                                Icons.Rounded.PictureAsPdf,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp),
+                                tint = accent
+                            )
+                            Text(
+                                text = "${strings.filesCount(subject.fileCount)}  •  ${strings.pagesCount(subject.totalPages)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         if (subject.lastPageRead > 0 && subject.lastFileName.isNotBlank()) {
                             Text(
@@ -427,19 +407,13 @@ fun HomeActivityItemRow(
             .fillMaxWidth()
             .heightIn(min = ScholarSizes.minTouchTarget)
             .clickable(onClick = onClick)
-            .padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.sm),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(nodeColor)
-        )
-        Box(
-            modifier = Modifier
-                .size(34.dp)
+                .size(30.dp)
                 .clip(RoundedCornerShape(ScholarRadius.xs))
                 .background(nodeColor.copy(alpha = 0.11f)),
             contentAlignment = Alignment.Center
@@ -448,13 +422,13 @@ fun HomeActivityItemRow(
                 imageVector = icon,
                 contentDescription = null,
                 tint = nodeColor,
-                modifier = Modifier.size(17.dp)
+                modifier = Modifier.size(16.dp)
             )
         }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
                 text = activity.subjectTitle,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -464,7 +438,7 @@ fun HomeActivityItemRow(
                 text = activity.detail,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }

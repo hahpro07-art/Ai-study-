@@ -522,8 +522,7 @@ fun BilingualEducationalBlockItem(
     textColor: Color = MaterialTheme.colorScheme.onSurface,
     onNavigateToSourceAnchor: ((PdfSourceAnchor) -> Unit)? = null
 ) {
-    val termBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-    val termFg = MaterialTheme.colorScheme.onPrimaryContainer
+    val termFg = MaterialTheme.colorScheme.primary
     val block = prepared.block
     val cleanText = prepared.cleanText
     val blockAnchors = prepared.anchors
@@ -547,8 +546,8 @@ fun BilingualEducationalBlockItem(
                             else MaterialTheme.colorScheme.secondary
                         )
                 )
-                val styledTitle = remember(cleanText, termBg, termFg) {
-                    parseInlineRichText(cleanText, termBg, termFg)
+                val styledTitle = remember(cleanText, termFg) {
+                    parseInlineRichText(cleanText, termFg)
                 }
                 Text(
                     text = styledTitle,
@@ -572,8 +571,8 @@ fun BilingualEducationalBlockItem(
         }
 
         is EducationalBlock.Paragraph -> {
-            val styledParagraph = remember(cleanText, termBg, termFg) {
-                parseInlineRichText(cleanText, termBg, termFg)
+            val styledParagraph = remember(cleanText, termFg) {
+                parseInlineRichText(cleanText, termFg)
             }
             if (blockAnchors.isEmpty() || onNavigateToSourceAnchor == null) {
                 Text(
@@ -622,8 +621,8 @@ fun BilingualEducationalBlockItem(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    val styledBullet = remember(cleanText, termBg, termFg) {
-                        parseInlineRichText(cleanText, termBg, termFg)
+                    val styledBullet = remember(cleanText, termFg) {
+                        parseInlineRichText(cleanText, termFg)
                     }
                     Text(
                         text = styledBullet,
@@ -732,8 +731,8 @@ fun BilingualEducationalBlockItem(
                             )
                         }
                     }
-                    val styledBody = remember(cleanText, termBg, termFg) {
-                        parseInlineRichText(cleanText, termBg, termFg)
+                    val styledBody = remember(cleanText, termFg) {
+                        parseInlineRichText(cleanText, termFg)
                     }
                     Text(
                         text = styledBody,
@@ -787,10 +786,9 @@ fun BilingualInlineText(
     val formatted = remember(rawText, language) {
         EducationalTextFormatter.formatInlineEducationalText(rawText, language)
     }
-    val termBg = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
-    val termFg = MaterialTheme.colorScheme.onPrimaryContainer
-    val styled = remember(formatted, termBg, termFg) {
-        parseInlineRichText(formatted, termBg, termFg)
+    val termFg = MaterialTheme.colorScheme.primary
+    val styled = remember(formatted, termFg) {
+        parseInlineRichText(formatted, termFg)
     }
     Text(
         text = styled,
@@ -810,7 +808,6 @@ fun BilingualInlineText(
  */
 private fun parseInlineRichText(
     input: String,
-    termBg: Color,
     termFg: Color
 ): AnnotatedString {
     if (!input.contains('*') && !input.contains('`') && !input.contains("__")) {
@@ -854,11 +851,10 @@ private fun parseInlineRichText(
                         SpanStyle(
                             fontFamily = MonoFontFamily,
                             fontWeight = FontWeight.SemiBold,
-                            background = termBg,
                             color = termFg
                         )
                     )
-                    append(" ${token.substring(1, token.length - 1)} ")
+                    append(token.substring(1, token.length - 1))
                     pop()
                 }
                 else -> append(strayMarkdownDelimiterRegex.replace(token, ""))

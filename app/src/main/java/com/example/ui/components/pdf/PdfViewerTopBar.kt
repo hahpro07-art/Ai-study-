@@ -20,24 +20,33 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BorderColor
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Draw
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Gesture
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.LocationSearching
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.VerticalSplit
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -52,6 +61,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,23 +74,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.example.core.AppLanguage
+import com.example.data.local.PdfFileEntity
 import com.example.domain.pdf.ActiveSourceHighlight
 import com.example.domain.pdf.HandwritingToolSettings
 import com.example.domain.pdf.PdfInteractionMode
 import com.example.domain.pdf.PdfNavigationUndoEntry
+import com.example.ui.components.CreationPlusDropdownMenu
+import com.example.ui.components.WorkspaceSplitDisplayMode
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
 
 /**
- * Clean, calm PDF document header designed to fit effortlessly at 320–360dp phones
- * while breathing naturally on tablets and landscape panes.
- *
- * Canonical actions here:
- * - Document name + tappable reading progress badge (opens Page Navigator Sheet)
- * - Single Pen / Draw toggle
- * - In-document Search
- * - Grouped Document Actions Menu (AI & Study / Reading & View / Annotate & Export)
+ * Clean, integrated Academic PDF Header uniting document reading controls with
+ * Back navigation, Subject/File switcher dropdown, and Create/Import (+).
  */
 @Composable
 fun PdfViewerTopBar(
@@ -109,12 +120,34 @@ fun PdfViewerTopBar(
     onRunPageOcr: () -> Unit,
     onToggleFullscreen: (() -> Unit)?,
     onExportAnnotatedPdf: () -> Unit,
-    onRequestClearPageAnnotations: () -> Unit
+    onRequestClearPageAnnotations: () -> Unit,
+    subjectTitle: String? = null,
+    workspaceFiles: List<PdfFileEntity> = emptyList(),
+    selectedFileId: String? = null,
+    onBack: (() -> Unit)? = null,
+    onSelectWorkspaceFile: ((String) -> Unit)? = null,
+    onToggleFilesDrawer: (() -> Unit)? = null,
+    onCreateQuickNote: (() -> Unit)? = null,
+    onOpenWhiteboardCreator: (() -> Unit)? = null,
+    onOpenNotebookCreator: (() -> Unit)? = null,
+    onImportImages: (() -> Unit)? = null,
+    onImportPdfOnly: (() -> Unit)? = null,
+    onImportOfficeOrEpub: (() -> Unit)? = null,
+    showWorkspaceSplitControls: Boolean = false,
+    splitDisplayMode: WorkspaceSplitDisplayMode = WorkspaceSplitDisplayMode.SPLIT,
+    splitRatio: Float = 0.56f,
+    onSelectSplitMode: ((WorkspaceSplitDisplayMode, Float?) -> Unit)? = null
 ) {
     val safeTotal = totalPages.coerceAtLeast(1)
     val safePage = currentPageNumber.coerceIn(1, safeTotal)
     val progress = (safePage.toFloat() / safeTotal.toFloat()).coerceIn(0f, 1f)
     val isPenActive = interactionMode != PdfInteractionMode.READ
+    val language = if (isAr) AppLanguage.AR else AppLanguage.EN
+
+    var showFileSwitcherMenu by remember { mutableStateOf(false) }
+    var showCreateMenu by remember { mutableStateOf(false) }
+    val hasCreateOrImportActions = onCreateQuickNote != null || onImportPdfOnly != null || onImportImages != null
+    val hasFileSwitcher = workspaceFiles.isNotEmpty() || onToggleFilesDrawer != null
 
     Column(
         modifier = Modifier
@@ -125,51 +158,281 @@ fun PdfViewerTopBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                .padding(
+                    start = if (onBack != null) 2.dp else 12.dp,
+                    end = 2.dp,
+                    top = 2.dp,
+                    bottom = 2.dp
+                ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            // Document identity + tappable page progress badge
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(ScholarRadius.xs))
-                    .clickable(enabled = hasDocument) { onOpenPageNavigator() }
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
-                    .testTag("pdf_header_title_block"),
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = documentTitle ?: if (isAr) "اختر مستنداً للقراءة" else "Select a document",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (hasDocument) {
+            if (onBack != null) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("workspace_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = if (isAr) "رجوع" else "Back",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            // Integrated Subject + Document Switcher + Progress badge
+            Box(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(ScholarRadius.xs))
+                        .clickable(enabled = hasDocument || hasFileSwitcher) {
+                            if (hasFileSwitcher) {
+                                showFileSwitcherMenu = true
+                            } else if (hasDocument) {
+                                onOpenPageNavigator()
+                            }
+                        }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                        .testTag(if (hasFileSwitcher) "workspace_document_switcher_button" else "pdf_header_title_block"),
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val fileCountSuffix = if (workspaceFiles.size > 1) {
+                            val activeIdx = workspaceFiles.indexOfFirst { it.id == selectedFileId }
+                                .takeIf { it >= 0 } ?: 0
+                            " (${activeIdx + 1}/${workspaceFiles.size})"
+                        } else ""
+                        val primaryHeading = when {
+                            !documentTitle.isNullOrBlank() -> "$documentTitle$fileCountSuffix"
+                            !subjectTitle.isNullOrBlank() -> subjectTitle
+                            else -> if (isAr) "اختر مستنداً للقراءة" else "Select a document"
+                        }
+                        Text(
+                            text = primaryHeading,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (hasFileSwitcher) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = if (isAr) "تبديل الملف" else "Switch file",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+
                     val percent = (progress * 100).toInt()
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        if (!subjectTitle.isNullOrBlank() && !documentTitle.isNullOrBlank()) {
                             Text(
-                                text = "$safePage / $safeTotal",
+                                text = subjectTitle,
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.secondary
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                         }
-                        Text(
-                            text = if (isAr) "• $percent% مكتمل" else "• $percent% read",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        if (hasDocument) {
+                            if (!subjectTitle.isNullOrBlank()) {
+                                Text(
+                                    text = "•",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Text(
+                                    text = "$safePage / $safeTotal",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                            Text(
+                                text = "• $percent%",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        } else if (hasFileSwitcher) {
+                            Text(
+                                text = if (isAr) "اضغط لإضافة أو اختيار ملف" else "Tap to pick or import a file",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = showFileSwitcherMenu,
+                    onDismissRequest = { showFileSwitcherMenu = false }
+                ) {
+                    if (hasDocument) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (isAr) "تصفح الشبكة والصفحات ($safePage/$safeTotal)"
+                                    else "Browse Pages Grid ($safePage/$safeTotal)",
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.GridView,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                showFileSwitcherMenu = false
+                                onOpenPageNavigator()
+                            },
+                            modifier = Modifier.testTag("pdf_header_title_block")
+                        )
+                        if (workspaceFiles.isNotEmpty() || onToggleFilesDrawer != null) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        }
+                    }
+
+                    if (workspaceFiles.isNotEmpty() && onSelectWorkspaceFile != null) {
+                        MenuSectionLabel(
+                            text = if (!subjectTitle.isNullOrBlank()) {
+                                "$subjectTitle (${workspaceFiles.size})"
+                            } else if (isAr) "ملفات المادة" else "Subject Files"
+                        )
+                        workspaceFiles.forEachIndexed { idx, file ->
+                            val isActive = file.id == selectedFileId || (selectedFileId == null && idx == 0)
+                            DropdownMenuItem(
+                                text = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = file.displayName,
+                                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (isActive) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        Text(
+                                            text = if (isAr) "${file.pageCount}ص" else "${file.pageCount}p",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PictureAsPdf,
+                                        contentDescription = null,
+                                        tint = if (isActive) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                trailingIcon = if (isActive) {
+                                    {
+                                        Icon(
+                                            Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    showFileSwitcherMenu = false
+                                    onSelectWorkspaceFile(file.id)
+                                },
+                                modifier = Modifier.testTag("quick_file_tab_$idx")
+                            )
+                        }
+                    }
+
+                    if (onToggleFilesDrawer != null) {
+                        if (workspaceFiles.isNotEmpty()) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        }
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (isAr) "إدارة الملفات والفصول..." else "Manage Files & Chapters...",
+                                    fontWeight = FontWeight.Medium
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.FolderOpen,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                showFileSwitcherMenu = false
+                                onToggleFilesDrawer()
+                            }
                         )
                     }
+                }
+            }
+
+            if (hasCreateOrImportActions) {
+                Box {
+                    IconButton(
+                        onClick = { showCreateMenu = true },
+                        modifier = Modifier.testTag("workspace_plus_create_button")
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(ScholarRadius.sm),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = if (isAr) "إنشاء أو استيراد" else "Create or import",
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                    CreationPlusDropdownMenu(
+                        expanded = showCreateMenu,
+                        language = language,
+                        onDismiss = { showCreateMenu = false },
+                        onCreateQuickNote = onCreateQuickNote ?: {},
+                        onCreateWhiteboard = onOpenWhiteboardCreator ?: {},
+                        onCreateNotebook = onOpenNotebookCreator ?: {},
+                        onCreateFolder = null,
+                        onImportImages = onImportImages ?: {},
+                        onImportPdf = onImportPdfOnly ?: {},
+                        onImportOfficeOrEpub = onImportOfficeOrEpub ?: {}
+                    )
                 }
             }
 
@@ -186,7 +449,7 @@ fun PdfViewerTopBar(
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerHigh
                         },
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(32.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -201,7 +464,7 @@ fun PdfViewerTopBar(
                                 } else {
                                     MaterialTheme.colorScheme.onSurface
                                 },
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                         }
                     }
@@ -216,7 +479,7 @@ fun PdfViewerTopBar(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = if (isAr) "بحث داخل المستند" else "Search document",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(21.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
 
@@ -237,7 +500,7 @@ fun PdfViewerTopBar(
                                     imageVector = Icons.Rounded.MoreVert,
                                     contentDescription = if (isAr) "خيارات وأدوات المستند" else "Document actions & tools",
                                     tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(21.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                                 if (showTextOverlay || interactionMode == PdfInteractionMode.MARKUP) {
                                     Box(
@@ -265,6 +528,10 @@ fun PdfViewerTopBar(
                         missingKnowledgeBasePagesCount = missingKnowledgeBasePagesCount,
                         canAddPagesToKnowledgeBase = canAddPagesToKnowledgeBase,
                         handwritingSettings = handwritingSettings,
+                        showWorkspaceSplitControls = showWorkspaceSplitControls,
+                        splitDisplayMode = splitDisplayMode,
+                        splitRatio = splitRatio,
+                        onSelectSplitMode = onSelectSplitMode,
                         onDismiss = { onSetShowToolsMenu(false) },
                         onExplainCurrentPage = onExplainCurrentPage,
                         onOpenAddToKnowledgeBase = onOpenAddToKnowledgeBase,
@@ -314,6 +581,10 @@ private fun PdfDocumentActionsMenu(
     missingKnowledgeBasePagesCount: Int,
     canAddPagesToKnowledgeBase: Boolean,
     handwritingSettings: HandwritingToolSettings,
+    showWorkspaceSplitControls: Boolean,
+    splitDisplayMode: WorkspaceSplitDisplayMode,
+    splitRatio: Float,
+    onSelectSplitMode: ((WorkspaceSplitDisplayMode, Float?) -> Unit)?,
     onDismiss: () -> Unit,
     onExplainCurrentPage: () -> Unit,
     onOpenAddToKnowledgeBase: () -> Unit,
@@ -398,6 +669,53 @@ private fun PdfDocumentActionsMenu(
 
         // Section 2: Reading & View
         MenuSectionLabel(text = if (isAr) "القراءة والعرض" else "Reading & View")
+        if (showWorkspaceSplitControls && onSelectSplitMode != null) {
+            val pdfPct = (splitRatio.coerceIn(0.25f, 0.75f) * 100).toInt()
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        if (splitDisplayMode == WorkspaceSplitDisplayMode.SPLIT) {
+                            if (isAr) "✓ عرض مقسّم ($pdfPct% / ${100 - pdfPct}%)" else "✓ Split View ($pdfPct% / ${100 - pdfPct}%)"
+                        } else {
+                            if (isAr) "عرض مقسّم (مستند + مساعد)" else "Split View (Doc + AI)"
+                        }
+                    )
+                },
+                leadingIcon = { Icon(Icons.Rounded.VerticalSplit, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                onClick = {
+                    onDismiss()
+                    onSelectSplitMode(WorkspaceSplitDisplayMode.SPLIT, 0.56f)
+                }
+            )
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) {
+                            if (isAr) "✓ تركيز على المستند" else "✓ Focus on Document"
+                        } else {
+                            if (isAr) "تركيز على المستند" else "Focus on Document"
+                        }
+                    )
+                },
+                leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                onClick = {
+                    onDismiss()
+                    onSelectSplitMode(WorkspaceSplitDisplayMode.MAXIMIZE_PDF, null)
+                }
+            )
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        if (isAr) "تركيز على المساعد" else "Focus on Assistant"
+                    )
+                },
+                leadingIcon = { Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                onClick = {
+                    onDismiss()
+                    onSelectSplitMode(WorkspaceSplitDisplayMode.MAXIMIZE_AI, null)
+                }
+            )
+        }
         DropdownMenuItem(
             text = {
                 Text(

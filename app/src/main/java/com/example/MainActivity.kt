@@ -51,6 +51,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import com.example.ui.components.ScholarAtelierMonogram
@@ -96,6 +97,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -1496,17 +1498,16 @@ private fun StudyAppShell(
                         )
                         NavigationRail(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier.fillMaxHeight()
+                            modifier = Modifier
+                                .widthIn(min = 92.dp)
+                                .fillMaxHeight()
                         ) {
-                            Spacer(Modifier.height(16.dp))
-                            Box(
-                                modifier = Modifier
-                                    .width(24.dp)
-                                    .height(3.dp)
-                                    .clip(RoundedCornerShape(ScholarRadius.pill))
-                                    .background(MaterialTheme.colorScheme.secondary)
+                            Spacer(Modifier.height(14.dp))
+                            ScholarAtelierMonogram(
+                                size = 34.dp,
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
                             )
-                            Spacer(Modifier.height(16.dp))
+                            Spacer(Modifier.height(14.dp))
                             navItems.forEach { (tab, label, icon) ->
                                 val isSelected = activeNavTab == tab
                                 NavigationRailItem(
@@ -1525,7 +1526,11 @@ private fun StudyAppShell(
                                             text = label,
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            maxLines = 1
+                                            textAlign = TextAlign.Center,
+                                            softWrap = true,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 4.dp)
                                         )
                                     },
                                     modifier = Modifier.testTag("nav_rail_${tab.name.lowercase()}")
@@ -1534,7 +1539,7 @@ private fun StudyAppShell(
                         }
                         VerticalDivider(
                             thickness = 0.75.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)
                         )
                     }
 

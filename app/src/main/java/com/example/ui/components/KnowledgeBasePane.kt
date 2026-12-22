@@ -39,11 +39,13 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -562,62 +564,74 @@ fun KnowledgeBasePane(
     val totalConnectedIdeasCount = aiCrossFileRelations.size + autoCrossFileLinks.size
 
     Column(modifier = modifier.fillMaxSize()) {
-        // Horizontally scrollable 4-pill switcher:
-        // Knowledge Map | Connected Ideas (EXCLUSIVE home for cross-file ideas!) | Coverage | Glossary
-        LazyRow(
+        val subTabs = listOf(
+            Triple(KnowledgeSubTab.MAP, if (isAr) "خريطة المعرفة" else "Map", "knowledge_subtab_map" to Icons.Rounded.AccountTree),
+            Triple(
+                KnowledgeSubTab.CONNECTED_IDEAS,
+                if (totalConnectedIdeasCount > 0) {
+                    if (isAr) "مترابطة ($totalConnectedIdeasCount)" else "Links ($totalConnectedIdeasCount)"
+                } else {
+                    if (isAr) "الأفكار المترابطة" else "Connected"
+                },
+                "knowledge_subtab_connected_ideas" to Icons.Rounded.Hub
+            ),
+            Triple(
+                KnowledgeSubTab.COVERAGE,
+                if (isAr) "التغطية" else "Coverage",
+                "knowledge_subtab_coverage" to if (hasCoverageGaps) Icons.Rounded.WarningAmber else Icons.Rounded.Verified
+            ),
+            Triple(KnowledgeSubTab.SUMMARY, if (isAr) "الملخص" else "Glossary", "knowledge_subtab_summary" to Icons.AutoMirrored.Rounded.MenuBook)
+        )
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp),
-            contentPadding = PaddingValues(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            item {
-                FilterChip(
-                    selected = activeSubTab == KnowledgeSubTab.MAP,
-                    onClick = { selectKbSubTab(KnowledgeSubTab.MAP) },
-                    label = { Text(if (isAr) "خريطة المعرفة" else "Knowledge Map") },
-                    leadingIcon = { Icon(Icons.Rounded.AccountTree, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    modifier = Modifier.testTag("knowledge_subtab_map")
-                )
-            }
-            item {
-                FilterChip(
-                    selected = activeSubTab == KnowledgeSubTab.CONNECTED_IDEAS,
-                    onClick = { selectKbSubTab(KnowledgeSubTab.CONNECTED_IDEAS) },
-                    label = {
-                        val base = if (isAr) "الأفكار المترابطة" else "Connected Ideas"
-                        Text(if (totalConnectedIdeasCount > 0) "$base ($totalConnectedIdeasCount)" else base)
-                    },
-                    leadingIcon = { Icon(Icons.Rounded.Hub, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    modifier = Modifier.testTag("knowledge_subtab_connected_ideas")
-                )
-            }
-            item {
-                FilterChip(
-                    selected = activeSubTab == KnowledgeSubTab.COVERAGE,
-                    onClick = { selectKbSubTab(KnowledgeSubTab.COVERAGE) },
-                    label = { Text(if (isAr) "التغطية" else "Coverage") },
-                    leadingIcon = {
+            subTabs.forEach { (tab, label, tagAndIcon) ->
+                val isSelected = activeSubTab == tab
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        width = if (isSelected) 1.dp else 0.6.dp,
+                        color = if (isSelected) MaterialTheme.colorScheme.secondary
+                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable { selectKbSubTab(tab) }
+                        .testTag(tagAndIcon.first)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
                         Icon(
-                            if (hasCoverageGaps) Icons.Rounded.WarningAmber else Icons.Rounded.Verified,
+                            imageVector = tagAndIcon.second,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            tint = if (isSelected) MaterialTheme.colorScheme.secondary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
                         )
-                    },
-                    modifier = Modifier.testTag("knowledge_subtab_coverage")
-                )
-            }
-            item {
-                FilterChip(
-                    selected = activeSubTab == KnowledgeSubTab.SUMMARY,
-                    onClick = { selectKbSubTab(KnowledgeSubTab.SUMMARY) },
-                    label = { Text(if (isAr) "الملخص" else "Glossary") },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    modifier = Modifier.testTag("knowledge_subtab_summary")
-                )
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
         when (activeSubTab) {
             KnowledgeSubTab.MAP -> InteractiveKnowledgeMapSection(

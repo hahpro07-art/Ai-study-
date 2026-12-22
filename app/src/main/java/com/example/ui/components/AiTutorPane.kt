@@ -486,6 +486,7 @@ fun AiTutorPane(
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
                     border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(9.dp))
                         .clickable(enabled = !isResponding) { onAskAboutVisiblePdfPage() }
                         .testTag("tutor_ask_visible_pdf_page_chip")
@@ -1276,7 +1277,9 @@ private fun TutorMessageBubble(
                                 if (parsedAnchors.isNotEmpty()) {
                                     AiSourceDotsRow(
                                         anchors = parsedAnchors,
-                                        onNavigateToSource = onNavigateToSourceAnchor
+                                        language = language,
+                                        onNavigateToSource = onNavigateToSourceAnchor,
+                                        deduplicateByPage = true
                                     )
                                 } else {
                                     Spacer(Modifier.width(1.dp))

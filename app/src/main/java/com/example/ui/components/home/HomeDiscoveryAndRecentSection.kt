@@ -65,6 +65,7 @@ fun HomeRecentDocumentsShelf(
     subjectsById: Map<String, StudySubject>,
     onOpenDocument: (subjectId: String, fileId: String) -> Unit,
     onOpenMaterialsTab: () -> Unit,
+    isTablet: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     if (recentDocuments.isEmpty()) return
@@ -94,7 +95,7 @@ fun HomeRecentDocumentsShelf(
         )
 
         LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs),
+            horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm),
             contentPadding = PaddingValues(vertical = 2.dp)
         ) {
             items(recentDocuments, key = { it.id }) { doc ->
@@ -118,23 +119,23 @@ fun HomeRecentDocumentsShelf(
                     onClick = { onOpenDocument(doc.subjectId, doc.id) },
                     shape = RoundedCornerShape(ScholarRadius.md),
                     color = MaterialTheme.colorScheme.surface,
-                    border = studioHairlineBorder(0.75f),
+                    border = studioHairlineBorder(0.65f),
                     modifier = Modifier
-                        .width(214.dp)
-                        .heightIn(min = 96.dp)
+                        .width(if (isTablet) 256.dp else 218.dp)
+                        .heightIn(min = 104.dp)
                         .testTag("home_recent_doc_${doc.id}")
                 ) {
                     Column(
-                        modifier = Modifier.padding(ScholarSpacing.sm),
+                        modifier = Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(34.dp)
                                     .clip(RoundedCornerShape(ScholarRadius.xs))
                                     .background(accent.copy(alpha = 0.13f)),
                                 contentAlignment = Alignment.Center
@@ -143,16 +144,19 @@ fun HomeRecentDocumentsShelf(
                                     imageVector = docIcon,
                                     contentDescription = null,
                                     tint = accent,
-                                    modifier = Modifier.size(17.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Text(
                                     text = doc.displayName,
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
@@ -175,9 +179,11 @@ fun HomeRecentDocumentsShelf(
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                ScholarStatusBadge(
-                                    label = doc.docFormat,
-                                    tone = ScholarBadgeTone.NEUTRAL
+                                Text(
+                                    text = "${(progress * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = accent
                                 )
                             }
                             LinearProgressIndicator(
@@ -204,6 +210,7 @@ fun HomeQuickDiscoveryStrip(
     onQuickSmartboard: () -> Unit,
     onQuickExamLab: () -> Unit,
     onOpenMaterialsTab: () -> Unit,
+    isTablet: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -212,49 +219,138 @@ fun HomeQuickDiscoveryStrip(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
     ) {
-        ScholarSectionHeader(
-            title = if (isAr) "الوصول السريع للأدوات" else "Quick Study Tools",
-            icon = Icons.Rounded.AutoAwesome
-        )
-        ScholarGroupedContainer {
+        if (!isTablet) {
+            ScholarSectionHeader(
+                title = if (isAr) "الوصول السريع للأدوات" else "Quick Study Tools",
+                icon = Icons.Rounded.AutoAwesome
+            )
+            ScholarGroupedContainer {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(ScholarSpacing.xs),
+                    horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
+                ) {
+                    DiscoveryShortcutTile(
+                        icon = Icons.Rounded.DocumentScanner,
+                        label = strings.navSolver,
+                        accent = MaterialTheme.colorScheme.primary,
+                        onClick = onQuickSnapSolve,
+                        testTag = "home_quick_solver_button",
+                        modifier = Modifier.weight(1f)
+                    )
+                    DiscoveryShortcutTile(
+                        icon = Icons.Rounded.Draw,
+                        label = if (isAr) "السبورة" else "Board",
+                        accent = MaterialTheme.colorScheme.secondary,
+                        onClick = onQuickSmartboard,
+                        testTag = "home_quick_smartboard_button",
+                        modifier = Modifier.weight(1f)
+                    )
+                    DiscoveryShortcutTile(
+                        icon = Icons.Rounded.Quiz,
+                        label = strings.navTools,
+                        accent = MaterialTheme.colorScheme.tertiary,
+                        onClick = onQuickExamLab,
+                        testTag = "home_quick_tools_button",
+                        modifier = Modifier.weight(1f)
+                    )
+                    DiscoveryShortcutTile(
+                        icon = Icons.Rounded.FolderCopy,
+                        label = strings.navMaterials,
+                        accent = MaterialTheme.colorScheme.primary,
+                        onClick = onOpenMaterialsTab,
+                        testTag = "home_quick_materials_button",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        } else {
+            // On tablets, NavigationRail already keeps Solver, Tools & Materials permanently reachable.
+            // Show only a clean single-row launchpad for Smartboard & Interactive Practice without duplication.
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(ScholarSpacing.xs),
-                horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                DiscoveryShortcutTile(
-                    icon = Icons.Rounded.DocumentScanner,
-                    label = strings.navSolver,
-                    accent = MaterialTheme.colorScheme.primary,
-                    onClick = onQuickSnapSolve,
-                    testTag = "home_quick_solver_button",
-                    modifier = Modifier.weight(1f)
-                )
-                DiscoveryShortcutTile(
-                    icon = Icons.Rounded.Draw,
-                    label = if (isAr) "السبورة" else "Board",
-                    accent = MaterialTheme.colorScheme.secondary,
+                Surface(
                     onClick = onQuickSmartboard,
-                    testTag = "home_quick_smartboard_button",
-                    modifier = Modifier.weight(1f)
-                )
-                DiscoveryShortcutTile(
-                    icon = Icons.Rounded.Quiz,
-                    label = strings.navTools,
-                    accent = MaterialTheme.colorScheme.tertiary,
+                    shape = RoundedCornerShape(ScholarRadius.md),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = studioHairlineBorder(0.65f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 52.dp)
+                        .testTag("home_quick_smartboard_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(ScholarRadius.xs))
+                                .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.12f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Draw,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                        Text(
+                            text = if (isAr) "السبورة الذكية السريعة" else "Quick Smartboard",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Surface(
                     onClick = onQuickExamLab,
-                    testTag = "home_quick_tools_button",
-                    modifier = Modifier.weight(1f)
-                )
-                DiscoveryShortcutTile(
-                    icon = Icons.Rounded.FolderCopy,
-                    label = strings.navMaterials,
-                    accent = MaterialTheme.colorScheme.primary,
-                    onClick = onOpenMaterialsTab,
-                    testTag = "home_quick_materials_button",
-                    modifier = Modifier.weight(1f)
-                )
+                    shape = RoundedCornerShape(ScholarRadius.md),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = studioHairlineBorder(0.65f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 52.dp)
+                        .testTag("home_quick_tools_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(ScholarRadius.xs))
+                                .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Quiz,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                        Text(
+                            text = if (isAr) "مختبر الاختبارات والمراجعة" else "Exam & Flashcard Lab",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
     }

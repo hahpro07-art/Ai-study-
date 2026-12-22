@@ -37,6 +37,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -124,7 +125,8 @@ fun WorkspaceStudyModeSelector(
                             color = if (isGroupSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 48.dp)
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = 36.dp)
                                 .clip(RoundedCornerShape(ScholarRadius.xs))
                                 .clickable {
                                     selectedGroup = group
@@ -168,13 +170,14 @@ fun WorkspaceStudyModeSelector(
                 shape = RoundedCornerShape(ScholarRadius.sm),
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 modifier = Modifier
-                    .heightIn(min = 48.dp)
+                    .minimumInteractiveComponentSize()
+                    .heightIn(min = 36.dp)
                     .clip(RoundedCornerShape(ScholarRadius.sm))
                     .clickable { showCatalogSheet = true }
                     .testTag("study_mode_grouped_picker_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
@@ -216,26 +219,27 @@ fun WorkspaceStudyModeSelector(
                         else MaterialTheme.scholarColors.hairlineBorder
                     ),
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
+                        .minimumInteractiveComponentSize()
+                        .heightIn(min = 34.dp)
                         .clip(RoundedCornerShape(ScholarRadius.pill))
                         .clickable { onSelectMode(mode) }
                         .testTag("study_mode_pill_${mode.key.lowercase()}")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
                             imageVector = mode.modeIcon(),
                             contentDescription = null,
                             tint = if (isSelected) MaterialTheme.colorScheme.secondary
                             else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = mode.localizedLabel(strings),
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelSmall,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             color = if (isSelected) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurface,

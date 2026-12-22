@@ -225,6 +225,21 @@ fun PdfViewerPane(
     missingKnowledgeBasePages: List<Int> = emptyList(),
     isAddingPagesToKnowledgeBase: Boolean = false,
     onAddPagesToKnowledgeBase: ((pageNumbers: List<Int>, generateExplanation: Boolean) -> Unit)? = null,
+    subjectTitle: String? = null,
+    workspaceFiles: List<PdfFileEntity> = emptyList(),
+    onBack: (() -> Unit)? = null,
+    onSelectWorkspaceFile: ((String) -> Unit)? = null,
+    onToggleFilesDrawer: (() -> Unit)? = null,
+    onCreateQuickNote: (() -> Unit)? = null,
+    onOpenWhiteboardCreator: (() -> Unit)? = null,
+    onOpenNotebookCreator: (() -> Unit)? = null,
+    onImportImages: (() -> Unit)? = null,
+    onImportPdfOnly: (() -> Unit)? = null,
+    onImportOfficeOrEpub: (() -> Unit)? = null,
+    showWorkspaceSplitControls: Boolean = false,
+    splitDisplayMode: WorkspaceSplitDisplayMode = WorkspaceSplitDisplayMode.SPLIT,
+    splitRatio: Float = 0.56f,
+    onSelectSplitMode: ((WorkspaceSplitDisplayMode, Float?) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -775,10 +790,10 @@ fun PdfViewerPane(
             .testTag("pdf_viewer_pane"),
         shape = RoundedCornerShape(if (isFullscreen) 0.dp else ScholarRadius.md),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        border = if (isFullscreen) null else BorderStroke(0.75.dp, MaterialTheme.scholarColors.hairlineBorder)
+        border = if (isFullscreen) null else BorderStroke(0.5.dp, MaterialTheme.scholarColors.hairlineBorder.copy(alpha = 0.45f))
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // 1. Clean Top Header Bar (hidden in fullscreen reading)
+            // 1. Integrated Top Header Bar (hidden in fullscreen reading)
             if (!isFullscreen) {
                 PdfViewerTopBar(
                     documentTitle = selectedFile?.displayName,
@@ -837,7 +852,23 @@ fun PdfViewerPane(
                         }
                     },
                     onExportAnnotatedPdf = onExportAnnotatedPdf,
-                    onRequestClearPageAnnotations = { showClearPageConfirmDialog = true }
+                    onRequestClearPageAnnotations = { showClearPageConfirmDialog = true },
+                    subjectTitle = subjectTitle,
+                    workspaceFiles = workspaceFiles,
+                    selectedFileId = selectedFile?.id,
+                    onBack = onBack,
+                    onSelectWorkspaceFile = onSelectWorkspaceFile,
+                    onToggleFilesDrawer = onToggleFilesDrawer,
+                    onCreateQuickNote = onCreateQuickNote,
+                    onOpenWhiteboardCreator = onOpenWhiteboardCreator,
+                    onOpenNotebookCreator = onOpenNotebookCreator,
+                    onImportImages = onImportImages,
+                    onImportPdfOnly = onImportPdfOnly,
+                    onImportOfficeOrEpub = onImportOfficeOrEpub,
+                    showWorkspaceSplitControls = showWorkspaceSplitControls,
+                    splitDisplayMode = splitDisplayMode,
+                    splitRatio = splitRatio,
+                    onSelectSplitMode = onSelectSplitMode
                 )
             }
 

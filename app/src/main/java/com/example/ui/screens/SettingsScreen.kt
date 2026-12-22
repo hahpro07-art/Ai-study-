@@ -37,6 +37,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -150,9 +151,8 @@ fun SettingsScreen(
             Row(modifier = Modifier.fillMaxSize()) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = studioHairlineBorder(0.72f),
                     modifier = Modifier
-                        .width(320.dp)
+                        .width(288.dp)
                         .fillMaxHeight()
                 ) {
                     Column(
@@ -230,6 +230,11 @@ fun SettingsScreen(
                     }
                 }
 
+                VerticalDivider(
+                    thickness = 0.75.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                )
+
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -241,7 +246,7 @@ fun SettingsScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .widthIn(max = 720.dp),
+                            .widthIn(max = 800.dp),
                         verticalArrangement = Arrangement.spacedBy(ScholarSpacing.lg)
                     ) {
                         when (selectedTabletCategory) {
@@ -271,7 +276,9 @@ fun SettingsScreen(
                                 aiUsageStats = aiUsageStats,
                                 handwritingSettings = handwritingSettings,
                                 onOpenAiEngineClick = onOpenAiEngineClick,
-                                onOpenHandwritingClick = { showHandwritingSettingsDialog = true }
+                                onOpenHandwritingClick = { showHandwritingSettingsDialog = true },
+                                showInlineHandwritingSettings = true,
+                                onUpdateHandwritingSettings = onUpdateHandwritingSettings
                             )
                             SettingsCategory.DATA_AND_BACKUP -> SettingsDataAndBackupContent(
                                 strings = strings,

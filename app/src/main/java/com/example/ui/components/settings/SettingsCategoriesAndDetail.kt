@@ -467,7 +467,9 @@ fun SettingsAiAndStudyToolsContent(
     aiUsageStats: AiUsageStats,
     handwritingSettings: HandwritingToolSettings,
     onOpenAiEngineClick: () -> Unit,
-    onOpenHandwritingClick: () -> Unit
+    onOpenHandwritingClick: () -> Unit,
+    showInlineHandwritingSettings: Boolean = false,
+    onUpdateHandwritingSettings: (HandwritingToolSettings) -> Unit = {}
 ) {
     val isAr = language == AppLanguage.AR
 
@@ -493,26 +495,41 @@ fun SettingsAiAndStudyToolsContent(
                 onClick = onOpenAiEngineClick,
                 testTag = "settings_manage_gemini_button"
             )
-            ScholarHairlineDivider()
-            SettingsActionRow(
-                icon = Icons.Rounded.Draw,
-                title = if (isAr) "إعدادات القلم والكتابة اليدوية" else "Handwriting & Stylus",
-                subtitle = buildString {
-                    append(
-                        if (handwritingSettings.palmRejectionStylusOnly) {
-                            if (isAr) "الكتابة بالقلم فقط مفعّلة" else "Stylus-only palm rejection on"
-                        } else {
-                            if (isAr) "الكتابة باللمس والقلم" else "Touch + stylus drawing"
+            if (!showInlineHandwritingSettings) {
+                ScholarHairlineDivider()
+                SettingsActionRow(
+                    icon = Icons.Rounded.Draw,
+                    title = if (isAr) "إعدادات القلم والكتابة اليدوية" else "Handwriting & Stylus",
+                    subtitle = buildString {
+                        append(
+                            if (handwritingSettings.palmRejectionStylusOnly) {
+                                if (isAr) "الكتابة بالقلم فقط مفعّلة" else "Stylus-only palm rejection on"
+                            } else {
+                                if (isAr) "الكتابة باللمس والقلم" else "Touch + stylus drawing"
+                            }
+                        )
+                        if (handwritingSettings.enableCanvasStylusDoubleTap) {
+                            append(if (isAr) " • نقر مزدوج" else " • Double-tap")
                         }
-                    )
-                    if (handwritingSettings.enableCanvasStylusDoubleTap) {
-                        append(if (isAr) " • نقر مزدوج" else " • Double-tap")
-                    }
-                },
-                badgeText = if (isAr) "معايرة" else "Configure",
-                onClick = onOpenHandwritingClick,
-                testTag = "settings_open_handwriting_stylus_button"
-            )
+                    },
+                    badgeText = if (isAr) "معايرة" else "Configure",
+                    onClick = onOpenHandwritingClick,
+                    testTag = "settings_open_handwriting_stylus_button"
+                )
+            }
+        }
+
+        if (showInlineHandwritingSettings) {
+            ScholarGroupedContainer(
+                modifier = Modifier.testTag("settings_inline_handwriting_card")
+            ) {
+                com.example.ui.components.HandwritingToolSettingsContent(
+                    settings = handwritingSettings,
+                    language = language,
+                    onUpdateSettings = onUpdateHandwritingSettings,
+                    embedded = true
+                )
+            }
         }
     }
 }

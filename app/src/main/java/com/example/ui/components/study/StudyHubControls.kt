@@ -355,39 +355,41 @@ fun StudySessionDock(
                     }
                 }
 
-                Button(
-                    onClick = onGenerateClick,
-                    enabled = !isGenerating && hasFiles,
-                    shape = RoundedCornerShape(ScholarRadius.md),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    modifier = Modifier
-                        .heightIn(min = ScholarSizes.minTouchTarget)
-                        .testTag("generate_study_mode_button")
-                ) {
-                    if (isGenerating) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(
-                            imageVector = activeMode.studyHubIcon(),
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp)
+                if (hasExistingResult || isGenerating) {
+                    Button(
+                        onClick = onGenerateClick,
+                        enabled = !isGenerating && hasFiles,
+                        shape = RoundedCornerShape(ScholarRadius.md),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .heightIn(min = ScholarSizes.minTouchTarget)
+                            .testTag("generate_study_mode_button")
+                    ) {
+                        if (isGenerating) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = activeMode.studyHubIcon(),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (isGenerating) {
+                                if (isAr) "جارٍ..." else "Working..."
+                            } else {
+                                strings.regenerate
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
                         )
                     }
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = when (activeMode) {
-                            StudyMode.QUIZ -> if (hasExistingResult) strings.regenerate else strings.generateQuiz
-                            StudyMode.FLASHCARDS -> if (hasExistingResult) strings.regenerate else strings.generateFlashcards
-                            else -> if (hasExistingResult) strings.regenerate else strings.generateNow
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
                 }
             }
 

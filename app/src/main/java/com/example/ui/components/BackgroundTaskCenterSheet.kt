@@ -45,6 +45,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -74,7 +75,8 @@ fun ActiveBackgroundTasksPill(
     tasks: List<BackgroundTaskEntity>,
     language: AppLanguage,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     val activeTasks = remember(tasks) { tasks.filter { it.isActive } }
     val failedCount = remember(tasks) {
@@ -107,10 +109,15 @@ fun ActiveBackgroundTasksPill(
     val label = when {
         activeCount > 0 -> {
             val pct = (activeTasks.first().progressFraction * 100f).toInt().coerceIn(0, 99)
-            if (isArabic) "المهام ($activeCount) • $pct%" else "Tasks ($activeCount) • $pct%"
+            if (compact) "$activeCount • $pct%"
+            else if (isArabic) "المهام ($activeCount) • $pct%" else "Tasks ($activeCount) • $pct%"
         }
         failedCount > 0 -> {
-            if (isArabic) "مهام متوقفة ($failedCount)" else "Interrupted ($failedCount)"
+            if (compact) {
+                if (isArabic) "متوقفة ($failedCount)" else "Paused ($failedCount)"
+            } else {
+                if (isArabic) "مهام متوقفة ($failedCount)" else "Interrupted ($failedCount)"
+            }
         }
         completedBadgeCount > 0 -> {
             if (isArabic) "مكتمل ($completedBadgeCount)" else "Done ($completedBadgeCount)"
@@ -123,7 +130,11 @@ fun ActiveBackgroundTasksPill(
     Surface(
         onClick = onClick,
         modifier = modifier
-            .heightIn(min = 40.dp)
+            .then(
+                if (compact) Modifier.minimumInteractiveComponentSize()
+                else Modifier
+            )
+            .heightIn(min = if (compact) 36.dp else 40.dp)
             .testTag("background_tasks_pill"),
         shape = RoundedCornerShape(999.dp),
         color = containerColor,
@@ -131,13 +142,16 @@ fun ActiveBackgroundTasksPill(
         border = BorderStroke(1.dp, contentColor.copy(alpha = 0.22f))
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.padding(
+                horizontal = if (compact) 8.dp else 12.dp,
+                vertical = if (compact) 4.dp else 6.dp
+            ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)
         ) {
             if (activeCount > 0) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(14.dp),
+                    modifier = Modifier.size(if (compact) 12.dp else 14.dp),
                     strokeWidth = 2.dp,
                     color = contentColor
                 )
@@ -145,24 +159,24 @@ fun ActiveBackgroundTasksPill(
                 Icon(
                     imageVector = Icons.Rounded.ErrorOutline,
                     contentDescription = if (isArabic) "مهام متوقفة" else "Interrupted tasks",
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(if (compact) 14.dp else 16.dp)
                 )
             } else if (completedBadgeCount > 0) {
                 Icon(
                     imageVector = Icons.Rounded.CheckCircle,
                     contentDescription = if (isArabic) "مهام مكتملة" else "Completed tasks",
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(if (compact) 14.dp else 16.dp)
                 )
             } else {
                 Icon(
                     imageVector = Icons.Rounded.CloudSync,
                     contentDescription = if (isArabic) "مركز المهام الخلفية" else "Background Task Center",
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(if (compact) 14.dp else 16.dp)
                 )
             }
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

@@ -1,6 +1,5 @@
 package com.example.ui.screens.workspace
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,20 +10,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
-import androidx.compose.material.icons.automirrored.rounded.NavigateNext
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
@@ -41,9 +34,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,29 +58,23 @@ import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.scholarColors
 
 /**
- * Calm, streamlined Subject Workspace top bar.
- * Prioritizes: Back, Subject + Document switcher (single trigger), Create/Import (+), and secondary overflow menu.
- * Split/Document-Only/Assistant-Only controls appear only on wide/tablet layouts to keep phones focused on 4 tabs.
+ * Compact single-row header used ONLY on portrait phones inside the Study / Tutor / Knowledge tabs
+ * (since PdfViewerTopBar owns navigation when the PDF Document tab is active, and tablets merge
+ * all chrome directly into the PDF and AI pane headers).
  */
 @Composable
-fun WorkspaceTopBar(
+fun WorkspacePhoneAssistantHeader(
     subjectTitle: String,
-    pdfFiles: List<PdfFileEntity>,
     selectedPdf: PdfFileEntity?,
-    currentPageNumber: Int,
+    pdfFiles: List<PdfFileEntity>,
     language: AppLanguage,
-    isWideWorkspace: Boolean,
-    showFilesDrawer: Boolean,
     keepScreenOn: Boolean,
     hasActiveAiMemory: Boolean,
     selectedModel: GeminiModelOption,
     aiUsageStats: AiUsageStats,
     backgroundTasks: List<BackgroundTaskEntity>,
-    splitDisplayMode: WorkspaceSplitDisplayMode,
-    splitRatio: Float,
     onBack: () -> Unit,
     onToggleFilesDrawer: () -> Unit,
-    onSelectFile: (String) -> Unit,
     onOpenTaskCenter: () -> Unit,
     onCreateQuickNote: () -> Unit,
     onOpenWhiteboardCreator: () -> Unit,
@@ -98,7 +83,6 @@ fun WorkspaceTopBar(
     onImportPdfOnly: () -> Unit,
     onImportOfficeOrEpub: () -> Unit,
     onToggleKeepScreenOn: () -> Unit,
-    onSelectSplitMode: (WorkspaceSplitDisplayMode, Float?) -> Unit,
     onOpenBatchedExam: () -> Unit,
     onOpenAiMemory: () -> Unit,
     onOpenAiEngine: () -> Unit
@@ -107,200 +91,168 @@ fun WorkspaceTopBar(
     var showCreateMenu by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
 
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
-                    .testTag("workspace_slim_top_bar"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("workspace_back_button")
             ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.testTag("workspace_back_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = if (isAr) "رجوع" else "Back",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = if (isAr) "رجوع" else "Back",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
 
-                // Single clear Subject Identity + Active Document Switcher
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(ScholarRadius.xs))
-                        .clickable { onToggleFilesDrawer() }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                        .testTag("workspace_document_switcher_button"),
-                    verticalArrangement = Arrangement.Center
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(ScholarRadius.xs))
+                    .clickable(onClick = onToggleFilesDrawer)
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .testTag("workspace_document_switcher_button"),
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = subjectTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = subjectTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.FolderOpen,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        val fileSubtitle = when {
-                            selectedPdf == null -> if (isAr) "اختر أو أضف ملفاً" else "Open or import a file"
-                            pdfFiles.size > 1 -> {
-                                val idx = (pdfFiles.indexOf(selectedPdf).takeIf { it >= 0 } ?: 0) + 1
-                                "${selectedPdf.displayName} ($idx/${pdfFiles.size})"
-                            }
-                            else -> selectedPdf.displayName
+                    val subtitle = when {
+                        selectedPdf == null -> if (isAr) "اختر أو أضف ملفاً" else "Open or import a file"
+                        pdfFiles.size > 1 -> {
+                            val idx = (pdfFiles.indexOf(selectedPdf).takeIf { it >= 0 } ?: 0) + 1
+                            "${selectedPdf.displayName} ($idx/${pdfFiles.size})"
                         }
-                        Text(
-                            text = fileSubtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
+                        else -> selectedPdf.displayName
                     }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
                 }
+            }
 
+            if (backgroundTasks.isNotEmpty()) {
                 ActiveBackgroundTasksPill(
                     tasks = backgroundTasks,
                     language = language,
+                    compact = true,
                     onClick = onOpenTaskCenter
                 )
+            }
 
-                // Compact Create / Import Action (48dp touch target)
-                Box {
-                    IconButton(
-                        onClick = { showCreateMenu = true },
-                        modifier = Modifier.testTag("workspace_plus_create_button")
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(ScholarRadius.sm),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = if (isAr) "إنشاء أو استيراد" else "Create or import",
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-                    CreationPlusDropdownMenu(
-                        expanded = showCreateMenu,
-                        language = language,
-                        onDismiss = { showCreateMenu = false },
-                        onCreateQuickNote = onCreateQuickNote,
-                        onCreateWhiteboard = onOpenWhiteboardCreator,
-                        onCreateNotebook = onOpenNotebookCreator,
-                        onCreateFolder = null,
-                        onImportImages = onImportImages,
-                        onImportPdf = onImportPdfOnly,
-                        onImportOfficeOrEpub = onImportOfficeOrEpub
-                    )
-                }
-
-                // Compact Secondary Overflow Menu (no duplicated file-toggle clutter)
-                Box {
-                    IconButton(
-                        onClick = { showOverflowMenu = true },
-                        modifier = Modifier.testTag("workspace_tools_menu_button")
+            Box {
+                IconButton(
+                    onClick = { showCreateMenu = true },
+                    modifier = Modifier.testTag("workspace_plus_create_button")
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(ScholarRadius.sm),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.size(32.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Rounded.MoreVert,
-                                contentDescription = if (isAr) "خيارات مساحة المادة" else "Workspace options",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(22.dp)
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = if (isAr) "إنشاء أو استيراد" else "Create or import",
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(18.dp)
                             )
-                            if (hasActiveAiMemory || keepScreenOn) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.secondary)
-                                )
-                            }
                         }
                     }
-
-                    WorkspaceActionMenu(
-                        expanded = showOverflowMenu,
-                        isArabic = isAr,
-                        isWideWorkspace = isWideWorkspace,
-                        keepScreenOn = keepScreenOn,
-                        hasActiveAiMemory = hasActiveAiMemory,
-                        selectedModel = selectedModel,
-                        aiUsageStats = aiUsageStats,
-                        splitDisplayMode = splitDisplayMode,
-                        splitRatio = splitRatio,
-                        onDismiss = { showOverflowMenu = false },
-                        onToggleKeepScreenOn = onToggleKeepScreenOn,
-                        onSelectSplitMode = onSelectSplitMode,
-                        onOpenBatchedExam = onOpenBatchedExam,
-                        onOpenAiMemory = onOpenAiMemory,
-                        onOpenAiEngine = onOpenAiEngine
-                    )
                 }
+                CreationPlusDropdownMenu(
+                    expanded = showCreateMenu,
+                    language = language,
+                    onDismiss = { showCreateMenu = false },
+                    onCreateQuickNote = onCreateQuickNote,
+                    onCreateWhiteboard = onOpenWhiteboardCreator,
+                    onCreateNotebook = onOpenNotebookCreator,
+                    onCreateFolder = null,
+                    onImportImages = onImportImages,
+                    onImportPdf = onImportPdfOnly,
+                    onImportOfficeOrEpub = onImportOfficeOrEpub
+                )
             }
 
-            HorizontalDivider(
-                thickness = 0.75.dp,
-                color = MaterialTheme.scholarColors.hairlineBorder
-            )
+            Box {
+                IconButton(
+                    onClick = { showOverflowMenu = true },
+                    modifier = Modifier.testTag("workspace_tools_menu_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = if (isAr) "خيارات مساحة المادة" else "Workspace options",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        if (hasActiveAiMemory || keepScreenOn) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.secondary)
+                            )
+                        }
+                    }
+                }
 
-            // Tablet/Landscape only: clean slim horizontal document switcher when multiple files exist
-            if (isWideWorkspace && pdfFiles.size > 1) {
-                WorkspaceQuickFileSwitcher(
-                    pdfFiles = pdfFiles,
-                    selectedFileId = selectedPdf?.id,
-                    currentPageNumber = currentPageNumber,
-                    showFilesDrawer = showFilesDrawer,
-                    language = language,
-                    onToggleDrawer = onToggleFilesDrawer,
-                    onSelectFile = onSelectFile
-                )
-                HorizontalDivider(
-                    thickness = 0.6.dp,
-                    color = MaterialTheme.scholarColors.hairlineBorder.copy(alpha = 0.7f)
+                WorkspaceActionMenu(
+                    expanded = showOverflowMenu,
+                    isArabic = isAr,
+                    isWideWorkspace = false,
+                    keepScreenOn = keepScreenOn,
+                    hasActiveAiMemory = hasActiveAiMemory,
+                    selectedModel = selectedModel,
+                    aiUsageStats = aiUsageStats,
+                    splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT,
+                    splitRatio = 0.56f,
+                    backgroundTasksCount = backgroundTasks.size,
+                    onDismiss = { showOverflowMenu = false },
+                    onToggleFilesDrawer = onToggleFilesDrawer,
+                    onOpenTaskCenter = onOpenTaskCenter,
+                    onToggleKeepScreenOn = onToggleKeepScreenOn,
+                    onSelectSplitMode = { _, _ -> },
+                    onOpenBatchedExam = onOpenBatchedExam,
+                    onOpenAiMemory = onOpenAiMemory,
+                    onOpenAiEngine = onOpenAiEngine
                 )
             }
         }
+        HorizontalDivider(color = MaterialTheme.scholarColors.hairlineBorder.copy(alpha = 0.55f))
     }
 }
 
 @Composable
-private fun WorkspaceActionMenu(
+fun WorkspaceActionMenu(
     expanded: Boolean,
     isArabic: Boolean,
     isWideWorkspace: Boolean,
@@ -310,7 +262,10 @@ private fun WorkspaceActionMenu(
     aiUsageStats: AiUsageStats,
     splitDisplayMode: WorkspaceSplitDisplayMode,
     splitRatio: Float,
+    backgroundTasksCount: Int = 0,
     onDismiss: () -> Unit,
+    onToggleFilesDrawer: (() -> Unit)? = null,
+    onOpenTaskCenter: (() -> Unit)? = null,
     onToggleKeepScreenOn: () -> Unit,
     onSelectSplitMode: (WorkspaceSplitDisplayMode, Float?) -> Unit,
     onOpenBatchedExam: () -> Unit,
@@ -375,6 +330,38 @@ private fun WorkspaceActionMenu(
                 modifier = Modifier.testTag("split_mode_maximize_ai_button")
             )
             HorizontalDivider()
+        }
+
+        if (onToggleFilesDrawer != null) {
+            DropdownMenuItem(
+                text = {
+                    Text(if (isArabic) "الملفات والفصول" else "Files & Chapters")
+                },
+                leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                onClick = {
+                    onDismiss()
+                    onToggleFilesDrawer()
+                }
+            )
+        }
+
+        if (onOpenTaskCenter != null) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        if (backgroundTasksCount > 0) {
+                            if (isArabic) "مركز المهام الخلفية ($backgroundTasksCount)" else "Background Tasks ($backgroundTasksCount)"
+                        } else {
+                            if (isArabic) "مركز المهام الخلفية" else "Background Tasks"
+                        }
+                    )
+                },
+                leadingIcon = { Icon(Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                onClick = {
+                    onDismiss()
+                    onOpenTaskCenter()
+                }
+            )
         }
 
         DropdownMenuItem(
@@ -456,133 +443,5 @@ private fun WorkspaceActionMenu(
                 onOpenAiEngine()
             }
         )
-    }
-}
-
-@Composable
-private fun WorkspaceQuickFileSwitcher(
-    pdfFiles: List<PdfFileEntity>,
-    selectedFileId: String?,
-    currentPageNumber: Int,
-    showFilesDrawer: Boolean,
-    language: AppLanguage,
-    onToggleDrawer: () -> Unit,
-    onSelectFile: (String) -> Unit
-) {
-    val isAr = language == AppLanguage.AR
-    val selectedIndex = remember(pdfFiles, selectedFileId) {
-        pdfFiles.indexOfFirst { it.id == selectedFileId }.coerceAtLeast(0)
-    }
-    val listState = rememberLazyListState()
-
-    LaunchedEffect(selectedIndex, pdfFiles.size) {
-        if (pdfFiles.isNotEmpty() && selectedIndex in pdfFiles.indices) {
-            listState.animateScrollToItem(selectedIndex)
-        }
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-            .padding(horizontal = 8.dp, vertical = 2.dp)
-            .testTag("subject_quick_file_switcher_bar"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        val canGoPrev = selectedIndex > 0
-        IconButton(
-            onClick = { onSelectFile(pdfFiles[selectedIndex - 1].id) },
-            enabled = canGoPrev,
-            modifier = Modifier.testTag("quick_prev_file_button")
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.NavigateBefore,
-                contentDescription = if (isAr) "الملف السابق" else "Previous file",
-                modifier = Modifier.size(18.dp)
-            )
-        }
-
-        LazyRow(
-            state = listState,
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            itemsIndexed(pdfFiles, key = { _, f -> f.id }) { index, file ->
-                val isSelected = file.id == selectedFileId || (selectedFileId == null && index == 0)
-                val cleanName = remember(file.displayName) {
-                    file.displayName
-                        .removeSuffix(".pdf")
-                        .removeSuffix(".PDF")
-                        .removeSuffix(".docx")
-                        .removeSuffix(".pptx")
-                }
-                val pageBadge = if (isSelected) {
-                    "$currentPageNumber/${file.pageCount.coerceAtLeast(1)}"
-                } else {
-                    if (isAr) "${file.pageCount}ص" else "${file.pageCount}p"
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(ScholarRadius.sm),
-                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                    else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(
-                        width = if (isSelected) 1.dp else 0.5.dp,
-                        color = if (isSelected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.scholarColors.hairlineBorder
-                    ),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(ScholarRadius.sm))
-                        .clickable { onSelectFile(file.id) }
-                        .testTag("quick_file_tab_$index")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PictureAsPdf,
-                            contentDescription = null,
-                            tint = if (isSelected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "${index + 1}. $cleanName",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                            else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 180.dp)
-                        )
-                        Text(
-                            text = pageBadge,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isSelected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        val canGoNext = selectedIndex < pdfFiles.lastIndex
-        IconButton(
-            onClick = { onSelectFile(pdfFiles[selectedIndex + 1].id) },
-            enabled = canGoNext,
-            modifier = Modifier.testTag("quick_next_file_button")
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.NavigateNext,
-                contentDescription = if (isAr) "الملف التالي" else "Next file",
-                modifier = Modifier.size(18.dp)
-            )
-        }
     }
 }

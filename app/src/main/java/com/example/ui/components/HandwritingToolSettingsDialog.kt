@@ -97,6 +97,41 @@ fun HandwritingToolSettingsDialog(
     onUpdateSettings: (HandwritingToolSettings) -> Unit,
     onDismiss: () -> Unit
 ) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(ScholarRadius.xl),
+            color = MaterialTheme.colorScheme.surface,
+            border = studioHairlineBorder(0.85f),
+            tonalElevation = 2.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 580.dp)
+                .heightIn(max = 760.dp)
+                .testTag("handwriting_tool_settings_dialog")
+        ) {
+            HandwritingToolSettingsContent(
+                settings = settings,
+                language = language,
+                onUpdateSettings = onUpdateSettings,
+                onDismiss = onDismiss,
+                embedded = false
+            )
+        }
+    }
+}
+
+@Composable
+fun HandwritingToolSettingsContent(
+    settings: HandwritingToolSettings,
+    language: AppLanguage = AppLanguage.AR,
+    onUpdateSettings: (HandwritingToolSettings) -> Unit,
+    onDismiss: (() -> Unit)? = null,
+    embedded: Boolean = false,
+    modifier: Modifier = Modifier
+) {
     val isAr = language == AppLanguage.AR
     var pickingField by remember { mutableStateOf<StylusBindingField?>(null) }
     var isListeningForHardwareBind by remember { mutableStateOf(false) }
@@ -131,148 +166,139 @@ fun HandwritingToolSettingsDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(ScholarRadius.xl),
-            color = MaterialTheme.colorScheme.surface,
-            border = studioHairlineBorder(0.85f),
-            tonalElevation = 2.dp,
+    Column(modifier = modifier.fillMaxWidth()) {
+        // Header
+        Row(
             modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .widthIn(max = 580.dp)
-                .heightIn(max = 760.dp)
-                .testTag("handwriting_tool_settings_dialog")
+                .fillMaxWidth()
+                .padding(horizontal = if (embedded) 14.dp else 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                // Header
-                Row(
+            if (!embedded || pickingField != null) {
+                IconButton(
+                    onClick = {
+                        if (pickingField != null) pickingField = null else onDismiss?.invoke()
+                    },
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .size(ScholarSizes.minTouchTarget)
+                        .testTag("handwriting_settings_back_button")
                 ) {
-                    IconButton(
-                        onClick = {
-                            if (pickingField != null) pickingField = null else onDismiss()
-                        },
-                        modifier = Modifier
-                            .size(ScholarSizes.minTouchTarget)
-                            .testTag("handwriting_settings_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = if (isAr) "رجوع" else "Back"
-                        )
-                    }
-                    Text(
-                        text = when {
-                            pickingField != null -> if (isAr) "اختر الوظيفة المطلوبة" else "Select Stylus Action"
-                            isAr -> "إعدادات القلم والستيلس"
-                            else -> "Handwriting Tool Settings"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f)
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = if (isAr) "رجوع" else "Back"
                     )
-                    if (pickingField == null) {
-                        TextButton(
-                            onClick = { onUpdateSettings(HandwritingToolSettings()) },
-                            modifier = Modifier.testTag("handwriting_settings_reset_button")
-                        ) {
-                            Text(if (isAr) "افتراضي" else "Reset")
-                        }
-                    }
                 }
+            }
+            Text(
+                text = when {
+                    pickingField != null -> if (isAr) "اختر الوظيفة المطلوبة" else "Select Stylus Action"
+                    isAr -> "إعدادات القلم والستيلس"
+                    else -> "Handwriting Tool Settings"
+                },
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            if (pickingField == null) {
+                TextButton(
+                    onClick = { onUpdateSettings(HandwritingToolSettings()) },
+                    modifier = Modifier
+                        .heightIn(min = ScholarSizes.minTouchTarget)
+                        .testTag("handwriting_settings_reset_button")
+                ) {
+                    Text(if (isAr) "افتراضي" else "Reset")
+                }
+            }
+        }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                val activeField = pickingField
-                if (activeField != null) {
-                    // Action Picker Sub-Screen
-                    val currentSelected = when (activeField) {
-                        StylusBindingField.DOUBLE_TAP -> settings.stylusDoubleTapAction
-                        StylusBindingField.BUTTON_LONG_PRESS -> settings.stylusButtonLongPressAction
-                        StylusBindingField.MAIN_BUTTON_CLICK -> settings.stylusMainButtonAction
-                        StylusBindingField.SECONDARY_BUTTON_CLICK -> settings.stylusSecondaryButtonAction
-                        StylusBindingField.SWIPE_UP_DOWN -> settings.stylusSwipeAction
-                    }
-                    Column(
+        val bodyModifier = if (embedded) {
+            Modifier.fillMaxWidth()
+        } else {
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+        }
+
+        val activeField = pickingField
+        if (activeField != null) {
+            // Action Picker Sub-Screen
+            val currentSelected = when (activeField) {
+                StylusBindingField.DOUBLE_TAP -> settings.stylusDoubleTapAction
+                StylusBindingField.BUTTON_LONG_PRESS -> settings.stylusButtonLongPressAction
+                StylusBindingField.MAIN_BUTTON_CLICK -> settings.stylusMainButtonAction
+                StylusBindingField.SECONDARY_BUTTON_CLICK -> settings.stylusSecondaryButtonAction
+                StylusBindingField.SWIPE_UP_DOWN -> settings.stylusSwipeAction
+            }
+            Column(
+                modifier = bodyModifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                StylusShortcutAction.entries.forEach { action ->
+                    val isSelected = action == currentSelected
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        StylusShortcutAction.entries.forEach { action ->
-                            val isSelected = action == currentSelected
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(
-                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary
-                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable {
-                                        val updated = when (activeField) {
-                                            StylusBindingField.DOUBLE_TAP ->
-                                                settings.copy(stylusDoubleTapAction = action)
-                                            StylusBindingField.BUTTON_LONG_PRESS ->
-                                                settings.copy(stylusButtonLongPressAction = action)
-                                            StylusBindingField.MAIN_BUTTON_CLICK ->
-                                                settings.copy(stylusMainButtonAction = action)
-                                            StylusBindingField.SECONDARY_BUTTON_CLICK ->
-                                                settings.copy(stylusSecondaryButtonAction = action)
-                                            StylusBindingField.SWIPE_UP_DOWN ->
-                                                settings.copy(stylusSwipeAction = action)
-                                        }
-                                        onUpdateSettings(updated)
-                                        pickingField = null
-                                    }
-                                    .testTag("stylus_action_option_${action.name.lowercase()}")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = if (isAr) action.titleAr else action.titleEn,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                        else MaterialTheme.colorScheme.onSurface
-                                    )
-                                    if (isSelected) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                val updated = when (activeField) {
+                                    StylusBindingField.DOUBLE_TAP ->
+                                        settings.copy(stylusDoubleTapAction = action)
+                                    StylusBindingField.BUTTON_LONG_PRESS ->
+                                        settings.copy(stylusButtonLongPressAction = action)
+                                    StylusBindingField.MAIN_BUTTON_CLICK ->
+                                        settings.copy(stylusMainButtonAction = action)
+                                    StylusBindingField.SECONDARY_BUTTON_CLICK ->
+                                        settings.copy(stylusSecondaryButtonAction = action)
+                                    StylusBindingField.SWIPE_UP_DOWN ->
+                                        settings.copy(stylusSwipeAction = action)
                                 }
+                                onUpdateSettings(updated)
+                                pickingField = null
+                            }
+                            .testTag("stylus_action_option_${action.name.lowercase()}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isAr) action.titleAr else action.titleEn,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                else MaterialTheme.colorScheme.onSurface
+                            )
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
                     }
-                } else {
-                    // Main Handwriting Tool Settings View
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
+                }
+            }
+        } else {
+            // Main Handwriting Tool Settings View
+            Column(
+                modifier = bodyModifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
                         // SECTION 1: Pen Sensitivity & Eraser Sensitivity
                         SectionHeaderLabel(
                             text = if (isAr) "حساسية القلم والممحاة (Pen & Eraser Sensitivity)" else "Pen & Eraser Sensitivity"
@@ -920,13 +946,11 @@ fun HandwritingToolSettingsDialog(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(4.dp))
-                    }
+                    Spacer(modifier = Modifier.height(4.dp))
                 }
             }
         }
     }
-}
 
 @Composable
 private fun SectionHeaderLabel(text: String) {

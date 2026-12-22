@@ -160,12 +160,17 @@ fun AiSourceDotsRow(
     language: AppLanguage = AppLanguage.AR,
     onNavigateToAnchor: ((PdfSourceAnchor) -> Unit)? = null,
     onNavigateToSource: ((PdfSourceAnchor) -> Unit)? = null,
+    deduplicateByPage: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     if (anchors.isEmpty()) return
     val effectiveOnNavigate = onNavigateToAnchor ?: onNavigateToSource ?: {}
-    val distinctAnchors = remember(anchors) {
-        anchors.distinctBy { "${it.documentId}:${it.documentName}:${it.pageNumber}:${it.exactQuote.take(40)}" }
+    val distinctAnchors = remember(anchors, deduplicateByPage) {
+        if (deduplicateByPage) {
+            anchors.distinctBy { "${it.documentId.ifBlank { it.documentName }}:${it.pageNumber}" }
+        } else {
+            anchors.distinctBy { "${it.documentId}:${it.documentName}:${it.pageNumber}:${it.exactQuote.take(40)}" }
+        }
     }
     FlowRow(
         modifier = modifier,

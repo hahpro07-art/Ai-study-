@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Description
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -53,6 +55,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -66,6 +70,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -173,6 +178,8 @@ fun InteractiveKnowledgeMapSection(
     val isAr = language == AppLanguage.AR
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showAllSavedExplanations by rememberSaveable { mutableStateOf(false) }
+    var savedExplanationsExpanded by rememberSaveable { mutableStateOf(false) }
+    var showKbFilePickerMenu by remember { mutableStateOf(false) }
     val expandedTopicIds = remember { mutableStateMapOf<String, Boolean>() }
     var localSelectedFileId by rememberSaveable(selectedPdfFileId) { mutableStateOf(selectedPdfFileId) }
 
@@ -354,56 +361,123 @@ fun InteractiveKnowledgeMapSection(
                 }
             }
         }
-        // 0. Per-File Isolated Knowledge Base Switcher (when 2+ files exist in this subject)
-        if (pdfFiles.size > 1) {
+        // 0. Compact Single-Line File Knowledge Base Switcher (when 2+ files exist in this subject)
+        if (pdfFiles.size > 1 && activeFile != null) {
             item(key = "per_file_kb_switcher") {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.PictureAsPdf,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = if (isAr) "قاعدة المعرفة المستقلة لكل ملف" else "Independent Per-File Knowledge Base",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    val activeExplainedCount = state.explanationsForDocument(activeFile.id).size
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = studioHairlineBorder(0.6f),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clickable { showKbFilePickerMenu = true }
                             .testTag("per_file_kb_switcher_row")
                     ) {
-                        items(pdfFiles, key = { it.id }) { file ->
-                            val isSelected = file.id == activeFile?.id
-                            val explainedCount = state.explanationsForDocument(file.id).size
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = {
-                                    localSelectedFileId = file.id
-                                    onSelectPdfFile?.invoke(file.id)
-                                },
-                                label = {
-                                    val suffix = if (explainedCount > 0) " ($explainedCount)" else ""
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.PictureAsPdf,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                text = activeFile.displayName,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (activeExplainedCount > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                ) {
                                     Text(
-                                        text = "${file.displayName.take(24)}$suffix",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        text = if (isAr) "$activeExplainedCount شرح" else "$activeExplainedCount saved",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                     )
+                                }
+                            }
+                            Text(
+                                text = "${pdfFiles.indexOf(activeFile).coerceAtLeast(0) + 1}/${pdfFiles.size}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Icon(
+                                Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = if (isAr) "اختيار ملف آخر" else "Switch file",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = showKbFilePickerMenu,
+                        onDismissRequest = { showKbFilePickerMenu = false }
+                    ) {
+                        pdfFiles.forEach { file ->
+                            val isSelected = file.id == activeFile.id
+                            val explainedCount = state.explanationsForDocument(file.id).size
+                            DropdownMenuItem(
+                                text = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(
+                                            text = file.displayName,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (explainedCount > 0) {
+                                            Text(
+                                                text = "($explainedCount)",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.secondary
+                                            )
+                                        }
+                                    }
                                 },
                                 leadingIcon = {
                                     Icon(
                                         if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.Description,
                                         contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
+                                        tint = if (isSelected) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(17.dp)
                                     )
+                                },
+                                trailingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    localSelectedFileId = file.id
+                                    onSelectPdfFile?.invoke(file.id)
+                                    showKbFilePickerMenu = false
                                 },
                                 modifier = Modifier.testTag("kb_file_chip_${file.id}")
                             )
@@ -506,126 +580,119 @@ fun InteractiveKnowledgeMapSection(
             }
         }
 
-        // 2. Search + Quick Deep Topic Teaching + Complete Page Workflow A Bar
+        // 2. Compact Search + Quick Study Action Row
         if (hasFiles) {
             item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    border = studioHairlineBorder(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = {
-                                Text(
-                                    if (isAr) "ابحث في خريطة المعرفة أو اكتب موضوعاً لشرحه بالتفصيل..."
-                                    else "Search Knowledge Map or enter any topic for deep teaching...",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                            trailingIcon = {
-                                if (searchQuery.isNotEmpty()) {
-                                    IconButton(onClick = { searchQuery = "" }) {
-                                        Icon(
-                                            Icons.Rounded.Clear,
-                                            contentDescription = if (isAr) "مسح البحث" else "Clear search"
-                                        )
-                                    }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = {
+                            Text(
+                                if (isAr) "ابحث في الخريطة أو اكتب موضوعاً..."
+                                else "Search map or enter a topic...",
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(
+                                        Icons.Rounded.Clear,
+                                        contentDescription = if (isAr) "مسح البحث" else "Clear search",
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("knowledge_map_search_input")
-                        )
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("knowledge_map_search_input")
+                    )
 
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (searchQuery.trim().length >= 2) {
-                                Button(
-                                    onClick = {
-                                        onTeachTopic(searchQuery.trim(), null, activeFile?.id, false)
-                                    },
-                                    enabled = !state.isTeachingTopic,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.testTag("teach_searched_topic_button")
-                                ) {
-                                    Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        if (isAr) "شرح عميق: ${searchQuery.trim().take(24)}"
-                                        else "Teach Deeply: ${searchQuery.trim().take(24)}"
-                                    )
-                                }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (searchQuery.trim().length >= 2) {
+                            Button(
+                                onClick = {
+                                    onTeachTopic(searchQuery.trim(), null, activeFile?.id, false)
+                                },
+                                enabled = !state.isTeachingTopic,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("teach_searched_topic_button")
+                            ) {
+                                Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = if (isAr) "شرح: ${searchQuery.trim().take(20)}"
+                                    else "Explain: ${searchQuery.trim().take(20)}",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
                             }
-                            if (activeFile != null && allFileBatchTopics.isNotEmpty()) {
-                                val totalTopicsCount = allFileBatchTopics.size
-                                val alreadyExplainedCount = (totalTopicsCount - unexplainedBatchTopicCount).coerceAtLeast(0)
-                                if (unexplainedBatchTopicCount > 0) {
-                                    Button(
-                                        onClick = { onTeachAllFileTopics(activeFile.id, false) },
-                                        enabled = !state.isTeachingTopic && !state.isIndexing,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.testTag("teach_all_file_topics_button")
-                                    ) {
-                                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            if (isAr) {
-                                                if (alreadyExplainedCount == 0) {
-                                                    "شرح كل مواضيع الملف بعمق ($totalTopicsCount)"
-                                                } else {
-                                                    "إكمال شرح باقي المواضيع ($unexplainedBatchTopicCount/$totalTopicsCount)"
-                                                }
-                                            } else {
-                                                if (alreadyExplainedCount == 0) {
-                                                    "Deep Explain All Topics ($totalTopicsCount)"
-                                                } else {
-                                                    "Explain Remaining Topics ($unexplainedBatchTopicCount/$totalTopicsCount)"
-                                                }
-                                            }
-                                        )
-                                    }
-                                } else {
-                                    OutlinedButton(
-                                        onClick = { onTeachAllFileTopics(activeFile.id, true) },
-                                        enabled = !state.isTeachingTopic && !state.isIndexing,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.testTag("reexplain_all_file_topics_button")
-                                    ) {
-                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            if (isAr) "إعادة شرح كل المواضيع ($totalTopicsCount)"
-                                            else "Re-explain All Topics ($totalTopicsCount)"
-                                        )
-                                    }
-                                }
-                            }
-                            if (activeFile != null) {
+                        }
+                        if (activeFile != null && allFileBatchTopics.isNotEmpty()) {
+                            val totalTopicsCount = allFileBatchTopics.size
+                            val alreadyExplainedCount = (totalTopicsCount - unexplainedBatchTopicCount).coerceAtLeast(0)
+                            if (unexplainedBatchTopicCount > 0) {
                                 FilledTonalButton(
-                                    onClick = { onExplainCurrentPage(currentPageNumber, activeFile.id) },
-                                    enabled = !state.isTeachingTopic,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.testTag("explain_current_page_workflow_a_button")
+                                    onClick = { onTeachAllFileTopics(activeFile.id, false) },
+                                    enabled = !state.isTeachingTopic && !state.isIndexing,
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.testTag("teach_all_file_topics_button")
                                 ) {
-                                    Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
                                     Text(
-                                        if (isAr) "شرح كامل للصفحة $currentPageNumber"
-                                        else "Explain Page $currentPageNumber Completely"
+                                        text = if (isAr) {
+                                            if (alreadyExplainedCount == 0) "شرح كل المواضيع ($totalTopicsCount)"
+                                            else "إكمال الشرح ($unexplainedBatchTopicCount/$totalTopicsCount)"
+                                        } else {
+                                            if (alreadyExplainedCount == 0) "Explain All ($totalTopicsCount)"
+                                            else "Explain Rest ($unexplainedBatchTopicCount/$totalTopicsCount)"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium
                                     )
                                 }
+                            } else {
+                                OutlinedButton(
+                                    onClick = { onTeachAllFileTopics(activeFile.id, true) },
+                                    enabled = !state.isTeachingTopic && !state.isIndexing,
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.testTag("reexplain_all_file_topics_button")
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = if (isAr) "إعادة الشرح ($totalTopicsCount)" else "Re-explain ($totalTopicsCount)",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+                        }
+                        if (activeFile != null) {
+                            FilledTonalButton(
+                                onClick = { onExplainCurrentPage(currentPageNumber, activeFile.id) },
+                                enabled = !state.isTeachingTopic,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("explain_current_page_workflow_a_button")
+                            ) {
+                                Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = if (isAr) "شرح ص $currentPageNumber" else "Explain p.$currentPageNumber",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
                             }
                         }
                     }
@@ -649,75 +716,105 @@ fun InteractiveKnowledgeMapSection(
             }
         }
 
-        // 4. Cached Deep Explanations for THIS FILE ONLY (0-cost instant revisit)
+        // 4. Collapsible Cached Deep Explanations for THIS FILE ONLY
         if (activeDocExplanations.isNotEmpty()) {
             item {
+                val isExpandedNow = savedExplanationsExpanded || activeDocExplanations.size <= 3
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = studioHairlineBorder(0.55f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .clickable(enabled = activeDocExplanations.size > 3) {
+                                savedExplanationsExpanded = !savedExplanationsExpanded
+                            }
                     ) {
-                        Icon(
-                            Icons.Rounded.History,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = if (isAr) "الشروحات المحفوظة لهذا الملف (${activeDocExplanations.size})"
-                            else "Saved Explanations for This File (${activeDocExplanations.size})",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    val displayedExplanations = if (showAllSavedExplanations || activeDocExplanations.size <= 10) {
-                        activeDocExplanations
-                    } else {
-                        activeDocExplanations.take(10)
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        displayedExplanations.forEach { exp ->
-                            val hasStopPoint = state.learningProgressByExplanationId.containsKey(exp.explanationId)
-                            val versionTag = if (exp.totalVersions > 1) " • v${exp.versionNumber}" else ""
-                            FilterChip(
-                                selected = state.activeExplanation?.explanationId == exp.explanationId,
-                                onClick = { onOpenCachedExplanation(exp.explanationId) },
-                                label = {
-                                    Text(
-                                        text = "${exp.title.take(28)}$versionTag",
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        if (hasStopPoint) Icons.Rounded.Bookmark
-                                        else if (exp.workflowType == "PAGE") Icons.Rounded.Description
-                                        else Icons.Rounded.CheckCircle,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                },
-                                modifier = Modifier.testTag("cached_explanation_chip_${exp.explanationId}")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.History,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(17.dp)
                             )
+                            Text(
+                                text = if (isAr) "الشروحات المحفوظة (${activeDocExplanations.size})"
+                                else "Saved Explanations (${activeDocExplanations.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (activeDocExplanations.size > 3) {
+                                Icon(
+                                    imageVector = if (isExpandedNow) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = if (isAr) "إظهار أو إخفاء الشروحات" else "Toggle saved explanations",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
-                    if (activeDocExplanations.size > 10) {
-                        TextButton(
-                            onClick = { showAllSavedExplanations = !showAllSavedExplanations },
-                            modifier = Modifier.testTag("toggle_all_saved_explanations_button")
-                        ) {
-                            Text(
-                                if (showAllSavedExplanations) {
-                                    if (isAr) "عرض أقل" else "Show less"
-                                } else {
-                                    if (isAr) "عرض جميع الشروحات (${activeDocExplanations.size})"
-                                    else "Show all explanations (${activeDocExplanations.size})"
+                    AnimatedVisibility(visible = isExpandedNow) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            val displayedExplanations = if (showAllSavedExplanations || activeDocExplanations.size <= 10) {
+                                activeDocExplanations
+                            } else {
+                                activeDocExplanations.take(10)
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                displayedExplanations.forEach { exp ->
+                                    val hasStopPoint = state.learningProgressByExplanationId.containsKey(exp.explanationId)
+                                    val versionTag = if (exp.totalVersions > 1) " • v${exp.versionNumber}" else ""
+                                    FilterChip(
+                                        selected = state.activeExplanation?.explanationId == exp.explanationId,
+                                        onClick = { onOpenCachedExplanation(exp.explanationId) },
+                                        label = {
+                                            Text(
+                                                text = "${exp.title.take(26)}$versionTag",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                if (hasStopPoint) Icons.Rounded.Bookmark
+                                                else if (exp.workflowType == "PAGE") Icons.Rounded.Description
+                                                else Icons.Rounded.CheckCircle,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("cached_explanation_chip_${exp.explanationId}")
+                                    )
                                 }
-                            )
+                            }
+                            if (activeDocExplanations.size > 10) {
+                                TextButton(
+                                    onClick = { showAllSavedExplanations = !showAllSavedExplanations },
+                                    modifier = Modifier.testTag("toggle_all_saved_explanations_button")
+                                ) {
+                                    Text(
+                                        if (showAllSavedExplanations) {
+                                            if (isAr) "عرض أقل" else "Show less"
+                                        } else {
+                                            if (isAr) "عرض جميع الشروحات (${activeDocExplanations.size})"
+                                            else "Show all explanations (${activeDocExplanations.size})"
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -756,21 +853,13 @@ fun InteractiveKnowledgeMapSection(
             }
         }
 
-        // 4.5 Independent Whole-Document Summary ("ملخص الملف") — Strictly separate from extracted topics!
+        // 4.5 Compact Independent Whole-Document Summary ("ملخص الملف")
         if (activeFile != null) {
             item(key = "independent_document_summary_card_${activeFile.id}") {
                 val summaryPages = remember(activeDocumentSummary?.sourcePageNumbersJson) {
                     activeDocumentSummary?.let { decodeJsonInts(it.sourcePageNumbersJson) }.orEmpty()
                 }
-                val summaryTimestamp = remember(activeDocumentSummary?.updatedAtMillis, isAr) {
-                    activeDocumentSummary?.updatedAtMillis?.takeIf { it > 0L }?.let { ts ->
-                        runCatching {
-                            val locale = if (isAr) Locale("ar") else Locale.US
-                            SimpleDateFormat("dd MMM • HH:mm", locale).format(Date(ts))
-                        }.getOrDefault("")
-                    }.orEmpty()
-                }
-                Card(
+                Surface(
                     onClick = {
                         if (activeDocumentSummary != null) {
                             onOpenCachedExplanation(activeDocumentSummary.explanationId)
@@ -778,153 +867,111 @@ fun InteractiveKnowledgeMapSection(
                             onGenerateOrOpenDocumentSummary(activeFile.id, false, "")
                         }
                     },
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(
-                        width = 1.dp,
+                        width = 0.85.dp,
                         color = if (activeDocumentSummary != null) {
                             MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
                         } else {
-                            MaterialTheme.colorScheme.outlineVariant
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
                         }
                     ),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (activeDocumentSummary != null) {
-                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.34f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerLow
-                        }
-                    ),
+                    color = if (activeDocumentSummary != null) {
+                        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.30f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("document_summary_entry_card")
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.size(34.dp)
                         ) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.tertiaryContainer,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = if (isAr) "ملخص الملف" else "Document Summary",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.16f),
-                                        shape = RoundedCornerShape(8.dp)
-                                    ) {
-                                        Text(
-                                            text = if (isAr) "ملخص دراسي للامتحان" else "Exam Study Summary",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.tertiary,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = if (activeDocumentSummary != null) {
-                                        val pagesText = if (summaryPages.isNotEmpty()) {
-                                            if (isAr) "${summaryPages.size} صفحة" else "${summaryPages.size} pages"
-                                        } else {
-                                            if (isAr) "${activeFile.pageCount} صفحة" else "${activeFile.pageCount} pages"
-                                        }
-                                        val verText = "v${activeDocumentSummary.versionNumber}"
-                                        val suffix = listOf(pagesText, verText, summaryTimestamp)
-                                            .filter { it.isNotBlank() }
-                                            .joinToString(" • ")
-                                        if (isAr) "جاهز للقراءة الفورية دون إعادة تحليل ($suffix)"
-                                        else "Ready to read instantly ($suffix)"
-                                    } else {
-                                        if (isAr) {
-                                            "مراجعة امتحانية شاملة للملف: خريطة الأولويات 🔴🟡🟢، الفهم والحفظ، المقارنات، الآليات، أسئلة امتحانية محلولة، ومراجعة سريعة."
-                                        } else {
-                                            "Exam-ready synthesis of the entire file: priority map 🔴🟡🟢, core concepts, memorization facts, comparisons, mechanisms, solved exam Q&A, and rapid review."
-                                        }
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
-                            if (activeDocumentSummary != null) {
-                                IconButton(
-                                    onClick = { onGenerateOrOpenDocumentSummary(activeFile.id, true, "") },
-                                    enabled = !state.isTeachingTopic && !state.isIndexing,
-                                    modifier = Modifier.testTag("refresh_document_summary_button")
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Refresh,
-                                        contentDescription = if (isAr) "تحديث ملخص الملف" else "Refresh Document Summary",
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                }
-                            }
                         }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
                         ) {
-                            if (activeDocumentSummary != null) {
-                                Button(
-                                    onClick = { onOpenCachedExplanation(activeDocumentSummary.explanationId) },
-                                    shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                    modifier = Modifier.testTag("open_document_summary_button")
-                                ) {
-                                    Icon(Icons.Rounded.AutoStories, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = if (isAr) "فتح ملخص الملف" else "Open Document Summary",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            } else {
-                                FilledTonalButton(
-                                    onClick = { onGenerateOrOpenDocumentSummary(activeFile.id, false, "") },
-                                    enabled = !state.isTeachingTopic && !state.isIndexing,
-                                    shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                    modifier = Modifier.testTag("generate_document_summary_button")
-                                ) {
-                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = if (isAr) "إنشاء ملخص الملف" else "Generate Document Summary",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                            Text(
+                                text = if (isAr) "ملخص الملف للامتحان" else "Exam Study Summary",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (activeDocumentSummary != null) {
+                                    val count = summaryPages.size.takeIf { it > 0 } ?: activeFile.pageCount
+                                    if (isAr) "جاهز ($count ص • v${activeDocumentSummary.versionNumber})"
+                                    else "Ready (${count}p • v${activeDocumentSummary.versionNumber})"
+                                } else {
+                                    if (isAr) "الأولويات، المقارنات والأسئلة المتوقعة"
+                                    else "Priorities, comparisons & exam Q&A"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (activeDocumentSummary != null) {
+                            IconButton(
+                                onClick = { onGenerateOrOpenDocumentSummary(activeFile.id, true, "") },
+                                enabled = !state.isTeachingTopic && !state.isIndexing,
+                                modifier = Modifier.testTag("refresh_document_summary_button")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Refresh,
+                                    contentDescription = if (isAr) "تحديث ملخص الملف" else "Refresh Document Summary",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = { onOpenCachedExplanation(activeDocumentSummary.explanationId) },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("open_document_summary_button")
+                            ) {
+                                Text(
+                                    text = if (isAr) "فتح" else "Open",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        } else {
+                            FilledTonalButton(
+                                onClick = { onGenerateOrOpenDocumentSummary(activeFile.id, false, "") },
+                                enabled = !state.isTeachingTopic && !state.isIndexing,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("generate_document_summary_button")
+                            ) {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (isAr) "إنشاء" else "Create",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
