@@ -1,0 +1,749 @@
+package com.example.ui.components.materials
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Draw
+import androidx.compose.material.icons.rounded.DriveFileRenameOutline
+import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.FilterAltOff
+import androidx.compose.material.icons.rounded.FolderOff
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.NoteAdd
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.RestoreFromTrash
+import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.core.AppLanguage
+import com.example.core.StudyStrings
+import com.example.data.local.PdfFileEntity
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.ScholarSizes
+import com.example.ui.theme.ScholarSpacing
+import com.example.ui.theme.scholarColors
+import com.example.ui.theme.studioHairlineBorder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class DocumentKindMeta(
+    val labelAr: String,
+    val labelEn: String,
+    val badgeText: String,
+    val icon: ImageVector,
+    val accent: Color
+)
+
+@Composable
+fun rememberDocumentKindMeta(doc: PdfFileEntity): DocumentKindMeta {
+    val semantic = MaterialTheme.scholarColors
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val error = MaterialTheme.colorScheme.error
+
+    return when (doc.documentKind.uppercase()) {
+        "QUICK_NOTE" -> DocumentKindMeta(
+            labelAr = "ملاحظة سريعة",
+            labelEn = "Quick Note",
+            badgeText = "NOTE",
+            icon = Icons.Rounded.EditNote,
+            accent = primary
+        )
+        "WHITEBOARD" -> DocumentKindMeta(
+            labelAr = "سبورة",
+            labelEn = "Whiteboard",
+            badgeText = "BOARD",
+            icon = Icons.Rounded.Draw,
+            accent = secondary
+        )
+        "NOTEBOOK" -> DocumentKindMeta(
+            labelAr = "دفتر",
+            labelEn = "Notebook",
+            badgeText = "BOOK",
+            icon = Icons.Rounded.NoteAdd,
+            accent = tertiary
+        )
+        "IMAGE" -> DocumentKindMeta(
+            labelAr = "صور",
+            labelEn = "Images",
+            badgeText = "IMG",
+            icon = Icons.Rounded.Image,
+            accent = semantic.success
+        )
+        "EPUB" -> DocumentKindMeta(
+            labelAr = "كتاب EPUB",
+            labelEn = "EPUB",
+            badgeText = "EPUB",
+            icon = Icons.AutoMirrored.Rounded.MenuBook,
+            accent = primary
+        )
+        "OFFICE" -> DocumentKindMeta(
+            labelAr = doc.docFormat.uppercase().ifBlank { "DOC" },
+            labelEn = doc.docFormat.uppercase().ifBlank { "Office" },
+            badgeText = doc.docFormat.uppercase().ifBlank { "DOC" },
+            icon = Icons.Rounded.Description,
+            accent = secondary
+        )
+        else -> DocumentKindMeta(
+            labelAr = "ملف PDF",
+            labelEn = "PDF",
+            badgeText = doc.docFormat.uppercase().ifBlank { "PDF" },
+            icon = Icons.Rounded.PictureAsPdf,
+            accent = error
+        )
+    }
+}
+
+fun formatShortDocDate(millis: Long): String {
+    if (millis <= 0L) return ""
+    return runCatching {
+        SimpleDateFormat("MMM d", Locale.US).format(Date(millis))
+    }.getOrDefault("")
+}
+
+@Composable
+fun LibraryDocumentGridCard(
+    doc: PdfFileEntity,
+    folderName: String,
+    folderAccent: Color,
+    isTrashMode: Boolean,
+    language: AppLanguage,
+    strings: StudyStrings,
+    onOpen: () -> Unit,
+    onRename: () -> Unit,
+    onMoveToTrash: () -> Unit,
+    onRestore: () -> Unit,
+    onDeletePermanently: () -> Unit,
+    thumbnailContent: @Composable (Modifier) -> Unit,
+    healthBadgeContent: @Composable () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isAr = language == AppLanguage.AR
+    val semantic = MaterialTheme.scholarColors
+    val kindMeta = rememberDocumentKindMeta(doc)
+    var showOverflow by remember { mutableStateOf(false) }
+
+    val pageLabel = strings.pagesCount(doc.pageCount)
+    val sizeLabel = formatLibraryStorageBytes(doc.fileSizeBytes, isAr)
+    val dateLabel = formatShortDocDate(doc.addedAtMillis)
+    val progressLabel = if (!isTrashMode && doc.pageCount > 1 && doc.lastReadPage > 1) {
+        if (isAr) "ص ${doc.lastReadPage}/${doc.pageCount}" else "p.${doc.lastReadPage}/${doc.pageCount}"
+    } else null
+
+    Card(
+        shape = RoundedCornerShape(ScholarRadius.lg),
+        border = studioHairlineBorder(0.75f),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(enabled = !isTrashMode, onClick = onOpen)
+            .testTag("library_doc_card_${doc.id}")
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.84f)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            ) {
+                thumbnailContent(Modifier.fillMaxSize())
+
+                Surface(
+                    color = kindMeta.accent,
+                    shape = RoundedCornerShape(ScholarRadius.xs),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = kindMeta.icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = kindMeta.badgeText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(8.dp)
+                ) {
+                    healthBadgeContent()
+                }
+
+                if (progressLabel != null) {
+                    Surface(
+                        color = semantic.obsidianSurface.copy(alpha = 0.88f),
+                        shape = RoundedCornerShape(ScholarRadius.xs),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            text = progressLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                            fontWeight = FontWeight.Bold,
+                            color = semantic.onObsidian,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                if (!isTrashMode) {
+                    Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                        IconButton(
+                            onClick = { showOverflow = true },
+                            modifier = Modifier
+                                .size(ScholarSizes.minTouchTarget)
+                                .testTag("library_doc_more_${doc.id}")
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                                border = studioHairlineBorder(0.6f),
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = if (isAr) "خيارات المستند" else "Document options",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = showOverflow,
+                            onDismissRequest = { showOverflow = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (isAr) "فتح المستند" else "Open Document") },
+                                leadingIcon = { Icon(kindMeta.icon, contentDescription = null) },
+                                onClick = {
+                                    showOverflow = false
+                                    onOpen()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(strings.rename) },
+                                leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },
+                                onClick = {
+                                    showOverflow = false
+                                    onRename()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (isAr) "نقل إلى السلة" else "Move to Trash",
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    showOverflow = false
+                                    onMoveToTrash()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = doc.displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 2,
+                    minLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(folderAccent)
+                    )
+                    Text(
+                        text = folderName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+
+                Text(
+                    text = buildString {
+                        append(pageLabel)
+                        if (doc.fileSizeBytes > 0L) append(" • ").append(sizeLabel)
+                        if (dateLabel.isNotBlank()) append(" • ").append(dateLabel)
+                    },
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                if (isTrashMode) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = onRestore,
+                            shape = RoundedCornerShape(ScholarRadius.sm),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = ScholarSizes.minTouchTarget)
+                        ) {
+                            Icon(Icons.Rounded.RestoreFromTrash, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (isAr) "استعادة" else "Restore",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1
+                            )
+                        }
+                        IconButton(
+                            onClick = onDeletePermanently,
+                            modifier = Modifier.size(ScholarSizes.minTouchTarget)
+                        ) {
+                            Icon(
+                                Icons.Rounded.DeleteForever,
+                                contentDescription = if (isAr) "حذف نهائي" else "Delete permanently",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LibraryDocumentListRow(
+    doc: PdfFileEntity,
+    folderName: String,
+    folderAccent: Color,
+    isTrashMode: Boolean,
+    language: AppLanguage,
+    strings: StudyStrings,
+    onOpen: () -> Unit,
+    onRename: () -> Unit,
+    onMoveToTrash: () -> Unit,
+    onRestore: () -> Unit,
+    onDeletePermanently: () -> Unit,
+    thumbnailContent: @Composable (Modifier) -> Unit,
+    healthBadgeContent: @Composable () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isAr = language == AppLanguage.AR
+    val kindMeta = rememberDocumentKindMeta(doc)
+    val sizeLabel = formatLibraryStorageBytes(doc.fileSizeBytes, isAr)
+    val dateLabel = formatShortDocDate(doc.addedAtMillis)
+    var showOverflow by remember { mutableStateOf(false) }
+
+    Card(
+        shape = RoundedCornerShape(ScholarRadius.md),
+        border = studioHairlineBorder(0.75f),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(enabled = !isTrashMode, onClick = onOpen)
+            .testTag("library_doc_card_${doc.id}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 76.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 48.dp, height = 62.dp)
+                    .clip(RoundedCornerShape(ScholarRadius.xs))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            ) {
+                thumbnailContent(Modifier.fillMaxSize())
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        color = kindMeta.accent.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(ScholarRadius.xs)
+                    ) {
+                        Text(
+                            text = kindMeta.badgeText,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                            fontWeight = FontWeight.Bold,
+                            color = kindMeta.accent,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                    Text(
+                        text = doc.displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(folderAccent)
+                    )
+                    Text(
+                        text = buildString {
+                            append(folderName)
+                            append(" • ").append(strings.pagesCount(doc.pageCount))
+                            if (doc.fileSizeBytes > 0L) append(" • ").append(sizeLabel)
+                            if (dateLabel.isNotBlank()) append(" • ").append(dateLabel)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                healthBadgeContent()
+            }
+
+            if (isTrashMode) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onRestore,
+                        modifier = Modifier.size(ScholarSizes.minTouchTarget)
+                    ) {
+                        Icon(
+                            Icons.Rounded.RestoreFromTrash,
+                            contentDescription = if (isAr) "استعادة" else "Restore",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = onDeletePermanently,
+                        modifier = Modifier.size(ScholarSizes.minTouchTarget)
+                    ) {
+                        Icon(
+                            Icons.Rounded.DeleteForever,
+                            contentDescription = if (isAr) "حذف نهائي" else "Delete permanently",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            } else {
+                Box {
+                    IconButton(
+                        onClick = { showOverflow = true },
+                        modifier = Modifier
+                            .size(ScholarSizes.minTouchTarget)
+                            .testTag("library_doc_more_${doc.id}")
+                    ) {
+                        Icon(
+                            Icons.Rounded.MoreVert,
+                            contentDescription = if (isAr) "خيارات المستند" else "Document options"
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showOverflow,
+                        onDismissRequest = { showOverflow = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(if (isAr) "فتح المستند" else "Open Document") },
+                            leadingIcon = { Icon(kindMeta.icon, contentDescription = null) },
+                            onClick = {
+                                showOverflow = false
+                                onOpen()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(strings.rename) },
+                            leadingIcon = { Icon(Icons.Rounded.DriveFileRenameOutline, contentDescription = null) },
+                            onClick = {
+                                showOverflow = false
+                                onRename()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (isAr) "نقل إلى السلة" else "Move to Trash",
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            onClick = {
+                                showOverflow = false
+                                onMoveToTrash()
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+enum class LibraryEmptyReason {
+    EMPTY_LIBRARY,
+    EMPTY_FOLDER,
+    NO_SEARCH_OR_FILTER_MATCH,
+    EMPTY_TRASH
+}
+
+@Composable
+fun MaterialsEmptyState(
+    reason: LibraryEmptyReason,
+    folderTitle: String?,
+    language: AppLanguage,
+    onCreateOrImport: () -> Unit,
+    onImportPdf: () -> Unit,
+    onClearFilters: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isAr = language == AppLanguage.AR
+    val icon: ImageVector
+    val title: String
+    val subtitle: String
+
+    when (reason) {
+        LibraryEmptyReason.EMPTY_TRASH -> {
+            icon = Icons.Rounded.DeleteOutline
+            title = if (isAr) "سلة المحذوفات فارغة" else "Trash is empty"
+            subtitle = if (isAr) {
+                "عندما تنقل أي ملف إلى السلة، يمكنك استعادته أو حذفه نهائياً من هنا."
+            } else {
+                "Files you move to Trash will appear here so you can restore or delete them permanently."
+            }
+        }
+        LibraryEmptyReason.NO_SEARCH_OR_FILTER_MATCH -> {
+            icon = Icons.Rounded.SearchOff
+            title = if (isAr) "لا توجد نتائج مطابقة" else "No matching materials"
+            subtitle = if (isAr) {
+                "جرّب تعديل كلمات البحث أو إزالة فلاتر النوع والحالة."
+            } else {
+                "Try adjusting your search query or clearing active type and health filters."
+            }
+        }
+        LibraryEmptyReason.EMPTY_FOLDER -> {
+            icon = Icons.Rounded.FolderOff
+            title = if (isAr) "المجلد «${folderTitle.orEmpty()}» فارغ" else "No files in \"${folderTitle.orEmpty()}\""
+            subtitle = if (isAr) {
+                "استورد ملف PDF أو مستند Word/EPUB أو أنشئ دفتراً وابدأ الدراسة."
+            } else {
+                "Import a PDF, Office/EPUB document, or create a notebook in this subject."
+            }
+        }
+        LibraryEmptyReason.EMPTY_LIBRARY -> {
+            icon = Icons.Rounded.UploadFile
+            title = if (isAr) "لا توجد مستندات بعد" else "No study materials yet"
+            subtitle = if (isAr) {
+                "استورد ملفات PDF والكتب والصور أو أنشئ ملاحظات وسبورات منظمة حسب المواد."
+            } else {
+                "Import PDFs, books, slides, and photos—or create organized notebooks and whiteboards."
+            }
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(ScholarSpacing.xl)
+            .testTag("library_empty_state_${reason.name.lowercase()}"),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(ScholarRadius.xl),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = studioHairlineBorder(0.75f),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                    modifier = Modifier.size(64.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+
+                when (reason) {
+                    LibraryEmptyReason.EMPTY_TRASH -> Unit
+                    LibraryEmptyReason.NO_SEARCH_OR_FILTER_MATCH -> {
+                        FilledTonalButton(
+                            onClick = onClearFilters,
+                            shape = RoundedCornerShape(ScholarRadius.md),
+                            modifier = Modifier
+                                .heightIn(min = ScholarSizes.minTouchTarget)
+                                .testTag("library_clear_filters_button")
+                        ) {
+                            Icon(Icons.Rounded.FilterAltOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isAr) "مسح الفلاتر والبحث" else "Clear Search & Filters")
+                        }
+                    }
+                    LibraryEmptyReason.EMPTY_FOLDER,
+                    LibraryEmptyReason.EMPTY_LIBRARY -> {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = onImportPdf,
+                                shape = RoundedCornerShape(ScholarRadius.md),
+                                modifier = Modifier
+                                    .heightIn(min = ScholarSizes.minTouchTarget)
+                                    .testTag("library_empty_import_pdf_button")
+                            ) {
+                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (isAr) "استيراد PDF" else "Import PDF",
+                                    maxLines = 1
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = onCreateOrImport,
+                                shape = RoundedCornerShape(ScholarRadius.md),
+                                modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (isAr) "إنشاء" else "Create", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

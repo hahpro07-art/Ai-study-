@@ -1691,7 +1691,10 @@ private fun StudyAppShell(
                                     onDeletePermanently = { doc ->
                                         viewModel.permanentlyDeletePdf(doc)
                                     },
-                                    onEmptyTrash = { viewModel.emptyPdfTrash() }
+                                    onEmptyTrash = { viewModel.emptyPdfTrash() },
+                                    onRenameDocument = { doc, newName ->
+                                        viewModel.renamePdfFile(doc.id, newName)
+                                    }
                                 )
                             }
 
@@ -1735,8 +1738,13 @@ private fun StudyAppShell(
                             AppNavTab.SETTINGS -> {
                                 val allLocalFlashcards by viewModel.allLocalFlashcards.collectAsStateWithLifecycle()
                                 val homeworkHistory by viewModel.homeworkHistory.collectAsStateWithLifecycle()
+                                val trashedPdfFilesForSettings by viewModel.trashedPdfFiles.collectAsStateWithLifecycle()
                                 val dueFlashcardsCount = remember(allLocalFlashcards) {
                                     allLocalFlashcards.count { Sm2Scheduler.isDue(it.nextReviewAtMillis) }
+                                }
+                                val totalLocalStorageBytes = remember(allActivePdfFiles, trashedPdfFilesForSettings) {
+                                    allActivePdfFiles.sumOf { it.fileSizeBytes.coerceAtLeast(0L) } +
+                                        trashedPdfFilesForSettings.sumOf { it.fileSizeBytes.coerceAtLeast(0L) }
                                 }
                                 SettingsScreen(
                                     strings = strings,
@@ -1752,6 +1760,9 @@ private fun StudyAppShell(
                                     subjectCount = subjects.size,
                                     dueFlashcardsCount = dueFlashcardsCount,
                                     solvedHomeworkCount = homeworkHistory.size,
+                                    totalActiveDocsCount = allActivePdfFiles.size,
+                                    trashedDocsCount = trashedPdfFilesForSettings.size,
+                                    totalStorageBytes = totalLocalStorageBytes,
                                     onOpenAccountClick = { onSetShowAccountDialog(true) },
                                     onOpenAiEngineClick = { showAiEngineDialog = true },
                                     onToggleTheme = { viewModel.toggleTheme(isDarkTheme) },

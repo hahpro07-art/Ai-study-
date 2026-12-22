@@ -1,11 +1,16 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -14,43 +19,35 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudDone
-import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Draw
-import androidx.compose.material.icons.rounded.FolderCopy
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.SystemUpdate
-import androidx.compose.material.icons.rounded.Translate
-import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
@@ -60,33 +57,33 @@ import com.example.data.backup.BackupFrequency
 import com.example.data.backup.BackupSnapshotEntry
 import com.example.data.backup.CloudBackupUiState
 import com.example.data.backup.ConflictResolutionStrategy
-import com.example.data.update.UpdateProcessStage
 import com.example.data.update.UpdateUiState
 import com.example.domain.pdf.HandwritingToolSettings
-import com.example.ui.components.CloudBackupSection
 import com.example.ui.components.ConfigureUpdateEndpointDialog
 import com.example.ui.components.HandwritingToolSettingsDialog
 import com.example.ui.components.ScholarBadgeTone
-import com.example.ui.components.ScholarGroupedContainer
-import com.example.ui.components.ScholarHairlineDivider
-import com.example.ui.components.ScholarInlineMetricItem
-import com.example.ui.components.ScholarScreenHeader
 import com.example.ui.components.ScholarSectionHeader
-import com.example.ui.components.ScholarSettingsRow
-import com.example.ui.components.ScholarStatusBadge
-import com.example.ui.theme.MonoFontFamily
+import com.example.ui.components.materials.formatLibraryStorageBytes
+import com.example.ui.components.resolveBackupExecutiveStatus
+import com.example.ui.components.settings.SettingsAccountDetailContent
+import com.example.ui.components.settings.SettingsAiAndStudyToolsContent
+import com.example.ui.components.settings.SettingsAppearanceAndLanguageCard
+import com.example.ui.components.settings.SettingsCategory
+import com.example.ui.components.settings.SettingsCategoryRailRow
+import com.example.ui.components.settings.SettingsDataAndBackupContent
+import com.example.ui.components.settings.SettingsUpdatesAndAboutContent
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSizes
 import com.example.ui.theme.ScholarSpacing
-import kotlin.math.roundToInt
+import com.example.ui.theme.studioHairlineBorder
 
 @Composable
 fun SettingsScreen(
     strings: StudyStrings,
     language: AppLanguage,
     isDarkTheme: Boolean,
-    keepScreenOn: Boolean = false,
-    handwritingSettings: HandwritingToolSettings = HandwritingToolSettings(),
+    keepScreenOn: Boolean,
+    handwritingSettings: HandwritingToolSettings,
     isSignedIn: Boolean,
     userEmail: String?,
     selectedModel: GeminiModelOption,
@@ -99,12 +96,9 @@ fun SettingsScreen(
     onOpenAiEngineClick: () -> Unit,
     onToggleTheme: () -> Unit,
     onToggleLanguage: () -> Unit,
-    onToggleKeepScreenOn: () -> Unit = {},
-    onUpdateHandwritingSettings: (HandwritingToolSettings) -> Unit = {},
-    backupUiState: CloudBackupUiState = CloudBackupUiState(
-        isSignedIn = isSignedIn,
-        userEmail = userEmail.orEmpty()
-    ),
+    onToggleKeepScreenOn: () -> Unit,
+    onUpdateHandwritingSettings: (HandwritingToolSettings) -> Unit,
+    backupUiState: CloudBackupUiState = CloudBackupUiState(),
     onConnectGoogleDrive: () -> Unit = {},
     onDisconnectGoogleDrive: () -> Unit = {},
     onBackupNow: () -> Unit = {},
@@ -120,359 +114,516 @@ fun SettingsScreen(
     onCheckForUpdatesClick: () -> Unit = {},
     onOpenUpdateDialogClick: () -> Unit = {},
     onSaveCustomUpdateEndpoint: (String) -> Unit = {},
+    totalActiveDocsCount: Int = 0,
+    trashedDocsCount: Int = 0,
+    totalStorageBytes: Long = 0L,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
-    var showHandwritingDialog by remember { mutableStateOf(false) }
-    var showConfigureEndpointDialog by remember { mutableStateOf(false) }
+    var showHandwritingSettingsDialog by remember { mutableStateOf(false) }
+    var showUpdateEndpointDialog by remember { mutableStateOf(false) }
+    var selectedTabletCategory by rememberSaveable { mutableStateOf(SettingsCategory.ACCOUNT) }
+    var activePhoneSubpage by rememberSaveable { mutableStateOf<SettingsCategory?>(null) }
 
-    Box(
-        modifier = modifier.fillMaxSize(),
-        contentAlignment = Alignment.TopCenter
+    val execBackupStatus = remember(backupUiState) { resolveBackupExecutiveStatus(backupUiState) }
+    val storageFormatted = remember(totalStorageBytes, isAr) {
+        formatLibraryStorageBytes(totalStorageBytes, isAr)
+    }
+    val themeSummaryLabel = if (isDarkTheme) {
+        if (isAr) "داكن" else "Dark"
+    } else {
+        if (isAr) "فاتح" else "Light"
+    }
+
+    if (activePhoneSubpage != null) {
+        BackHandler { activePhoneSubpage = null }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        LazyColumn(
-            contentPadding = PaddingValues(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.lg),
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = ScholarSizes.maxReadableWidth)
-        ) {
-            // Editorial Header
-            item {
-                ScholarScreenHeader(
-                    eyebrow = if (isAr) "التفضيلات" else "PREFERENCES",
-                    title = strings.navSettings,
-                    subtitle = if (isAr) "تخصيص المظهر، محرك الذكاء الاصطناعي، القلم والنسخ الاحتياطي"
-                    else "Appearance, AI engine, stylus calibration, and cloud backup"
-                )
-            }
+        val isWideTablet = maxWidth >= 840.dp
 
-            // 1. Account & Workspace Summary (Clean Grouped Sheet)
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
-                    ScholarSectionHeader(
-                        title = if (isAr) "الحساب ومساحة العمل" else "Account & Workspace",
-                        icon = Icons.Rounded.AccountCircle
-                    )
-                    ScholarGroupedContainer {
-                        ScholarSettingsRow(
-                            icon = if (isSignedIn) Icons.Rounded.CloudDone else Icons.Rounded.AccountCircle,
-                            title = if (isSignedIn) {
-                                userEmail?.takeIf { it.isNotBlank() } ?: if (isAr) "حساب Google متصل" else "Google Account Connected"
-                            } else {
-                                strings.signInWithGoogle
-                            },
-                            subtitle = if (isSignedIn) {
-                                if (isAr) "إدارة الجلسة والمزامنة السحابية" else "Manage account session and cloud sync"
-                            } else {
-                                if (isAr) "سجّل الدخول لمزامنة المواد والنسخ الاحتياطي" else "Sign in to sync subjects and cloud backups"
-                            },
-                            iconTint = if (isSignedIn) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-                            onClick = onOpenAccountClick,
-                            modifier = Modifier.testTag("settings_account_row"),
-                            trailing = {
-                                ScholarStatusBadge(
-                                    label = if (isSignedIn) {
-                                        if (isAr) "متصل" else "Signed In"
-                                    } else {
-                                        if (isAr) "محلي" else "Local"
-                                    },
-                                    tone = if (isSignedIn) ScholarBadgeTone.SUCCESS else ScholarBadgeTone.NEUTRAL
-                                )
-                            }
-                        )
-                        ScholarHairlineDivider(horizontalInset = ScholarSpacing.md)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = ScholarSpacing.md, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            ScholarInlineMetricItem(
-                                value = "$subjectCount",
-                                label = strings.subjects,
-                                modifier = Modifier.weight(1f)
-                            )
-                            ScholarInlineMetricItem(
-                                value = "$dueFlashcardsCount",
-                                label = if (isAr) "بطاقات مستحقة" else "Cards Due",
-                                valueColor = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            ScholarInlineMetricItem(
-                                value = "$solvedHomeworkCount",
-                                label = if (isAr) "واجبات محلولة" else "Solved Tasks",
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 2. Appearance, Language & Display
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
-                    ScholarSectionHeader(
-                        title = strings.settingsAppearanceSection,
-                        icon = Icons.Rounded.Palette
-                    )
-                    ScholarGroupedContainer {
-                        ScholarSettingsRow(
-                            icon = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                            title = if (isAr) "المظهر" else "Theme",
-                            subtitle = if (isDarkTheme) {
-                                if (isAr) "كحلي ليلي داكن (Midnight Navy)" else "Midnight Navy Dark Mode"
-                            } else {
-                                if (isAr) "ورقي نهاري هادئ (Light Mode)" else "Calm Academic Light Mode"
-                            },
-                            onClick = onToggleTheme,
-                            modifier = Modifier.testTag("settings_toggle_theme"),
-                            trailing = {
-                                Switch(
-                                    checked = isDarkTheme,
-                                    onCheckedChange = { onToggleTheme() }
-                                )
-                            }
-                        )
-                        ScholarHairlineDivider(horizontalInset = ScholarSpacing.md)
-                        ScholarSettingsRow(
-                            icon = Icons.Rounded.Translate,
-                            title = if (isAr) "لغة الواجهة" else "Language",
-                            subtitle = if (isAr) "العربية (RTL) — انقر للتبديل إلى الإنجليزية" else "English (LTR) — Tap to switch to Arabic",
-                            onClick = onToggleLanguage,
-                            modifier = Modifier.testTag("settings_toggle_language"),
-                            trailing = {
-                                ScholarStatusBadge(
-                                    label = strings.toggleLanguage,
-                                    tone = ScholarBadgeTone.SECONDARY
-                                )
-                            }
-                        )
-                        ScholarHairlineDivider(horizontalInset = ScholarSpacing.md)
-                        ScholarSettingsRow(
-                            icon = Icons.Rounded.WbSunny,
-                            title = if (isAr) "إبقاء الشاشة مضاءة أثناء الدراسة" else "Keep Screen Awake",
-                            subtitle = if (isAr) "منع انطفاء الشاشة أثناء قراءة ملفات PDF أو الكتابة" else "Prevent screen timeout while reading PDFs and taking notes",
-                            iconTint = if (keepScreenOn) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            trailing = {
-                                Switch(
-                                    checked = keepScreenOn,
-                                    onCheckedChange = { onToggleKeepScreenOn() },
-                                    modifier = Modifier.testTag("settings_keep_screen_on_switch")
-                                )
-                            }
-                        )
-                    }
-                }
-            }
-
-            // 3. AI Engine & Stylus Preferences (Unified Grouped Rows)
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
-                    ScholarSectionHeader(
-                        title = if (isAr) "الذكاء الاصطناعي والأدوات" else "AI Engine & Study Tools",
-                        icon = Icons.Rounded.AutoAwesome
-                    )
-                    ScholarGroupedContainer {
-                        ScholarSettingsRow(
-                            icon = Icons.Rounded.AutoAwesome,
-                            title = strings.settingsManageGemini,
-                            subtitle = "${selectedModel.displayName} • ${strings.aiModelUsageLine(aiUsageStats.totalRequests, "${aiUsageStats.totalTokens}")}",
-                            onClick = onOpenAiEngineClick,
-                            modifier = Modifier.testTag("settings_manage_gemini_button"),
-                            trailing = {
-                                ScholarStatusBadge(
-                                    label = if (hasCustomApiKey) {
-                                        if (isAr) "مفتاح شخصي" else "Custom Key"
-                                    } else {
-                                        if (isAr) "افتراضي" else "Default"
-                                    },
-                                    tone = if (hasCustomApiKey) ScholarBadgeTone.SUCCESS else ScholarBadgeTone.NEUTRAL,
-                                    icon = Icons.Rounded.Key
-                                )
-                            }
-                        )
-                        ScholarHairlineDivider(horizontalInset = ScholarSpacing.md)
-                        val penPct = (handwritingSettings.penSensitivity * 100f).roundToInt()
-                        val eraserPct = (handwritingSettings.eraserSensitivity * 100f).roundToInt()
-                        val doubleTapBadge = if (isAr) {
-                            handwritingSettings.stylusDoubleTapAction.shortBadgeAr
-                        } else {
-                            handwritingSettings.stylusDoubleTapAction.shortBadgeEn
-                        }
-                        ScholarSettingsRow(
-                            icon = Icons.Rounded.Draw,
-                            title = if (isAr) "إعدادات القلم والستيلس" else "Handwriting & Stylus Settings",
-                            subtitle = if (isAr) {
-                                "حساسية القلم $penPct% • الممحاة $eraserPct% • النقر المزدوج: $doubleTapBadge"
-                            } else {
-                                "Pen $penPct% • Eraser $eraserPct% • Double-tap: $doubleTapBadge"
-                            },
-                            onClick = { showHandwritingDialog = true },
-                            modifier = Modifier.testTag("settings_open_handwriting_stylus_button")
-                        )
-                    }
-                }
-            }
-
-            // 4. Cloud Account & Backup (Existing full Drive/OneDrive integration)
-            item {
-                CloudBackupSection(
-                    strings = strings,
-                    language = language,
-                    backupUiState = backupUiState,
-                    onOpenAccountClick = onOpenAccountClick,
-                    onConnectGoogleDrive = onConnectGoogleDrive,
-                    onDisconnectGoogleDrive = onDisconnectGoogleDrive,
-                    onBackupNow = onBackupNow,
-                    onRefreshBackupHistory = onRefreshBackupHistory,
-                    onRestoreSnapshot = onRestoreSnapshot,
-                    onSetAutoBackupEnabled = onSetAutoBackupEnabled,
-                    onSetWifiOnly = onSetWifiOnly,
-                    onSetBackupFrequency = onSetBackupFrequency,
-                    onClaimLocalForNewAccount = onClaimLocalForNewAccount,
-                    onDismissAccountSwitchNotice = onDismissAccountSwitchNotice,
-                    onDisconnectOneDrive = onDisconnectOneDrive
-                )
-            }
-
-            // 5. App Updates & About
-            item {
-                val (badgeLabel, badgeTone) = when (updateUiState.stage) {
-                    UpdateProcessStage.UP_TO_DATE -> (if (isAr) "محدّث" else "Up to Date") to ScholarBadgeTone.SUCCESS
-                    UpdateProcessStage.UPDATE_AVAILABLE,
-                    UpdateProcessStage.DOWNLOADING,
-                    UpdateProcessStage.VERIFYING -> {
-                        val vName = updateUiState.availableManifest?.versionName ?: ""
-                        (if (isAr) "تحديث v$vName" else "Update v$vName") to ScholarBadgeTone.WARNING
-                    }
-                    UpdateProcessStage.READY_TO_INSTALL,
-                    UpdateProcessStage.INSTALLING,
-                    UpdateProcessStage.INSTALL_CANCELLED -> (if (isAr) "جاهز للتثبيت" else "Ready") to ScholarBadgeTone.SUCCESS
-                    UpdateProcessStage.CHECKING -> (if (isAr) "جارٍ الفحص" else "Checking") to ScholarBadgeTone.INFO
-                    else -> {
-                        if (updateUiState.configuredManifestEndpoint.isNotBlank()) {
-                            (if (isAr) "متصل" else "Configured") to ScholarBadgeTone.NEUTRAL
-                        } else {
-                            (if (isAr) "بانتظار الرابط" else "No Endpoint") to ScholarBadgeTone.NEUTRAL
-                        }
-                    }
-                }
-                val isChecking = updateUiState.stage == UpdateProcessStage.CHECKING ||
-                    updateUiState.stage == UpdateProcessStage.DOWNLOADING ||
-                    updateUiState.stage == UpdateProcessStage.VERIFYING
-
-                Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
-                    ScholarSectionHeader(
-                        title = if (isAr) "التحديثات وحول التطبيق" else "Updates & About",
-                        icon = Icons.Rounded.SystemUpdate
-                    )
-                    ScholarGroupedContainer(modifier = Modifier.testTag("settings_app_updates_card")) {
-                        ScholarSettingsRow(
-                            icon = Icons.Rounded.SystemUpdate,
-                            title = if (isAr) "التحقق من التحديثات" else "Check for Updates",
-                            subtitle = "ScholarAI v${updateUiState.installedVersionName} (build ${updateUiState.installedVersionCode})",
-                            onClick = if (!isChecking) onCheckForUpdatesClick else null,
-                            modifier = Modifier.testTag("settings_check_updates_button"),
-                            trailing = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    if (updateUiState.stage == UpdateProcessStage.CHECKING) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                    } else {
-                                        ScholarStatusBadge(label = badgeLabel, tone = badgeTone)
-                                    }
-                                    IconButton(
-                                        onClick = { showConfigureEndpointDialog = true },
-                                        modifier = Modifier.testTag("settings_configure_update_endpoint_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Link,
-                                            contentDescription = if (isAr) "إعداد مصدر التحديث" else "Configure Update Endpoint",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        )
-
-                        if (updateUiState.stage == UpdateProcessStage.ERROR && !updateUiState.errorMessage.isNullOrBlank()) {
+        if (isWideTablet) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = studioHairlineBorder(0.72f),
+                    modifier = Modifier
+                        .width(320.dp)
+                        .fillMaxHeight()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState())
+                            .padding(ScholarSpacing.md),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(bottom = 4.dp)) {
                             Text(
-                                text = updateUiState.errorMessage,
+                                text = strings.settingsTitle,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (isAr) "الإعدادات والتخصيص والنسخ السحابي" else "Preferences, tools & cloud backup",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.padding(horizontal = ScholarSpacing.md, vertical = 6.dp)
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
 
-                        if (updateUiState.availableManifest != null) {
-                            Box(modifier = Modifier.padding(horizontal = ScholarSpacing.md, vertical = 10.dp)) {
-                                Button(
-                                    onClick = onOpenUpdateDialogClick,
-                                    shape = RoundedCornerShape(ScholarRadius.sm),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = ScholarSizes.buttonHeight)
-                                        .testTag("settings_open_update_dialog_button")
+                        SettingsCategoryRailRow(
+                            icon = Icons.Rounded.AccountCircle,
+                            title = if (isAr) "الحساب والهوية" else "Account",
+                            valueSummary = if (isSignedIn) userEmail.orEmpty() else strings.signInWithGoogle,
+                            selected = selectedTabletCategory == SettingsCategory.ACCOUNT,
+                            badgeLabel = if (isSignedIn) (if (isAr) "متصل" else "Signed In") else null,
+                            badgeTone = ScholarBadgeTone.SUCCESS,
+                            onClick = { selectedTabletCategory = SettingsCategory.ACCOUNT },
+                            testTag = "settings_nav_account"
+                        )
+
+                        SettingsCategoryRailRow(
+                            icon = if (isDarkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
+                            title = if (isAr) "المظهر واللغة" else "Appearance & Language",
+                            valueSummary = "$themeSummaryLabel • ${if (isAr) "العربية" else "English"}",
+                            selected = selectedTabletCategory == SettingsCategory.APPEARANCE,
+                            onClick = { selectedTabletCategory = SettingsCategory.APPEARANCE },
+                            testTag = "settings_nav_appearance"
+                        )
+
+                        SettingsCategoryRailRow(
+                            icon = Icons.Rounded.AutoAwesome,
+                            title = if (isAr) "الذكاء والقلم" else "AI Engine & Stylus",
+                            valueSummary = selectedModel.shortLabel,
+                            selected = selectedTabletCategory == SettingsCategory.AI_AND_TOOLS,
+                            badgeLabel = selectedModel.provider.shortBadge,
+                            badgeTone = ScholarBadgeTone.PRIMARY,
+                            onClick = { selectedTabletCategory = SettingsCategory.AI_AND_TOOLS },
+                            testTag = "settings_nav_ai_tools"
+                        )
+
+                        SettingsCategoryRailRow(
+                            icon = Icons.Rounded.Backup,
+                            title = if (isAr) "التخزين والنسخ الاحتياطي" else "Data & Cloud Backup",
+                            valueSummary = "$storageFormatted • ${if (isAr) execBackupStatus.labelAr else execBackupStatus.labelEn}",
+                            selected = selectedTabletCategory == SettingsCategory.DATA_AND_BACKUP,
+                            badgeLabel = if (execBackupStatus.isPositive) (if (isAr) "سليم" else "Safe") else null,
+                            badgeTone = ScholarBadgeTone.SUCCESS,
+                            onClick = { selectedTabletCategory = SettingsCategory.DATA_AND_BACKUP },
+                            testTag = "settings_nav_data_backup"
+                        )
+
+                        SettingsCategoryRailRow(
+                            icon = Icons.Rounded.SystemUpdate,
+                            title = if (isAr) "التحديثات وحول" else "Updates & About",
+                            valueSummary = "v${updateUiState.installedVersionName}",
+                            selected = selectedTabletCategory == SettingsCategory.UPDATES_AND_ABOUT,
+                            badgeLabel = if (updateUiState.availableManifest != null) (if (isAr) "تحديث" else "Update") else null,
+                            badgeTone = ScholarBadgeTone.PRIMARY,
+                            onClick = { selectedTabletCategory = SettingsCategory.UPDATES_AND_ABOUT },
+                            testTag = "settings_nav_updates"
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
+                        .padding(ScholarSpacing.xl),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 720.dp),
+                        verticalArrangement = Arrangement.spacedBy(ScholarSpacing.lg)
+                    ) {
+                        when (selectedTabletCategory) {
+                            SettingsCategory.ACCOUNT -> SettingsAccountDetailContent(
+                                strings = strings,
+                                language = language,
+                                isSignedIn = isSignedIn,
+                                userEmail = userEmail,
+                                backupUiState = backupUiState,
+                                onOpenAccountClick = onOpenAccountClick,
+                                onClaimLocalForNewAccount = onClaimLocalForNewAccount,
+                                onDismissAccountSwitchNotice = onDismissAccountSwitchNotice
+                            )
+                            SettingsCategory.APPEARANCE -> SettingsAppearanceAndLanguageCard(
+                                language = language,
+                                isDarkTheme = isDarkTheme,
+                                keepScreenOn = keepScreenOn,
+                                onToggleTheme = onToggleTheme,
+                                onToggleLanguage = onToggleLanguage,
+                                onToggleKeepScreenOn = onToggleKeepScreenOn
+                            )
+                            SettingsCategory.AI_AND_TOOLS -> SettingsAiAndStudyToolsContent(
+                                strings = strings,
+                                language = language,
+                                selectedModel = selectedModel,
+                                hasCustomApiKey = hasCustomApiKey,
+                                aiUsageStats = aiUsageStats,
+                                handwritingSettings = handwritingSettings,
+                                onOpenAiEngineClick = onOpenAiEngineClick,
+                                onOpenHandwritingClick = { showHandwritingSettingsDialog = true }
+                            )
+                            SettingsCategory.DATA_AND_BACKUP -> SettingsDataAndBackupContent(
+                                strings = strings,
+                                language = language,
+                                subjectCount = subjectCount,
+                                totalActiveDocsCount = totalActiveDocsCount,
+                                trashedDocsCount = trashedDocsCount,
+                                totalStorageBytes = totalStorageBytes,
+                                backupUiState = backupUiState,
+                                onOpenAccountClick = onOpenAccountClick,
+                                onConnectGoogleDrive = onConnectGoogleDrive,
+                                onDisconnectGoogleDrive = onDisconnectGoogleDrive,
+                                onBackupNow = onBackupNow,
+                                onRefreshBackupHistory = onRefreshBackupHistory,
+                                onRestoreSnapshot = onRestoreSnapshot,
+                                onSetAutoBackupEnabled = onSetAutoBackupEnabled,
+                                onSetWifiOnly = onSetWifiOnly,
+                                onSetBackupFrequency = onSetBackupFrequency,
+                                onClaimLocalForNewAccount = onClaimLocalForNewAccount,
+                                onDismissAccountSwitchNotice = onDismissAccountSwitchNotice,
+                                onDisconnectOneDrive = onDisconnectOneDrive
+                            )
+                            SettingsCategory.UPDATES_AND_ABOUT -> SettingsUpdatesAndAboutContent(
+                                strings = strings,
+                                language = language,
+                                updateUiState = updateUiState,
+                                onCheckForUpdatesClick = onCheckForUpdatesClick,
+                                onOpenUpdateDialogClick = onOpenUpdateDialogClick,
+                                onOpenConfigureEndpoint = { showUpdateEndpointDialog = true }
+                            )
+                        }
+                    }
+                }
+            }
+        } else if (activePhoneSubpage != null) {
+            val currentPage = activePhoneSubpage!!
+            val subpageTitle = when (currentPage) {
+                SettingsCategory.AI_AND_TOOLS -> if (isAr) "الذكاء الاصطناعي والقلم" else "AI Engine & Stylus"
+                SettingsCategory.DATA_AND_BACKUP -> if (isAr) "البيانات والنسخ الاحتياطي" else "Data & Cloud Backup"
+                SettingsCategory.UPDATES_AND_ABOUT -> if (isAr) "التحديثات وحول التطبيق" else "Updates & About"
+                SettingsCategory.ACCOUNT -> if (isAr) "الحساب" else "Account"
+                SettingsCategory.APPEARANCE -> if (isAr) "المظهر واللغة" else "Appearance"
+            }
+
+            Column(modifier = Modifier.fillMaxSize()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    border = studioHairlineBorder(0.6f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        IconButton(
+                            onClick = { activePhoneSubpage = null },
+                            modifier = Modifier
+                                .size(ScholarSizes.minTouchTarget)
+                                .testTag("settings_subpage_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = if (isAr) "العودة" else "Back"
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.settingsTitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = subpageTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)
+                ) {
+                    when (currentPage) {
+                        SettingsCategory.AI_AND_TOOLS -> SettingsAiAndStudyToolsContent(
+                            strings = strings,
+                            language = language,
+                            selectedModel = selectedModel,
+                            hasCustomApiKey = hasCustomApiKey,
+                            aiUsageStats = aiUsageStats,
+                            handwritingSettings = handwritingSettings,
+                            onOpenAiEngineClick = onOpenAiEngineClick,
+                            onOpenHandwritingClick = { showHandwritingSettingsDialog = true }
+                        )
+                        SettingsCategory.DATA_AND_BACKUP -> SettingsDataAndBackupContent(
+                            strings = strings,
+                            language = language,
+                            subjectCount = subjectCount,
+                            totalActiveDocsCount = totalActiveDocsCount,
+                            trashedDocsCount = trashedDocsCount,
+                            totalStorageBytes = totalStorageBytes,
+                            backupUiState = backupUiState,
+                            onOpenAccountClick = onOpenAccountClick,
+                            onConnectGoogleDrive = onConnectGoogleDrive,
+                            onDisconnectGoogleDrive = onDisconnectGoogleDrive,
+                            onBackupNow = onBackupNow,
+                            onRefreshBackupHistory = onRefreshBackupHistory,
+                            onRestoreSnapshot = onRestoreSnapshot,
+                            onSetAutoBackupEnabled = onSetAutoBackupEnabled,
+                            onSetWifiOnly = onSetWifiOnly,
+                            onSetBackupFrequency = onSetBackupFrequency,
+                            onClaimLocalForNewAccount = onClaimLocalForNewAccount,
+                            onDismissAccountSwitchNotice = onDismissAccountSwitchNotice,
+                            onDisconnectOneDrive = onDisconnectOneDrive
+                        )
+                        SettingsCategory.UPDATES_AND_ABOUT -> SettingsUpdatesAndAboutContent(
+                            strings = strings,
+                            language = language,
+                            updateUiState = updateUiState,
+                            onCheckForUpdatesClick = onCheckForUpdatesClick,
+                            onOpenUpdateDialogClick = onOpenUpdateDialogClick,
+                            onOpenConfigureEndpoint = { showUpdateEndpointDialog = true }
+                        )
+                        else -> Unit
+                    }
+                    Spacer(Modifier.height(ScholarSpacing.lg))
+                }
+            }
+        } else {
+            // Phone Overview Hub
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(ScholarSpacing.lg)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = strings.settingsTitle,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (isAr) {
+                            "الحساب والمظهر وإعدادات الذكاء الاصطناعي والنسخ الاحتياطي"
+                        } else {
+                            "Account, appearance, AI tools, local storage & cloud backup"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                if (backupUiState.lastBackupError.isNotBlank() || updateUiState.availableManifest != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (backupUiState.lastBackupError.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(ScholarRadius.md),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Icon(
-                                        imageVector = if (updateUiState.stage == UpdateProcessStage.READY_TO_INSTALL) {
-                                            Icons.Rounded.CheckCircle
-                                        } else {
-                                            Icons.Rounded.CloudDownload
-                                        },
+                                        Icons.Rounded.ErrorOutline,
                                         contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
+                                        tint = MaterialTheme.colorScheme.error
                                     )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = if (updateUiState.stage == UpdateProcessStage.READY_TO_INSTALL) {
-                                            if (isAr) "تثبيت التحديث (v${updateUiState.availableManifest.versionName})"
-                                            else "Install Update (v${updateUiState.availableManifest.versionName})"
-                                        } else {
-                                            if (isAr) "عرض وتنزيل التحديث (v${updateUiState.availableManifest.versionName})"
-                                            else "View & Download (v${updateUiState.availableManifest.versionName})"
-                                        },
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (isAr) "تنبيه النسخ الاحتياطي" else "Backup Attention Needed",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                        Text(
+                                            text = backupUiState.lastBackupError,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Button(
+                                        onClick = { activePhoneSubpage = SettingsCategory.DATA_AND_BACKUP },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
+                                    ) {
+                                        Text(if (isAr) "مراجعة" else "Inspect", style = MaterialTheme.typography.labelSmall)
+                                    }
                                 }
                             }
                         }
 
-                        ScholarHairlineDivider(horizontalInset = ScholarSpacing.md)
-                        ScholarSettingsRow(
-                            icon = Icons.Rounded.Info,
-                            title = "ScholarAI",
-                            subtitle = if (isAr) "بيئة دراسية محلية وآمنة • قاعدة بيانات Room v15" else "Local-first academic workspace • Room v15 database"
-                        )
+                        updateUiState.availableManifest?.let { manifest ->
+                            Surface(
+                                shape = RoundedCornerShape(ScholarRadius.md),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.SystemUpdate,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (isAr) "تحديث v${manifest.versionName} متاح" else "Update v${manifest.versionName} Ready",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = if (isAr) "اضغط لعرض التفاصيل والتثبيت" else "Tap to review release notes & install",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Button(
+                                        onClick = onOpenUpdateDialogClick,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
+                                    ) {
+                                        Text(if (isAr) "عرض" else "View", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-            }
 
-            item { Spacer(Modifier.height(ScholarSpacing.md)) }
+                // 1. Unified Single Account Section
+                SettingsAccountDetailContent(
+                    strings = strings,
+                    language = language,
+                    isSignedIn = isSignedIn,
+                    userEmail = userEmail,
+                    backupUiState = backupUiState,
+                    onOpenAccountClick = onOpenAccountClick,
+                    onClaimLocalForNewAccount = onClaimLocalForNewAccount,
+                    onDismissAccountSwitchNotice = onDismissAccountSwitchNotice
+                )
+
+                // 2. Essential Quick Display Controls
+                SettingsAppearanceAndLanguageCard(
+                    language = language,
+                    isDarkTheme = isDarkTheme,
+                    keepScreenOn = keepScreenOn,
+                    onToggleTheme = onToggleTheme,
+                    onToggleLanguage = onToggleLanguage,
+                    onToggleKeepScreenOn = onToggleKeepScreenOn
+                )
+
+                // 3. Organized Category Drilldowns
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ScholarSectionHeader(
+                        title = if (isAr) "الأدوات والبيانات والتحديثات" else "Tools, Data & System"
+                    )
+
+                    SettingsCategoryRailRow(
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = if (isAr) "الذكاء الاصطناعي والقلم" else "AI Engine & Study Tools",
+                        valueSummary = buildString {
+                            append(selectedModel.displayName)
+                            if (hasCustomApiKey) append(if (isAr) " • مفتاح مخصص" else " • Custom key")
+                        },
+                        selected = false,
+                        badgeLabel = selectedModel.provider.shortBadge,
+                        badgeTone = ScholarBadgeTone.PRIMARY,
+                        onClick = { activePhoneSubpage = SettingsCategory.AI_AND_TOOLS },
+                        testTag = "settings_category_ai_tools"
+                    )
+
+                    SettingsCategoryRailRow(
+                        icon = Icons.Rounded.Backup,
+                        title = if (isAr) "التخزين والنسخ الاحتياطي" else "Data, Storage & Cloud Backup",
+                        valueSummary = buildString {
+                            append("$totalActiveDocsCount ").append(if (isAr) "ملف" else "docs")
+                            append(" ($storageFormatted)")
+                            append(" • ").append(if (isAr) execBackupStatus.labelAr else execBackupStatus.labelEn)
+                        },
+                        selected = false,
+                        badgeLabel = if (execBackupStatus.isPositive) {
+                            if (isAr) "محمي" else "Protected"
+                        } else {
+                            if (isAr) execBackupStatus.labelAr else execBackupStatus.labelEn
+                        },
+                        badgeTone = if (execBackupStatus.isPositive) ScholarBadgeTone.SUCCESS else ScholarBadgeTone.NEUTRAL,
+                        onClick = { activePhoneSubpage = SettingsCategory.DATA_AND_BACKUP },
+                        testTag = "settings_category_data_backup"
+                    )
+
+                    SettingsCategoryRailRow(
+                        icon = Icons.Rounded.SystemUpdate,
+                        title = if (isAr) "التحديثات وحول التطبيق" else "Updates & About",
+                        valueSummary = if (isAr) {
+                            "الإصدار المثبت v${updateUiState.installedVersionName}"
+                        } else {
+                            "Installed v${updateUiState.installedVersionName} (${updateUiState.installedVersionCode})"
+                        },
+                        selected = false,
+                        badgeLabel = if (updateUiState.availableManifest != null) {
+                            if (isAr) "تحديث جديد" else "Update Ready"
+                        } else {
+                            "v${updateUiState.installedVersionName}"
+                        },
+                        badgeTone = if (updateUiState.availableManifest != null) ScholarBadgeTone.PRIMARY else ScholarBadgeTone.NEUTRAL,
+                        onClick = { activePhoneSubpage = SettingsCategory.UPDATES_AND_ABOUT },
+                        testTag = "settings_category_updates_about"
+                    )
+                }
+
+                Spacer(Modifier.height(ScholarSpacing.lg))
+            }
         }
     }
 
-    if (showHandwritingDialog) {
+    if (showHandwritingSettingsDialog) {
         HandwritingToolSettingsDialog(
-            settings = handwritingSettings,
             language = language,
+            settings = handwritingSettings,
             onUpdateSettings = onUpdateHandwritingSettings,
-            onDismiss = { showHandwritingDialog = false }
+            onDismiss = { showHandwritingSettingsDialog = false }
         )
     }
 
-    if (showConfigureEndpointDialog) {
+    if (showUpdateEndpointDialog) {
         ConfigureUpdateEndpointDialog(
             currentEndpoint = updateUiState.configuredManifestEndpoint,
             language = language,
             onSaveEndpoint = onSaveCustomUpdateEndpoint,
-            onDismiss = { showConfigureEndpointDialog = false }
+            onDismiss = { showUpdateEndpointDialog = false }
         )
     }
 }

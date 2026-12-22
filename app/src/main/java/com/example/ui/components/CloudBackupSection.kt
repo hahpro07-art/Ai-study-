@@ -75,6 +75,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+import androidx.compose.foundation.layout.heightIn
+import com.example.ui.theme.ScholarSizes
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CloudBackupSection(
@@ -93,6 +96,7 @@ fun CloudBackupSection(
     onClaimLocalForNewAccount: () -> Unit,
     onDismissAccountSwitchNotice: () -> Unit,
     onDisconnectOneDrive: () -> Unit,
+    showAccountCard: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -114,13 +118,14 @@ fun CloudBackupSection(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 0. Executive Backup Status Summary (Phase 9)
+        // 0. Executive Backup Status Summary
         BackupExecutiveSummaryCard(
             backupUiState = backupUiState,
             isAr = isAr
         )
 
-        // 1. Google Account Identity Card
+        // 1. Google Account Identity Card (skipped when already hosted in unified Settings Account header)
+        if (showAccountCard) {
         Card(
             shape = RoundedCornerShape(ScholarRadius.lg),
             border = studioHairlineBorder(0.72f),
@@ -258,9 +263,10 @@ fun CloudBackupSection(
                             ) {
                                 OutlinedButton(
                                     onClick = onClaimLocalForNewAccount,
+                                    shape = RoundedCornerShape(ScholarRadius.md),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(44.dp)
+                                        .heightIn(min = ScholarSizes.minTouchTarget)
                                         .testTag("settings_claim_local_data_button")
                                 ) {
                                     Text(
@@ -271,7 +277,7 @@ fun CloudBackupSection(
                                 }
                                 TextButton(
                                     onClick = onDismissAccountSwitchNotice,
-                                    modifier = Modifier.height(44.dp)
+                                    modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
                                 ) {
                                     Text(if (isAr) "لاحقاً" else "Later")
                                 }
@@ -282,10 +288,10 @@ fun CloudBackupSection(
 
                 FilledTonalButton(
                     onClick = onOpenAccountClick,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(ScholarRadius.md),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = ScholarSizes.minTouchTarget)
                         .testTag("settings_manage_account_button")
                 ) {
                     Text(
@@ -297,6 +303,7 @@ fun CloudBackupSection(
                     )
                 }
             }
+        }
         }
 
         // 2. Google Drive Personal Cloud Backup Card (PRIMARY)
