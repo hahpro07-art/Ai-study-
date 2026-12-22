@@ -217,6 +217,7 @@ fun AiTutorPane(
                 border = studioHairlineBorder(0.6f),
                 modifier = Modifier
                     .weight(1f, fill = false)
+                    .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(9.dp))
                     .clickable { showConversationsDialog = true }
                     .testTag("tutor_conversations_button")
@@ -278,6 +279,7 @@ fun AiTutorPane(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     border = studioHairlineBorder(0.6f),
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(9.dp))
                         .clickable { showAiOptionsMenu = true }
                         .testTag("tutor_options_menu_button")

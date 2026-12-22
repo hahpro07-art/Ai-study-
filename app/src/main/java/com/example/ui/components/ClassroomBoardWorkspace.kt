@@ -388,14 +388,12 @@ private fun ClassroomBoardCore(
                             }
 
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(0.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 IconButton(
                                     onClick = { actions.onSetOutlineVisible(true) },
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .testTag("open_lesson_outline_button")
+                                    modifier = Modifier.testTag("open_lesson_outline_button")
                                 ) {
                                     Icon(
                                         Icons.AutoMirrored.Rounded.FormatListBulleted,
@@ -406,9 +404,7 @@ private fun ClassroomBoardCore(
                                 }
                                 IconButton(
                                     onClick = { actions.onOpenVoicePicker() },
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .testTag("open_voice_picker_fullscreen_button")
+                                    modifier = Modifier.testTag("open_voice_picker_fullscreen_button")
                                 ) {
                                     Icon(
                                         Icons.Rounded.GraphicEq,
@@ -419,9 +415,7 @@ private fun ClassroomBoardCore(
                                 }
                                 IconButton(
                                     onClick = { actions.onFlipProfessorSide() },
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .testTag("flip_professor_side_button")
+                                    modifier = Modifier.testTag("flip_professor_side_button")
                                 ) {
                                     Icon(
                                         Icons.Rounded.SwapHoriz,
@@ -432,9 +426,7 @@ private fun ClassroomBoardCore(
                                 }
                                 IconButton(
                                     onClick = { actions.onToggleProfessorInBoard() },
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .testTag("toggle_professor_in_board_button")
+                                    modifier = Modifier.testTag("toggle_professor_in_board_button")
                                 ) {
                                     Icon(
                                         imageVector = if (state.showProfessorInBoard) Icons.Rounded.PersonOff else Icons.Rounded.Person,
@@ -449,9 +441,7 @@ private fun ClassroomBoardCore(
                                 }
                                 IconButton(
                                     onClick = { actions.onSetBoardFullscreen(false) },
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .testTag("toggle_board_fullscreen_button")
+                                    modifier = Modifier.testTag("toggle_board_fullscreen_button")
                                 ) {
                                     Icon(
                                         Icons.Rounded.FullscreenExit,

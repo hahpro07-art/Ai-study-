@@ -56,7 +56,9 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -712,7 +714,10 @@ fun MaterialsLibraryScreen(
                 }
                 ScholarHairlineDivider()
 
-                // Compact horizontal folder bar on compact phone screens
+                // Compact folder & filter/sort toggle bar on compact phone screens
+                var showFilterSortBar by remember { mutableStateOf(false) }
+                val hasActiveFilterOrSort = healthFilter != LibraryHealthFilter.ALL || sortOrder != LibrarySortOrder.RECENT
+
                 if (!showPersistentSidebar) {
                     Row(
                         modifier = Modifier
@@ -750,14 +755,35 @@ fun MaterialsLibraryScreen(
                                 label = { Text("${subj.title} (${fileCountBySubject[subj.id] ?: 0})") }
                             )
                         }
+                        if (selectedSection != LibraryFilterSection.TRASH && allActivePdfFiles.isNotEmpty()) {
+                            FilterChip(
+                                selected = showFilterSortBar || hasActiveFilterOrSort,
+                                onClick = { showFilterSortBar = !showFilterSortBar },
+                                leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                label = {
+                                    Text(
+                                        if (hasActiveFilterOrSort) {
+                                            if (isAr) "تصفية ●" else "Filter ●"
+                                        } else {
+                                            if (isAr) "تصفية وفرز" else "Filter & Sort"
+                                        }
+                                    )
+                                },
+                                modifier = Modifier.testTag("library_filter_sort_toggle")
+                            )
+                        }
                         IconButton(onClick = onCreateFolder) {
                             Icon(Icons.Rounded.CreateNewFolder, contentDescription = if (isAr) "مجلد جديد" else "New Folder")
                         }
                     }
                 }
 
-                // Compact Health Filter & Sort Row (Freenotes-inspired minimal controls)
-                if (selectedSection != LibraryFilterSection.TRASH && allActivePdfFiles.isNotEmpty()) {
+                // Health Filter & Sort Row: always visible on wide screens, collapsible on phones
+                AnimatedVisibility(
+                    visible = selectedSection != LibraryFilterSection.TRASH &&
+                        allActivePdfFiles.isNotEmpty() &&
+                        (showPersistentSidebar || showFilterSortBar || hasActiveFilterOrSort)
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

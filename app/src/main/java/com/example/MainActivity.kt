@@ -1607,12 +1607,14 @@ private fun StudyAppShell(
                                     onClick = { showTaskCenterDialog = true },
                                     modifier = Modifier.padding(end = 4.dp)
                                 )
-                                GeminiModelUsageChip(
-                                    selectedModel = prefs.selectedModel,
-                                    usageStats = aiUsageStats,
-                                    onClick = { showAiEngineDialog = true },
-                                    modifier = Modifier.padding(end = 2.dp)
-                                )
+                                if (activeNavTab != AppNavTab.SETTINGS) {
+                                    GeminiModelUsageChip(
+                                        selectedModel = prefs.selectedModel,
+                                        usageStats = aiUsageStats,
+                                        onClick = { showAiEngineDialog = true },
+                                        modifier = Modifier.padding(end = 2.dp)
+                                    )
+                                }
                                 IconButton(
                                     onClick = { onSetShowAccountDialog(true) },
                                     modifier = Modifier.testTag("shell_account_button")

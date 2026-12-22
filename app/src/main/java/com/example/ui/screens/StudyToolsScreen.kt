@@ -308,59 +308,6 @@ private fun TimedExamLabPane(
         modifier = Modifier.fillMaxSize()
     ) {
         if (examState.quiz == null) {
-            if (onOpenBatchedExam != null && selectedSubjectId.isNotBlank()) {
-                item(key = "batched_exam_entry_card") {
-                    Surface(
-                        shape = RoundedCornerShape(ScholarRadius.lg),
-                        border = studioHairlineBorder(0.75f),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("tools_open_batched_exam_card")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(ScholarSpacing.md),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = if (language == AppLanguage.AR) "امتحان تفاعلي بالدفعات (حتى 100 سؤال)" else "Batched Interactive Exam (up to 100 Q)",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    if (savedBatchedExamsCount > 0) {
-                                        ScholarStatusBadge(
-                                            label = if (language == AppLanguage.AR) "محفوظ: $savedBatchedExamsCount" else "Saved: $savedBatchedExamsCount",
-                                            tone = ScholarBadgeTone.SUCCESS
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = if (language == AppLanguage.AR) "حفظ تلقائي • استئناف • كشف نقص التغطية • إعادة اختبار نقاط الضعف" else "Auto-save • Resume • Coverage check • Retest weak topics",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            FilledTonalButton(
-                                onClick = { onOpenBatchedExam(selectedSubjectId) },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("tools_launch_batched_exam_button")
-                            ) {
-                                Text(if (language == AppLanguage.AR) "فتح" else "Open")
-                            }
-                        }
-                    }
-                }
-            }
             item {
                 Surface(
                     shape = RoundedCornerShape(ScholarRadius.lg),
@@ -545,6 +492,60 @@ private fun TimedExamLabPane(
                                 shape = RoundedCornerShape(ScholarRadius.sm),
                                 label = { Text(strings.examFeedbackEnd, style = MaterialTheme.typography.labelSmall) }
                             )
+                        }
+                    }
+                }
+            }
+
+            if (onOpenBatchedExam != null && selectedSubjectId.isNotBlank()) {
+                item(key = "batched_exam_entry_card") {
+                    Surface(
+                        shape = RoundedCornerShape(ScholarRadius.md),
+                        border = studioHairlineBorder(0.75f),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("tools_open_batched_exam_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(ScholarSpacing.md),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = if (language == AppLanguage.AR) "امتحان شامل بالدفعات (حتى 100 سؤال)" else "Extended Batched Exam (up to 100 Q)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (savedBatchedExamsCount > 0) {
+                                        ScholarStatusBadge(
+                                            label = if (language == AppLanguage.AR) "محفوظ: $savedBatchedExamsCount" else "Saved: $savedBatchedExamsCount",
+                                            tone = ScholarBadgeTone.SUCCESS
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (language == AppLanguage.AR) "حفظ تلقائي واستئناف وإعادة اختبار نقاط الضعف" else "Auto-save, resume & retest weak topics",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = { onOpenBatchedExam(selectedSubjectId) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("tools_launch_batched_exam_button")
+                            ) {
+                                Text(if (language == AppLanguage.AR) "فتح" else "Open")
+                            }
                         }
                     }
                 }

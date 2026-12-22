@@ -270,19 +270,7 @@ fun HomeDashboardScreen(
                                 )
                             }
 
-                            // 2. Single-Row Ergonomic Tool Dock (Replaces the 3 stacked rows of giant cards)
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                ScholarStudioShortcutsGrid(
-                                    strings = strings,
-                                    language = language,
-                                    onQuickSnapSolve = onQuickSnapSolve,
-                                    onQuickSmartboard = onQuickSmartboard,
-                                    onQuickExamLab = onQuickExamLab,
-                                    onUploadClick = if (subjects.isNotEmpty()) onAddPdfsToExistingClick else onAddSubjectClick
-                                )
-                            }
-
-                            // 3. SM-2 Spaced Repetition & Weak Topics Learning Pulse (only when actionable)
+                            // 2. SM-2 Spaced Repetition & Weak Topics Learning Pulse (only when actionable)
                             if (dueFlashcardsCount > 0 || weakTopicsCount > 0) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
                                     LearningPulseCard(
@@ -333,12 +321,12 @@ fun HomeDashboardScreen(
                                         )
                                     }
 
-                                    // Ergonomic Action Buttons Positioned Directly Next to Subjects Header
+                                    // Single Primary Creation Action (PDF uploads live in Materials & inside each Subject Workspace)
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        if (subjects.isNotEmpty()) {
+                                        if (isMaterialsOnlyMode && subjects.isNotEmpty()) {
                                             FilledTonalButton(
                                                 onClick = onAddPdfsToExistingClick,
                                                 shape = RoundedCornerShape(ScholarRadius.sm),
@@ -912,110 +900,6 @@ private fun HeroInlineStatPill(
     }
 }
 
-@Composable
-private fun ScholarStudioShortcutsGrid(
-    strings: StudyStrings,
-    language: AppLanguage,
-    onQuickSnapSolve: () -> Unit,
-    onQuickSmartboard: () -> Unit,
-    onQuickExamLab: () -> Unit,
-    onUploadClick: () -> Unit
-) {
-    val semantic = MaterialTheme.scholarColors
-    val isAr = language == AppLanguage.AR
-
-    // Single-Row Ergonomic Command Dock (Replaces the 3 stacked banner rows)
-    LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        item {
-            CompactCommandPill(
-                icon = Icons.Rounded.CameraAlt,
-                label = if (isAr) "حل المسائل بالكاميرا" else "Snap & Solve",
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                iconTint = MaterialTheme.colorScheme.onPrimary,
-                testTagName = "quick_action_snap_solve",
-                onClick = onQuickSnapSolve
-            )
-        }
-        item {
-            CompactCommandPill(
-                icon = Icons.Rounded.Draw,
-                label = if (isAr) "السبورة الذكية" else "Smartboard",
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                iconTint = MaterialTheme.colorScheme.secondary,
-                testTagName = "quick_action_smartboard",
-                onClick = onQuickSmartboard
-            )
-        }
-        item {
-            CompactCommandPill(
-                icon = Icons.Rounded.Timer,
-                label = if (isAr) "مختبر الاختبارات" else "Exam Lab",
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                iconTint = MaterialTheme.colorScheme.secondary,
-                testTagName = "quick_action_exam_lab",
-                onClick = onQuickExamLab
-            )
-        }
-        item {
-            CompactCommandPill(
-                icon = Icons.Rounded.UploadFile,
-                label = strings.uploadMaterials,
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                iconTint = MaterialTheme.colorScheme.primary,
-                testTagName = "quick_action_upload_materials",
-                onClick = onUploadClick
-            )
-        }
-    }
-}
-
-@Composable
-private fun CompactCommandPill(
-    icon: ImageVector,
-    label: String,
-    containerColor: Color,
-    contentColor: Color,
-    iconTint: Color,
-    testTagName: String,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(ScholarRadius.sm),
-        color = containerColor,
-        contentColor = contentColor,
-        border = studioHairlineBorder(0.8f),
-        modifier = Modifier
-            .heightIn(min = 48.dp)
-            .testTag(testTagName)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = iconTint,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
-            )
-        }
-    }
-}
 
 @Composable
 private fun SubjectCard(

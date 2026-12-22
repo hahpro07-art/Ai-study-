@@ -48,9 +48,10 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.automirrored.rounded.ViewSidebar
 import androidx.compose.material.icons.rounded.VerticalSplit
-import androidx.compose.material.icons.rounded.ViewSidebar
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -140,7 +141,6 @@ import com.example.ui.theme.scholarColors
 import com.example.domain.assistant.AssistantSmartActionKind
 import com.example.domain.assistant.StructuredQaItem
 import com.example.ui.components.BatchedInteractiveExamDialog
-import com.example.ui.components.CentralAssistantSmartActionsStrip
 import com.example.ui.components.DocumentPipelineStatusStrip
 import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.AutonomousTutorUiState
@@ -354,7 +354,8 @@ fun SubjectWorkspaceScreen(
         onPersistSplitLayout(splitDisplayMode, clamped)
     }
     var rightTab by rememberSaveable { mutableStateOf(WorkspaceRightTab.STUDY) }
-    var phoneTab by rememberSaveable { mutableStateOf(PhoneTab.SPLIT) }
+    var phoneTab by rememberSaveable { mutableStateOf(PhoneTab.PDF) }
+    var isWideWorkspace by remember { mutableStateOf(false) }
     var pdfToRename by remember { mutableStateOf<PdfFileEntity?>(null) }
 
     val hasActiveAiMemory = remember(globalAiMemory, activeDocumentAiMemory) {
@@ -390,7 +391,7 @@ fun SubjectWorkspaceScreen(
             splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
         }
         if (phoneTab != PhoneTab.SPLIT && phoneTab != PhoneTab.PDF) {
-            phoneTab = PhoneTab.SPLIT
+            phoneTab = if (isWideWorkspace) PhoneTab.SPLIT else PhoneTab.PDF
         }
         onNavigateToSourceAnchor(anchor)
     }
@@ -659,34 +660,6 @@ fun SubjectWorkspaceScreen(
                                 snapshot = activeSnapshot,
                                 isArabic = language == AppLanguage.AR
                             )
-                            CentralAssistantSmartActionsStrip(
-                                isArabic = language == AppLanguage.AR,
-                                onOpenWhiteboard = {
-                                    onSelectStudyMode(StudyMode.WHITEBOARD)
-                                    rightTab = WorkspaceRightTab.STUDY
-                                    phoneTab = PhoneTab.STUDY
-                                },
-                                onOpen3DScene = {
-                                    onSelectStudyMode(StudyMode.EXPLAIN_3D)
-                                    rightTab = WorkspaceRightTab.STUDY
-                                    phoneTab = PhoneTab.STUDY
-                                },
-                                onOpenAutonomousTutor = {
-                                    if (autonomousTutorState.syllabusTopics.isEmpty()) {
-                                        onBuildAutonomousSyllabus()
-                                    }
-                                    onSelectStudyMode(StudyMode.WHITEBOARD)
-                                    rightTab = WorkspaceRightTab.STUDY
-                                    phoneTab = PhoneTab.STUDY
-                                },
-                                onOpenInteractiveExam = {
-                                    onOpenBatchedExamSheet()
-                                },
-                                onOpenKnowledgeMap = {
-                                    rightTab = WorkspaceRightTab.KNOWLEDGE
-                                    phoneTab = PhoneTab.KNOWLEDGE
-                                }
-                            )
                             AiTutorPane(
                             strings = strings,
                             language = language,
@@ -717,7 +690,7 @@ fun SubjectWorkspaceScreen(
                             onRetryLastQuestion = onRetryTutorQuestion,
                             onClearChat = onClearTutorChat,
                             hasActiveAiMemory = hasActiveAiMemory,
-                            onOpenAiMemoryClick = { showAiMemoryDialog = true },
+                            onOpenAiMemoryClick = null,
                             conversations = conversations,
                             activeConversationId = activeConversationId,
                             hasOlderMessages = hasOlderConversationMessages,
@@ -853,14 +826,12 @@ fun SubjectWorkspaceScreen(
                         ) {
                             IconButton(
                                 onClick = onBack,
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .testTag("workspace_back_button")
+                                modifier = Modifier.testTag("workspace_back_button")
                             ) {
                                 Icon(
                                     Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Back",
-                                    modifier = Modifier.size(20.dp)
+                                    contentDescription = if (language == AppLanguage.AR) "رجوع" else "Back",
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
 
@@ -868,11 +839,13 @@ fun SubjectWorkspaceScreen(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
                                     .clickable(enabled = pdfFiles.isNotEmpty()) {
                                         showFilesSidebar = !showFilesSidebar
                                     }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                                verticalArrangement = Arrangement.Center
                             ) {
                                 Text(
                                     text = subject.title,
@@ -902,61 +875,35 @@ fun SubjectWorkspaceScreen(
                                 onClick = onOpenTaskCenterClick
                             )
 
-                            // Compact Icon-Only "Keep Screen On" Toggle (Eliminates crowded text labels!)
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (keepScreenOn) MaterialTheme.colorScheme.tertiaryContainer
-                                else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                border = BorderStroke(
-                                    width = if (keepScreenOn) 1.dp else 0.5.dp,
-                                    color = if (keepScreenOn) MaterialTheme.colorScheme.tertiary
-                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                                ),
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(onClick = onToggleKeepScreenOn)
-                                    .testTag("keep_screen_on_toggle_button")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = if (keepScreenOn) Icons.Rounded.WbSunny else Icons.Rounded.Bedtime,
-                                        contentDescription = if (language == AppLanguage.AR) "منع إطفاء الشاشة" else "Keep Screen Awake",
-                                        tint = if (keepScreenOn) MaterialTheme.colorScheme.tertiary
-                                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-
                             // Compact `+` Create / Import Menu Button
                             var showWorkspaceCreateMenu by remember { mutableStateOf(false) }
                             var showWorkspaceNotebookDialog by remember { mutableStateOf(false) }
                             var showWorkspaceWhiteboardDialog by remember { mutableStateOf(false) }
                             Box {
                                 Surface(
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(10.dp),
                                     color = MaterialTheme.colorScheme.secondaryContainer,
                                     modifier = Modifier
-                                        .height(32.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .minimumInteractiveComponentSize()
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable { showWorkspaceCreateMenu = true }
                                         .testTag("workspace_plus_create_button")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 8.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.UploadFile,
                                             contentDescription = if (language == AppLanguage.AR) "إنشاء أو استيراد" else "Create or Import",
                                             tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.size(15.dp)
+                                            modifier = Modifier.size(16.dp)
                                         )
                                         Text(
                                             text = "+",
-                                            style = MaterialTheme.typography.labelMedium,
+                                            style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onSecondaryContainer
                                         )
@@ -998,80 +945,26 @@ fun SubjectWorkspaceScreen(
                                 )
                             }
 
-                            // 1-Tap AI Panel Collapse / Expand Pill
-                            val isAiCollapsed = splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (isAiCollapsed) {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                },
-                                border = BorderStroke(
-                                    0.7.dp,
-                                    if (isAiCollapsed) MaterialTheme.colorScheme.secondary
-                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                                ),
-                                modifier = Modifier
-                                    .height(32.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        val next = if (isAiCollapsed) {
-                                            WorkspaceSplitDisplayMode.SPLIT
-                                        } else {
-                                            WorkspaceSplitDisplayMode.MAXIMIZE_PDF
-                                        }
-                                        updateSplitMode(next)
-                                    }
-                                    .testTag("workspace_quick_toggle_ai_panel_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = if (language == AppLanguage.AR) "طي أو إظهار المساعد الذكي" else "Toggle AI Panel",
-                                        tint = if (isAiCollapsed) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = "AI",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isAiCollapsed) MaterialTheme.colorScheme.onSecondaryContainer
-                                        else MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-
-                            // Unified Workspace Options Menu Icon Button
+                            // Single Unified Workspace Options Menu (48.dp touch target)
                             Box {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.8f),
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { showWorkspaceToolsMenu = true }
-                                        .testTag("workspace_tools_menu_button")
+                                IconButton(
+                                    onClick = { showWorkspaceToolsMenu = true },
+                                    modifier = Modifier.testTag("workspace_tools_menu_button")
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Rounded.MoreVert,
-                                            contentDescription = if (language == AppLanguage.AR) "قائمة أدوات المادة" else "Workspace Menu",
-                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.size(18.dp)
+                                            contentDescription = if (language == AppLanguage.AR) "خيارات مساحة المادة" else "Workspace Options",
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(22.dp)
                                         )
-                                        if (hasActiveAiMemory) {
+                                        if (hasActiveAiMemory || keepScreenOn) {
                                             Box(
                                                 modifier = Modifier
                                                     .align(Alignment.TopEnd)
-                                                    .padding(4.dp)
-                                                    .size(6.dp)
+                                                    .size(7.dp)
                                                     .clip(CircleShape)
-                                                    .background(MaterialTheme.colorScheme.primary)
+                                                    .background(MaterialTheme.colorScheme.secondary)
                                             )
                                         }
                                     }
@@ -1081,15 +974,19 @@ fun SubjectWorkspaceScreen(
                                     expanded = showWorkspaceToolsMenu,
                                     onDismissRequest = { showWorkspaceToolsMenu = false }
                                 ) {
+                                    val isArMenu = language == AppLanguage.AR
                                     DropdownMenuItem(
                                         text = {
                                             Text(
-                                                if (showFilesSidebar) "إخفاء قائمة الملفات والفصول"
-                                                else "ملفات وفصول المادة (${pdfFiles.size})"
+                                                if (showFilesSidebar) {
+                                                    if (isArMenu) "إخفاء قائمة الملفات والفصول" else "Hide Files & Chapters"
+                                                } else {
+                                                    if (isArMenu) "ملفات وفصول المادة (${pdfFiles.size})" else "Files & Chapters (${pdfFiles.size})"
+                                                }
                                             )
                                         },
                                         leadingIcon = {
-                                            Icon(Icons.Rounded.ViewSidebar, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.AutoMirrored.Rounded.ViewSidebar, contentDescription = null, modifier = Modifier.size(18.dp))
                                         },
                                         onClick = {
                                             showWorkspaceToolsMenu = false
@@ -1098,29 +995,124 @@ fun SubjectWorkspaceScreen(
                                         modifier = Modifier.testTag("top_bar_toggle_files_sidebar_button")
                                     )
                                     DropdownMenuItem(
-                                        text = { Text(strings.uploadPdfs) },
+                                        text = {
+                                            Text(
+                                                if (keepScreenOn) {
+                                                    if (isArMenu) "✓ إبقاء الشاشة مضاءة" else "✓ Keep Screen Awake"
+                                                } else {
+                                                    if (isArMenu) "إبقاء الشاشة مضاءة" else "Keep Screen Awake"
+                                                }
+                                            )
+                                        },
                                         leadingIcon = {
-                                            Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Icon(
+                                                if (keepScreenOn) Icons.Rounded.WbSunny else Icons.Rounded.Bedtime,
+                                                contentDescription = null,
+                                                tint = if (keepScreenOn) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                         },
                                         onClick = {
                                             showWorkspaceToolsMenu = false
-                                            onUploadPdfs()
+                                            onToggleKeepScreenOn()
                                         },
-                                        modifier = Modifier.testTag("workspace_upload_pdfs_button")
+                                        modifier = Modifier.testTag("keep_screen_on_toggle_button")
+                                    )
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = {
+                                            val pdfPct = (splitRatio.coerceIn(0.25f, 0.75f) * 100).toInt()
+                                            Text(
+                                                if (splitDisplayMode == WorkspaceSplitDisplayMode.SPLIT && (isWideWorkspace || phoneTab == PhoneTab.SPLIT)) {
+                                                    if (isArMenu) "✓ عرض مقسّم ($pdfPct% / ${100 - pdfPct}%)" else "✓ Split View ($pdfPct% / ${100 - pdfPct}%)"
+                                                } else {
+                                                    if (isArMenu) "عرض مقسّم (PDF + AI)" else "Split View (PDF + AI)"
+                                                }
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.VerticalSplit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            showWorkspaceToolsMenu = false
+                                            splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
+                                            splitRatio = 0.56f
+                                            if (!isWideWorkspace) phoneTab = PhoneTab.SPLIT
+                                            onPersistSplitLayout(WorkspaceSplitDisplayMode.SPLIT, 0.56f)
+                                        },
+                                        modifier = Modifier.testTag("split_mode_restore_button")
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) {
+                                                    if (isArMenu) "✓ المستند فقط" else "✓ Document Only"
+                                                } else {
+                                                    if (isArMenu) "المستند فقط" else "Document Only"
+                                                }
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            showWorkspaceToolsMenu = false
+                                            updateSplitMode(WorkspaceSplitDisplayMode.MAXIMIZE_PDF)
+                                            if (!isWideWorkspace) phoneTab = PhoneTab.PDF
+                                        },
+                                        modifier = Modifier.testTag("split_mode_maximize_pdf_button")
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_AI) {
+                                                    if (isArMenu) "✓ المساعد فقط" else "✓ Assistant Only"
+                                                } else {
+                                                    if (isArMenu) "المساعد فقط" else "Assistant Only"
+                                                }
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            showWorkspaceToolsMenu = false
+                                            updateSplitMode(WorkspaceSplitDisplayMode.MAXIMIZE_AI)
+                                            if (!isWideWorkspace) phoneTab = PhoneTab.TUTOR
+                                        },
+                                        modifier = Modifier.testTag("split_mode_maximize_ai_button")
                                     )
                                     HorizontalDivider()
                                     DropdownMenuItem(
                                         text = {
                                             Text(
-                                                if (hasActiveAiMemory) "ذاكرة وتعليمات AI (مفعّلة ●)"
-                                                else "ذاكرة وتعليمات AI"
+                                                if (isArMenu) "امتحان تفاعلي بالدفعات" else "Batched Interactive Exam"
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            showWorkspaceToolsMenu = false
+                                            onOpenBatchedExamSheet()
+                                        },
+                                        modifier = Modifier.testTag("workspace_menu_batched_exam_button")
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (hasActiveAiMemory) {
+                                                    if (isArMenu) "ذاكرة وتعليمات AI (مفعّلة ●)" else "AI Memory (Active ●)"
+                                                } else {
+                                                    if (isArMenu) "ذاكرة وتعليمات AI" else "AI Memory & Instructions"
+                                                }
                                             )
                                         },
                                         leadingIcon = {
                                             Icon(
                                                 Icons.Rounded.Psychology,
                                                 contentDescription = null,
-                                                tint = if (hasActiveAiMemory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                tint = if (hasActiveAiMemory) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         },
@@ -1133,11 +1125,11 @@ fun SubjectWorkspaceScreen(
                                     DropdownMenuItem(
                                         text = {
                                             Column {
-                                                Text("محرك الذكاء الاصطناعي والاستهلاك")
+                                                Text(if (isArMenu) "محرك الذكاء الاصطناعي والاستهلاك" else "AI Engine & Usage")
                                                 Text(
-                                                    text = "${selectedModel.shortLabel} • ${aiUsageStats.totalRequests} طلب",
+                                                    text = "${selectedModel.shortLabel} • ${aiUsageStats.totalRequests}",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.primary
+                                                    color = MaterialTheme.colorScheme.secondary
                                                 )
                                             }
                                         },
@@ -1149,67 +1141,12 @@ fun SubjectWorkspaceScreen(
                                             onOpenAiEngineClick()
                                         }
                                     )
-                                    HorizontalDivider()
-                                    DropdownMenuItem(
-                                        text = {
-                                            val pdfPct = (splitRatio.coerceIn(0.25f, 0.75f) * 100).toInt()
-                                            Text(
-                                                if (splitDisplayMode == WorkspaceSplitDisplayMode.SPLIT) {
-                                                    "✓ شاشة مقسمة PDF + AI ($pdfPct% / ${100 - pdfPct}%)"
-                                                } else {
-                                                    "استعادة الشاشة المقسمة (PDF + AI)"
-                                                }
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(Icons.Rounded.VerticalSplit, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        },
-                                        onClick = {
-                                            showWorkspaceToolsMenu = false
-                                            splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
-                                            splitRatio = 0.56f
-                                            onPersistSplitLayout(WorkspaceSplitDisplayMode.SPLIT, 0.56f)
-                                        },
-                                        modifier = Modifier.testTag("split_mode_restore_button")
-                                    )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_PDF) "✓ PDF فقط"
-                                                else "تكبير لوحة PDF فقط"
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        },
-                                        onClick = {
-                                            showWorkspaceToolsMenu = false
-                                            updateSplitMode(WorkspaceSplitDisplayMode.MAXIMIZE_PDF)
-                                        },
-                                        modifier = Modifier.testTag("split_mode_maximize_pdf_button")
-                                    )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                if (splitDisplayMode == WorkspaceSplitDisplayMode.MAXIMIZE_AI) "✓ المساعد الذكي فقط"
-                                                else "تكبير لوحة المساعد الذكي فقط"
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        },
-                                        onClick = {
-                                            showWorkspaceToolsMenu = false
-                                            updateSplitMode(WorkspaceSplitDisplayMode.MAXIMIZE_AI)
-                                        },
-                                        modifier = Modifier.testTag("split_mode_maximize_ai_button")
-                                    )
                                 }
                             }
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                        // Only show the second file switcher bar when the subject actually has multiple files (> 1)
-                        if (pdfFiles.size > 1) {
+                        // Only show quick horizontal file switcher bar on tablets/landscape to avoid stacking chrome on phones
+                        if (isWideWorkspace && pdfFiles.size > 1) {
                             SubjectQuickFileSwitcherBar(
                                 pdfFiles = pdfFiles,
                                 selectedFileId = selectedPdf?.id,
@@ -1234,6 +1171,7 @@ fun SubjectWorkspaceScreen(
                 .padding(innerPadding)
         ) {
             val isTabletOrLandscape = maxWidth >= 720.dp || maxWidth > maxHeight
+            isWideWorkspace = isTabletOrLandscape
             isPhoneSingleTabMode = !isTabletOrLandscape && phoneTab != PhoneTab.SPLIT
 
             Column(modifier = Modifier.fillMaxSize()) {
@@ -1421,16 +1359,6 @@ fun SubjectWorkspaceScreen(
                             indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
                             unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        NavigationBarItem(
-                            selected = phoneTab == PhoneTab.SPLIT,
-                            onClick = {
-                                splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT
-                                phoneTab = PhoneTab.SPLIT
-                            },
-                            colors = navColors,
-                            icon = { Icon(Icons.Rounded.VerticalSplit, contentDescription = "PDF + AI") },
-                            label = { Text("PDF + AI", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         )
                         NavigationBarItem(
                             selected = phoneTab == PhoneTab.PDF,
@@ -1715,10 +1643,13 @@ private fun PdfFileRowItem(
             }
             Box {
                 IconButton(
-                    onClick = { menuOpen = true },
-                    modifier = Modifier.size(30.dp)
+                    onClick = { menuOpen = true }
                 ) {
-                    Icon(Icons.Rounded.MoreVert, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(
+                        Icons.Rounded.MoreVert,
+                        contentDescription = if (strings.navHome == "الرئيسية") "خيارات الملف" else "File options",
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
                 DropdownMenu(
                     expanded = menuOpen,
@@ -1801,6 +1732,7 @@ private fun SubjectQuickFileSwitcherBar(
                 else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
             ),
             modifier = Modifier
+                .minimumInteractiveComponentSize()
                 .clip(RoundedCornerShape(9.dp))
                 .clickable(onClick = onToggleSidebar)
                 .testTag("quick_files_sidebar_toggle")
@@ -1811,7 +1743,7 @@ private fun SubjectQuickFileSwitcherBar(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.ViewSidebar,
+                    imageVector = Icons.AutoMirrored.Rounded.ViewSidebar,
                     contentDescription = if (isAr) "قائمة ملفات المادة" else "Subject Files Sidebar",
                     tint = if (showFilesSidebar) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(15.dp)
@@ -1833,6 +1765,7 @@ private fun SubjectQuickFileSwitcherBar(
                 color = if (canGoPrev) MaterialTheme.colorScheme.surfaceContainerHigh
                 else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f),
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .size(30.dp)
                     .clip(CircleShape)
                     .clickable(enabled = canGoPrev) {
@@ -1934,6 +1867,7 @@ private fun SubjectQuickFileSwitcherBar(
                 color = if (canGoNext) MaterialTheme.colorScheme.surfaceContainerHigh
                 else MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f),
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .size(30.dp)
                     .clip(CircleShape)
                     .clickable(enabled = canGoNext) {
