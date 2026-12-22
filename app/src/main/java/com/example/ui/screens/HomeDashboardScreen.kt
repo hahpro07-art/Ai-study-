@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DarkMode
@@ -343,7 +344,7 @@ fun HomeDashboardScreen(
                                                 shape = RoundedCornerShape(ScholarRadius.sm),
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                                 modifier = Modifier
-                                                    .heightIn(min = 40.dp)
+                                                    .heightIn(min = 48.dp)
                                                     .testTag("add_pdfs_to_existing_button")
                                             ) {
                                                 Icon(
@@ -364,7 +365,7 @@ fun HomeDashboardScreen(
                                             shape = RoundedCornerShape(ScholarRadius.sm),
                                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                             modifier = Modifier
-                                                .heightIn(min = 40.dp)
+                                                .heightIn(min = 48.dp)
                                                 .testTag("add_subject_button")
                                         ) {
                                             Icon(
@@ -416,13 +417,41 @@ fun HomeDashboardScreen(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                text = if (isArSearch) "نتائج البحث الموحّد عبر المواد" else "Cross-Subject Unified Results",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            if (isGlobalSearching) {
-                                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text(
+                                                    text = if (isArSearch) "نتائج البحث الموحّد عبر المواد" else "Cross-Subject Unified Results",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                val totalHits = globalSearchResults?.items?.size ?: 0
+                                                if (!isGlobalSearching && totalHits > 0) {
+                                                    ScholarStatusBadge(
+                                                        label = "$totalHits",
+                                                        tone = ScholarBadgeTone.PRIMARY
+                                                    )
+                                                }
+                                            }
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                if (isGlobalSearching) {
+                                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        searchQuery = ""
+                                                        onGlobalSearchQueryChanged("")
+                                                    },
+                                                    modifier = Modifier.testTag("global_search_clear_button")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = if (isArSearch) "مسح البحث" else "Clear search",
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                         if (globalSearchResults?.hasMixedSubjects == true) {
@@ -504,7 +533,11 @@ fun HomeDashboardScreen(
                                         )
                                     }
                                 } else {
-                                    items(filteredSubjects, key = { it.id }) { subject ->
+                                    items(
+                                        items = filteredSubjects,
+                                        key = { it.id },
+                                        contentType = { "subject_card" }
+                                    ) { subject ->
                                         SubjectCard(
                                             subject = subject,
                                             strings = strings,

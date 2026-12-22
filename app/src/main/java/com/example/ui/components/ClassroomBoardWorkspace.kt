@@ -31,19 +31,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
 import androidx.compose.material.icons.automirrored.rounded.NavigateNext
+import androidx.compose.material.icons.automirrored.rounded.ShortText
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Pause
@@ -53,7 +54,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.School
-import androidx.compose.material.icons.rounded.ShortText
 import androidx.compose.material.icons.rounded.Summarize
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -839,8 +839,8 @@ private fun ClassroomBoardTabStrip(
                 ClassroomBoardKind.INTRO -> Icons.Rounded.AutoAwesome
                 ClassroomBoardKind.CONCEPT -> if (isDone) Icons.Rounded.CheckCircle else Icons.Rounded.School
                 ClassroomBoardKind.EXAMPLE -> Icons.Rounded.Lightbulb
-                ClassroomBoardKind.COMPARISON -> Icons.Rounded.CompareArrows
-                ClassroomBoardKind.PRACTICE_QA -> Icons.Rounded.HelpOutline
+                ClassroomBoardKind.COMPARISON -> Icons.AutoMirrored.Rounded.CompareArrows
+                ClassroomBoardKind.PRACTICE_QA -> Icons.AutoMirrored.Rounded.HelpOutline
                 ClassroomBoardKind.QUIZ -> Icons.Rounded.Quiz
             }
             FilterChip(
@@ -1746,7 +1746,7 @@ private fun LiveChalkboardWritingStage(
                         verticalAlignment = Alignment.Top
                     ) {
                         Icon(
-                            Icons.Rounded.HelpOutline,
+                            Icons.AutoMirrored.Rounded.HelpOutline,
                             contentDescription = null,
                             tint = ClassroomAccentGold,
                             modifier = Modifier
@@ -1926,7 +1926,7 @@ private fun ProfessorControlDeck(
                     onClick = { actions.onProfessorControlAction(ProfessorControlAction.SIMPLIFY_IDEA, currentSegmentText) },
                     enabled = !busyAction,
                     colors = chipColors,
-                    leadingIcon = { Icon(Icons.Rounded.ShortText, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.ShortText, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     label = { Text(if (isAr) "تبسيط" else "Simplify") },
                     modifier = Modifier.testTag("ctrl_simplify_idea")
                 )
@@ -1959,7 +1959,7 @@ private fun ProfessorControlDeck(
                         onClick = { actions.onProfessorControlAction(ProfessorControlAction.JUMP_TO_QUESTIONS, currentSegmentText) },
                         enabled = state.classroomBoards.isNotEmpty(),
                         colors = chipColors,
-                        leadingIcon = { Icon(Icons.Rounded.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.HelpOutline, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         label = { Text(if (isAr) "الأسئلة" else "Questions") },
                         modifier = Modifier.testTag("ctrl_jump_questions")
                     )

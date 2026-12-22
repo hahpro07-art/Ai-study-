@@ -32,7 +32,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
@@ -42,16 +44,19 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Inbox
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -90,6 +95,8 @@ import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.local.PdfFileEntity
 import com.example.data.remote.StudySubject
+import com.example.domain.background.DocumentPipelineSnapshot
+import com.example.domain.core.ProcessingLifecycleStatus
 import com.example.domain.pdf.DocumentFormat
 import com.example.domain.pdf.IngestionProgress
 import com.example.domain.pdf.MultiFormatDocumentExtractor
@@ -115,9 +122,28 @@ private enum class LibraryFilterSection {
     FOLDER
 }
 
+private enum class LibraryHealthFilter {
+    ALL,
+    READY,
+    PROCESSING,
+    NEEDS_ATTENTION
+}
+
+private enum class LibrarySortOrder {
+    RECENT,
+    NAME,
+    PAGES
+}
+
 private object DocumentThumbnailMemoryCache {
-    private val cache = object : LruCache<String, Bitmap>(28) {
-        override fun sizeOf(key: String, value: Bitmap): Int = 1
+    private val maxCacheKb: Int = run {
+        val heapKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt().coerceAtLeast(16 * 1024)
+        (heapKb / 16).coerceIn(4 * 1024, 24 * 1024)
+    }
+
+    private val cache = object : LruCache<String, Bitmap>(maxCacheKb) {
+        override fun sizeOf(key: String, value: Bitmap): Int =
+            (value.allocationByteCount / 1024).coerceAtLeast(1)
     }
 
     fun get(key: String): Bitmap? = cache.get(key)?.takeIf { !it.isRecycled }
@@ -177,7 +203,7 @@ fun CreationPlusDropdownMenu(
         )
         DropdownMenuItem(
             text = { Text(if (isAr) "دفتر جديد" else "New Notebook", fontWeight = FontWeight.Medium) },
-            leadingIcon = { Icon(Icons.Rounded.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
+            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.secondary) },
             onClick = {
                 onDismiss()
                 onCreateNotebook()
@@ -253,7 +279,7 @@ fun NewNotebookCreatorDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
-                    imageVector = if (isWhiteboard) Icons.Rounded.Draw else Icons.Rounded.MenuBook,
+                    imageVector = if (isWhiteboard) Icons.Rounded.Draw else Icons.AutoMirrored.Rounded.MenuBook,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary
                 )
@@ -432,11 +458,14 @@ fun MaterialsLibraryScreen(
     onRestoreFromTrash: (PdfFileEntity) -> Unit,
     onDeletePermanently: (PdfFileEntity) -> Unit,
     onEmptyTrash: () -> Unit,
+    pipelineSnapshotsByDocId: Map<String, DocumentPipelineSnapshot> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
     var selectedSection by remember { mutableStateOf(LibraryFilterSection.ALL_FILES) }
     var selectedFolderId by remember { mutableStateOf<String?>(null) }
+    var healthFilter by remember { mutableStateOf(LibraryHealthFilter.ALL) }
+    var sortOrder by remember { mutableStateOf(LibrarySortOrder.RECENT) }
     var isGridView by remember { mutableStateOf(true) }
     var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -471,7 +500,10 @@ fun MaterialsLibraryScreen(
         selectedFolderId,
         allActivePdfFiles,
         trashedPdfFiles,
-        searchQuery
+        searchQuery,
+        healthFilter,
+        sortOrder,
+        pipelineSnapshotsByDocId
     ) {
         val base = when (selectedSection) {
             LibraryFilterSection.ALL_FILES -> allActivePdfFiles
@@ -479,7 +511,22 @@ fun MaterialsLibraryScreen(
             LibraryFilterSection.FOLDER -> allActivePdfFiles.filter { it.subjectId == selectedFolderId }
         }
         val q = searchQuery.trim()
-        if (q.isBlank()) base else base.filter { it.displayName.contains(q, ignoreCase = true) }
+        val byQuery = if (q.isBlank()) base else base.filter { it.displayName.contains(q, ignoreCase = true) }
+        val byHealth = if (selectedSection == LibraryFilterSection.TRASH || healthFilter == LibraryHealthFilter.ALL) {
+            byQuery
+        } else {
+            byQuery.filter { doc ->
+                val status = pipelineSnapshotsByDocId[doc.id]?.lifecycleStatus
+                matchesHealthFilter(status, healthFilter)
+            }
+        }
+        when (sortOrder) {
+            LibrarySortOrder.RECENT -> byHealth.sortedByDescending {
+                if (selectedSection == LibraryFilterSection.TRASH && it.trashedAtMillis > 0L) it.trashedAtMillis else it.addedAtMillis
+            }
+            LibrarySortOrder.NAME -> byHealth.sortedBy { it.displayName.lowercase() }
+            LibrarySortOrder.PAGES -> byHealth.sortedByDescending { it.pageCount }
+        }
     }
 
     val headerTitle = when (selectedSection) {
@@ -637,7 +684,7 @@ fun MaterialsLibraryScreen(
                                 color = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier
-                                    .size(42.dp)
+                                    .size(ScholarSizes.minTouchTarget)
                                     .testTag("library_plus_create_button")
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
@@ -709,6 +756,48 @@ fun MaterialsLibraryScreen(
                     }
                 }
 
+                // Compact Health Filter & Sort Row (Freenotes-inspired minimal controls)
+                if (selectedSection != LibraryFilterSection.TRASH && allActivePdfFiles.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = ScholarSpacing.md, vertical = 4.dp)
+                            .testTag("library_health_sort_bar"),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val healthOptions = listOf(
+                            LibraryHealthFilter.ALL to (if (isAr) "الكل" else "All"),
+                            LibraryHealthFilter.READY to (if (isAr) "جاهز" else "Ready"),
+                            LibraryHealthFilter.PROCESSING to (if (isAr) "قيد التحليل" else "Processing"),
+                            LibraryHealthFilter.NEEDS_ATTENTION to (if (isAr) "يحتاج انتباهاً" else "Attention")
+                        )
+                        healthOptions.forEach { (option, label) ->
+                            FilterChip(
+                                selected = healthFilter == option,
+                                onClick = { healthFilter = option },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("library_health_${option.name.lowercase()}")
+                            )
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        val sortOptions = listOf(
+                            LibrarySortOrder.RECENT to (if (isAr) "الأحدث" else "Recent"),
+                            LibrarySortOrder.NAME to (if (isAr) "الاسم" else "Name"),
+                            LibrarySortOrder.PAGES to (if (isAr) "الصفحات" else "Pages")
+                        )
+                        sortOptions.forEach { (option, label) ->
+                            FilterChip(
+                                selected = sortOrder == option,
+                                onClick = { sortOrder = option },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("library_sort_${option.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+
                 // Optional Search Bar
                 if (showSearchBar) {
                     ScholarSearchBar(
@@ -762,8 +851,8 @@ fun MaterialsLibraryScreen(
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.weight(1f)
                             )
-                            IconButton(onClick = onDismissBanner, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                            IconButton(onClick = onDismissBanner) {
+                                Icon(Icons.Rounded.Close, contentDescription = if (isAr) "إغلاق" else "Dismiss", modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -832,10 +921,15 @@ fun MaterialsLibraryScreen(
                             .fillMaxSize()
                             .testTag("library_documents_grid")
                     ) {
-                        items(displayedFiles, key = { it.id }) { doc ->
+                        items(
+                            items = displayedFiles,
+                            key = { it.id },
+                            contentType = { "doc_grid_card" }
+                        ) { doc ->
                             LibraryDocumentGridCard(
                                 doc = doc,
                                 folderName = subjectsById[doc.subjectId]?.title.orEmpty(),
+                                pipelineSnapshot = pipelineSnapshotsByDocId[doc.id],
                                 isTrashView = selectedSection == LibraryFilterSection.TRASH,
                                 isAr = isAr,
                                 pdfPageRenderer = pdfPageRenderer,
@@ -854,10 +948,15 @@ fun MaterialsLibraryScreen(
                             .fillMaxSize()
                             .testTag("library_documents_list")
                     ) {
-                        items(displayedFiles, key = { it.id }) { doc ->
+                        items(
+                            items = displayedFiles,
+                            key = { it.id },
+                            contentType = { "doc_list_row" }
+                        ) { doc ->
                             LibraryDocumentListRow(
                                 doc = doc,
                                 folderName = subjectsById[doc.subjectId]?.title.orEmpty(),
+                                pipelineSnapshot = pipelineSnapshotsByDocId[doc.id],
                                 isTrashView = selectedSection == LibraryFilterSection.TRASH,
                                 isAr = isAr,
                                 onOpen = { onOpenDocument(doc.subjectId, doc.id) },
@@ -993,15 +1092,13 @@ private fun LibrarySidebarContent(
                 )
                 IconButton(
                     onClick = onCreateFolder,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .testTag("sidebar_new_folder_button")
+                    modifier = Modifier.testTag("sidebar_new_folder_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.CreateNewFolder,
                         contentDescription = if (isAr) "مجلد جديد" else "New Folder",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -1062,15 +1159,12 @@ private fun LibrarySidebarContent(
                         }
                     }
                     Box {
-                        IconButton(
-                            onClick = { menuExpanded = true },
-                            modifier = Modifier.size(30.dp)
-                        ) {
+                        IconButton(onClick = { menuExpanded = true }) {
                             Icon(
                                 imageVector = Icons.Rounded.MoreVert,
                                 contentDescription = if (isAr) "خيارات المجلد" else "Folder options",
                                 tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                         DropdownMenu(
@@ -1162,6 +1256,7 @@ private fun SidebarNavItem(
 private fun LibraryDocumentGridCard(
     doc: PdfFileEntity,
     folderName: String,
+    pipelineSnapshot: DocumentPipelineSnapshot?,
     isTrashView: Boolean,
     isAr: Boolean,
     pdfPageRenderer: PdfPageRenderer,
@@ -1313,16 +1408,17 @@ private fun LibraryDocumentGridCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 10.sp
                     )
+                    if (!isTrashView && pipelineSnapshot != null) {
+                        Spacer(Modifier.height(4.dp))
+                        DocumentHealthStatusBadge(snapshot = pipelineSnapshot, isAr = isAr)
+                    }
                 }
                 Box {
-                    IconButton(
-                        onClick = { menuOpen = true },
-                        modifier = Modifier.size(28.dp)
-                    ) {
+                    IconButton(onClick = { menuOpen = true }) {
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
                             contentDescription = if (isAr) "خيارات" else "Options",
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     DropdownMenu(
@@ -1375,6 +1471,7 @@ private fun LibraryDocumentGridCard(
 private fun LibraryDocumentListRow(
     doc: PdfFileEntity,
     folderName: String,
+    pipelineSnapshot: DocumentPipelineSnapshot?,
     isTrashView: Boolean,
     isAr: Boolean,
     onOpen: () -> Unit,
@@ -1384,7 +1481,7 @@ private fun LibraryDocumentListRow(
 ) {
     val dateStr = remember(doc.addedAtMillis, doc.trashedAtMillis, isTrashView) {
         val ts = if (isTrashView && doc.trashedAtMillis > 0L) doc.trashedAtMillis else doc.addedAtMillis
-        SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US).format(Date(ts))
+        formatLibraryTimestamp(ts)
     }
 
     Surface(
@@ -1435,6 +1532,10 @@ private fun LibraryDocumentListRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (!isTrashView && pipelineSnapshot != null) {
+                    Spacer(Modifier.height(4.dp))
+                    DocumentHealthStatusBadge(snapshot = pipelineSnapshot, isAr = isAr)
+                }
             }
             if (!isTrashView) {
                 IconButton(onClick = onMoveToTrash) {
@@ -1468,7 +1569,7 @@ private fun documentKindIcon(doc: PdfFileEntity): androidx.compose.ui.graphics.v
     when (doc.documentKind.uppercase()) {
         "QUICK_NOTE" -> Icons.Rounded.EditNote
         "WHITEBOARD" -> Icons.Rounded.Draw
-        "NOTEBOOK" -> Icons.Rounded.MenuBook
+        "NOTEBOOK" -> Icons.AutoMirrored.Rounded.MenuBook
         "IMAGE" -> Icons.Rounded.PhotoLibrary
         "EPUB", "OFFICE" -> Icons.Rounded.Description
         else -> Icons.Rounded.PictureAsPdf
@@ -1484,3 +1585,71 @@ private fun documentKindBadge(doc: PdfFileEntity, isAr: Boolean): String =
         "OFFICE" -> doc.docFormat
         else -> doc.docFormat
     }
+
+private fun matchesHealthFilter(
+    status: ProcessingLifecycleStatus?,
+    filter: LibraryHealthFilter
+): Boolean = when (filter) {
+    LibraryHealthFilter.ALL -> true
+    LibraryHealthFilter.READY -> status == ProcessingLifecycleStatus.COMPLETED
+    LibraryHealthFilter.PROCESSING -> status in setOf(
+        ProcessingLifecycleStatus.WAITING,
+        ProcessingLifecycleStatus.EXTRACTING,
+        ProcessingLifecycleStatus.ANALYZING,
+        ProcessingLifecycleStatus.INDEXING,
+        ProcessingLifecycleStatus.PARTIALLY_READY
+    )
+    LibraryHealthFilter.NEEDS_ATTENTION -> status == ProcessingLifecycleStatus.COMPLETED_WITH_WARNINGS ||
+        status == ProcessingLifecycleStatus.FAILED_RESUMABLE
+}
+
+@Composable
+private fun DocumentHealthStatusBadge(
+    snapshot: DocumentPipelineSnapshot,
+    isAr: Boolean
+) {
+    val colors = MaterialTheme.scholarColors
+    val (bg, fg, icon) = when (snapshot.lifecycleStatus) {
+        ProcessingLifecycleStatus.COMPLETED ->
+            Triple(colors.successContainer, colors.success, Icons.Rounded.CheckCircle)
+        ProcessingLifecycleStatus.COMPLETED_WITH_WARNINGS ->
+            Triple(colors.warningContainer, colors.warning, Icons.Rounded.WarningAmber)
+        ProcessingLifecycleStatus.FAILED_RESUMABLE ->
+            Triple(MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer, Icons.Rounded.ErrorOutline)
+        ProcessingLifecycleStatus.PARTIALLY_READY,
+        ProcessingLifecycleStatus.ANALYZING,
+        ProcessingLifecycleStatus.INDEXING ->
+            Triple(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer, Icons.Rounded.Sync)
+        ProcessingLifecycleStatus.EXTRACTING,
+        ProcessingLifecycleStatus.WAITING ->
+            Triple(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurfaceVariant, Icons.Rounded.HourglassTop)
+    }
+    Surface(
+        shape = RoundedCornerShape(ScholarRadius.pill),
+        color = bg,
+        border = BorderStroke(0.5.dp, fg.copy(alpha = 0.25f)),
+        modifier = Modifier.testTag("library_doc_health_${snapshot.documentId}")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = snapshot.lifecycleStatus.label(isAr),
+                tint = fg,
+                modifier = Modifier.size(11.dp)
+            )
+            Text(
+                text = snapshot.lifecycleStatus.label(isAr),
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}

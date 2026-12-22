@@ -560,14 +560,12 @@ fun PdfSelectionActionToolbar(
 
                 IconButton(
                     onClick = onDismiss,
-                    modifier = Modifier
-                        .size(32.dp)
-                        .testTag("pdf_selection_dismiss_button")
+                    modifier = Modifier.testTag("pdf_selection_dismiss_button")
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = if (isAr) "إلغاء التحديد" else "Clear selection",
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }

@@ -80,9 +80,16 @@ import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
 import com.example.data.local.TutorConversation
 import com.example.data.remote.TutorChatMessage
+import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.domain.assistant.AssistantSmartActionKind
+import com.example.domain.assistant.CentralAssistantOrchestrator
+import com.example.domain.assistant.CentralAssistantRequest
 import com.example.domain.assistant.CentralAssistantResponse
+import com.example.domain.assistant.CentralAssistantSourceCitation
+import com.example.domain.assistant.EvidenceSufficiencyAssessment
 import com.example.domain.assistant.StructuredQaItem
+import com.example.domain.core.AssistantIntentKind
+import com.example.domain.core.KnowledgeQueryScope
 import com.example.domain.pdf.PdfSourceNavigator
 import com.example.domain.rag.PdfSourceAnchor
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -249,6 +256,7 @@ fun AiTutorPane(
                 shape = RoundedCornerShape(9.dp),
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(9.dp))
                     .clickable(enabled = !isResponding) { onNewConversation() }
                     .testTag("tutor_new_conversation_button")
@@ -257,7 +265,7 @@ fun AiTutorPane(
                     imageVector = Icons.Rounded.Add,
                     contentDescription = if (isAr) "محادثة جديدة" else "New Conversation",
                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(5.dp).size(15.dp)
+                    modifier = Modifier.padding(6.dp).size(16.dp)
                 )
             }
 
@@ -600,9 +608,11 @@ fun AiTutorPane(
             }
 
             items(visibleMessages, key = { it.id.ifBlank { "${it.createdAt}_${it.content.hashCode()}" } }) { msg ->
-                val structured = if (msg.senderRole == "TUTOR") {
-                    structuredResponsesByMsgKey[msg.content.trim().take(120)]
-                } else null
+                val structured = remember(msg.id, msg.content, msg.citations, structuredResponsesByMsgKey, language) {
+                    if (msg.senderRole != "TUTOR") null
+                    else structuredResponsesByMsgKey[msg.content.trim().take(120)]
+                        ?: hydrateStructuredCardFromHistory(msg, language, pdfFiles)
+                }
                 if (structured != null) {
                     CentralAssistantDynamicOutputCard(
                         response = structured,
@@ -765,8 +775,8 @@ fun AiTutorPane(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(onClick = onClearSnippet, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = strings.clearSnippet, modifier = Modifier.size(16.dp))
+                    IconButton(onClick = onClearSnippet) {
+                        Icon(Icons.Rounded.Close, contentDescription = strings.clearSnippet, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -1293,4 +1303,72 @@ private fun TutorMessageBubble(
             }
         }
     }
+}
+
+/**
+ * Reconstructs a rich [CentralAssistantResponse] on-the-fly for restored `TUTOR` history messages
+ * that contain Markdown comparison tables, block equations (`$$...$$`), or Q&A pairs — keeping
+ * structured visual output across app restarts with zero Room v15 schema changes.
+ */
+internal fun hydrateStructuredCardFromHistory(
+    message: TutorChatMessage,
+    language: AppLanguage,
+    pdfFiles: List<PdfFileEntity>
+): CentralAssistantResponse? {
+    val content = message.content.trim()
+    if (content.length < 20) return null
+    val hasTable = content.contains("|") && Regex("""\|\s*-{3,}""").containsMatchIn(content)
+    val hasBlockMath = content.contains("$$")
+    val hasQaMarkers = Regex("""(?m)^\s*\*{0,2}(?:س|سؤال|Q\d*|Question\s*\d*)[:.)\-]\s+""", RegexOption.IGNORE_CASE)
+        .containsMatchIn(content)
+    if (!hasTable && !hasBlockMath && !hasQaMarkers) return null
+
+    val intent = when {
+        hasTable -> AssistantIntentKind.COMPARE
+        hasBlockMath -> AssistantIntentKind.EQUATIONS
+        else -> AssistantIntentKind.QA
+    }
+    val parsedAnchors = message.citations.mapNotNull { PdfSourceAnchor.fromStorageString(it) }
+    val citations = parsedAnchors.map { anchor ->
+        val matchedFile = pdfFiles.firstOrNull { it.displayName.equals(anchor.documentName, ignoreCase = true) }
+        CentralAssistantSourceCitation(
+            subjectId = message.subjectId,
+            subjectTitle = "",
+            fileId = matchedFile?.id.orEmpty(),
+            fileName = anchor.documentName,
+            pageNumber = anchor.pageNumber,
+            sectionTitle = "",
+            versionFingerprint = "",
+            snippet = ""
+        )
+    }
+    val isAr = language == AppLanguage.AR
+    val title = when (intent) {
+        AssistantIntentKind.COMPARE -> if (isAr) "جدول مقارنة محفوظ" else "Saved Comparison"
+        AssistantIntentKind.EQUATIONS -> if (isAr) "معادلات مستخرجة" else "Extracted Equations"
+        else -> if (isAr) "أسئلة وأجوبة للمراجعة" else "Study Q&A"
+    }
+    val request = CentralAssistantRequest(
+        query = title,
+        scope = KnowledgeQueryScope.SubjectOnly(subjectId = message.subjectId),
+        subjectTitle = "",
+        language = language,
+        allowGeneralKnowledge = true
+    )
+    val sufficiency = EvidenceSufficiencyAssessment(
+        isSufficient = citations.isNotEmpty(),
+        strongHitCount = citations.size,
+        averageScore = if (citations.isNotEmpty()) 1.0 else 0.0,
+        hasMixedSubjects = false,
+        missingReasonAr = if (citations.isEmpty()) "لا توجد مراجع ملفات مرتبطة بهذه الرسالة المحفوظة." else "",
+        missingReasonEn = if (citations.isEmpty()) "No file citations were attached to this restored message." else ""
+    )
+    return CentralAssistantOrchestrator.buildStructuredResponse(
+        id = message.id.ifBlank { "hist_${content.hashCode()}" },
+        request = request,
+        intent = intent,
+        sufficiency = sufficiency,
+        citations = citations,
+        generatedMarkdown = content
+    )
 }

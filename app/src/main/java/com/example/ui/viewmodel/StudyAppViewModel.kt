@@ -1738,6 +1738,7 @@ class StudyAppViewModel(
         }
         globalSearchJob = viewModelScope.launch {
             _isGlobalSearching.value = true
+            kotlinx.coroutines.delay(250L)
             try {
                 val res = searchUnifiedKnowledge(
                     query = clean,
@@ -2127,6 +2128,28 @@ class StudyAppViewModel(
                         activeTaskStatus = task?.status,
                         activeTaskError = task?.errorMessage.orEmpty()
                     )
+                }
+            }
+        }
+    }
+
+    /**
+     * Aggregated live stream of truthful 8-state [DocumentPipelineSnapshot] diagnostics keyed by
+     * `documentId` across every subject, powering Materials Library status badges and filters.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun observeAllDocumentPipelineSnapshots(): Flow<Map<String, DocumentPipelineSnapshot>> {
+        return subjectsState.flatMapLatest { state ->
+            val subjectIds = (state as? DataUiState.Success)?.data?.map { it.id }.orEmpty()
+            if (subjectIds.isEmpty()) {
+                kotlinx.coroutines.flow.flowOf(emptyMap())
+            } else {
+                kotlinx.coroutines.flow.combine(subjectIds.map { observeDocumentPipelineSnapshots(it) }) { perSubjectLists ->
+                    buildMap {
+                        perSubjectLists.forEach { list ->
+                            list.forEach { snap -> put(snap.documentId, snap) }
+                        }
+                    }
                 }
             }
         }
@@ -4879,7 +4902,8 @@ class StudyAppViewModel(
         if (!requestCoordinator.tryAcquire(reqKey)) return
 
         val scopeId = _workspace.value.scopeFileId
-        val scopeName = subjectPdfFiles.value.firstOrNull { it.id == scopeId }?.displayName.orEmpty()
+        val scopeName = selectedFileNameOverride?.takeIf { it.isNotBlank() }
+            ?: subjectPdfFiles.value.firstOrNull { it.id == scopeId }?.displayName.orEmpty()
         val snippet = snippetOverride?.takeIf { it.isNotBlank() }
             ?: _workspace.value.selectedSnippet.takeIf { it.isNotBlank() }
         lastTutorPromptBySubject[subjectId] = cleanQuestion to snippet

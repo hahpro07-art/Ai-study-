@@ -60,6 +60,7 @@ import com.example.ui.theme.OxfordCobalt
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSpacing
 import com.example.ui.theme.scholarColors
+import com.example.ui.theme.studioHairlineBorder
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -1674,7 +1675,7 @@ private fun StudyAppShell(
                 },
                 bottomBar = {
                     if (!useNavRail) {
-                        // Signature Floating Obsidian Architectural Dock (with full system navigationBars insets safety)
+                        // Freenotes-inspired floating paper navigation dock (light in Light Mode, warm charcoal in Dark Mode)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1684,9 +1685,9 @@ private fun StudyAppShell(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(ScholarRadius.lg),
-                                color = semantic.obsidianSurface,
-                                border = BorderStroke(1.dp, semantic.obsidianBorder),
-                                shadowElevation = 8.dp,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = studioHairlineBorder(0.95f),
+                                shadowElevation = 2.dp,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
@@ -1699,12 +1700,20 @@ private fun StudyAppShell(
                                     navItems.forEach { (tab, label, icon) ->
                                         val isSelected = activeNavTab == tab
                                         val itemBg = if (isSelected) {
-                                            OxfordCobalt.copy(alpha = 0.92f)
+                                            MaterialTheme.colorScheme.primaryContainer
                                         } else {
                                             androidx.compose.ui.graphics.Color.Transparent
                                         }
-                                        val iconTint = if (isSelected) semantic.brassOnDark else semantic.onObsidianMuted
-                                        val textTint = if (isSelected) semantic.onObsidian else semantic.onObsidianMuted
+                                        val iconTint = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                        val textTint = if (isSelected) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
                                         Column(
                                             modifier = Modifier
                                                 .weight(1f)
@@ -1746,14 +1755,14 @@ private fun StudyAppShell(
                 ) {
                     if (useNavRail) {
                         val railColors = NavigationRailItemDefaults.colors(
-                            selectedIconColor = semantic.brassOnDark,
-                            selectedTextColor = semantic.onObsidian,
-                            indicatorColor = OxfordCobalt,
-                            unselectedIconColor = semantic.onObsidianMuted,
-                            unselectedTextColor = semantic.onObsidianMuted
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         NavigationRail(
-                            containerColor = semantic.obsidianSurface,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier = Modifier.fillMaxHeight()
                         ) {
                             Spacer(Modifier.height(14.dp))
@@ -1762,7 +1771,7 @@ private fun StudyAppShell(
                                     .width(24.dp)
                                     .height(2.5.dp)
                                     .clip(RoundedCornerShape(ScholarRadius.pill))
-                                    .background(semantic.brassOnDark)
+                                    .background(MaterialTheme.colorScheme.primary)
                             )
                             Spacer(Modifier.height(14.dp))
                             navItems.forEach { (tab, label, icon) ->
@@ -1791,8 +1800,8 @@ private fun StudyAppShell(
                             }
                         }
                         VerticalDivider(
-                            thickness = 1.dp,
-                            color = semantic.obsidianBorder
+                            thickness = 0.75.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant
                         )
                     }
 
@@ -1883,12 +1892,16 @@ private fun StudyAppShell(
                             AppNavTab.MATERIALS -> {
                                 val allActivePdfFiles by viewModel.allActivePdfFiles.collectAsStateWithLifecycle()
                                 val trashedPdfFiles by viewModel.trashedPdfFiles.collectAsStateWithLifecycle()
+                                val allPipelineSnapshots by remember {
+                                    viewModel.observeAllDocumentPipelineSnapshots()
+                                }.collectAsStateWithLifecycle(initialValue = emptyMap())
                                 com.example.ui.components.MaterialsLibraryScreen(
                                     strings = strings,
                                     language = prefs.language,
                                     subjects = subjects,
                                     allActivePdfFiles = allActivePdfFiles,
                                     trashedPdfFiles = trashedPdfFiles,
+                                    pipelineSnapshotsByDocId = allPipelineSnapshots,
                                     pdfPageRenderer = viewModel.pageRenderer,
                                     ingestionProgress = workspace.ingestionProgress,
                                     statusBanner = workspace.statusBannerMessage,
@@ -1955,6 +1968,7 @@ private fun StudyAppShell(
                                 val examLabState by viewModel.examLabState.collectAsStateWithLifecycle()
                                 val allLocalFlashcards by viewModel.allLocalFlashcards.collectAsStateWithLifecycle()
                                 val allTopicMastery by viewModel.allTopicMastery.collectAsStateWithLifecycle()
+                                LaunchedEffect(Unit) { viewModel.refreshSavedBatchedExams() }
                                 StudyToolsScreen(
                                     strings = strings,
                                     language = prefs.language,
@@ -1962,6 +1976,7 @@ private fun StudyAppShell(
                                     examState = examLabState,
                                     allFlashcards = allLocalFlashcards,
                                     topicMastery = allTopicMastery,
+                                    savedBatchedExamsCount = workspace.savedBatchedExams.size,
                                     onStartTimedExam = { subjectId, count, diff, timerMin, feedbackMode, weakOnly ->
                                         viewModel.generateTimedExam(
                                             subjectId = subjectId,

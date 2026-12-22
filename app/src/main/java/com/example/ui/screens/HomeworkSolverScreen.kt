@@ -34,8 +34,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Functions
 import androidx.compose.material.icons.rounded.History
@@ -68,8 +70,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -675,13 +680,15 @@ private fun HomeworkSolutionCard(
     language: AppLanguage,
     onNewProblem: () -> Unit
 ) {
-    val semantic = MaterialTheme.scholarColors
+    val clipboardManager = LocalClipboardManager.current
+    var copiedFeedback by remember(solution.recognizedProblem, solution.finalAnswer) { mutableStateOf(false) }
+    val isAr = language == AppLanguage.AR
     Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)) {
         // Recognized Problem & Concept Card
         Surface(
             shape = RoundedCornerShape(ScholarRadius.md),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -698,10 +705,46 @@ private fun HomeworkSolutionCard(
                         tone = ScholarBadgeTone.PRIMARY,
                         icon = Icons.Rounded.AutoAwesome
                     )
-                    TextButton(onClick = onNewProblem) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(strings.solverNewProblem, style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        TextButton(
+                            onClick = {
+                                val formatted = formatHomeworkSolutionForClipboard(solution, isAr)
+                                clipboardManager.setText(AnnotatedString(formatted))
+                                copiedFeedback = true
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("solver_copy_solution_button")
+                        ) {
+                            Icon(
+                                imageVector = if (copiedFeedback) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                contentDescription = if (isAr) "نسخ الحل" else "Copy solution",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = when {
+                                    copiedFeedback && isAr -> "تم النسخ"
+                                    copiedFeedback -> "Copied"
+                                    isAr -> "نسخ الحل"
+                                    else -> "Copy"
+                                },
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                        TextButton(
+                            onClick = onNewProblem,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("solver_new_problem_button")
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(strings.solverNewProblem, style = MaterialTheme.typography.labelLarge)
+                        }
                     }
                 }
                 if (MathExpressionParser.containsStructuredMath(solution.recognizedProblem)) {
@@ -857,12 +900,14 @@ private fun HomeworkSolutionCard(
             }
         }
 
-        // Final Answer Architectural Obsidian & Brass Callout
+        // Final Answer Paper-First Signal Blue Highlight Callout
         Surface(
-            color = semantic.obsidianSurface,
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
             shape = RoundedCornerShape(ScholarRadius.md),
-            border = BorderStroke(1.5.dp, semantic.brassOnDark.copy(alpha = 0.72f)),
-            modifier = Modifier.fillMaxWidth()
+            border = BorderStroke(1.25.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.48f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("solver_final_answer_card")
         ) {
             Row(
                 modifier = Modifier.padding(ScholarSpacing.md),
@@ -871,15 +916,14 @@ private fun HomeworkSolutionCard(
             ) {
                 Surface(
                     shape = RoundedCornerShape(ScholarRadius.xs),
-                    color = semantic.brassOnDark.copy(alpha = 0.16f),
-                    border = BorderStroke(1.dp, semantic.brassOnDark.copy(alpha = 0.45f)),
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(38.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             Icons.Rounded.CheckCircle,
                             contentDescription = null,
-                            tint = semantic.brassOnDark,
+                            tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(21.dp)
                         )
                     }
@@ -888,12 +932,12 @@ private fun HomeworkSolutionCard(
                     Text(
                         text = strings.solverFinalAnswerLabel,
                         style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
-                        color = semantic.brassOnDark,
+                        color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold
                     )
                     MathExpressionText(
                         expression = solution.finalAnswer,
-                        textColor = semantic.onObsidian,
+                        textColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         fontSize = MaterialTheme.typography.titleMedium.fontSize,
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -937,3 +981,28 @@ private fun HomeworkSolutionCard(
         ScholarHairlineDivider()
     }
 }
+
+internal fun formatHomeworkSolutionForClipboard(
+    solution: HomeworkSolutionData,
+    isArabic: Boolean
+): String = buildString {
+    appendLine(if (isArabic) "المسألة:" else "Problem:")
+    appendLine(solution.recognizedProblem.trim())
+    if (solution.keyFormula.isNotBlank()) {
+        appendLine()
+        appendLine(if (isArabic) "القانون الأساسي: ${solution.keyFormula}" else "Key Formula: ${solution.keyFormula}")
+    }
+    if (solution.steps.isNotEmpty()) {
+        appendLine()
+        appendLine(if (isArabic) "خطوات الحل:" else "Steps:")
+        solution.steps.forEach { step ->
+            appendLine("${step.stepNumber}. ${step.title}")
+            if (step.equation.isNotBlank()) appendLine("   ${step.equation}")
+            if (step.reasoning.isNotBlank()) appendLine("   ${step.reasoning}")
+        }
+    }
+    if (solution.finalAnswer.isNotBlank()) {
+        appendLine()
+        appendLine(if (isArabic) "الإجابة النهائية: ${solution.finalAnswer}" else "Final Answer: ${solution.finalAnswer}")
+    }
+}.trim()

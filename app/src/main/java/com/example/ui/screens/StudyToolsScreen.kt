@@ -106,6 +106,7 @@ fun StudyToolsScreen(
     onOpenSubject: (StudySubject) -> Unit,
     onOpenAiEngineClick: (() -> Unit)? = null,
     onOpenBatchedExam: ((String) -> Unit)? = null,
+    savedBatchedExamsCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -248,7 +249,8 @@ fun StudyToolsScreen(
                         onResetTimedExam = onResetTimedExam,
                         onGenerateRevisionPlan = onGenerateRevisionPlan,
                         onOpenAiEngineClick = onOpenAiEngineClick,
-                        onOpenBatchedExam = onOpenBatchedExam
+                        onOpenBatchedExam = onOpenBatchedExam,
+                        savedBatchedExamsCount = savedBatchedExamsCount
                     )
 
                     StudyToolsTab.SM2_DECK -> Sm2SpacedRepetitionPane(
@@ -290,7 +292,8 @@ private fun TimedExamLabPane(
     onResetTimedExam: () -> Unit,
     onGenerateRevisionPlan: (String) -> Unit,
     onOpenAiEngineClick: (() -> Unit)? = null,
-    onOpenBatchedExam: ((String) -> Unit)? = null
+    onOpenBatchedExam: ((String) -> Unit)? = null,
+    savedBatchedExamsCount: Int = 0
 ) {
     val semantic = MaterialTheme.scholarColors
     var difficulty by rememberSaveable { mutableStateOf(ExamDifficulty.MEDIUM) }
@@ -326,12 +329,24 @@ private fun TimedExamLabPane(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = if (language == AppLanguage.AR) "امتحان تفاعلي بالدفعات (حتى 100 سؤال)" else "Batched Interactive Exam (up to 100 Q)",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = if (language == AppLanguage.AR) "امتحان تفاعلي بالدفعات (حتى 100 سؤال)" else "Batched Interactive Exam (up to 100 Q)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (savedBatchedExamsCount > 0) {
+                                        ScholarStatusBadge(
+                                            label = if (language == AppLanguage.AR) "محفوظ: $savedBatchedExamsCount" else "Saved: $savedBatchedExamsCount",
+                                            tone = ScholarBadgeTone.SUCCESS
+                                        )
+                                    }
+                                }
                                 Text(
                                     text = if (language == AppLanguage.AR) "حفظ تلقائي • استئناف • كشف نقص التغطية • إعادة اختبار نقاط الضعف" else "Auto-save • Resume • Coverage check • Retest weak topics",
                                     style = MaterialTheme.typography.bodySmall,

@@ -318,4 +318,101 @@ class FullIntegrationAndWiringTest {
         assertTrue(mainText.contains("viewModel.runGlobalUnifiedSearch("))
         assertTrue(mainText.contains("viewModel.openBatchedExamSheet()"))
     }
+
+    @Test
+    fun restoredTutorHistoryHydratesStructuredCardsWithoutRoomSchemaChange() {
+        val tableMsg = com.example.data.remote.TutorChatMessage(
+            id = "m1",
+            subjectId = "bio",
+            senderRole = "TUTOR",
+            content = "| المعيار | الخلية النباتية | الحيوانية |\n| --- | --- | --- |\n| الجدار الخلوي | موجود | غير موجود |\n\nالخلاصة: تتميز الخلية النباتية بالجدار الخلوي.",
+            citations = listOf("bio.pdf|12")
+        )
+        val hydratedTable = com.example.ui.components.hydrateStructuredCardFromHistory(
+            message = tableMsg,
+            language = AppLanguage.AR,
+            pdfFiles = emptyList()
+        )
+        assertNotNull(hydratedTable)
+        assertNotNull(hydratedTable!!.comparisonTable)
+        assertEquals(1, hydratedTable.citations.size)
+        assertEquals(12, hydratedTable.citations.first().pageNumber)
+
+        val eqMsg = com.example.data.remote.TutorChatMessage(
+            id = "m2",
+            subjectId = "phys",
+            senderRole = "TUTOR",
+            content = "القانون الأساسي للطاقة الحركية هو:\n$$\nKE = \\frac{1}{2} m v^2\n$$",
+            citations = listOf("physics.pdf|4")
+        )
+        val hydratedEq = com.example.ui.components.hydrateStructuredCardFromHistory(
+            message = eqMsg,
+            language = AppLanguage.AR,
+            pdfFiles = emptyList()
+        )
+        assertNotNull(hydratedEq)
+        assertEquals(1, hydratedEq!!.equations.size)
+
+        val plainMsg = com.example.data.remote.TutorChatMessage(
+            id = "m3",
+            subjectId = "phys",
+            senderRole = "TUTOR",
+            content = "مرحباً! كيف أستطيع مساعدتك في هذه الصفحة؟"
+        )
+        assertNull(
+            com.example.ui.components.hydrateStructuredCardFromHistory(
+                message = plainMsg,
+                language = AppLanguage.AR,
+                pdfFiles = emptyList()
+            )
+        )
+    }
+
+    @Test
+    fun homeworkClipboardFormatterProducesCleanBilingualOutput() {
+        val sample = com.example.data.ai.HomeworkSolutionData(
+            detectedSubject = "Math",
+            recognizedProblem = "Solve 2x + 4 = 10",
+            conceptSummary = "Linear equation",
+            keyFormula = "ax + b = c",
+            steps = listOf(
+                com.example.data.ai.HomeworkStep(1, "Subtract 4", "2x = 6", "Isolate x term"),
+                com.example.data.ai.HomeworkStep(2, "Divide by 2", "x = 3", "Solve for x")
+            ),
+            finalAnswer = "x = 3"
+        )
+        val arText = com.example.ui.screens.formatHomeworkSolutionForClipboard(sample, isArabic = true)
+        val enText = com.example.ui.screens.formatHomeworkSolutionForClipboard(sample, isArabic = false)
+        assertTrue(arText.contains("خطوات الحل:") && arText.contains("x = 3"))
+        assertTrue(enText.contains("Steps:") && enText.contains("Final Answer: x = 3"))
+    }
+
+    @Test
+    fun paperFirstTransformationAndDesignMdAreCoherentlyWired() {
+        val designMd = File("../DESIGN.md")
+        assertTrue("DESIGN.md must exist at repo root", designMd.exists())
+        val designText = designMd.readText()
+        assertTrue(designText.contains("#FAF9F5") && designText.contains("#0066C4"))
+
+        val root = File("src/main/java/com/example")
+        val colorText = File(root, "ui/theme/Color.kt").readText()
+        val materialsText = File(root, "ui/components/MaterialsLibraryScreen.kt").readText()
+        val homeText = File(root, "ui/screens/HomeDashboardScreen.kt").readText()
+        val solverText = File(root, "ui/screens/HomeworkSolverScreen.kt").readText()
+        val toolsText = File(root, "ui/screens/StudyToolsScreen.kt").readText()
+        val vmText = File(root, "ui/viewmodel/StudyAppViewModel.kt").readText()
+        val mainText = File(root, "MainActivity.kt").readText()
+
+        assertTrue(colorText.contains("0xFFFAF9F5") && colorText.contains("0xFF0066C4"))
+        assertTrue(materialsText.contains("library_health_sort_bar"))
+        assertTrue(materialsText.contains("allocationByteCount / 1024"))
+        assertTrue(materialsText.contains("DocumentHealthStatusBadge("))
+        assertTrue(homeText.contains("global_search_clear_button"))
+        assertTrue(solverText.contains("solver_copy_solution_button"))
+        assertTrue(toolsText.contains("savedBatchedExamsCount"))
+        assertTrue(vmText.contains("kotlinx.coroutines.delay(250L)"))
+        assertTrue(vmText.contains("fun observeAllDocumentPipelineSnapshots("))
+        assertTrue(mainText.contains("observeAllDocumentPipelineSnapshots()"))
+        assertTrue(mainText.contains("savedBatchedExamsCount = workspace.savedBatchedExams.size"))
+    }
 }
