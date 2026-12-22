@@ -47,7 +47,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PdfReadingPositionEntity::class
     ],
     version = 15,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class StudyLocalDatabase : RoomDatabase() {
     abstract fun studyLocalDao(): StudyLocalDao

@@ -11,7 +11,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 /**
- * ScholarAI Atelier architectural spacing grid (strict 4/8dp rhythm).
+ * ScholarAI Modern Academic spacing grid (strict 4/8dp rhythm).
  */
 object ScholarSpacing {
     val xxs = 4.dp
@@ -24,25 +24,25 @@ object ScholarSpacing {
 }
 
 /**
- * Crisp architectural corner geometry — sharper, more disciplined, and distinctly editorial.
+ * Soft, modern rounded corner geometry inspired by calm note-taking workspaces.
  */
 object ScholarRadius {
-    val xs = 6.dp
-    val sm = 8.dp
-    val md = 12.dp
-    val lg = 16.dp
-    val xl = 20.dp
+    val xs = 8.dp
+    val sm = 10.dp
+    val md = 14.dp
+    val lg = 18.dp
+    val xl = 24.dp
     val pill = 999.dp
 }
 
 /**
- * Restrained elevation values — rely primarily on surface contrast and sharp architectural rules.
+ * Restrained elevation values — rely primarily on calm surface contrast and subtle hairlines.
  */
 object ScholarElevation {
     val flat = 0.dp
     val subtle = 1.dp
-    val raised = 3.dp
-    val floating = 8.dp
+    val raised = 2.dp
+    val floating = 6.dp
 }
 
 /**
@@ -96,21 +96,31 @@ data class ScholarSemanticColors(
     val brassAccent: Color,
     val brassOnDark: Color,
     val isDark: Boolean
-)
+) {
+    /** Canonical aliases for new Modern Academic UI modules. */
+    val skyAccent: Color get() = brassAccent
+    val skyOnDark: Color get() = brassOnDark
+    val documentGrounded: Color get() = success
+    val documentGroundedContainer: Color get() = successContainer
+    val generalKnowledge: Color get() = warning
+    val generalKnowledgeContainer: Color get() = warningContainer
+    val processingActive: Color get() = info
+    val processingActiveContainer: Color get() = infoContainer
+}
 
 val LightScholarSemanticColors = ScholarSemanticColors(
     success = SuccessGreen,
     onSuccess = Color.White,
     successContainer = SuccessGreenContainer,
-    onSuccessContainer = Color(0xFF0C402C),
+    onSuccessContainer = Color(0xFF064E3B),
     warning = WarningAmber,
     onWarning = Color.White,
     warningContainer = WarningAmberContainer,
-    onWarningContainer = Color(0xFF633B0E),
+    onWarningContainer = Color(0xFF78350F),
     info = InfoBlue,
     onInfo = Color.White,
     infoContainer = InfoBlueContainer,
-    onInfoContainer = Color(0xFF11265C),
+    onInfoContainer = Color(0xFF0B3554),
     hairlineBorder = SubtleBorderLight,
     subtleSurface = SoftPaperLow,
     elevatedSurface = PaperWhite,
@@ -118,10 +128,10 @@ val LightScholarSemanticColors = ScholarSemanticColors(
     obsidianSurface = ObsidianInk,
     obsidianSurfaceElevated = ObsidianElevated,
     obsidianBorder = ObsidianBorder,
-    onObsidian = Color(0xFFF6F4EE),
-    onObsidianMuted = Color(0xFFB0BCD2),
-    brassAccent = BurnishedBrass,
-    brassOnDark = ChampagneGold,
+    onObsidian = Color(0xFFF1F5F9),
+    onObsidianMuted = Color(0xFFA9BDD6),
+    brassAccent = CalmSkyAccent,
+    brassOnDark = CalmSkyOnDark,
     isDark = false
 )
 
@@ -133,22 +143,22 @@ val DarkScholarSemanticColors = ScholarSemanticColors(
     warning = WarningAmberDark,
     onWarning = Color(0xFF3A2306),
     warningContainer = WarningAmberContainerDark,
-    onWarningContainer = Color(0xFFFCE2B0),
+    onWarningContainer = Color(0xFFFDE68A),
     info = InfoBlueDark,
-    onInfo = Color(0xFF0A1B42),
+    onInfo = Color(0xFF062138),
     infoContainer = InfoBlueContainerDark,
-    onInfoContainer = Color(0xFFC8DAFF),
+    onInfoContainer = Color(0xFFBAE6FD),
     hairlineBorder = SubtleBorderDark,
     subtleSurface = SlateSurfaceLow,
     elevatedSurface = SlateSurface,
     mutedInk = DarkTextMuted,
-    obsidianSurface = Color(0xFF0D1424),
-    obsidianSurfaceElevated = Color(0xFF16213A),
-    obsidianBorder = Color(0xFF2B3D61),
-    onObsidian = Color(0xFFF4F6FA),
-    onObsidianMuted = Color(0xFFA3B0C6),
-    brassAccent = ChampagneGold,
-    brassOnDark = ChampagneGold,
+    obsidianSurface = Color(0xFF0B1526),
+    obsidianSurfaceElevated = Color(0xFF13233E),
+    obsidianBorder = Color(0xFF253B5E),
+    onObsidian = Color(0xFFF1F5F9),
+    onObsidianMuted = Color(0xFF9FB2CC),
+    brassAccent = CalmSkyOnDark,
+    brassOnDark = CalmSkyOnDark,
     isDark = true
 )
 
