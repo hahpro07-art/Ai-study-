@@ -190,34 +190,36 @@ fun HomeworkSolverScreen(
                 val isAr = language == AppLanguage.AR
                 Surface(
                     shape = RoundedCornerShape(ScholarRadius.lg),
-                    border = studioHairlineBorder(0.85f),
+                    border = studioHairlineBorder(0.8f),
                     color = MaterialTheme.colorScheme.surface,
-                    shadowElevation = 1.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier.padding(ScholarSpacing.md),
                         verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
                     ) {
-                        // Compact Header + Subject Classification Chips in One Place
-                        Row(
+                        // Clean Header
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = strings.solverTitle,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = strings.solverSubtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(
+                                text = if (isAr) "مساعد حل الواجبات" else "HOMEWORK SOLVER",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                            Text(
+                                text = strings.solverTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = strings.solverSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
 
                         // Subject selector chips
@@ -299,7 +301,7 @@ fun HomeworkSolverScreen(
                                         }
                                     }
                                     Surface(
-                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                                         shape = CircleShape,
                                         border = studioHairlineBorder(0.6f),
                                         modifier = Modifier
@@ -307,8 +309,7 @@ fun HomeworkSolverScreen(
                                             .padding(8.dp)
                                     ) {
                                         IconButton(
-                                            onClick = { attachedImageUri = null },
-                                            modifier = Modifier.size(ScholarSizes.minTouchTarget)
+                                            onClick = { attachedImageUri = null }
                                         ) {
                                             Icon(
                                                 Icons.Rounded.Close,
@@ -326,70 +327,74 @@ fun HomeworkSolverScreen(
                             value = problemText,
                             onValueChange = { problemText = it },
                             placeholder = { Text(strings.solverProblemHint, style = MaterialTheme.typography.bodyMedium) },
-                            minLines = 2,
-                            maxLines = 5,
+                            minLines = 3,
+                            maxLines = 6,
                             shape = RoundedCornerShape(ScholarRadius.sm),
                             colors = OutlinedTextFieldDefaults.colors(
-                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                focusedBorderColor = MaterialTheme.colorScheme.secondary
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("solver_problem_input")
                         )
 
-                        // Unified Ergonomic Bottom Action Dock: Camera + Gallery + Solve in One Cohesive Row/Dock
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            FilledTonalButton(
-                                onClick = {
-                                    val granted = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.CAMERA
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (granted) {
-                                        launchCameraCapture()
-                                    } else {
-                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                                    }
-                                },
-                                shape = RoundedCornerShape(ScholarRadius.sm),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("solver_camera_button")
+                        // Two-tier responsive action controls (never cramped in Arabic RTL or small phones)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Rounded.CameraAlt, contentDescription = strings.solverTakePhoto, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = strings.solverTakePhoto,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    photoPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                FilledTonalButton(
+                                    onClick = {
+                                        val granted = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.CAMERA
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (granted) {
+                                            launchCameraCapture()
+                                        } else {
+                                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("solver_camera_button")
+                                ) {
+                                    Icon(Icons.Rounded.CameraAlt, contentDescription = strings.solverTakePhoto, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = strings.solverTakePhoto,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                },
-                                shape = RoundedCornerShape(ScholarRadius.sm),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("solver_gallery_button")
-                            ) {
-                                Icon(Icons.Rounded.PhotoLibrary, contentDescription = strings.solverPickGallery, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = strings.solverPickGallery,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1
-                                )
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        photoPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("solver_gallery_button")
+                                ) {
+                                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = strings.solverPickGallery, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = strings.solverPickGallery,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
 
                             Button(
@@ -397,25 +402,25 @@ fun HomeworkSolverScreen(
                                 enabled = !solverState.isSolving && (problemText.isNotBlank() || attachedImageUri != null),
                                 shape = RoundedCornerShape(ScholarRadius.sm),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = semantic.brassAccent,
+                                    containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary
                                 ),
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
+                                    .fillMaxWidth()
+                                    .heightIn(min = 50.dp)
                                     .testTag("solver_submit_button")
                             ) {
                                 if (solverState.isSolving) {
                                     CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
+                                        modifier = Modifier.size(18.dp),
                                         strokeWidth = 2.dp,
                                         color = MaterialTheme.colorScheme.onPrimary
                                     )
-                                    Spacer(Modifier.width(6.dp))
+                                    Spacer(Modifier.width(8.dp))
                                     Text(strings.solverSolving, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 } else {
-                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(17.dp))
-                                    Spacer(Modifier.width(6.dp))
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
                                     Text(
                                         text = strings.solverSolveButton,
                                         style = MaterialTheme.typography.labelLarge,

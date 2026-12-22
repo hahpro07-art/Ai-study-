@@ -2222,14 +2222,14 @@ fun PdfViewerPane(
                                 MaterialTheme.colorScheme.surface.copy(alpha = 0.90f)
                             },
                             border = BorderStroke(
-                                width = if (isPenActiveNow) 1.3.dp else 1.dp,
+                                width = if (isPenActiveNow) 1.25.dp else 0.75.dp,
                                 color = if (isPenActiveNow) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.85f)
                                 } else {
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
+                                    MaterialTheme.colorScheme.outlineVariant
                                 }
                             ),
-                            shadowElevation = 6.dp,
+                            shadowElevation = 2.dp,
                             modifier = dragMod.testTag("pdf_toolbar_restore_fab")
                         ) {
                             Row(
@@ -2291,8 +2291,8 @@ fun PdfViewerPane(
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
-                            shadowElevation = 5.dp,
+                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant),
+                            shadowElevation = 2.dp,
                             modifier = dragMod.testTag("pdf_floating_undo_redo_pill")
                         ) {
                             Row(
@@ -2548,8 +2548,8 @@ fun PdfViewerPane(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.90f),
-                        shadowElevation = 4.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.94f),
+                        shadowElevation = 2.dp,
                         modifier = Modifier.testTag("stylus_shortcut_feedback_pill")
                     ) {
                         Row(
@@ -2560,14 +2560,14 @@ fun PdfViewerPane(
                             Icon(
                                 imageVector = Icons.Default.Gesture,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = stylusToastMessage.orEmpty(),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.inverseOnSurface
+                                color = MaterialTheme.colorScheme.onPrimary
                             )
                         }
                     }

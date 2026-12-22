@@ -1566,34 +1566,16 @@ private fun StudyAppShell(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    ScholarAtelierMonogram(size = 38.dp)
+                                    ScholarAtelierMonogram(size = 34.dp)
                                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Text(
-                                                text = strings.appTitle,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Surface(
-                                                shape = RoundedCornerShape(ScholarRadius.xs),
-                                                color = semantic.obsidianSurface,
-                                                border = BorderStroke(1.dp, semantic.brassOnDark.copy(alpha = 0.4f))
-                                            ) {
-                                                Text(
-                                                    text = if (isArShell) "استوديو" else "ATELIER",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = semantic.brassOnDark,
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                                )
-                                            }
-                                        }
+                                        Text(
+                                            text = strings.appTitle,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1623,40 +1605,33 @@ private fun StudyAppShell(
                                     tasks = backgroundTasks,
                                     language = prefs.language,
                                     onClick = { showTaskCenterDialog = true },
-                                    modifier = Modifier.padding(end = 6.dp)
+                                    modifier = Modifier.padding(end = 4.dp)
                                 )
                                 GeminiModelUsageChip(
                                     selectedModel = prefs.selectedModel,
                                     usageStats = aiUsageStats,
                                     onClick = { showAiEngineDialog = true },
-                                    modifier = Modifier.padding(end = 4.dp)
+                                    modifier = Modifier.padding(end = 2.dp)
                                 )
                                 IconButton(
                                     onClick = { onSetShowAccountDialog(true) },
                                     modifier = Modifier.testTag("shell_account_button")
                                 ) {
                                     Surface(
-                                        shape = RoundedCornerShape(ScholarRadius.sm),
+                                        shape = CircleShape,
                                         color = if (currentUser != null) {
-                                            semantic.obsidianSurface
+                                            MaterialTheme.colorScheme.secondaryContainer
                                         } else {
-                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                            MaterialTheme.colorScheme.surfaceContainer
                                         },
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (currentUser != null) {
-                                                semantic.brassOnDark.copy(alpha = 0.55f)
-                                            } else {
-                                                MaterialTheme.colorScheme.outlineVariant
-                                            }
-                                        ),
-                                        modifier = Modifier.size(36.dp)
+                                        border = studioHairlineBorder(if (currentUser != null) 0.9f else 0.7f),
+                                        modifier = Modifier.size(34.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
                                                 imageVector = if (currentUser != null) Icons.Rounded.CloudDone else Icons.Rounded.AccountCircle,
                                                 contentDescription = if (currentUser != null) strings.signOut else strings.signInWithGoogle,
-                                                tint = if (currentUser != null) semantic.brassOnDark else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                tint = if (currentUser != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(19.dp)
                                             )
                                         }
@@ -1668,80 +1643,54 @@ private fun StudyAppShell(
                             )
                         )
                         HorizontalDivider(
-                            thickness = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.78f)
+                            thickness = 0.75.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant
                         )
                     }
                 },
                 bottomBar = {
                     if (!useNavRail) {
-                        // Freenotes-inspired floating paper navigation dock (light in Light Mode, warm charcoal in Dark Mode)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.background)
-                                .windowInsetsPadding(WindowInsets.navigationBars)
-                                .padding(horizontal = ScholarSpacing.sm, vertical = ScholarSpacing.xs)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(ScholarRadius.lg),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = studioHairlineBorder(0.95f),
-                                shadowElevation = 2.dp,
-                                modifier = Modifier.fillMaxWidth()
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            HorizontalDivider(
+                                thickness = 0.75.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+                            NavigationBar(
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 0.dp,
+                                windowInsets = WindowInsets.navigationBars
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 6.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.SpaceEvenly,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    navItems.forEach { (tab, label, icon) ->
-                                        val isSelected = activeNavTab == tab
-                                        val itemBg = if (isSelected) {
-                                            MaterialTheme.colorScheme.primaryContainer
-                                        } else {
-                                            androidx.compose.ui.graphics.Color.Transparent
-                                        }
-                                        val iconTint = if (isSelected) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                        val textTint = if (isSelected) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                        Column(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 50.dp)
-                                                .clip(RoundedCornerShape(ScholarRadius.md))
-                                                .background(itemBg)
-                                                .clickable { activeNavTab = tab }
-                                                .padding(vertical = 6.dp, horizontal = 2.dp)
-                                                .testTag("nav_tab_${tab.name.lowercase()}"),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                                        ) {
+                                val navColors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.secondary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                navItems.forEach { (tab, label, icon) ->
+                                    val isSelected = activeNavTab == tab
+                                    NavigationBarItem(
+                                        selected = isSelected,
+                                        onClick = { activeNavTab = tab },
+                                        colors = navColors,
+                                        icon = {
                                             Icon(
                                                 imageVector = icon,
                                                 contentDescription = label,
-                                                tint = iconTint,
-                                                modifier = Modifier.size(20.dp)
+                                                modifier = Modifier.size(22.dp)
                                             )
+                                        },
+                                        label = {
                                             Text(
                                                 text = label,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                color = textTint,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                        }
-                                    }
+                                        },
+                                        modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                                    )
                                 }
                             }
                         }
@@ -1755,9 +1704,9 @@ private fun StudyAppShell(
                 ) {
                     if (useNavRail) {
                         val railColors = NavigationRailItemDefaults.colors(
-                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                            selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedIconColor = MaterialTheme.colorScheme.secondary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
                             unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1765,15 +1714,15 @@ private fun StudyAppShell(
                             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier = Modifier.fillMaxHeight()
                         ) {
-                            Spacer(Modifier.height(14.dp))
+                            Spacer(Modifier.height(16.dp))
                             Box(
                                 modifier = Modifier
                                     .width(24.dp)
-                                    .height(2.5.dp)
+                                    .height(3.dp)
                                     .clip(RoundedCornerShape(ScholarRadius.pill))
-                                    .background(MaterialTheme.colorScheme.primary)
+                                    .background(MaterialTheme.colorScheme.secondary)
                             )
-                            Spacer(Modifier.height(14.dp))
+                            Spacer(Modifier.height(16.dp))
                             navItems.forEach { (tab, label, icon) ->
                                 val isSelected = activeNavTab == tab
                                 NavigationRailItem(

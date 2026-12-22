@@ -106,12 +106,12 @@ import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.AutonomousTutorUiState
 
-private val ClassroomRoomBg = Color(0xFF0A121C)
-private val ClassroomToolbarBg = Color(0xFF111D2C)
-private val ClassroomToolbarBorder = Color(0xFF23384F)
-private val ClassroomInkPrimary = Color(0xFFEAF2F8)
-private val ClassroomInkMuted = Color(0xFF99AFC4)
-private val ClassroomAccentGold = Color(0xFFF2B84B)
+private val ClassroomRoomBg = Color(0xFF091221)
+private val ClassroomToolbarBg = Color(0xFF101C30)
+private val ClassroomToolbarBorder = Color(0xFF223550)
+private val ClassroomInkPrimary = Color(0xFFF1F5F9)
+private val ClassroomInkMuted = Color(0xFFB4C2D6)
+private val ClassroomAccentGold = Color(0xFF67B7FA)
 
 /**
  * Full-Screen University Virtual Classroom & Interactive Smartboard Workspace:

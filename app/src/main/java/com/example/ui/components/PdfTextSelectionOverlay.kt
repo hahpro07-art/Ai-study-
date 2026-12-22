@@ -38,10 +38,10 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FormatStrikethrough
 import androidx.compose.material.icons.filled.FormatUnderlined
 import androidx.compose.material.icons.filled.Highlight
-import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.StickyNote2
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.StickyNote2
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -607,7 +607,7 @@ fun PdfSelectionActionToolbar(
                     testTag = "pdf_sel_strike"
                 )
                 SelectionActionChip(
-                    icon = Icons.Default.StickyNote2,
+                    icon = Icons.AutoMirrored.Filled.StickyNote2,
                     label = if (isAr) "ملاحظة لاصقة" else "Sticky Note",
                     tint = MaterialTheme.colorScheme.tertiary,
                     onClick = onCreateStickyNote,
@@ -621,7 +621,7 @@ fun PdfSelectionActionToolbar(
                     testTag = "pdf_sel_translate"
                 )
                 SelectionActionChip(
-                    icon = Icons.Default.MenuBook,
+                    icon = Icons.AutoMirrored.Filled.MenuBook,
                     label = if (isAr) "تعريف" else "Define",
                     tint = MaterialTheme.colorScheme.tertiary,
                     onClick = { onAiAction(PdfSelectionAiAction.DEFINE) },
@@ -849,7 +849,7 @@ fun PdfSelectionAiResultCard(
                         Text(if (isAr) "نسخ" else "Copy", style = MaterialTheme.typography.labelSmall)
                     }
                     TextButton(onClick = onSaveAsStickyNote) {
-                        Icon(Icons.Default.StickyNote2, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Icon(Icons.AutoMirrored.Filled.StickyNote2, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                         Text(if (isAr) "حفظ كملاحظة لاصقة" else "Pin as Sticky Note", style = MaterialTheme.typography.labelSmall)
                     }

@@ -22,11 +22,11 @@ private val LightStudyColorScheme = lightColorScheme(
     secondary = CalmSkyAccent,
     onSecondary = Color(0xFFFFFFFF),
     secondaryContainer = CalmSkyContainer,
-    onSecondaryContainer = Color(0xFF004B8D),
+    onSecondaryContainer = Color(0xFF004587),
     tertiary = EditorialBurgundy,
     onTertiary = Color(0xFFFFFFFF),
     tertiaryContainer = ScholarIndigoContainer,
-    onTertiaryContainer = Color(0xFF2D333B),
+    onTertiaryContainer = Color(0xFF1E293B),
     background = WarmIvory,
     onBackground = InkPrimary,
     surface = PaperWhite,
@@ -38,7 +38,7 @@ private val LightStudyColorScheme = lightColorScheme(
     surfaceContainer = SoftStone,
     surfaceContainerHigh = SoftPaperHigh,
     surfaceContainerHighest = SoftPaperHighest,
-    outline = Color(0xFFB8B1A6),
+    outline = Color(0xFF94A3B8),
     outlineVariant = SubtleBorderLight,
     error = ErrorCoral,
     onError = Color.White,
@@ -48,17 +48,17 @@ private val LightStudyColorScheme = lightColorScheme(
 
 private val DarkStudyColorScheme = darkColorScheme(
     primary = OxfordCobaltLight,
-    onPrimary = Color(0xFF081B36),
+    onPrimary = Color(0xFF071529),
     primaryContainer = OxfordCobaltContainerDark,
     onPrimaryContainer = Color(0xFFDBEAFE),
     secondary = CalmSkyOnDark,
-    onSecondary = Color(0xFF062138),
+    onSecondary = Color(0xFF071A2F),
     secondaryContainer = CalmSkyContainerDark,
     onSecondaryContainer = Color(0xFFD6ECFF),
     tertiary = ScholarIndigoLight,
-    onTertiary = Color(0xFF1F2328),
+    onTertiary = Color(0xFF121C2A),
     tertiaryContainer = ScholarIndigoContainerDark,
-    onTertiaryContainer = Color(0xFFE5E7EB),
+    onTertiaryContainer = Color(0xFFE2E8F0),
     background = MidnightNavy,
     onBackground = DarkTextPrimary,
     surface = DeepSlate,
@@ -70,7 +70,7 @@ private val DarkStudyColorScheme = darkColorScheme(
     surfaceContainer = SlateSurface,
     surfaceContainerHigh = ElevatedSlate,
     surfaceContainerHighest = HighestSlate,
-    outline = Color(0xFF524F48),
+    outline = Color(0xFF3E5575),
     outlineVariant = SubtleBorderDark,
     error = ErrorCoralDark,
     onError = Color(0xFF451210),
@@ -109,5 +109,5 @@ fun StudyCompanionTheme(
 }
 
 @Composable
-fun studioHairlineBorder(alpha: Float = 0.9f): BorderStroke =
+fun studioHairlineBorder(alpha: Float = 0.85f): BorderStroke =
     BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = alpha))

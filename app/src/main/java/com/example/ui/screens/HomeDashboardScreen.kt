@@ -728,39 +728,35 @@ private fun ScholarStudioHeroCard(
     lastStudiedSubject: StudySubject?,
     onResumeSubject: (StudySubject) -> Unit
 ) {
-    val semantic = MaterialTheme.scholarColors
     val isAr = language == AppLanguage.AR
 
     Surface(
         shape = RoundedCornerShape(ScholarRadius.lg),
-        color = semantic.obsidianSurface,
-        border = BorderStroke(1.dp, semantic.obsidianBorder),
+        color = MaterialTheme.colorScheme.surface,
+        border = studioHairlineBorder(0.85f),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = ScholarSpacing.md, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // Top Row: Compact Telemetry Pills + Mastery Ring
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Calm Editorial Overview + Open Inline Telemetry
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.md),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = if (isAr) "مرصد الإتقان الأكاديمي" else "ACADEMIC MASTERY PULSE",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = semantic.brassOnDark
+                        text = if (isAr) "ملخص المسار الأكاديمي" else "ACADEMIC OVERVIEW",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.secondary
                     )
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         HeroInlineStatPill(
@@ -779,16 +775,18 @@ private fun ScholarStudioHeroCard(
                     }
                 }
 
-                // Compact 48dp Mastery Ring
+                // Clean Midnight Navy × Calm Sky Blue Mastery Ring
                 val clamped = (overallProgress / 100f).coerceIn(0f, 1f)
+                val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                val progressColor = MaterialTheme.colorScheme.secondary
                 Box(
-                    modifier = Modifier.size(48.dp),
+                    modifier = Modifier.size(52.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
-                        val strokePx = 4.dp.toPx()
+                        val strokePx = 4.5.dp.toPx()
                         drawArc(
-                            color = semantic.obsidianBorder.copy(alpha = 0.7f),
+                            color = trackColor,
                             startAngle = -90f,
                             sweepAngle = 360f,
                             useCenter = false,
@@ -796,7 +794,7 @@ private fun ScholarStudioHeroCard(
                         )
                         if (clamped > 0f) {
                             drawArc(
-                                color = semantic.brassOnDark,
+                                color = progressColor,
                                 startAngle = -90f,
                                 sweepAngle = 360f * clamped,
                                 useCenter = false,
@@ -808,95 +806,84 @@ private fun ScholarStudioHeroCard(
                         text = "$overallProgress%",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                         fontWeight = FontWeight.Bold,
-                        color = semantic.onObsidian
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }
 
-            // 1-Tap "Resume Last Session" Bar (Replaces the duplicate 5-subject horizontal list!)
+            // 1-Tap "Continue Learning" hairline-separated footer row (zero nested box!)
             if (lastStudiedSubject != null) {
                 val accent = SubjectAccentColors[
                     lastStudiedSubject.colorIndex.coerceIn(0, SubjectAccentColors.lastIndex)
                 ]
-                Surface(
-                    onClick = { onResumeSubject(lastStudiedSubject) },
-                    shape = RoundedCornerShape(ScholarRadius.sm),
-                    color = semantic.obsidianSurfaceElevated,
-                    border = BorderStroke(1.dp, semantic.brassOnDark.copy(alpha = 0.35f)),
+                ScholarHairlineDivider()
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("recent_subject_${lastStudiedSubject.id}")
+                        .heightIn(min = 56.dp)
+                        .clickable { onResumeSubject(lastStudiedSubject) }
+                        .padding(horizontal = ScholarSpacing.md, vertical = 10.dp)
+                        .testTag("recent_subject_${lastStudiedSubject.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(ScholarRadius.sm))
+                            .background(accent.copy(alpha = 0.12f)),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(RoundedCornerShape(ScholarRadius.xs))
-                                .background(accent.copy(alpha = 0.22f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = iconForKey(lastStudiedSubject.iconKey),
-                                contentDescription = null,
-                                tint = semantic.brassOnDark,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(1.dp)
-                        ) {
-                            Text(
-                                text = "${strings.homeContinueLearning}: ${lastStudiedSubject.title}",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = semantic.onObsidian,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (lastStudiedSubject.lastFileName.isNotBlank() && lastStudiedSubject.lastPageRead > 0) {
-                                    strings.lastReadLabel(
-                                        lastStudiedSubject.lastFileName.take(28),
-                                        lastStudiedSubject.lastPageRead
-                                    )
-                                } else {
-                                    strings.progressLabel(lastStudiedSubject.progressPercent)
-                                },
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                color = semantic.onObsidianMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(ScholarRadius.xs),
-                            color = semantic.brassOnDark,
-                            contentColor = semantic.obsidianSurface
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = if (isAr) "متابعة" else "Resume",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold
+                        Icon(
+                            imageVector = iconForKey(lastStudiedSubject.iconKey),
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Text(
+                            text = "${strings.homeContinueLearning}: ${lastStudiedSubject.title}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (lastStudiedSubject.lastFileName.isNotBlank() && lastStudiedSubject.lastPageRead > 0) {
+                                strings.lastReadLabel(
+                                    lastStudiedSubject.lastFileName.take(28),
+                                    lastStudiedSubject.lastPageRead
                                 )
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            }
-                        }
+                            } else {
+                                strings.progressLabel(lastStudiedSubject.progressPercent)
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = if (isAr) "متابعة" else "Resume",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }
@@ -910,21 +897,17 @@ private fun HeroInlineStatPill(
     value: String,
     highlight: Boolean = false
 ) {
-    val semantic = MaterialTheme.scholarColors
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
         Text(
             text = value,
-            style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
+            style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily),
             fontWeight = FontWeight.Bold,
-            color = if (highlight) semantic.brassOnDark else semantic.onObsidian
+            color = if (highlight) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = semantic.onObsidianMuted
+            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
@@ -952,7 +935,7 @@ private fun ScholarStudioShortcutsGrid(
                 label = if (isAr) "حل المسائل بالكاميرا" else "Snap & Solve",
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
-                iconTint = semantic.brassOnDark,
+                iconTint = MaterialTheme.colorScheme.onPrimary,
                 testTagName = "quick_action_snap_solve",
                 onClick = onQuickSnapSolve
             )
@@ -963,7 +946,7 @@ private fun ScholarStudioShortcutsGrid(
                 label = if (isAr) "السبورة الذكية" else "Smartboard",
                 containerColor = MaterialTheme.colorScheme.surface,
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                iconTint = MaterialTheme.colorScheme.tertiary,
+                iconTint = MaterialTheme.colorScheme.secondary,
                 testTagName = "quick_action_smartboard",
                 onClick = onQuickSmartboard
             )
@@ -974,7 +957,7 @@ private fun ScholarStudioShortcutsGrid(
                 label = if (isAr) "مختبر الاختبارات" else "Exam Lab",
                 containerColor = MaterialTheme.colorScheme.surface,
                 contentColor = MaterialTheme.colorScheme.onSurface,
-                iconTint = semantic.brassAccent,
+                iconTint = MaterialTheme.colorScheme.secondary,
                 testTagName = "quick_action_exam_lab",
                 onClick = onQuickExamLab
             )
@@ -1005,17 +988,16 @@ private fun CompactCommandPill(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(ScholarRadius.pill),
+        shape = RoundedCornerShape(ScholarRadius.sm),
         color = containerColor,
         contentColor = contentColor,
-        border = studioHairlineBorder(0.85f),
-        shadowElevation = 1.dp,
+        border = studioHairlineBorder(0.8f),
         modifier = Modifier
-            .height(44.dp)
+            .heightIn(min = 48.dp)
             .testTag(testTagName)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1046,13 +1028,11 @@ private fun SubjectCard(
     val accent = SubjectAccentColors[subject.colorIndex.coerceIn(0, SubjectAccentColors.lastIndex)]
     var menuExpanded by remember { mutableStateOf(false) }
 
-    // Hardcover Academic Folio Dossier Card
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(ScholarRadius.md),
-        border = studioHairlineBorder(0.85f),
+        border = studioHairlineBorder(0.8f),
         color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 1.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("subject_card_${subject.id}")

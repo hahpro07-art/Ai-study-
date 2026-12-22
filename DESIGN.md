@@ -1,50 +1,47 @@
-# ScholarAI — DESIGN.md (Paper-First Academic Studio)
+# ScholarAI — DESIGN.md (Midnight Navy × Calm Sky Blue Academic Studio)
 
-Synthesized from **`VoltAgent/awesome-design-md`** (`notion/DESIGN.md` + `claude/DESIGN.md`) and **Freenotes** light paper-first UX principles for calm, long-duration tablet and phone study sessions.
+Unified visual language for **ScholarAI** across Android phones, large tablets, Arabic (RTL), and English (LTR) — preserving all existing backend logic, Room v15 schema, and AI/PDF/Smartboard capabilities.
 
 ## Visual Theme & Atmosphere
-- **Direction:** Light, airy, paper-first academic studio ("the page is the hero, chrome recedes").
-- **Mood:** Calm, warm, distraction-free, high-clarity editorial typography for Arabic (RTL) and English (LTR).
-- **Primary Reading Mode:** Light Parchment & Crisp White Paper; Dark Mode uses warm literary charcoal (never harsh pure black `#000000`).
+- **Identity:** Midnight Navy (`#0F2547` / `#091221`) anchored by restrained **Calm Sky Blue** (`#0066C4` / `#67B7FA`) accents.
+- **Mood:** Modern, academic, calm, intelligent, uncluttered — hierarchy comes from typography, whitespace, and hairline dividers rather than nested cards or loud gradients.
+- **Dual Mode Harmony:** Crisp alabaster & white reading sheets in Light Mode; deep Midnight Navy with layered Navy-Slate surfaces in Dark Mode.
 
 ## Color Palette & Roles
 
-### Light Mode (Default Paper-First)
+### Light Mode (Default)
 | Token Role | Hex | Usage |
 |---|---|---|
-| `background` | `#FAF9F5` | Warm parchment app canvas |
-| `surface` | `#FFFFFF` | Pure paper reading sheets, document cards, PDF surface |
-| `surfaceContainerLow` | `#F5F4ED` | Sidebars, library chrome, floating light docks |
-| `surfaceContainer` | `#F0EEE6` | Toolbars, chips, composer background |
-| `outlineVariant` | `#E6DFD8` | Whisper-thin paper hairline dividers (`0.75–1dp`) |
-| `onBackground` / `onSurface` | `#141413` | Deep warm ink text (WCAG AAA) |
-| `onSurfaceVariant` | `#5E5D59` | Warm graphite metadata & captions (WCAG AA+) |
-| `primary` | `#0055AA` | Deep Signal Blue primary buttons & high-contrast ink (WCAG AAA 7.3:1 with white text) |
-| `secondary` / link accent | `#0066C4` | Signal Blue interactive links, active highlights & chips (Notion-inspired, WCAG AA+ 5.4:1 with white text) |
-| `primaryContainer` | `#E6F3FE` | Ice Blue active tab/row/citation highlight |
-| `onPrimaryContainer` | `#004B8D` | Deep Signal Blue ink on selected surfaces |
-| `success` / `warning` / `error` | `#0E6F52` / `#B45309` / `#B42318` | Always paired with icon + text label |
+| `background` | `#FAF9F5` | Calm alabaster canvas |
+| `surface` | `#FFFFFF` | Pure white reading sheets, PDF canvas, grouped sections |
+| `surfaceContainerLow` | `#F3F6FA` | Navigation rail, supporting panes, subtle fills |
+| `surfaceContainer` | `#EBF0F6` | Toolbars, chips, composer background |
+| `outlineVariant` | `#DCE3ED` | Crisp cool-slate hairline dividers (`0.75dp`) |
+| `onBackground` / `onSurface` | `#0D1726` | Deep navy-charcoal primary ink (WCAG AAA) |
+| `onSurfaceVariant` | `#475569` | Cool slate secondary text (WCAG AA+) |
+| `primary` | `#0F2547` | Midnight Navy primary buttons & authoritative ink (WCAG AAA 14.8:1 with white) |
+| `secondary` / accent | `#0066C4` | Calm Sky Blue interactive accents & links (WCAG AA+ 5.4:1 with white) |
+| `primaryContainer` | `#E7EFFA` | Soft Navy-Sky active indicator tint |
+| `secondaryContainer` | `#E6F1FC` | Whisper-soft Sky Blue highlight container |
+| `success` / `warning` / `error` | `#0D6E52` / `#B45309` / `#B42318` | Always paired with icon + text label |
 
-### Dark Mode (Warm Charcoal Companion)
+### Dark Mode (Midnight Navy)
 | Token Role | Hex | Usage |
 |---|---|---|
-| `background` | `#141413` | Warm literary charcoal canvas |
-| `surface` | `#1D1C1A` | Elevated dark reading card |
-| `surfaceContainerLow` | `#181715` | Sidebars & bottom dock |
-| `outlineVariant` | `#33312C` | Subtle warm hairline border |
-| `onBackground` / `onSurface` | `#F5F4ED` | Parchment ink text |
-| `onSurfaceVariant` | `#B5B2A8` | Muted parchment metadata |
-| `primary` | `#60AEFA` | Accessible sky-blue interactive accent |
-| `primaryContainer` | `#132C4A` | Subtle selected tint |
+| `background` | `#091221` | Deep Midnight Navy canvas |
+| `surface` | `#101C30` | Primary elevated Navy-Slate surface |
+| `surfaceContainerLow` | `#0C1728` | Sidebars, navigation rail & dock |
+| `surfaceContainer` | `#16253D` | Elevated toolbars & sheets |
+| `outlineVariant` | `#223550` | Subtle navy hairline border |
+| `onBackground` / `onSurface` | `#F1F5F9` | Crisp slate-white ink (WCAG AAA) |
+| `onSurfaceVariant` | `#B4C2D6` | Calm blue-slate metadata |
+| `primary` | `#7CC4FA` | Calm Sky Blue accessible primary |
+| `primaryContainer` | `#142A4A` | Soft Navy-Sky active pill |
 
-## Geometry, Depth & Spacing
-- **Grid:** Strict `4/8dp` spacing rhythm (`4, 8, 12, 16, 20, 24, 32dp`).
-- **Border Radius:** Sober, document-like rounded rectangles (`8dp` xs, `10dp` sm, `12dp` md, `16dp` lg, `20dp` xl) — reserve pills strictly for status badges.
-- **Depth:** Prefer subtle tonal paper contrast + `0.75–1dp` hairline borders over heavy drop shadows.
-- **Accessibility:** Every interactive control reserves at least **`48dp × 48dp`** touch target (for fingers and styluses).
-
-## Architecture & Performance Rules (Adopted Without Heavy Dependencies)
-1. **PDF & Stylus Caching:** Byte-sized `LruCache` (capped to a safe fraction of heap) with recycled-bitmap guards and explicit coordinate transforms.
-2. **Compose Stability:** Stable `key` + `contentType` on lazy lists/grids, `remember`/`derivedStateOf` outside builders, `collectAsStateWithLifecycle()`.
-3. **Truthful Processing & Provenance:** Surface exact 8-state document pipeline status, distinct document-vs-general-knowledge provenance badges, and zero mock data.
-4. **Zero Schema Churn:** Preserve Room v15 schema and migrations intact.
+## Geometry, Depth & Layout Rules
+- **Spacing Grid:** Strict `4/8dp` rhythm (`4, 8, 12, 16, 20, 24, 32dp`).
+- **Corner Radius:** Disciplined academic geometry (`8dp` xs, `10dp` sm, `12dp` md, `16dp` lg, `20dp` xl) — pills reserved strictly for status dots/badges.
+- **Anti-Card-Soup Rule:** Prefer grouped rows separated by `0.75dp` hairline dividers over stacking bordered cards inside cards.
+- **Accessibility:** Every interactive element maintains at least **`48dp × 48dp`** touch target, RTL-safe `Icons.AutoMirrored` icons, and clear content descriptions.
+- **Performance:** Byte-sized `LruCache`, stable `key`/`contentType` in lazy containers, `collectAsStateWithLifecycle()`.
+- **Backend Preservation:** Room v15 schema and migrations, Firebase, Gemini, WorkManager, PDFBox, Drive/OneDrive, Smartboard drawing engine, and SM-2 logic remain completely intact.

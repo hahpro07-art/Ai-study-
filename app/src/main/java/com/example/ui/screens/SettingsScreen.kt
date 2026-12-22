@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -17,28 +17,29 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Draw
-import androidx.compose.material.icons.rounded.Gesture
+import androidx.compose.material.icons.rounded.FolderCopy
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Translate
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -66,7 +67,10 @@ import com.example.ui.components.CloudBackupSection
 import com.example.ui.components.ConfigureUpdateEndpointDialog
 import com.example.ui.components.HandwritingToolSettingsDialog
 import com.example.ui.components.ScholarBadgeTone
+import com.example.ui.components.ScholarGroupedContainer
 import com.example.ui.components.ScholarHairlineDivider
+import com.example.ui.components.ScholarInlineMetricItem
+import com.example.ui.components.ScholarScreenHeader
 import com.example.ui.components.ScholarSectionHeader
 import com.example.ui.components.ScholarSettingsRow
 import com.example.ui.components.ScholarStatusBadge
@@ -74,7 +78,6 @@ import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSizes
 import com.example.ui.theme.ScholarSpacing
-import com.example.ui.theme.studioHairlineBorder
 import kotlin.math.roundToInt
 
 @Composable
@@ -129,155 +132,168 @@ fun SettingsScreen(
     ) {
         LazyColumn(
             contentPadding = PaddingValues(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.lg),
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = ScholarSizes.maxReadableWidth)
         ) {
-            // 1. Quick Preferences Dock: Theme, Language & Screen Awake in One Clean Card at Top
+            // Editorial Header
+            item {
+                ScholarScreenHeader(
+                    eyebrow = if (isAr) "التفضيلات" else "PREFERENCES",
+                    title = strings.navSettings,
+                    subtitle = if (isAr) "تخصيص المظهر، محرك الذكاء الاصطناعي، القلم والنسخ الاحتياطي"
+                    else "Appearance, AI engine, stylus calibration, and cloud backup"
+                )
+            }
+
+            // 1. Account & Workspace Summary (Clean Grouped Sheet)
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
+                    ScholarSectionHeader(
+                        title = if (isAr) "الحساب ومساحة العمل" else "Account & Workspace",
+                        icon = Icons.Rounded.AccountCircle
+                    )
+                    ScholarGroupedContainer {
+                        ScholarSettingsRow(
+                            icon = if (isSignedIn) Icons.Rounded.CloudDone else Icons.Rounded.AccountCircle,
+                            title = if (isSignedIn) {
+                                userEmail?.takeIf { it.isNotBlank() } ?: if (isAr) "حساب Google متصل" else "Google Account Connected"
+                            } else {
+                                strings.signInWithGoogle
+                            },
+                            subtitle = if (isSignedIn) {
+                                if (isAr) "إدارة الجلسة والمزامنة السحابية" else "Manage account session and cloud sync"
+                            } else {
+                                if (isAr) "سجّل الدخول لمزامنة المواد والنسخ الاحتياطي" else "Sign in to sync subjects and cloud backups"
+                            },
+                            iconTint = if (isSignedIn) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                            onClick = onOpenAccountClick,
+                            modifier = Modifier.testTag("settings_account_row"),
+                            trailing = {
+                                ScholarStatusBadge(
+                                    label = if (isSignedIn) {
+                                        if (isAr) "متصل" else "Signed In"
+                                    } else {
+                                        if (isAr) "محلي" else "Local"
+                                    },
+                                    tone = if (isSignedIn) ScholarBadgeTone.SUCCESS else ScholarBadgeTone.NEUTRAL
+                                )
+                            }
+                        )
+                        ScholarHairlineDivider(horizontalInset = ScholarSpacing.md)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = ScholarSpacing.md, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            ScholarInlineMetricItem(
+                                value = "$subjectCount",
+                                label = strings.subjects,
+                                modifier = Modifier.weight(1f)
+                            )
+                            ScholarInlineMetricItem(
+                                value = "$dueFlashcardsCount",
+                                label = if (isAr) "بطاقات مستحقة" else "Cards Due",
+                                valueColor = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            ScholarInlineMetricItem(
+                                value = "$solvedHomeworkCount",
+                                label = if (isAr) "واجبات محلولة" else "Solved Tasks",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Appearance, Language & Display
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
                     ScholarSectionHeader(
                         title = strings.settingsAppearanceSection,
                         icon = Icons.Rounded.Palette
                     )
-                    Surface(
-                        shape = RoundedCornerShape(ScholarRadius.md),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = studioHairlineBorder(0.72f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(ScholarSpacing.md),
-                                horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
-                            ) {
-                                OutlinedButton(
-                                    onClick = onToggleTheme,
-                                    shape = RoundedCornerShape(ScholarRadius.sm),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(ScholarSizes.buttonHeight)
-                                        .testTag("settings_toggle_theme")
-                                ) {
-                                    Icon(
-                                        imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(strings.toggleTheme, style = MaterialTheme.typography.labelLarge)
-                                }
-                                OutlinedButton(
-                                    onClick = onToggleLanguage,
-                                    shape = RoundedCornerShape(ScholarRadius.sm),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(ScholarSizes.buttonHeight)
-                                        .testTag("settings_toggle_language")
-                                ) {
-                                    Icon(Icons.Rounded.Translate, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(strings.toggleLanguage, style = MaterialTheme.typography.labelLarge)
-                                }
+                    ScholarGroupedContainer {
+                        ScholarSettingsRow(
+                            icon = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                            title = if (isAr) "المظهر" else "Theme",
+                            subtitle = if (isDarkTheme) {
+                                if (isAr) "كحلي ليلي داكن (Midnight Navy)" else "Midnight Navy Dark Mode"
+                            } else {
+                                if (isAr) "ورقي نهاري هادئ (Light Mode)" else "Calm Academic Light Mode"
+                            },
+                            onClick = onToggleTheme,
+                            modifier = Modifier.testTag("settings_toggle_theme"),
+                            trailing = {
+                                Switch(
+                                    checked = isDarkTheme,
+                                    onCheckedChange = { onToggleTheme() }
+                                )
                             }
-
-                            ScholarHairlineDivider(horizontalInset = ScholarSpacing.md)
-
-                            ScholarSettingsRow(
-                                icon = Icons.Rounded.WbSunny,
-                                title = if (isAr) "إبقاء الشاشة مضاءة أثناء الدراسة" else "Keep Screen Awake",
-                                subtitle = if (isAr) "منع انطفاء الشاشة أثناء قراءة ملفات PDF أو الكتابة" else "Prevent screen timeout while reading PDFs and taking notes",
-                                iconTint = if (keepScreenOn) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                trailing = {
-                                    Switch(
-                                        checked = keepScreenOn,
-                                        onCheckedChange = { onToggleKeepScreenOn() },
-                                        modifier = Modifier.testTag("settings_keep_screen_on_switch")
-                                    )
-                                }
-                            )
-                        }
+                        )
+                        ScholarHairlineDivider(horizontalInset = ScholarSpacing.md)
+                        ScholarSettingsRow(
+                            icon = Icons.Rounded.Translate,
+                            title = if (isAr) "لغة الواجهة" else "Language",
+                            subtitle = if (isAr) "العربية (RTL) — انقر للتبديل إلى الإنجليزية" else "English (LTR) — Tap to switch to Arabic",
+                            onClick = onToggleLanguage,
+                            modifier = Modifier.testTag("settings_toggle_language"),
+                            trailing = {
+                                ScholarStatusBadge(
+                                    label = strings.toggleLanguage,
+                                    tone = ScholarBadgeTone.SECONDARY
+                                )
+                            }
+                        )
+                        ScholarHairlineDivider(horizontalInset = ScholarSpacing.md)
+                        ScholarSettingsRow(
+                            icon = Icons.Rounded.WbSunny,
+                            title = if (isAr) "إبقاء الشاشة مضاءة أثناء الدراسة" else "Keep Screen Awake",
+                            subtitle = if (isAr) "منع انطفاء الشاشة أثناء قراءة ملفات PDF أو الكتابة" else "Prevent screen timeout while reading PDFs and taking notes",
+                            iconTint = if (keepScreenOn) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            trailing = {
+                                Switch(
+                                    checked = keepScreenOn,
+                                    onCheckedChange = { onToggleKeepScreenOn() },
+                                    modifier = Modifier.testTag("settings_keep_screen_on_switch")
+                                )
+                            }
+                        )
                     }
                 }
             }
 
-            // 2. AI Engine & Providers (Single, Un-duplicated Section)
+            // 3. AI Engine & Stylus Preferences (Unified Grouped Rows)
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
                     ScholarSectionHeader(
-                        title = strings.settingsAiSection,
+                        title = if (isAr) "الذكاء الاصطناعي والأدوات" else "AI Engine & Study Tools",
                         icon = Icons.Rounded.AutoAwesome
                     )
-                    Surface(
-                        shape = RoundedCornerShape(ScholarRadius.md),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = studioHairlineBorder(0.72f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(ScholarSpacing.md),
-                            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = selectedModel.displayName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+                    ScholarGroupedContainer {
+                        ScholarSettingsRow(
+                            icon = Icons.Rounded.AutoAwesome,
+                            title = strings.settingsManageGemini,
+                            subtitle = "${selectedModel.displayName} • ${strings.aiModelUsageLine(aiUsageStats.totalRequests, "${aiUsageStats.totalTokens}")}",
+                            onClick = onOpenAiEngineClick,
+                            modifier = Modifier.testTag("settings_manage_gemini_button"),
+                            trailing = {
                                 ScholarStatusBadge(
                                     label = if (hasCustomApiKey) {
-                                        if (isAr) "مفتاح شخصي نشط" else "Custom API Key"
+                                        if (isAr) "مفتاح شخصي" else "Custom Key"
                                     } else {
-                                        if (isAr) "الوضع الافتراضي" else "Default Engine"
+                                        if (isAr) "افتراضي" else "Default"
                                     },
                                     tone = if (hasCustomApiKey) ScholarBadgeTone.SUCCESS else ScholarBadgeTone.NEUTRAL,
                                     icon = Icons.Rounded.Key
                                 )
                             }
-                            Text(
-                                text = strings.aiModelUsageLine(aiUsageStats.totalRequests, "${aiUsageStats.totalTokens}"),
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = MonoFontFamily,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            FilledTonalButton(
-                                onClick = onOpenAiEngineClick,
-                                shape = RoundedCornerShape(ScholarRadius.sm),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(ScholarSizes.buttonHeight)
-                                    .testTag("settings_manage_gemini_button")
-                            ) {
-                                Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(strings.settingsManageGemini, style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3. Stylus & Handwriting Precision
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
-                    ScholarSectionHeader(
-                        title = if (isAr) "القلم والكتابة اليدوية" else "Stylus & Handwriting",
-                        icon = Icons.Rounded.Draw
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(ScholarRadius.md),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = studioHairlineBorder(0.72f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                        )
+                        ScholarHairlineDivider(horizontalInset = ScholarSpacing.md)
                         val penPct = (handwritingSettings.penSensitivity * 100f).roundToInt()
                         val eraserPct = (handwritingSettings.eraserSensitivity * 100f).roundToInt()
                         val doubleTapBadge = if (isAr) {
@@ -285,261 +301,22 @@ fun SettingsScreen(
                         } else {
                             handwritingSettings.stylusDoubleTapAction.shortBadgeEn
                         }
-
-                        Column(
-                            modifier = Modifier.padding(ScholarSpacing.md),
-                            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
-                        ) {
-                            Text(
-                                text = if (isAr) {
-                                    "حساسية القلم: $penPct%  •  الممحاة: $eraserPct%  •  النقر المزدوج: $doubleTapBadge"
-                                } else {
-                                    "Pen: $penPct%  •  Eraser: $eraserPct%  •  Double-tap: $doubleTapBadge"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            FilledTonalButton(
-                                onClick = { showHandwritingDialog = true },
-                                shape = RoundedCornerShape(ScholarRadius.sm),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(ScholarSizes.buttonHeight)
-                                    .testTag("settings_open_handwriting_stylus_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Gesture,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = if (isAr) "إعدادات القلم والستيلس" else "Handwriting & Stylus Settings",
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
-                        }
+                        ScholarSettingsRow(
+                            icon = Icons.Rounded.Draw,
+                            title = if (isAr) "إعدادات القلم والستيلس" else "Handwriting & Stylus Settings",
+                            subtitle = if (isAr) {
+                                "حساسية القلم $penPct% • الممحاة $eraserPct% • النقر المزدوج: $doubleTapBadge"
+                            } else {
+                                "Pen $penPct% • Eraser $eraserPct% • Double-tap: $doubleTapBadge"
+                            },
+                            onClick = { showHandwritingDialog = true },
+                            modifier = Modifier.testTag("settings_open_handwriting_stylus_button")
+                        )
                     }
                 }
             }
 
-            // 4. App Updates & Version (GitHub Actions + Google Drive In-App Auto-Updater)
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
-                    ScholarSectionHeader(
-                        title = if (isAr) "التحديثات والإصدار" else "App Updates & Version",
-                        icon = Icons.Rounded.SystemUpdate
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(ScholarRadius.md),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = studioHairlineBorder(0.72f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_app_updates_card")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(ScholarSpacing.md),
-                            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column {
-                                    Text(
-                                        text = "ScholarAI v${updateUiState.installedVersionName}",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = if (isAr) {
-                                            "رقم البناء المثبت (versionCode): ${updateUiState.installedVersionCode}"
-                                        } else {
-                                            "Installed Build (versionCode): ${updateUiState.installedVersionCode}"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-
-                                val (badgeLabel, badgeTone) = when (updateUiState.stage) {
-                                    UpdateProcessStage.UP_TO_DATE -> {
-                                        (if (isAr) "محدّث" else "Up to Date") to ScholarBadgeTone.SUCCESS
-                                    }
-                                    UpdateProcessStage.UPDATE_AVAILABLE,
-                                    UpdateProcessStage.DOWNLOADING,
-                                    UpdateProcessStage.VERIFYING -> {
-                                        val vName = updateUiState.availableManifest?.versionName ?: ""
-                                        (if (isAr) "تحديث v$vName" else "Update v$vName") to ScholarBadgeTone.WARNING
-                                    }
-                                    UpdateProcessStage.READY_TO_INSTALL,
-                                    UpdateProcessStage.INSTALLING,
-                                    UpdateProcessStage.INSTALL_CANCELLED -> {
-                                        (if (isAr) "جاهز للتثبيت" else "Ready to Install") to ScholarBadgeTone.SUCCESS
-                                    }
-                                    UpdateProcessStage.CHECKING -> {
-                                        (if (isAr) "جارٍ الفحص..." else "Checking...") to ScholarBadgeTone.PRIMARY
-                                    }
-                                    else -> {
-                                        val isConfigured = updateUiState.configuredManifestEndpoint.isNotBlank()
-                                        if (isConfigured) {
-                                            (if (isAr) "متصل" else "Configured") to ScholarBadgeTone.NEUTRAL
-                                        } else {
-                                            (if (isAr) "بحاجة لإعداد الرابط" else "Endpoint Needed") to ScholarBadgeTone.NEUTRAL
-                                        }
-                                    }
-                                }
-
-                                ScholarStatusBadge(
-                                    label = badgeLabel,
-                                    tone = badgeTone
-                                )
-                            }
-
-                            // Status or Error Feedback Line
-                            when (updateUiState.stage) {
-                                UpdateProcessStage.UP_TO_DATE -> {
-                                    val remoteVc = updateUiState.lastRemoteVersionCode
-                                    val remoteVn = updateUiState.lastRemoteVersionName
-                                    val upToDateMsg = if (remoteVc != null && !remoteVn.isNullOrBlank()) {
-                                        if (isAr) {
-                                            "أنت تستخدم أحدث إصدار (المثبت: v${updateUiState.installedVersionName} #${updateUiState.installedVersionCode} • المتاح في الرابط: v$remoteVn #$remoteVc)."
-                                        } else {
-                                            "You are running the latest version (Installed: v${updateUiState.installedVersionName} #${updateUiState.installedVersionCode} • Remote: v$remoteVn #$remoteVc)."
-                                        }
-                                    } else {
-                                        if (isAr) {
-                                            "أنت تستخدم أحدث إصدار من ScholarAI."
-                                        } else {
-                                            "You are running the latest version of ScholarAI."
-                                        }
-                                    }
-                                    Text(
-                                        text = upToDateMsg,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                UpdateProcessStage.UPDATE_AVAILABLE,
-                                UpdateProcessStage.READY_TO_INSTALL,
-                                UpdateProcessStage.INSTALL_CANCELLED,
-                                UpdateProcessStage.PERMISSION_REQUIRED -> {
-                                    val manifest = updateUiState.availableManifest
-                                    if (manifest != null) {
-                                        Text(
-                                            text = if (isAr) {
-                                                "يتوفر الإصدار الجديد v${manifest.versionName} (البناء ${manifest.versionCode})."
-                                            } else {
-                                                "New version v${manifest.versionName} (build ${manifest.versionCode}) is available."
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                                UpdateProcessStage.ERROR -> {
-                                    if (!updateUiState.errorMessage.isNullOrBlank()) {
-                                        Text(
-                                            text = updateUiState.errorMessage,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.error
-                                        )
-                                    }
-                                }
-                                else -> Unit
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
-                            ) {
-                                val isChecking = updateUiState.stage == UpdateProcessStage.CHECKING ||
-                                    updateUiState.stage == UpdateProcessStage.DOWNLOADING ||
-                                    updateUiState.stage == UpdateProcessStage.VERIFYING
-
-                                FilledTonalButton(
-                                    onClick = onCheckForUpdatesClick,
-                                    enabled = !isChecking,
-                                    shape = RoundedCornerShape(ScholarRadius.sm),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(ScholarSizes.buttonHeight)
-                                        .testTag("settings_check_updates_button")
-                                ) {
-                                    if (updateUiState.stage == UpdateProcessStage.CHECKING) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Refresh,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = if (isAr) "التحقق من التحديثات" else "Check for Updates",
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                }
-
-                                OutlinedButton(
-                                    onClick = { showConfigureEndpointDialog = true },
-                                    shape = RoundedCornerShape(ScholarRadius.sm),
-                                    modifier = Modifier
-                                        .height(ScholarSizes.buttonHeight)
-                                        .testTag("settings_configure_update_endpoint_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Link,
-                                        contentDescription = if (isAr) "إعداد مصدر التحديث" else "Configure Update Endpoint",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-
-                            if (updateUiState.availableManifest != null) {
-                                Button(
-                                    onClick = onOpenUpdateDialogClick,
-                                    shape = RoundedCornerShape(ScholarRadius.sm),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(ScholarSizes.buttonHeight)
-                                        .testTag("settings_open_update_dialog_button")
-                                ) {
-                                    Icon(
-                                        imageVector = if (updateUiState.stage == UpdateProcessStage.READY_TO_INSTALL) {
-                                            Icons.Rounded.CheckCircle
-                                        } else {
-                                            Icons.Rounded.CloudDownload
-                                        },
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = if (updateUiState.stage == UpdateProcessStage.READY_TO_INSTALL) {
-                                            if (isAr) "تثبيت التحديث الجاهز (v${updateUiState.availableManifest.versionName})" else "Install Ready Update (v${updateUiState.availableManifest.versionName})"
-                                        } else {
-                                            if (isAr) "عرض وتنزيل التحديث (v${updateUiState.availableManifest.versionName})" else "View & Download Update (v${updateUiState.availableManifest.versionName})"
-                                        },
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 5. Cloud Account & Backup
+            // 4. Cloud Account & Backup (Existing full Drive/OneDrive integration)
             item {
                 CloudBackupSection(
                     strings = strings,
@@ -558,6 +335,123 @@ fun SettingsScreen(
                     onDismissAccountSwitchNotice = onDismissAccountSwitchNotice,
                     onDisconnectOneDrive = onDisconnectOneDrive
                 )
+            }
+
+            // 5. App Updates & About
+            item {
+                val (badgeLabel, badgeTone) = when (updateUiState.stage) {
+                    UpdateProcessStage.UP_TO_DATE -> (if (isAr) "محدّث" else "Up to Date") to ScholarBadgeTone.SUCCESS
+                    UpdateProcessStage.UPDATE_AVAILABLE,
+                    UpdateProcessStage.DOWNLOADING,
+                    UpdateProcessStage.VERIFYING -> {
+                        val vName = updateUiState.availableManifest?.versionName ?: ""
+                        (if (isAr) "تحديث v$vName" else "Update v$vName") to ScholarBadgeTone.WARNING
+                    }
+                    UpdateProcessStage.READY_TO_INSTALL,
+                    UpdateProcessStage.INSTALLING,
+                    UpdateProcessStage.INSTALL_CANCELLED -> (if (isAr) "جاهز للتثبيت" else "Ready") to ScholarBadgeTone.SUCCESS
+                    UpdateProcessStage.CHECKING -> (if (isAr) "جارٍ الفحص" else "Checking") to ScholarBadgeTone.INFO
+                    else -> {
+                        if (updateUiState.configuredManifestEndpoint.isNotBlank()) {
+                            (if (isAr) "متصل" else "Configured") to ScholarBadgeTone.NEUTRAL
+                        } else {
+                            (if (isAr) "بانتظار الرابط" else "No Endpoint") to ScholarBadgeTone.NEUTRAL
+                        }
+                    }
+                }
+                val isChecking = updateUiState.stage == UpdateProcessStage.CHECKING ||
+                    updateUiState.stage == UpdateProcessStage.DOWNLOADING ||
+                    updateUiState.stage == UpdateProcessStage.VERIFYING
+
+                Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)) {
+                    ScholarSectionHeader(
+                        title = if (isAr) "التحديثات وحول التطبيق" else "Updates & About",
+                        icon = Icons.Rounded.SystemUpdate
+                    )
+                    ScholarGroupedContainer(modifier = Modifier.testTag("settings_app_updates_card")) {
+                        ScholarSettingsRow(
+                            icon = Icons.Rounded.SystemUpdate,
+                            title = if (isAr) "التحقق من التحديثات" else "Check for Updates",
+                            subtitle = "ScholarAI v${updateUiState.installedVersionName} (build ${updateUiState.installedVersionCode})",
+                            onClick = if (!isChecking) onCheckForUpdatesClick else null,
+                            modifier = Modifier.testTag("settings_check_updates_button"),
+                            trailing = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (updateUiState.stage == UpdateProcessStage.CHECKING) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        ScholarStatusBadge(label = badgeLabel, tone = badgeTone)
+                                    }
+                                    IconButton(
+                                        onClick = { showConfigureEndpointDialog = true },
+                                        modifier = Modifier.testTag("settings_configure_update_endpoint_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Link,
+                                            contentDescription = if (isAr) "إعداد مصدر التحديث" else "Configure Update Endpoint",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        )
+
+                        if (updateUiState.stage == UpdateProcessStage.ERROR && !updateUiState.errorMessage.isNullOrBlank()) {
+                            Text(
+                                text = updateUiState.errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(horizontal = ScholarSpacing.md, vertical = 6.dp)
+                            )
+                        }
+
+                        if (updateUiState.availableManifest != null) {
+                            Box(modifier = Modifier.padding(horizontal = ScholarSpacing.md, vertical = 10.dp)) {
+                                Button(
+                                    onClick = onOpenUpdateDialogClick,
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = ScholarSizes.buttonHeight)
+                                        .testTag("settings_open_update_dialog_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (updateUiState.stage == UpdateProcessStage.READY_TO_INSTALL) {
+                                            Icons.Rounded.CheckCircle
+                                        } else {
+                                            Icons.Rounded.CloudDownload
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = if (updateUiState.stage == UpdateProcessStage.READY_TO_INSTALL) {
+                                            if (isAr) "تثبيت التحديث (v${updateUiState.availableManifest.versionName})"
+                                            else "Install Update (v${updateUiState.availableManifest.versionName})"
+                                        } else {
+                                            if (isAr) "عرض وتنزيل التحديث (v${updateUiState.availableManifest.versionName})"
+                                            else "View & Download (v${updateUiState.availableManifest.versionName})"
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        ScholarHairlineDivider(horizontalInset = ScholarSpacing.md)
+                        ScholarSettingsRow(
+                            icon = Icons.Rounded.Info,
+                            title = "ScholarAI",
+                            subtitle = if (isAr) "بيئة دراسية محلية وآمنة • قاعدة بيانات Room v15" else "Local-first academic workspace • Room v15 database"
+                        )
+                    }
+                }
             }
 
             item { Spacer(Modifier.height(ScholarSpacing.md)) }

@@ -1406,19 +1406,21 @@ fun SubjectWorkspaceScreen(
                         }
                     }
 
-                    val workspaceSemantic = MaterialTheme.scholarColors
-                    HorizontalDivider(color = workspaceSemantic.brassOnDark.copy(alpha = 0.4f), thickness = 1.dp)
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        thickness = 0.75.dp
+                    )
                     NavigationBar(
-                        containerColor = workspaceSemantic.obsidianSurface,
+                        containerColor = MaterialTheme.colorScheme.surface,
                         tonalElevation = 0.dp,
                         windowInsets = WindowInsets.navigationBars
                     ) {
                         val navColors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = workspaceSemantic.brassOnDark,
-                            selectedTextColor = workspaceSemantic.onObsidian,
-                            indicatorColor = MaterialTheme.colorScheme.primary,
-                            unselectedIconColor = workspaceSemantic.onObsidianMuted,
-                            unselectedTextColor = workspaceSemantic.onObsidianMuted
+                            selectedIconColor = MaterialTheme.colorScheme.secondary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         NavigationBarItem(
                             selected = phoneTab == PhoneTab.SPLIT,

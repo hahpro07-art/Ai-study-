@@ -1216,7 +1216,6 @@ private fun TutorMessageBubble(
                     bottomStart = ScholarRadius.md,
                     bottomEnd = ScholarRadius.xs
                 ),
-                shadowElevation = 1.dp,
                 modifier = Modifier.fillMaxWidth(0.86f)
             ) {
                 Text(
@@ -1235,7 +1234,7 @@ private fun TutorMessageBubble(
                     bottomStart = ScholarRadius.xs,
                     bottomEnd = ScholarRadius.md
                 ),
-                border = studioHairlineBorder(0.85f),
+                border = studioHairlineBorder(0.75f),
                 modifier = Modifier.fillMaxWidth(0.96f)
             ) {
                 Row(
@@ -1243,12 +1242,12 @@ private fun TutorMessageBubble(
                         .fillMaxWidth()
                         .height(IntrinsicSize.Min)
                 ) {
-                    // Editorial Oxford Cobalt Vertical Margin Rule
+                    // Calm Sky Blue editorial vertical margin rule
                     Box(
                         modifier = Modifier
-                            .width(3.5.dp)
+                            .width(3.dp)
                             .fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.primary)
+                            .background(MaterialTheme.colorScheme.secondary)
                     )
                     Column(
                         modifier = Modifier

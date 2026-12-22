@@ -80,11 +80,10 @@ fun ScholarAtelierMonogram(
     size: Dp = 36.dp,
     modifier: Modifier = Modifier
 ) {
-    val semantic = MaterialTheme.scholarColors
     Surface(
         shape = RoundedCornerShape(ScholarRadius.sm),
-        color = semantic.obsidianSurface,
-        border = BorderStroke(1.dp, semantic.brassOnDark.copy(alpha = 0.45f)),
+        color = MaterialTheme.colorScheme.primary,
+        border = studioHairlineBorder(0.6f),
         modifier = modifier.size(size)
     ) {
         Image(
@@ -276,55 +275,36 @@ fun ScholarScreenHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
+        Column(
             modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .width(3.5.dp)
-                    .height(if (subtitle.isNullOrBlank()) 26.dp else 44.dp)
-                    .clip(RoundedCornerShape(ScholarRadius.pill))
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.primary,
-                                MaterialTheme.colorScheme.secondary
-                            )
-                        )
-                    )
-            )
-            Column(
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                if (!eyebrow.isNullOrBlank()) {
-                    Text(
-                        text = eyebrow,
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                        color = MaterialTheme.colorScheme.secondary,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+            if (!eyebrow.isNullOrBlank()) {
                 Text(
-                    text = title,
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground,
+                    text = eyebrow,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                    color = MaterialTheme.colorScheme.secondary,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
         }
         if (trailing != null) {
@@ -356,24 +336,17 @@ fun ScholarSectionHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
         ) {
-            Box(
-                modifier = Modifier
-                    .width(3.dp)
-                    .height(16.dp)
-                    .clip(RoundedCornerShape(ScholarRadius.pill))
-                    .background(MaterialTheme.colorScheme.secondary)
-            )
             if (icon != null) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.size(ScholarSizes.iconSm)
                 )
             }
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1,
@@ -382,13 +355,13 @@ fun ScholarSectionHeader(
             if (!countBadge.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(ScholarRadius.xs),
-                    color = MaterialTheme.colorScheme.primaryContainer
+                    color = MaterialTheme.colorScheme.secondaryContainer
                 ) {
                     Text(
                         text = countBadge,
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                     )
                 }
@@ -398,6 +371,57 @@ fun ScholarSectionHeader(
         if (effectiveTrailing != null) {
             effectiveTrailing()
         }
+    }
+}
+
+/**
+ * Calm grouped section container (single rounded sheet, internal rows separated by hairlines)
+ * used to eliminate nested "card soup" across Settings, Summaries, and Toolbars.
+ */
+@Composable
+fun ScholarGroupedContainer(
+    modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(ScholarRadius.lg),
+        color = containerColor,
+        border = studioHairlineBorder(0.75f),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth(), content = content)
+    }
+}
+
+/**
+ * Open inline KPI readout (number + subtle caption) with zero inner box clutter.
+ */
+@Composable
+fun ScholarInlineMetricItem(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    valueColor: Color = MaterialTheme.colorScheme.onBackground
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(1.dp)
+    ) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleLarge.copy(fontFamily = MonoFontFamily),
+            fontWeight = FontWeight.Bold,
+            color = valueColor,
+            maxLines = 1
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

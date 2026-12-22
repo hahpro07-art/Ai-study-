@@ -70,6 +70,8 @@ fun SubjectEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(ScholarRadius.xl),
+        containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
                 text = if (existing == null) strings.createSubjectTitle else strings.editSubjectTitle,
@@ -191,6 +193,8 @@ fun PickSubjectForPdfDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(ScholarRadius.xl),
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(strings.selectTargetSubject, style = MaterialTheme.typography.titleLarge) },
         text = {
             LazyColumn(
@@ -256,6 +260,8 @@ fun RenamePdfDialog(
     var name by remember(currentName) { mutableStateOf(initialBase) }
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(ScholarRadius.xl),
+        containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(strings.rename, style = MaterialTheme.typography.titleLarge) },
         text = {
             OutlinedTextField(

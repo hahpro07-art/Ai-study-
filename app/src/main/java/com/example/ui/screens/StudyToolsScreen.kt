@@ -135,62 +135,58 @@ fun StudyToolsScreen(
                 topicMastery.count { it.accuracyPercent < 70 }
             }
 
-            // Compact 1-Row Assessment Telemetry Bar (Saves 120dp of vertical space!)
-            Surface(
-                shape = RoundedCornerShape(ScholarRadius.md),
-                color = semantic.obsidianSurface,
-                border = BorderStroke(1.dp, semantic.obsidianBorder),
-                modifier = Modifier.fillMaxWidth()
+            // Calm Editorial Header + Open Inline Telemetry
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = ScholarSpacing.md, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = strings.toolsTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = semantic.onObsidian
+                        text = if (isAr) "أدوات التقييم والمراجعة" else "ASSESSMENT & REVIEW",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.secondary
                     )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "$dueFlashcardsCount",
-                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
-                                fontWeight = FontWeight.Bold,
-                                color = semantic.brassOnDark
-                            )
-                            Text(
-                                text = if (isAr) "مستحقة" else "Due",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = semantic.onObsidianMuted
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "$totalWeakTopicsCount",
-                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = MonoFontFamily),
-                                fontWeight = FontWeight.Bold,
-                                color = semantic.onObsidian
-                            )
-                            Text(
-                                text = if (isAr) "نقاط ضعف" else "Weak",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = semantic.onObsidianMuted
-                            )
-                        }
+                    Text(
+                        text = strings.toolsTitle,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "$dueFlashcardsCount",
+                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        Text(
+                            text = if (isAr) "مستحقة" else "Due",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "$totalWeakTopicsCount",
+                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily),
+                            fontWeight = FontWeight.Bold,
+                            color = if (totalWeakTopicsCount > 0) semantic.warning else MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = if (isAr) "نقاط ضعف" else "Weak",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -202,7 +198,7 @@ fun StudyToolsScreen(
                     inactiveContainerColor = MaterialTheme.colorScheme.surface,
                     inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     activeBorderColor = MaterialTheme.colorScheme.primary,
-                    inactiveBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
+                    inactiveBorderColor = MaterialTheme.colorScheme.outlineVariant
                 )
                 SegmentedButton(
                     selected = activeTab == StudyToolsTab.EXAM_LAB,
