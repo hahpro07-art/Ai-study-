@@ -73,6 +73,8 @@ import com.example.data.local.StudyLocalDao
 import com.example.domain.pdf.PdfSelectionAiAction
 import com.example.data.local.TopicMasteryEntity
 import com.example.data.local.TutorConversation
+import com.example.domain.background.DocumentPipelineSnapshot
+import com.example.domain.background.DocumentPipelineStatusResolver
 import com.example.domain.core.KnowledgeQueryScope
 import com.example.domain.intelligence.DeepTeachingProgress
 import com.example.domain.intelligence.DeepTopicTeachingEngine
@@ -1438,13 +1440,71 @@ class StudyAppViewModel(
                         statusBannerMessage = combinedNotice
                     )
                 }
-                // Automatically launch full-document OCR + Knowledge Map indexing in background
-                // right after upload so ALL pages (including scanned slides) are read & indexed!
-                if (summary.succeededCount > 0 && online && _workspace.value.activeSubjectId == subjectId) {
-                    buildOrResumeDocumentKnowledgeMap(
-                        pdfFileId = uploadedTargetId,
-                        forceRebuild = replaceFileId != null
-                    )
+                // Automatically queue/launch full-document OCR + Knowledge Map indexing in background
+                // right after upload — even if the user navigated away or is temporarily offline
+                // (WorkManager waits cleanly for network and resumes from saved checkpoints).
+                if (summary.succeededCount > 0) {
+                    val autoTargetFile = if (replaceFileId != null) {
+                        allFiles.firstOrNull { it.id == replaceFileId }
+                    } else {
+                        allFiles.lastOrNull()
+                    }
+                    if (autoTargetFile != null) {
+                        val bgCtx = appContext
+                        if (!online) {
+                            docIntelligenceDao?.upsertProcessingJob(
+                                com.example.data.local.DocumentProcessingJobEntity(
+                                    documentId = autoTargetFile.id,
+                                    subjectId = subjectId,
+                                    documentName = autoTargetFile.displayName,
+                                    documentFingerprint = autoTargetFile.contentHash,
+                                    currentStage = com.example.data.local.PageProcessingStage.REGISTERED,
+                                    status = "PENDING",
+                                    totalPages = autoTargetFile.pageCount.coerceAtLeast(1),
+                                    completedPages = 0
+                                )
+                            )
+                        }
+                        if (bgCtx != null) {
+                            val payload = org.json.JSONObject().apply {
+                                put("languageCode", lang.code)
+                                put("modelId", selectedModel.modelId)
+                                put("forceRebuild", replaceFileId != null)
+                            }
+                            com.example.domain.background.BackgroundTaskCoordinator.enqueueOrAttachTask(
+                                context = bgCtx,
+                                request = com.example.domain.background.BackgroundTaskRequest(
+                                    ownerUserId = backgroundOwnerUserId,
+                                    taskType = com.example.data.local.BackgroundTaskType.KNOWLEDGE_MAP_INDEX,
+                                    subjectId = subjectId,
+                                    documentId = autoTargetFile.id,
+                                    documentName = autoTargetFile.displayName,
+                                    scopeKey = if (replaceFileId != null) "rebuild" else "resume",
+                                    titleAr = "تحليل وفهرسة: ${autoTargetFile.displayName}",
+                                    titleEn = "Analyze & index: ${autoTargetFile.displayName}",
+                                    initialStageAr = if (online) {
+                                        "جارٍ بدء التحليل والفهرسة تلقائياً في الخلفية..."
+                                    } else {
+                                        "قيد الانتظار — سيبدأ التحليل تلقائياً عند توفر الاتصال..."
+                                    },
+                                    initialStageEn = if (online) {
+                                        "Starting automatic analysis & indexing in background..."
+                                    } else {
+                                        "Waiting — analysis will start automatically when online..."
+                                    },
+                                    payloadJson = payload.toString(),
+                                    totalItems = autoTargetFile.pageCount.coerceAtLeast(1),
+                                    requiresNetwork = true
+                                ),
+                                language = lang
+                            )
+                        } else if (online && _workspace.value.activeSubjectId == subjectId) {
+                            buildOrResumeDocumentKnowledgeMap(
+                                pdfFileId = uploadedTargetId ?: autoTargetFile.id,
+                                forceRebuild = replaceFileId != null
+                            )
+                        }
+                    }
                 }
             } finally {
                 requestCoordinator.release(reqKey)
@@ -1643,6 +1703,57 @@ class StudyAppViewModel(
             subjectTitlesById = subjectTitlesById,
             semanticChunks = semanticChunks
         )
+    }
+
+    /**
+     * Live stream of truthful 8-state [DocumentPipelineSnapshot] diagnostics for every active
+     * file in [subjectId], exposing partial search readiness and real page counts immediately.
+     */
+    fun observeDocumentPipelineSnapshots(subjectId: String): Flow<List<DocumentPipelineSnapshot>> {
+        val intelDao = docIntelligenceDao
+        return if (intelDao == null) {
+            localDao.observePdfFiles(subjectId).map { files ->
+                files.map { file ->
+                    DocumentPipelineStatusResolver.resolveSnapshot(
+                        documentId = file.id,
+                        subjectId = file.subjectId,
+                        documentName = file.displayName,
+                        filePageCount = file.pageCount
+                    )
+                }
+            }
+        } else {
+            kotlinx.coroutines.flow.combine(
+                localDao.observePdfFiles(subjectId),
+                intelDao.observeProcessingJobsForSubject(subjectId),
+                intelDao.observePageCheckpointsForSubject(subjectId),
+                intelDao.observeCoverageForSubject(subjectId),
+                backgroundTasks
+            ) { files, jobs, checkpoints, coverages, tasks ->
+                val jobsByDoc = jobs.associateBy { it.documentId }
+                val checkpointsByDoc = checkpoints.groupBy { it.documentId }
+                val coverageByDoc = coverages.associateBy { it.documentId }
+                val latestTaskByDoc = tasks
+                    .filter { it.subjectId == subjectId && it.documentId.isNotBlank() }
+                    .groupBy { it.documentId }
+                    .mapValues { (_, list) -> list.maxByOrNull { it.updatedAtMillis } }
+
+                files.map { file ->
+                    val task = latestTaskByDoc[file.id]
+                    DocumentPipelineStatusResolver.resolveSnapshot(
+                        documentId = file.id,
+                        subjectId = file.subjectId,
+                        documentName = file.displayName,
+                        filePageCount = file.pageCount,
+                        job = jobsByDoc[file.id],
+                        checkpoints = checkpointsByDoc[file.id].orEmpty(),
+                        coverage = coverageByDoc[file.id],
+                        activeTaskStatus = task?.status,
+                        activeTaskError = task?.errorMessage.orEmpty()
+                    )
+                }
+            }
+        }
     }
 
     private var selectPdfPageJob: Job? = null

@@ -169,9 +169,11 @@ object BackgroundTaskNotificationHelper {
         ensureChannels(context)
 
         val isCompleted = task.status == BackgroundTaskStatus.COMPLETED
+        val isCompletedWithWarnings = task.status == BackgroundTaskStatus.COMPLETED_WITH_WARNINGS
         val isCancelled = task.status == BackgroundTaskStatus.CANCELLED
         val title = when {
             isCompleted -> if (language == AppLanguage.AR) "اكتملت المهمة: ${task.titleAr.ifBlank { task.titleEn }}" else "Completed: ${task.titleEn.ifBlank { task.titleAr }}"
+            isCompletedWithWarnings -> if (language == AppLanguage.AR) "مكتملة مع تحذيرات: ${task.titleAr.ifBlank { task.titleEn }}" else "Completed with warnings: ${task.titleEn.ifBlank { task.titleAr }}"
             isCancelled -> if (language == AppLanguage.AR) "تم إيقاف المهمة مع حفظ التقدم" else "Task paused — progress saved"
             else -> if (language == AppLanguage.AR) "توقفت المهمة: ${task.titleAr.ifBlank { task.titleEn }}" else "Task stopped: ${task.titleEn.ifBlank { task.titleAr }}"
         }.take(85)
@@ -179,6 +181,9 @@ object BackgroundTaskNotificationHelper {
         val body = when {
             isCompleted -> task.currentStage.ifBlank {
                 if (language == AppLanguage.AR) "اضغط لفتح النتيجة مباشرة داخل ScholarAI." else "Tap to open the saved result in ScholarAI."
+            }
+            isCompletedWithWarnings -> task.currentStage.ifBlank {
+                if (language == AppLanguage.AR) "الأجزاء الجاهزة متاحة للبحث؛ بعض الصفحات تحتاج مراجعة أو استئناف." else "Ready pages are searchable; some pages need review or resume."
             }
             isCancelled -> if (language == AppLanguage.AR) {
                 "تم حفظ الصفحات والدفعات المكتملة. يمكنك الاستئناف من مركز المهام."

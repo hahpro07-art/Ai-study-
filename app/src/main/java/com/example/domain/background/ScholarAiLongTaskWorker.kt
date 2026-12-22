@@ -269,16 +269,27 @@ class ScholarAiLongTaskWorker(
             }
 
             val now = System.currentTimeMillis()
+            val finalTotal = completion.totalItems.coerceAtLeast(completion.completedItems)
+            val finalStatus = if (completion.hasWarnings) {
+                BackgroundTaskStatus.COMPLETED_WITH_WARNINGS
+            } else {
+                BackgroundTaskStatus.COMPLETED
+            }
+            val finalFraction = if (!completion.hasWarnings || finalTotal <= 0) {
+                1f
+            } else {
+                (completion.completedItems.toFloat() / finalTotal.toFloat()).coerceIn(0.05f, 0.99f)
+            }
             val completedEntity = (latest ?: task).copy(
-                status = BackgroundTaskStatus.COMPLETED,
+                status = finalStatus,
                 currentStage = completion.summaryStage,
-                progressFraction = 1f,
+                progressFraction = finalFraction,
                 completedItems = completion.completedItems,
-                totalItems = completion.totalItems.coerceAtLeast(completion.completedItems),
-                errorMessage = "",
+                totalItems = finalTotal,
+                errorMessage = completion.warningMessage,
                 canCancel = false,
-                canRetry = false,
-                canResume = false,
+                canRetry = completion.canResumeAfterCompletion,
+                canResume = completion.canResumeAfterCompletion,
                 resultReferenceId = completion.resultReferenceId,
                 partialOutputPreview = completion.preview.take(400),
                 updatedAtMillis = now
@@ -421,7 +432,10 @@ class ScholarAiLongTaskWorker(
         val completedItems: Int,
         val totalItems: Int,
         val resultReferenceId: String = "",
-        val preview: String = ""
+        val preview: String = "",
+        val hasWarnings: Boolean = false,
+        val warningMessage: String = "",
+        val canResumeAfterCompletion: Boolean = false
     )
 
     private suspend fun executeKnowledgeMapIndex(
@@ -445,6 +459,9 @@ class ScholarAiLongTaskWorker(
 
         var totalTopics = 0
         var totalPagesProcessed = 0
+        var totalExpectedPages = 0
+        var totalFailedPages = 0
+        var totalOcrPendingPages = 0
         var lastMapId = ""
 
         for ((fileIdx, pdf) in targetFiles.withIndex()) {
@@ -518,7 +535,10 @@ class ScholarAiLongTaskWorker(
                     }
                 )
                 totalTopics += result.topics.size
-                totalPagesProcessed += pdf.pageCount
+                totalExpectedPages += pdf.pageCount.coerceAtLeast(1)
+                totalPagesProcessed += result.coverage.extractedPages.coerceAtLeast(0)
+                totalFailedPages += result.coverage.failedPages.coerceAtLeast(0)
+                totalOcrPendingPages += result.coverage.ocrPendingPages.coerceAtLeast(0)
                 lastMapId = result.map.mapId
 
                 // Phase 3.5: Automatically generate the independent whole-document summary ("ملخص الملف")
@@ -556,16 +576,45 @@ class ScholarAiLongTaskWorker(
             }
         }
 
-        val summary = if (language == AppLanguage.AR) {
+        val hasWarnings = totalFailedPages > 0 || totalOcrPendingPages > 0
+        val warningSummary = if (hasWarnings) {
+            if (language == AppLanguage.AR) {
+                buildString {
+                    if (totalFailedPages > 0) append("$totalFailedPages صفحة متعثرة")
+                    if (totalOcrPendingPages > 0) {
+                        if (isNotEmpty()) append(" • ")
+                        append("$totalOcrPendingPages صفحة بانتظار OCR")
+                    }
+                }
+            } else {
+                buildString {
+                    if (totalFailedPages > 0) append("$totalFailedPages failed page(s)")
+                    if (totalOcrPendingPages > 0) {
+                        if (isNotEmpty()) append(" • ")
+                        append("$totalOcrPendingPages page(s) pending OCR")
+                    }
+                }
+            }
+        } else ""
+        val summary = if (hasWarnings) {
+            if (language == AppLanguage.AR) {
+                "خريطة المعرفة مكتملة مع تحذيرات ($totalTopics موضوع • $warningSummary)"
+            } else {
+                "Knowledge Map complete with warnings ($totalTopics topics • $warningSummary)"
+            }
+        } else if (language == AppLanguage.AR) {
             "اكتملت خريطة المعرفة بنجاح ($totalTopics موضوع ومفهوم)"
         } else {
             "Knowledge Map complete ($totalTopics topics & concepts)"
         }
         return TaskCompletion(
             summaryStage = summary,
-            completedItems = totalPagesProcessed.coerceAtLeast(1),
-            totalItems = totalPagesProcessed.coerceAtLeast(1),
-            resultReferenceId = lastMapId
+            completedItems = totalPagesProcessed.coerceAtLeast(if (hasWarnings) 0 else 1),
+            totalItems = totalExpectedPages.coerceAtLeast(totalPagesProcessed.coerceAtLeast(1)),
+            resultReferenceId = lastMapId,
+            hasWarnings = hasWarnings,
+            warningMessage = warningSummary,
+            canResumeAfterCompletion = hasWarnings
         )
     }
 
@@ -695,7 +744,19 @@ class ScholarAiLongTaskWorker(
                 runCatching { runtime.hybridRepo.syncTopicExplanation(explanation) }
             }
 
-            val summary = if (language == AppLanguage.AR) {
+            val hasIncrementalWarnings = addResult.failedPages.isNotEmpty()
+            val warningMsg = if (hasIncrementalWarnings) {
+                val csv = addResult.failedPages.sorted().take(6).joinToString(", ")
+                if (language == AppLanguage.AR) "تعذّرت فهرسة الصفحات: $csv"
+                else "Failed to index pages: $csv"
+            } else ""
+            val summary = if (hasIncrementalWarnings) {
+                if (language == AppLanguage.AR) {
+                    "تمت إضافة ${addResult.addedPages.size} صفحة مع تحذيرات (${addResult.failedPages.size} متعثرة)"
+                } else {
+                    "Added ${addResult.addedPages.size} page(s) with warnings (${addResult.failedPages.size} failed)"
+                }
+            } else if (language == AppLanguage.AR) {
                 "تمت إضافة ${addResult.addedPages.size} صفحة (تخطي ${addResult.skippedAlreadyIndexedPages.size} مفهرسة مسبقاً)"
             } else {
                 "Added ${addResult.addedPages.size} page(s) (${addResult.skippedAlreadyIndexedPages.size} already indexed)"
@@ -704,7 +765,10 @@ class ScholarAiLongTaskWorker(
                 summaryStage = summary,
                 completedItems = addResult.addedPages.size + addResult.skippedAlreadyIndexedPages.size,
                 totalItems = requestedPages.size,
-                resultReferenceId = explanationId.ifBlank { addResult.updatedMap.mapId }
+                resultReferenceId = explanationId.ifBlank { addResult.updatedMap.mapId },
+                hasWarnings = hasIncrementalWarnings,
+                warningMessage = warningMsg,
+                canResumeAfterCompletion = hasIncrementalWarnings
             )
         }
     }
@@ -806,7 +870,21 @@ class ScholarAiLongTaskWorker(
                     "Document Vision OCR complete ($totalDone page(s))"
                 }
             }
-            TaskCompletion(summary, totalDone.coerceAtLeast(1), pdf.pageCount.coerceAtLeast(1), pdf.id)
+            val hasOcrWarnings = failedPagesInRun.isNotEmpty()
+            val ocrWarningMsg = if (hasOcrWarnings) {
+                val skippedCsv = failedPagesInRun.sorted().take(6).joinToString(", ")
+                if (language == AppLanguage.AR) "الصفحات المتعثرة: $skippedCsv"
+                else "Failed pages: $skippedCsv"
+            } else ""
+            TaskCompletion(
+                summaryStage = summary,
+                completedItems = totalDone.coerceAtLeast(if (hasOcrWarnings) 0 else 1),
+                totalItems = pdf.pageCount.coerceAtLeast(1),
+                resultReferenceId = pdf.id,
+                hasWarnings = hasOcrWarnings,
+                warningMessage = ocrWarningMsg,
+                canResumeAfterCompletion = hasOcrWarnings
+            )
         }
     }
 

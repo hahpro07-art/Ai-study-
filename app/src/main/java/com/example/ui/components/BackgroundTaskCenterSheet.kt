@@ -78,7 +78,12 @@ fun ActiveBackgroundTasksPill(
 ) {
     val activeTasks = remember(tasks) { tasks.filter { it.isActive } }
     val failedCount = remember(tasks) {
-        tasks.count { !it.isDismissedFromBanner && it.status == BackgroundTaskStatus.FAILED }
+        tasks.count {
+            !it.isDismissedFromBanner && (
+                it.status == BackgroundTaskStatus.FAILED ||
+                    it.status == BackgroundTaskStatus.COMPLETED_WITH_WARNINGS
+                )
+        }
     }
     val completedBadgeCount = remember(tasks) {
         tasks.count { !it.isDismissedFromBanner && it.status == BackgroundTaskStatus.COMPLETED }
@@ -194,7 +199,9 @@ fun BackgroundTaskCenterDialog(
     val activeTasks = remember(visibleTasks) { visibleTasks.filter { it.isActive } }
     val interruptedTasks = remember(visibleTasks) {
         visibleTasks.filter {
-            it.status == BackgroundTaskStatus.FAILED || it.status == BackgroundTaskStatus.CANCELLED
+            it.status == BackgroundTaskStatus.FAILED ||
+                it.status == BackgroundTaskStatus.CANCELLED ||
+                it.status == BackgroundTaskStatus.COMPLETED_WITH_WARNINGS
         }
     }
     val completedTasks = remember(visibleTasks) {
@@ -713,6 +720,7 @@ private fun statusLabelAndColor(status: String, isArabic: Boolean): Pair<String,
         BackgroundTaskStatus.WAITING -> (if (isArabic) "بانتظار الاتصال" else "Waiting") to MaterialTheme.colorScheme.tertiary
         BackgroundTaskStatus.RETRYING -> (if (isArabic) "إعادة محاولة" else "Retrying") to MaterialTheme.colorScheme.tertiary
         BackgroundTaskStatus.COMPLETED -> (if (isArabic) "مكتمل" else "Completed") to MaterialTheme.scholarColors.success
+        BackgroundTaskStatus.COMPLETED_WITH_WARNINGS -> (if (isArabic) "مكتمل مع تحذيرات" else "With warnings") to MaterialTheme.scholarColors.warning
         BackgroundTaskStatus.CANCELLED -> (if (isArabic) "موقوف بأمان" else "Paused") to MaterialTheme.colorScheme.secondary
         BackgroundTaskStatus.FAILED -> (if (isArabic) "متوقف" else "Interrupted") to MaterialTheme.colorScheme.error
         else -> status to MaterialTheme.colorScheme.onSurfaceVariant

@@ -22,11 +22,12 @@ object BackgroundTaskStatus {
     const val WAITING = "WAITING"
     const val RETRYING = "RETRYING"
     const val COMPLETED = "COMPLETED"
+    const val COMPLETED_WITH_WARNINGS = "COMPLETED_WITH_WARNINGS"
     const val FAILED = "FAILED"
     const val CANCELLED = "CANCELLED"
 
     val ACTIVE_STATUSES: Set<String> = setOf(QUEUED, RUNNING, WAITING, RETRYING)
-    val TERMINAL_STATUSES: Set<String> = setOf(COMPLETED, FAILED, CANCELLED)
+    val TERMINAL_STATUSES: Set<String> = setOf(COMPLETED, COMPLETED_WITH_WARNINGS, FAILED, CANCELLED)
 
     fun isActive(status: String): Boolean = status in ACTIVE_STATUSES
     fun isTerminal(status: String): Boolean = status in TERMINAL_STATUSES

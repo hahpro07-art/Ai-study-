@@ -496,6 +496,7 @@ fun PdfSelectionActionToolbar(
     onSearchInDocument: () -> Unit,
     onExtractToNotes: () -> Unit,
     onDismiss: () -> Unit,
+    onCompareSelected: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -603,14 +604,14 @@ fun PdfSelectionActionToolbar(
                 SelectionActionChip(
                     icon = Icons.Default.FormatStrikethrough,
                     label = if (isAr) "شطب" else "Strike",
-                    tint = Color(0xFFE11D48),
+                    tint = MaterialTheme.colorScheme.error,
                     onClick = onStrikethrough,
                     testTag = "pdf_sel_strike"
                 )
                 SelectionActionChip(
                     icon = Icons.Default.StickyNote2,
                     label = if (isAr) "ملاحظة لاصقة" else "Sticky Note",
-                    tint = Color(0xFFB45309),
+                    tint = MaterialTheme.colorScheme.tertiary,
                     onClick = onCreateStickyNote,
                     testTag = "pdf_sel_sticky_note"
                 )
@@ -634,6 +635,13 @@ fun PdfSelectionActionToolbar(
                     tint = MaterialTheme.colorScheme.primary,
                     onClick = { onAiAction(PdfSelectionAiAction.EXPLAIN) },
                     testTag = "pdf_sel_explain"
+                )
+                SelectionActionChip(
+                    icon = Icons.Default.AutoAwesome,
+                    label = if (isAr) "مقارنة" else "Compare",
+                    tint = MaterialTheme.colorScheme.secondary,
+                    onClick = { (onCompareSelected ?: onAskAiTutor).invoke() },
+                    testTag = "pdf_sel_compare"
                 )
                 SelectionActionChip(
                     icon = Icons.Default.AutoAwesome,

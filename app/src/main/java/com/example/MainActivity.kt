@@ -1147,6 +1147,9 @@ private fun StudyAppShell(
         val activeFileAnnotations by viewModel.activeFileAnnotations.collectAsStateWithLifecycle()
         val activeDocumentAiMemory by viewModel.activeDocumentAiMemory.collectAsStateWithLifecycle()
         val documentIntelligenceState by viewModel.documentIntelligenceState.collectAsStateWithLifecycle()
+        val pipelineSnapshots by remember(activeSubject.id) {
+            viewModel.observeDocumentPipelineSnapshots(activeSubject.id)
+        }.collectAsStateWithLifecycle(initialValue = emptyList())
         val penToolSettingsMap by viewModel.penToolSettingsMap.collectAsStateWithLifecycle()
         val annotationHistoryByFile by viewModel.annotationHistoryByFile.collectAsStateWithLifecycle()
         val subjectArtifacts by viewModel.subjectArtifacts.collectAsStateWithLifecycle()
@@ -1248,6 +1251,7 @@ private fun StudyAppShell(
             workspace = workspace,
             autonomousTutorState = autonomousTutorState,
             documentIntelligenceState = documentIntelligenceState,
+            pipelineSnapshots = pipelineSnapshots,
             pdfFiles = subjectPdfFiles,
             pdfPages = subjectPdfPages,
             pdfChunks = emptyList(),

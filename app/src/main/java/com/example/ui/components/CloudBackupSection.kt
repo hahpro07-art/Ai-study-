@@ -114,6 +114,12 @@ fun CloudBackupSection(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // 0. Executive Backup Status Summary (Phase 9)
+        BackupExecutiveSummaryCard(
+            backupUiState = backupUiState,
+            isAr = isAr
+        )
+
         // 1. Google Account Identity Card
         Card(
             shape = RoundedCornerShape(ScholarRadius.lg),
@@ -1061,3 +1067,85 @@ private fun formatBytesHuman(bytes: Long): String = when {
     bytes >= 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
     else -> "$bytes B"
 }
+
+@Composable
+private fun BackupExecutiveSummaryCard(
+    backupUiState: CloudBackupUiState,
+    isAr: Boolean
+) {
+    val providerName = when (backupUiState.primaryProvider) {
+        com.example.data.backup.CloudBackupProviderType.GOOGLE_DRIVE -> "Google Drive"
+        com.example.data.backup.CloudBackupProviderType.ONEDRIVE -> "OneDrive"
+    }
+    val hasBackup = backupUiState.lastBackupAtMillis > 0L
+    val hasError = backupUiState.lastBackupError.isNotBlank()
+    val statusText = when {
+        hasError -> if (isAr) "تحذير في آخر نسخة" else "Warning on Last Backup"
+        backupUiState.lastBackupStatus.equals("SUCCESS", ignoreCase = true) || hasBackup ->
+            if (isAr) "محدّثة وسليمة" else "Up to Date"
+        else -> if (isAr) "لم تُنشأ نسخة بعد" else "No Backup Yet"
+    }
+
+    Card(
+        shape = RoundedCornerShape(ScholarRadius.lg),
+        border = studioHairlineBorder(0.75f),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("backup_executive_summary_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (isAr) "ملخص النسخ الاحتياطي" else "Backup Summary",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                StatusBadgePill(label = statusText, isPositive = hasBackup && !hasError)
+            }
+            Text(
+                text = buildString {
+                    append(if (isAr) "الوجهة: " else "Destination: ").append(providerName)
+                    if (hasBackup) {
+                        append(" • ").append(formatBackupTimestamp(backupUiState.lastBackupAtMillis))
+                        if (backupUiState.lastBackupSizeBytes > 0L) {
+                            append(" • ").append(formatBytesHuman(backupUiState.lastBackupSizeBytes))
+                        }
+                        if (backupUiState.lastBackupDocumentCount > 0) {
+                            append(" • ").append(
+                                if (isAr) "${backupUiState.lastBackupDocumentCount} ملف"
+                                else "${backupUiState.lastBackupDocumentCount} files"
+                            )
+                        }
+                    }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = if (isAr) {
+                    "يدوي: حفظ فوري الآن • تلقائي: ${if (backupUiState.autoBackupEnabled) "مفعّل (${frequencyLabel(backupUiState.frequency, true)})" else "متوقف"} • استعادة: تتيح الدمج أو الاستبدال مع تأكيد صريح."
+                } else {
+                    "Manual: save now • Auto: ${if (backupUiState.autoBackupEnabled) "On (${frequencyLabel(backupUiState.frequency, false)})" else "Off"} • Restore: merge or replace with confirmation."
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (hasError) {
+                Text(
+                    text = backupUiState.lastBackupError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+    }
+}
+

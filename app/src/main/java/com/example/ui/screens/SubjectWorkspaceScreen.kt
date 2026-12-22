@@ -137,6 +137,8 @@ import com.example.ui.components.WorkspaceSplitDisplayMode
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.SubjectAccentColors
 import com.example.ui.theme.scholarColors
+import com.example.ui.components.CentralAssistantSmartActionsStrip
+import com.example.ui.components.DocumentPipelineStatusStrip
 import com.example.ui.theme.studioHairlineBorder
 import com.example.ui.viewmodel.AutonomousTutorUiState
 import com.example.ui.viewmodel.DocumentIntelligenceUiState
@@ -155,6 +157,7 @@ fun SubjectWorkspaceScreen(
     workspace: WorkspaceUiState,
     autonomousTutorState: AutonomousTutorUiState = AutonomousTutorUiState(),
     documentIntelligenceState: DocumentIntelligenceUiState = DocumentIntelligenceUiState(),
+    pipelineSnapshots: List<com.example.domain.background.DocumentPipelineSnapshot> = emptyList(),
     pdfFiles: List<PdfFileEntity>,
     pdfPages: List<PdfPageEntity> = emptyList(),
     pdfChunks: List<PdfChunkEntity> = emptyList(),
@@ -628,7 +631,38 @@ fun SubjectWorkspaceScreen(
                             onNavigateToSourceAnchor = handleSourceAnchorNavigation,
                             classroomActions = classroomActions
                         )
-                        WorkspaceRightTab.TUTOR -> AiTutorPane(
+                        WorkspaceRightTab.TUTOR -> Column(modifier = Modifier.fillMaxSize()) {
+                            val activeSnapshot = selectedPdf?.id?.let { id ->
+                                pipelineSnapshots.firstOrNull { it.documentId == id }
+                            }
+                            DocumentPipelineStatusStrip(
+                                snapshot = activeSnapshot,
+                                isArabic = language == AppLanguage.AR
+                            )
+                            CentralAssistantSmartActionsStrip(
+                                isArabic = language == AppLanguage.AR,
+                                onOpenWhiteboard = {
+                                    onSelectStudyMode(StudyMode.WHITEBOARD)
+                                    rightTab = WorkspaceRightTab.STUDY
+                                },
+                                onOpen3DScene = {
+                                    onSelectStudyMode(StudyMode.EXPLAIN_3D)
+                                    rightTab = WorkspaceRightTab.STUDY
+                                },
+                                onOpenAutonomousTutor = {
+                                    onBuildAutonomousSyllabus()
+                                    onSelectStudyMode(StudyMode.WHITEBOARD)
+                                    rightTab = WorkspaceRightTab.STUDY
+                                },
+                                onOpenInteractiveExam = {
+                                    onSelectStudyMode(StudyMode.QUIZ)
+                                    rightTab = WorkspaceRightTab.STUDY
+                                },
+                                onOpenKnowledgeMap = {
+                                    rightTab = WorkspaceRightTab.KNOWLEDGE
+                                }
+                            )
+                            AiTutorPane(
                             strings = strings,
                             language = language,
                             teachingStyle = workspace.tutorTeachingStyle,
@@ -667,8 +701,10 @@ fun SubjectWorkspaceScreen(
                             onRenameConversation = onRenameConversation,
                             onTogglePinConversation = onTogglePinConversation,
                             onDeleteConversation = onDeleteConversation,
-                            onLoadOlderMessages = onLoadOlderMessages
+                            onLoadOlderMessages = onLoadOlderMessages,
+                            modifier = Modifier.weight(1f)
                         )
+                        }
                         WorkspaceRightTab.KNOWLEDGE -> KnowledgeBasePane(
                             strings = strings,
                             knowledgeBase = knowledgeBase,
