@@ -23,8 +23,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.OutlinedFlag
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -326,7 +326,7 @@ fun BatchedInteractiveExamScreen(
                                         onClick = { onJumpToSource(currentQ.sourceFileName, currentQ.sourcePageNumber) },
                                         modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
-                                        Icon(Icons.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
                                         Text("${currentQ.sourceFileName} • p.${currentQ.sourcePageNumber}")
                                     }

@@ -84,6 +84,15 @@ import com.example.domain.intelligence.DocumentVersionTransition
 import com.example.domain.intelligence.KnowledgeMapBuildProgress
 import com.example.domain.intelligence.QueryWorkflowIntent
 import com.example.domain.intelligence.WorkflowIntentClassifier
+import com.example.domain.assistant.CentralAssistantOrchestrator
+import com.example.domain.assistant.CentralAssistantRequest
+import com.example.domain.assistant.CentralAssistantResponse
+import com.example.domain.core.AssistantIntentKind
+import com.example.domain.exam.BatchedInteractiveExamEngine
+import com.example.domain.exam.ExamQuestionDifficulty
+import com.example.domain.exam.ExamQuestionSelectionType
+import com.example.domain.exam.InteractiveExamQuestion
+import com.example.domain.exam.InteractiveExamSession
 import com.example.domain.rag.KnowledgeSearchFilter
 import com.example.domain.rag.UnifiedKnowledgeSearchEngine
 import com.example.domain.rag.UnifiedKnowledgeSearchResult
@@ -356,7 +365,13 @@ data class WorkspaceUiState(
     val selectionAiPageNumber: Int = 1,
     val selectionAiResult: String = "",
     val isRunningSelectionAi: Boolean = false,
-    val selectionAiError: String? = null
+    val selectionAiError: String? = null,
+    val centralAssistantResponsesByMsgKey: Map<String, CentralAssistantResponse> = emptyMap(),
+    val activeBatchedExam: InteractiveExamSession? = null,
+    val isGeneratingExamBatch: Boolean = false,
+    val examBatchError: String? = null,
+    val savedBatchedExams: List<InteractiveExamSession> = emptyList(),
+    val showBatchedExamSheet: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -1704,6 +1719,367 @@ class StudyAppViewModel(
             semanticChunks = semanticChunks
         )
     }
+
+    private val _globalSearchResults = MutableStateFlow<UnifiedKnowledgeSearchResult?>(null)
+    val globalSearchResults: StateFlow<UnifiedKnowledgeSearchResult?> = _globalSearchResults.asStateFlow()
+
+    private val _isGlobalSearching = MutableStateFlow(false)
+    val isGlobalSearching: StateFlow<Boolean> = _isGlobalSearching.asStateFlow()
+
+    private var globalSearchJob: Job? = null
+
+    fun runGlobalUnifiedSearch(query: String) {
+        val clean = query.trim()
+        globalSearchJob?.cancel()
+        if (clean.length < 2) {
+            _globalSearchResults.value = null
+            _isGlobalSearching.value = false
+            return
+        }
+        globalSearchJob = viewModelScope.launch {
+            _isGlobalSearching.value = true
+            try {
+                val res = searchUnifiedKnowledge(
+                    query = clean,
+                    filter = KnowledgeSearchFilter(
+                        scope = KnowledgeQueryScope.AllSubjectsGlobal,
+                        topK = 20
+                    )
+                )
+                _globalSearchResults.value = res
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(VM_TAG, "Global unified search failed", e)
+                _globalSearchResults.value = null
+            } finally {
+                _isGlobalSearching.value = false
+            }
+        }
+    }
+
+    fun clearGlobalUnifiedSearch() {
+        globalSearchJob?.cancel()
+        _globalSearchResults.value = null
+        _isGlobalSearching.value = false
+    }
+
+    fun openSubjectAtCitation(subjectId: String, fileId: String, pageNumber: Int) {
+        openSubject(subjectId)
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(180L)
+            selectPdfFile(pdfFileId = fileId, pageNumber = pageNumber.coerceAtLeast(1), isExplicitNavigation = true)
+        }
+    }
+
+    fun saveQaAsFlashcard(question: String, answer: String, sourceLabel: String = "") {
+        val subjectId = _workspace.value.activeSubjectId ?: return
+        if (question.isBlank() || answer.isBlank()) return
+        onLocalDataMutated()
+        viewModelScope.launch {
+            val res = cloudRepo.addFlashcards(
+                subjectId = subjectId,
+                cards = listOf(Triple(question, answer, sourceLabel))
+            )
+            val isAr = preferences.value.language == AppLanguage.AR
+            _workspace.update {
+                it.copy(
+                    statusBannerMessage = if (res.isSuccess) {
+                        if (isAr) "تم حفظ البطاقة في مراجعة المادة." else "Saved as flashcard."
+                    } else {
+                        if (isAr) "تعذّر حفظ البطاقة." else "Could not save flashcard."
+                    }
+                )
+            }
+        }
+    }
+
+    /**
+     * Explicit PDF Selection Comparison workflow: routes selected text, file name, page number,
+     * and subject-scoped excerpts through CentralAssistantOrchestrator with COMPARE intent.
+     */
+    fun compareSelectedPdfSnippet(selectedText: String, fileName: String, pageNumber: Int) {
+        val clean = selectedText.trim()
+        if (clean.isEmpty()) return
+        val isAr = preferences.value.language == AppLanguage.AR
+        val prompt = if (isAr) {
+            "قارن بين المفهوم/النص المحدد من ($fileName ص.$pageNumber) والمفاهيم المقابلة أو المرتبطة به في ملفات المادة، واعرض جدول مقارنة واضح مع أوجه الشبه والاختلاف والخلاصة."
+        } else {
+            "Compare the selected concept/excerpt from ($fileName p.$pageNumber) with related concepts in this subject's materials, and present a clear comparison table with criteria, differences, and a concise summary."
+        }
+        onLocalDataMutated()
+        sendTutorQuestionInternal(
+            questionText = prompt,
+            snippetOverride = clean,
+            intentOverride = AssistantIntentKind.COMPARE,
+            selectedFileNameOverride = fileName,
+            selectedPageOverride = pageNumber
+        )
+    }
+
+    // --- BATCHED INTERACTIVE EXAM ENGINE (up to 100+ questions, resumable, crash-safe) ---
+
+    private var batchedExamJob: Job? = null
+
+    private fun examSessionsDir(): java.io.File? = appContext?.filesDir
+
+    fun openBatchedExamSheet() {
+        _workspace.update { it.copy(showBatchedExamSheet = true, examBatchError = null) }
+        refreshSavedBatchedExams()
+    }
+
+    fun closeBatchedExamSheet() {
+        _workspace.update { it.copy(showBatchedExamSheet = false) }
+    }
+
+    fun refreshSavedBatchedExams() {
+        val baseDir = examSessionsDir() ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val dir = java.io.File(baseDir, "interactive_exams")
+            val loaded = if (dir.exists()) {
+                dir.listFiles { f -> f.extension == "json" }
+                    .orEmpty()
+                    .mapNotNull { BatchedInteractiveExamEngine.loadSessionFromFile(it) }
+                    .sortedByDescending { it.updatedAtMillis }
+                    .take(12)
+            } else emptyList()
+            _workspace.update { it.copy(savedBatchedExams = loaded) }
+        }
+    }
+
+    private fun persistBatchedExamAsync(session: InteractiveExamSession) {
+        val baseDir = examSessionsDir() ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { BatchedInteractiveExamEngine.saveSessionToFile(baseDir, session) }
+        }
+    }
+
+    fun startBatchedInteractiveExam(
+        subjectId: String,
+        requestedCount: Int = 20,
+        scopeFileId: String? = null,
+        title: String = "",
+        weakTopicsOnly: List<String> = emptyList()
+    ) {
+        val subject = currentSubjectsList().firstOrNull { it.id == subjectId } ?: return
+        batchedExamJob?.cancel()
+        viewModelScope.launch {
+            val isAr = preferences.value.language == AppLanguage.AR
+            val allChunks = withContext(Dispatchers.IO) {
+                localDao.getActiveChunksForSubject(subjectId)
+                    .filter { scopeFileId.isNullOrBlank() || it.pdfFileId == scopeFileId }
+            }
+            val topics = if (weakTopicsOnly.isNotEmpty()) {
+                weakTopicsOnly
+            } else {
+                val intelTopics = docIntelligenceDao?.let { dao ->
+                    withContext(Dispatchers.IO) {
+                        if (!scopeFileId.isNullOrBlank()) dao.getTopicsForDocument(scopeFileId)
+                        else emptyList()
+                    }
+                }.orEmpty().map { it.title }
+                intelTopics.ifEmpty { listOf(subject.title) }
+            }
+            val blueprint = BatchedInteractiveExamEngine.buildBlueprint(
+                subjectId = subjectId,
+                scopeFileId = scopeFileId,
+                title = title.ifBlank {
+                    if (isAr) "امتحان ${subject.title} (${requestedCount.coerceIn(1, BatchedInteractiveExamEngine.MAX_QUESTIONS)} سؤال)"
+                    else "${subject.title} Exam (${requestedCount.coerceIn(1, BatchedInteractiveExamEngine.MAX_QUESTIONS)} Q)"
+                },
+                requestedQuestions = requestedCount,
+                topicTitles = topics,
+                availableEvidenceChunkCount = allChunks.size,
+                batchSize = BatchedInteractiveExamEngine.DEFAULT_BATCH_SIZE
+            )
+            val initialSession = InteractiveExamSession(blueprint = blueprint)
+            _workspace.update {
+                it.copy(
+                    activeBatchedExam = initialSession,
+                    showBatchedExamSheet = true,
+                    examBatchError = null
+                )
+            }
+            persistBatchedExamAsync(initialSession)
+            generateNextExamBatch(weakTopicsFocus = weakTopicsOnly)
+        }
+    }
+
+    fun generateNextExamBatch(weakTopicsFocus: List<String> = emptyList()) {
+        val session = _workspace.value.activeBatchedExam ?: return
+        if (_workspace.value.isGeneratingExamBatch) return
+        val nextRange = BatchedInteractiveExamEngine.nextBatchRange(session) ?: return
+        val subject = currentSubjectsList().firstOrNull { it.id == session.blueprint.subjectId } ?: return
+        val isAr = preferences.value.language == AppLanguage.AR
+
+        if (!networkMonitor.isCurrentlyOnline()) {
+            _workspace.update {
+                it.copy(
+                    isGeneratingExamBatch = false,
+                    examBatchError = if (isAr) "لا يوجد اتصال بالإنترنت لتوليد دفعة الأسئلة التالية. تم حفظ تقدمك."
+                    else "No internet connection to generate the next batch. Your progress is saved."
+                )
+            }
+            return
+        }
+
+        batchedExamJob?.cancel()
+        batchedExamJob = viewModelScope.launch {
+            _workspace.update { it.copy(isGeneratingExamBatch = true, examBatchError = null) }
+            try {
+                val batchSizeNeeded = (nextRange.last - nextRange.first + 1).coerceIn(4, 15)
+                val allChunks = withContext(Dispatchers.IO) {
+                    localDao.getActiveChunksForSubject(session.blueprint.subjectId)
+                        .filter { session.blueprint.scopeFileId.isNullOrBlank() || it.pdfFileId == session.blueprint.scopeFileId }
+                }
+                if (allChunks.isEmpty()) {
+                    throw IllegalStateException(
+                        if (isAr) "لا توجد مقاطع مفهرسة كافية لتوليد أسئلة مسندة. ارفع ملفات المادة أولاً."
+                        else "No indexed study chunks available yet to generate grounded questions."
+                    )
+                }
+                // Rotate chunk window deterministically per batch for broader topic coverage & fewer duplicates
+                val batchIndex = (nextRange.first - 1) / session.blueprint.batchSize.coerceAtLeast(1)
+                val windowSize = 18.coerceAtMost(allChunks.size)
+                val startOffset = (batchIndex * windowSize) % allChunks.size
+                val rotatedChunks = (0 until windowSize).map { i -> allChunks[(startOffset + i) % allChunks.size] }
+                val difficulty = when (batchIndex % 3) {
+                    0 -> ExamDifficulty.MEDIUM
+                    1 -> ExamDifficulty.EASY
+                    else -> ExamDifficulty.HARD
+                }
+                val generated = aiService.generateQuiz(
+                    subjectTitle = subject.title,
+                    pdfSources = emptyList(),
+                    pageSnapshots = emptyList(),
+                    chunks = rotatedChunks,
+                    questionCount = batchSizeNeeded,
+                    language = preferences.value.language,
+                    selectedModel = preferences.value.selectedModel,
+                    difficulty = difficulty,
+                    weakTopicsFocus = weakTopicsFocus
+                )
+                val mappedQuestions = generated.questions.mapIndexedNotNull { idx, q ->
+                    val options = when (q.type) {
+                        QuizQuestionType.TRUE_FALSE -> q.options.ifEmpty {
+                            if (isAr) listOf("صحيح", "خطأ") else listOf("True", "False")
+                        }
+                        QuizQuestionType.MCQ -> q.options
+                        else -> return@mapIndexedNotNull null
+                    }
+                    val correctIdx = options.indexOfFirst { it.trim().equals(q.correctAnswer.trim(), ignoreCase = true) }
+                        .takeIf { it >= 0 } ?: 0
+                    if (options.size < 2 || q.question.isBlank()) null
+                    else InteractiveExamQuestion(
+                        id = "bq_${session.blueprint.examId}_${nextRange.first + idx}_${java.util.UUID.randomUUID().toString().take(6)}",
+                        index = nextRange.first + idx,
+                        topicTitle = q.topicTag.ifBlank { subject.title },
+                        questionText = q.question.trim(),
+                        options = options,
+                        correctOptionIndices = setOf(correctIdx),
+                        explanation = q.explanation.trim(),
+                        sourceFileName = q.fileName.trim(),
+                        sourcePageNumber = q.pageNumber.takeIf { it > 0 },
+                        selectionType = ExamQuestionSelectionType.SINGLE_CHOICE,
+                        difficulty = when (difficulty) {
+                            ExamDifficulty.EASY -> ExamQuestionDifficulty.EASY
+                            ExamDifficulty.MEDIUM -> ExamQuestionDifficulty.MEDIUM
+                            ExamDifficulty.HARD -> ExamQuestionDifficulty.HARD
+                        }
+                    )
+                }
+
+                val currentLatest = _workspace.value.activeBatchedExam ?: return@launch
+                val updated = BatchedInteractiveExamEngine.appendBatch(currentLatest, mappedQuestions)
+                val addedCount = updated.questions.size - currentLatest.questions.size
+                _workspace.update {
+                    it.copy(
+                        activeBatchedExam = updated,
+                        isGeneratingExamBatch = false,
+                        examBatchError = if (addedCount == 0) {
+                            if (isAr) "لم تتوفر أسئلة جديدة غير مكررة في هذه الدفعة. يمكنك حل الأسئلة المتاحة الآن."
+                            else "No new unique questions were returned in this batch. You can proceed with the available questions."
+                        } else null
+                    )
+                }
+                persistBatchedExamAsync(updated)
+                refreshSavedBatchedExams()
+            } catch (e: CancellationException) {
+                _workspace.update { it.copy(isGeneratingExamBatch = false) }
+                throw e
+            } catch (e: Exception) {
+                Log.e(VM_TAG, "Batched exam generation failed", e)
+                _workspace.update {
+                    it.copy(
+                        isGeneratingExamBatch = false,
+                        examBatchError = formatDetailedError(
+                            e,
+                            fallbackAr = "تعذّر توليد دفعة الأسئلة التالية. تقدمك محفوظ ويمكنك الاستئناف.",
+                            fallbackEn = "Could not generate the next question batch. Your progress is saved."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectBatchedExamAnswer(questionIndex: Int, selectedIndices: Set<Int>) {
+        val current = _workspace.value.activeBatchedExam ?: return
+        val updated = BatchedInteractiveExamEngine.recordAnswer(current, questionIndex, selectedIndices)
+        _workspace.update { it.copy(activeBatchedExam = updated) }
+        persistBatchedExamAsync(updated)
+    }
+
+    fun toggleBatchedExamFlag(questionIndex: Int) {
+        val current = _workspace.value.activeBatchedExam ?: return
+        val updated = BatchedInteractiveExamEngine.toggleFlag(current, questionIndex)
+        _workspace.update { it.copy(activeBatchedExam = updated) }
+        persistBatchedExamAsync(updated)
+    }
+
+    fun navigateBatchedExamIndex(index: Int) {
+        val current = _workspace.value.activeBatchedExam ?: return
+        val clamped = index.coerceIn(0, (current.questions.size - 1).coerceAtLeast(0))
+        val updated = current.copy(currentIndex = clamped, updatedAtMillis = System.currentTimeMillis())
+        _workspace.update { it.copy(activeBatchedExam = updated) }
+        persistBatchedExamAsync(updated)
+    }
+
+    fun submitBatchedExam() {
+        val current = _workspace.value.activeBatchedExam ?: return
+        val graded = BatchedInteractiveExamEngine.submitAndGrade(current)
+        _workspace.update { it.copy(activeBatchedExam = graded) }
+        persistBatchedExamAsync(graded)
+        refreshSavedBatchedExams()
+        onLocalDataMutated()
+    }
+
+    fun retestWeakBatchedExamTopics() {
+        val current = _workspace.value.activeBatchedExam ?: return
+        val weakTopics = current.weakTopicWrongCounts.entries
+            .sortedByDescending { it.value }
+            .map { it.key }
+        if (weakTopics.isEmpty()) return
+        startBatchedInteractiveExam(
+            subjectId = current.blueprint.subjectId,
+            requestedCount = (weakTopics.size * 5).coerceIn(10, 30),
+            scopeFileId = current.blueprint.scopeFileId,
+            title = if (preferences.value.language == AppLanguage.AR) "إعادة اختبار نقاط الضعف" else "Weak Topics Retest",
+            weakTopicsOnly = weakTopics
+        )
+    }
+
+    fun resumeSavedBatchedExam(examId: String) {
+        val match = _workspace.value.savedBatchedExams.firstOrNull { it.blueprint.examId == examId } ?: return
+        _workspace.update {
+            it.copy(
+                activeBatchedExam = match,
+                showBatchedExamSheet = true,
+                examBatchError = null
+            )
+        }
+    }
+
 
     /**
      * Live stream of truthful 8-state [DocumentPipelineSnapshot] diagnostics for every active
@@ -4490,7 +4866,10 @@ class StudyAppViewModel(
     private fun sendTutorQuestionInternal(
         questionText: String,
         snippetOverride: String? = null,
-        skipPersistingUserMessage: Boolean = false
+        skipPersistingUserMessage: Boolean = false,
+        intentOverride: AssistantIntentKind? = null,
+        selectedFileNameOverride: String? = null,
+        selectedPageOverride: Int? = null
     ) {
         val cleanQuestion = questionText.trim()
         val subjectId = _workspace.value.activeSubjectId ?: return
@@ -4721,9 +5100,48 @@ class StudyAppViewModel(
                     language = preferences.value.language
                 )
                 val useSessionContext = globalAiMem.sessionContextEnabled
+                val unifiedScope = if (!scopeId.isNullOrBlank()) {
+                    KnowledgeQueryScope.SpecificFile(subjectId = subjectId, fileId = scopeId)
+                } else {
+                    KnowledgeQueryScope.SubjectOnly(subjectId = subjectId)
+                }
+                val unifiedSearchResult = runCatching {
+                    searchUnifiedKnowledge(
+                        query = queryForRag,
+                        filter = KnowledgeSearchFilter(scope = unifiedScope, topK = 8)
+                    )
+                }.getOrNull() ?: UnifiedKnowledgeSearchResult(
+                    query = queryForRag,
+                    scope = unifiedScope,
+                    items = emptyList(),
+                    distinctSubjectIds = emptySet(),
+                    distinctFileIds = emptySet(),
+                    analyzedQuery = analyzedQuery
+                )
+                val assistantIntent = intentOverride ?: CentralAssistantOrchestrator.classifyIntent(
+                    query = cleanQuestion,
+                    hasSelectedText = !snippet.isNullOrBlank()
+                )
+                val assistantSufficiency = CentralAssistantOrchestrator.evaluateEvidenceSufficiency(unifiedSearchResult)
+                val assistantRequest = CentralAssistantRequest(
+                    query = cleanQuestion,
+                    scope = unifiedScope,
+                    subjectTitle = subject.title,
+                    language = preferences.value.language,
+                    allowGeneralKnowledge = true,
+                    selectedText = snippet.orEmpty(),
+                    selectedPageNumber = selectedPageOverride ?: _workspace.value.currentPageNumber
+                )
+                val groundedOrchestratorDirectives = CentralAssistantOrchestrator.buildGroundedPrompt(
+                    request = assistantRequest,
+                    intent = assistantIntent,
+                    sufficiency = assistantSufficiency,
+                    searchResult = unifiedSearchResult
+                )
                 val combinedSubjectMemory = buildString {
                     if (contextBundle.targetedMemoryBlock.isNotBlank()) appendLine(contextBundle.targetedMemoryBlock)
                     if (intelligenceContextBonus.isNotBlank()) appendLine(intelligenceContextBonus)
+                    appendLine(groundedOrchestratorDirectives)
                 }.trim()
 
                 val requestedModelId = preferences.value.selectedModel.modelId
@@ -4792,6 +5210,33 @@ class StudyAppViewModel(
                 )
                 val executedModelId = aiUsageStats.value.lastModelId.ifBlank { requestedModelId }
 
+                val verifiedCitations = verifiedAnchors.mapIndexed { idx, anchor ->
+                    val matchedHit = unifiedSearchResult.items.firstOrNull {
+                        it.fileName.equals(anchor.documentName, ignoreCase = true) && it.pageNumber == anchor.pageNumber
+                    } ?: unifiedSearchResult.items.getOrNull(idx)
+                    com.example.domain.assistant.CentralAssistantSourceCitation(
+                        subjectId = subjectId,
+                        subjectTitle = subject.title,
+                        fileId = matchedHit?.fileId ?: allFilesForAnchors.firstOrNull { it.displayName == anchor.documentName }?.id.orEmpty(),
+                        fileName = anchor.documentName,
+                        pageNumber = anchor.pageNumber,
+                        sectionTitle = matchedHit?.sectionTitle.orEmpty(),
+                        versionFingerprint = matchedHit?.versionFingerprint.orEmpty(),
+                        snippet = matchedHit?.snippet.orEmpty()
+                    )
+                }.ifEmpty {
+                    CentralAssistantOrchestrator.buildCitations(unifiedSearchResult, maxCitations = 6)
+                }
+                val structuredResponse = CentralAssistantOrchestrator.buildStructuredResponse(
+                    id = "resp_${System.currentTimeMillis()}",
+                    request = assistantRequest,
+                    intent = assistantIntent,
+                    sufficiency = assistantSufficiency,
+                    citations = verifiedCitations,
+                    generatedMarkdown = fullReply
+                )
+                val msgKey = fullReply.trim().take(120)
+
                 cloudRepo.addChatMessage(
                     subjectId = subjectId,
                     senderRole = "TUTOR",
@@ -4807,7 +5252,11 @@ class StudyAppViewModel(
                 recordStudyProgress(subject, "TUTOR", cleanQuestion.take(80))
 
                 _workspace.update {
-                    it.copy(isTutorResponding = false, streamingTutorReply = null)
+                    it.copy(
+                        isTutorResponding = false,
+                        streamingTutorReply = null,
+                        centralAssistantResponsesByMsgKey = it.centralAssistantResponsesByMsgKey + (msgKey to structuredResponse)
+                    )
                 }
             } catch (e: IncompleteStreamException) {
                 Log.w(VM_TAG, "AI Tutor stream interrupted before completion (${e.reason})", e)
@@ -8212,7 +8661,7 @@ class StudyAppViewModel(
 
                 val activeMap = docIntelligenceDao?.getKnowledgeMapForDocument(targetFile.id)
                 val allTopics = if (activeMap != null) {
-                    docIntelligenceDao?.getTopicsForMap(activeMap.mapId).orEmpty()
+                    docIntelligenceDao.getTopicsForMap(activeMap.mapId)
                 } else {
                     docIntelligenceDao?.getTopicsForDocument(targetFile.id).orEmpty()
                 }
@@ -8297,7 +8746,7 @@ class StudyAppViewModel(
                 val filePages = localDao.getPagesForSubject(subjectId).filter { it.pdfFileId == targetFile.id }
                 val activeMap = docIntelligenceDao?.getKnowledgeMapForDocument(targetFile.id)
                 val allTopics = if (activeMap != null) {
-                    docIntelligenceDao?.getTopicsForMap(activeMap.mapId).orEmpty()
+                    docIntelligenceDao.getTopicsForMap(activeMap.mapId)
                 } else {
                     docIntelligenceDao?.getTopicsForDocument(targetFile.id).orEmpty()
                 }

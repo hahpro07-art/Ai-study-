@@ -24,8 +24,8 @@ import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FactCheck
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Functions
-import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.TableChart
@@ -232,7 +232,7 @@ fun CentralAssistantDynamicOutputCard(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Rounded.MenuBook,
+                                        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp)
                                     )
@@ -258,7 +258,7 @@ fun CentralAssistantDynamicOutputCard(
                             AssistantSmartActionKind.OPEN_3D_SCENE -> Icons.Rounded.ViewInAr
                             AssistantSmartActionKind.OPEN_AUTONOMOUS_TUTOR -> Icons.Rounded.Psychology
                             AssistantSmartActionKind.START_INTERACTIVE_EXAM -> Icons.Rounded.Quiz
-                            AssistantSmartActionKind.OPEN_SOURCE_PAGE -> Icons.Rounded.MenuBook
+                            AssistantSmartActionKind.OPEN_SOURCE_PAGE -> Icons.AutoMirrored.Rounded.MenuBook
                             AssistantSmartActionKind.SAVE_AS_FLASHCARD -> Icons.Rounded.BookmarkAdd
                         }
                         AssistChip(

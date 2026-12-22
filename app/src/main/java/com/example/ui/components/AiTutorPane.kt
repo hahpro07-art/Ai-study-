@@ -80,6 +80,9 @@ import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfPageEntity
 import com.example.data.local.TutorConversation
 import com.example.data.remote.TutorChatMessage
+import com.example.domain.assistant.AssistantSmartActionKind
+import com.example.domain.assistant.CentralAssistantResponse
+import com.example.domain.assistant.StructuredQaItem
 import com.example.domain.pdf.PdfSourceNavigator
 import com.example.domain.rag.PdfSourceAnchor
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -141,6 +144,9 @@ fun AiTutorPane(
     onTogglePinConversation: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteConversation: (String) -> Unit = {},
     onLoadOlderMessages: () -> Unit = {},
+    structuredResponsesByMsgKey: Map<String, CentralAssistantResponse> = emptyMap(),
+    onSaveQaAsFlashcard: (StructuredQaItem) -> Unit = {},
+    onSmartAction: (AssistantSmartActionKind, CentralAssistantResponse) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf("") }
@@ -594,14 +600,31 @@ fun AiTutorPane(
             }
 
             items(visibleMessages, key = { it.id.ifBlank { "${it.createdAt}_${it.content.hashCode()}" } }) { msg ->
-                TutorMessageBubble(
-                    message = msg,
-                    language = language,
-                    pdfFiles = pdfFiles,
-                    pdfPages = pdfPages,
-                    pdfChunks = pdfChunks,
-                    onNavigateToSourceAnchor = effectiveNavigateToAnchor
-                )
+                val structured = if (msg.senderRole == "TUTOR") {
+                    structuredResponsesByMsgKey[msg.content.trim().take(120)]
+                } else null
+                if (structured != null) {
+                    CentralAssistantDynamicOutputCard(
+                        response = structured,
+                        isArabic = isAr,
+                        onJumpToCitation = { cite ->
+                            effectiveNavigateToAnchor(
+                                PdfSourceAnchor(documentName = cite.fileName, pageNumber = cite.pageNumber)
+                            )
+                        },
+                        onSaveQaAsFlashcard = onSaveQaAsFlashcard,
+                        onSmartAction = onSmartAction
+                    )
+                } else {
+                    TutorMessageBubble(
+                        message = msg,
+                        language = language,
+                        pdfFiles = pdfFiles,
+                        pdfPages = pdfPages,
+                        pdfChunks = pdfChunks,
+                        onNavigateToSourceAnchor = effectiveNavigateToAnchor
+                    )
+                }
             }
 
             // Lightweight single-shot progress card while Gemini generates the complete answer in background

@@ -354,4 +354,208 @@ object CentralAssistantOrchestrator {
         appendLine("\nUSER_REQUEST:")
         appendLine(request.query.trim())
     }
+
+    /**
+     * Parses a real Markdown comparison table (`| col1 | col2 |` + separator row + data rows)
+     * into a [StructuredComparisonTable] so comparison requests render actual structured tables.
+     */
+    fun parseComparisonTableFromMarkdown(
+        markdown: String,
+        fallbackTitle: String
+    ): StructuredComparisonTable? {
+        val lines = markdown.lines().map { it.trim() }
+        val tableStart = lines.indexOfFirst { line ->
+            line.startsWith("|") && line.endsWith("|") && line.count { it == '|' } >= 3
+        }
+        if (tableStart < 0 || tableStart + 2 >= lines.size) return null
+        val sepLine = lines[tableStart + 1]
+        if (!sepLine.contains("---")) return null
+
+        fun splitRow(raw: String): List<String> =
+            raw.trim().removePrefix("|").removeSuffix("|").split("|").map { it.trim() }
+
+        val headers = splitRow(lines[tableStart]).filter { it.isNotBlank() }
+        if (headers.size < 2) return null
+
+        val rows = mutableListOf<List<String>>()
+        var i = tableStart + 2
+        while (i < lines.size) {
+            val l = lines[i]
+            if (!l.startsWith("|") || !l.endsWith("|")) break
+            val cells = splitRow(l)
+            if (cells.any { it.isNotBlank() }) {
+                rows += headers.indices.map { col -> cells.getOrNull(col).orEmpty() }
+            }
+            i++
+        }
+        if (rows.isEmpty()) return null
+
+        val afterTable = lines.drop(i).joinToString(" ").trim().take(280)
+        return StructuredComparisonTable(
+            title = fallbackTitle.ifBlank { "Comparison" },
+            headers = headers,
+            rows = rows,
+            summary = afterTable
+        )
+    }
+
+    /**
+     * Extracts structured mathematical equations (block `$$...$$`, inline labeled formulas, or `LHS = RHS` lines)
+     * when the user asks for equations/formulas/laws.
+     */
+    fun parseEquationsFromMarkdown(
+        markdown: String,
+        citations: List<CentralAssistantSourceCitation>
+    ): List<StructuredEquationItem> {
+        val primaryCite = citations.firstOrNull()
+        val items = mutableListOf<StructuredEquationItem>()
+        val blockRegex = Regex("""\$\$(.+?)\$\$""", RegexOption.DOT_MATCHES_ALL)
+        blockRegex.findAll(markdown).forEachIndexed { idx, match ->
+            val formula = match.groupValues[1].trim()
+            if (formula.isNotBlank() && formula.length <= 240) {
+                items += StructuredEquationItem(
+                    title = "Equation ${idx + 1}",
+                    formula = formula,
+                    symbolsExplanation = "",
+                    sourcePage = primaryCite?.pageNumber,
+                    sourceFileName = primaryCite?.fileName.orEmpty()
+                )
+            }
+        }
+        if (items.isEmpty()) {
+            val eqLineRegex = Regex("""^[-*\d.)\s]*([^=\n]{1,36}=\s*[^=\n]{2,120})$""")
+            markdown.lines().forEach { rawLine ->
+                if (items.size >= 8) return@forEach
+                val cleaned = rawLine.trim().removeSurrounding("`")
+                val m = eqLineRegex.matchEntire(cleaned) ?: return@forEach
+                val candidate = m.groupValues[1].trim()
+                if (candidate.any { it.isDigit() || it in "+-*/^√∑∫()" }) {
+                    items += StructuredEquationItem(
+                        title = "Equation ${items.size + 1}",
+                        formula = candidate,
+                        symbolsExplanation = "",
+                        sourcePage = primaryCite?.pageNumber,
+                        sourceFileName = primaryCite?.fileName.orEmpty()
+                    )
+                }
+            }
+        }
+        return items.take(8)
+    }
+
+    /**
+     * Extracts Q&A pairs from generated text for interactive expand/collapse and Save-as-Flashcard actions.
+     */
+    fun parseQaFromMarkdown(
+        markdown: String,
+        citations: List<CentralAssistantSourceCitation>
+    ): List<StructuredQaItem> {
+        val primaryCite = citations.firstOrNull()
+        val pairs = mutableListOf<StructuredQaItem>()
+        val lines = markdown.lines()
+        var currentQ = ""
+        val currentA = StringBuilder()
+
+        fun flushPair() {
+            if (currentQ.isNotBlank() && currentA.isNotBlank()) {
+                pairs += StructuredQaItem(
+                    question = currentQ.trim(),
+                    answer = currentA.toString().trim(),
+                    sourcePage = primaryCite?.pageNumber,
+                    sourceFileName = primaryCite?.fileName.orEmpty()
+                )
+            }
+            currentQ = ""
+            currentA.clear()
+        }
+
+        val qPrefix = Regex("""^(?:\*{0,2})(?:س|سؤال|Q\d*|Question\s*\d*)[:.)\-]\s*(.+)$""", RegexOption.IGNORE_CASE)
+        val aPrefix = Regex("""^(?:\*{0,2})(?:ج|إجابة|جواب|A\d*|Answer\s*\d*)[:.)\-]\s*(.+)$""", RegexOption.IGNORE_CASE)
+
+        for (raw in lines) {
+            val line = raw.trim().replace("**", "")
+            val qm = qPrefix.matchEntire(line)
+            val am = aPrefix.matchEntire(line)
+            when {
+                qm != null -> {
+                    flushPair()
+                    currentQ = qm.groupValues[1]
+                }
+                am != null && currentQ.isNotBlank() -> {
+                    if (currentA.isNotEmpty()) currentA.append('\n')
+                    currentA.append(am.groupValues[1])
+                }
+                currentQ.isNotBlank() && currentA.isNotEmpty() && line.isNotBlank() -> {
+                    currentA.append(' ').append(line)
+                }
+            }
+        }
+        flushPair()
+        return pairs.take(10)
+    }
+
+    /**
+     * Assembles a complete [CentralAssistantResponse] from live retrieval + AI output,
+     * applying strict provenance, conflict disclosure, structured extraction, and smart actions.
+     */
+    fun buildStructuredResponse(
+        id: String,
+        request: CentralAssistantRequest,
+        intent: AssistantIntentKind,
+        sufficiency: EvidenceSufficiencyAssessment,
+        citations: List<CentralAssistantSourceCitation>,
+        generatedMarkdown: String
+    ): CentralAssistantResponse {
+        val isAr = request.language == AppLanguage.AR
+        val hasConflict = detectPotentialConflict(citations.map { it.snippet }, generatedMarkdown)
+        val usedGeneral = !sufficiency.isSufficient ||
+            generatedMarkdown.contains("معرفة عامة", ignoreCase = true) ||
+            generatedMarkdown.contains("external knowledge", ignoreCase = true) ||
+            generatedMarkdown.contains("general knowledge", ignoreCase = true)
+        val provenance = resolveProvenance(
+            sufficiency = sufficiency,
+            usedGeneralKnowledge = usedGeneral,
+            hasConflict = hasConflict
+        )
+        val table = if (intent == AssistantIntentKind.COMPARE || generatedMarkdown.contains("|---")) {
+            parseComparisonTableFromMarkdown(
+                markdown = generatedMarkdown,
+                fallbackTitle = if (isAr) "جدول المقارنة" else "Comparison Table"
+            )
+        } else null
+        val equations = if (intent == AssistantIntentKind.EQUATIONS) {
+            parseEquationsFromMarkdown(generatedMarkdown, citations)
+        } else emptyList()
+        val qaItems = if (intent == AssistantIntentKind.QA) {
+            parseQaFromMarkdown(generatedMarkdown, citations)
+        } else emptyList()
+        val requestedExamCount = if (intent == AssistantIntentKind.EXAM) {
+            extractRequestedExamQuestionCount(request.query)
+        } else null
+        val conflictNote = if (hasConflict) {
+            if (isAr) {
+                "تم رصد اختلاف أو تعارض محتمل بين النص الوارد في الملفات والمعرفة العامة. يرجى مراجعة الاستشهادات أدناه."
+            } else {
+                "A potential discrepancy was detected between your source files and general knowledge. Please verify using the citations below."
+            }
+        } else ""
+
+        val title = request.query.trim().take(72).ifBlank { intent.label(isAr) }
+        return CentralAssistantResponse(
+            id = id,
+            query = request.query,
+            intent = intent,
+            provenance = provenance,
+            sufficiency = sufficiency.copy(hasConflictSignal = hasConflict),
+            title = title,
+            bodyMarkdown = generatedMarkdown,
+            comparisonTable = table,
+            equations = equations,
+            qaItems = qaItems,
+            citations = citations,
+            conflictNote = conflictNote,
+            smartActions = suggestSmartActions(intent = intent, hasDocumentCitations = citations.isNotEmpty()),
+            requestedExamQuestionCount = requestedExamCount
+        )
+    }
 }

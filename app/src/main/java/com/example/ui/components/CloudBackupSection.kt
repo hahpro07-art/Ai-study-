@@ -1068,6 +1068,96 @@ private fun formatBytesHuman(bytes: Long): String = when {
     else -> "$bytes B"
 }
 
+internal data class BackupExecutiveStatus(
+    val labelAr: String,
+    val labelEn: String,
+    val isPositive: Boolean,
+    val detailNoteAr: String = "",
+    val detailNoteEn: String = ""
+)
+
+internal fun resolveBackupExecutiveStatus(state: CloudBackupUiState): BackupExecutiveStatus {
+    val activeProgress = state.progress.state in setOf(
+        BackupState.PREPARING,
+        BackupState.COLLECTING,
+        BackupState.COMPRESSING,
+        BackupState.UPLOADING,
+        BackupState.VERIFYING,
+        BackupState.RESTORING
+    )
+    val providerConnected = when (state.primaryProvider) {
+        com.example.data.backup.CloudBackupProviderType.GOOGLE_DRIVE -> state.googleDriveConnected
+        com.example.data.backup.CloudBackupProviderType.ONEDRIVE -> state.oneDriveConnected
+    }
+    val hasError = state.lastBackupError.isNotBlank() ||
+        state.progress.state == BackupState.ERROR ||
+        state.lastBackupStatus.equals("ERROR", ignoreCase = true) ||
+        state.lastBackupStatus.equals("FAILED", ignoreCase = true)
+    val hasVerifiedSuccess = state.lastBackupAtMillis > 0L &&
+        state.lastBackupStatus.equals("SUCCESS", ignoreCase = true)
+
+    return when {
+        activeProgress -> BackupExecutiveStatus(
+            labelAr = if (state.progress.state == BackupState.RESTORING) "جارٍ الاستعادة..." else "جارٍ المزامنة...",
+            labelEn = if (state.progress.state == BackupState.RESTORING) "Restoring..." else "Syncing...",
+            isPositive = false
+        )
+        hasError -> BackupExecutiveStatus(
+            labelAr = "فشلت آخر نسخة",
+            labelEn = "Last Backup Failed",
+            isPositive = false,
+            detailNoteAr = state.lastBackupError,
+            detailNoteEn = state.lastBackupError
+        )
+        !state.isSignedIn -> BackupExecutiveStatus(
+            labelAr = "غير مسجّل الدخول",
+            labelEn = "Not Signed In",
+            isPositive = false,
+            detailNoteAr = "سجّل الدخول بحساب Google لتفعيل النسخ السحابي والتحقق من الحالة.",
+            detailNoteEn = "Sign in with Google to enable cloud backup and verify sync status."
+        )
+        state.googleDriveNeedsReauth && state.primaryProvider == com.example.data.backup.CloudBackupProviderType.GOOGLE_DRIVE ->
+            BackupExecutiveStatus(
+                labelAr = "يتطلب إعادة ربط",
+                labelEn = "Reconnect Required",
+                isPositive = false,
+                detailNoteAr = "انتهت صلاحية ربط Google Drive. أعد الربط لاستئناف النسخ التلقائي.",
+                detailNoteEn = "Google Drive authorization expired. Reconnect to resume backups."
+            )
+        !providerConnected -> BackupExecutiveStatus(
+            labelAr = "المزوّد غير متصل",
+            labelEn = "Provider Disconnected",
+            isPositive = false,
+            detailNoteAr = "اربط حساب التخزين السحابي أولاً لتأمين بياناتك.",
+            detailNoteEn = "Connect a cloud storage provider first to back up your data."
+        )
+        state.hasPendingLocalChanges -> BackupExecutiveStatus(
+            labelAr = "تغييرات بانتظار النسخ",
+            labelEn = "Pending Changes",
+            isPositive = false,
+            detailNoteAr = "أُجريت تعديلات محلية بعد آخر نسخة احتياطية ناجحة.",
+            detailNoteEn = "Local changes were made after your last successful backup."
+        )
+        hasVerifiedSuccess -> BackupExecutiveStatus(
+            labelAr = "محدّثة وسليمة",
+            labelEn = "Up to Date",
+            isPositive = true
+        )
+        state.lastBackupAtMillis > 0L -> BackupExecutiveStatus(
+            labelAr = "تحتاج إلى تحقق",
+            labelEn = "Verification Needed",
+            isPositive = false,
+            detailNoteAr = "يوجد سجل نسخة سابقة لكن حالتها غير مؤكدة. نفّذ نسخة يدوية للتأكد.",
+            detailNoteEn = "A previous backup timestamp exists, but its status is unverified."
+        )
+        else -> BackupExecutiveStatus(
+            labelAr = "لم تُنشأ نسخة بعد",
+            labelEn = "No Backup Yet",
+            isPositive = false
+        )
+    }
+}
+
 @Composable
 private fun BackupExecutiveSummaryCard(
     backupUiState: CloudBackupUiState,
@@ -1078,13 +1168,11 @@ private fun BackupExecutiveSummaryCard(
         com.example.data.backup.CloudBackupProviderType.ONEDRIVE -> "OneDrive"
     }
     val hasBackup = backupUiState.lastBackupAtMillis > 0L
-    val hasError = backupUiState.lastBackupError.isNotBlank()
-    val statusText = when {
-        hasError -> if (isAr) "تحذير في آخر نسخة" else "Warning on Last Backup"
-        backupUiState.lastBackupStatus.equals("SUCCESS", ignoreCase = true) || hasBackup ->
-            if (isAr) "محدّثة وسليمة" else "Up to Date"
-        else -> if (isAr) "لم تُنشأ نسخة بعد" else "No Backup Yet"
-    }
+    val execStatus = remember(backupUiState) { resolveBackupExecutiveStatus(backupUiState) }
+    val statusText = if (isAr) execStatus.labelAr else execStatus.labelEn
+    val detailNote = if (isAr) execStatus.detailNoteAr else execStatus.detailNoteEn
+    val hasError = backupUiState.lastBackupError.isNotBlank() ||
+        backupUiState.progress.state == BackupState.ERROR
 
     Card(
         shape = RoundedCornerShape(ScholarRadius.lg),
@@ -1108,7 +1196,7 @@ private fun BackupExecutiveSummaryCard(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
-                StatusBadgePill(label = statusText, isPositive = hasBackup && !hasError)
+                StatusBadgePill(label = statusText, isPositive = execStatus.isPositive)
             }
             Text(
                 text = buildString {
@@ -1138,11 +1226,11 @@ private fun BackupExecutiveSummaryCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (hasError) {
+            if (detailNote.isNotBlank()) {
                 Text(
-                    text = backupUiState.lastBackupError,
+                    text = detailNote,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
+                    color = if (hasError) MaterialTheme.colorScheme.error else MaterialTheme.scholarColors.warning
                 )
             }
         }

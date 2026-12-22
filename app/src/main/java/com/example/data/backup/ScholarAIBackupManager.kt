@@ -65,6 +65,7 @@ class ScholarAIBackupManager private constructor(
     private val liveLoadingHistory = MutableStateFlow(false)
     private val liveNeedsDriveReauth = MutableStateFlow(false)
     private val liveAccountSwitchNotice = MutableStateFlow<AccountSwitchNotice?>(null)
+    private val livePendingLocalChanges = MutableStateFlow(false)
 
     private data class LiveOverlayState(
         val user: FirebaseUser?,
@@ -72,7 +73,8 @@ class ScholarAIBackupManager private constructor(
         val snapshots: List<BackupSnapshotEntry>,
         val isLoadingHistory: Boolean,
         val needsDriveReauth: Boolean,
-        val accountSwitchNotice: AccountSwitchNotice?
+        val accountSwitchNotice: AccountSwitchNotice?,
+        val hasPendingLocalChanges: Boolean
     )
 
     private val overlayFlow = combine(
@@ -82,9 +84,11 @@ class ScholarAIBackupManager private constructor(
         liveLoadingHistory,
         liveNeedsDriveReauth
     ) { user, prog, snaps, loading, reauth ->
-        LiveOverlayState(user, prog, snaps, loading, reauth, null)
+        LiveOverlayState(user, prog, snaps, loading, reauth, null, false)
     }.combine(liveAccountSwitchNotice) { base, switchNotice ->
         base.copy(accountSwitchNotice = switchNotice)
+    }.combine(livePendingLocalChanges) { base, dirty ->
+        base.copy(hasPendingLocalChanges = dirty)
     }
 
     val uiState: StateFlow<CloudBackupUiState> = combine(
@@ -117,7 +121,8 @@ class ScholarAIBackupManager private constructor(
             oneDriveConnected = cb.oneDriveConnected && OneDriveBackupProvider.hasActiveMicrosoftToken(),
             oneDriveEmail = cb.oneDriveEmail,
             oneDriveConfigured = OneDriveBackupProvider.hasActiveMicrosoftToken(),
-            accountSwitchNotice = overlay.accountSwitchNotice
+            accountSwitchNotice = overlay.accountSwitchNotice,
+            hasPendingLocalChanges = overlay.hasPendingLocalChanges
         )
     }.stateIn(
         scope = scope,
@@ -349,6 +354,7 @@ class ScholarAIBackupManager private constructor(
     }
 
     fun notifyImportantDataChanged() {
+        livePendingLocalChanges.value = true
         val user = liveAuthUser.value ?: runCatching { Firebase.auth.currentUser }.getOrNull() ?: return
         if (liveAccountSwitchNotice.value != null) return
         scope.launch {
@@ -486,6 +492,7 @@ class ScholarAIBackupManager private constructor(
 
             if (runResult.success && runResult.snapshot != null) {
                 liveNeedsDriveReauth.value = false
+                livePendingLocalChanges.value = false
                 prefsRepo.recordBackupRunStatus(
                     status = "SUCCESS",
                     timestampMillis = runResult.snapshot.createdAtMillis,

@@ -192,7 +192,8 @@ data class CloudBackupUiState(
     val oneDriveConnected: Boolean = false,
     val oneDriveEmail: String = "",
     val oneDriveConfigured: Boolean = false,
-    val accountSwitchNotice: AccountSwitchNotice? = null
+    val accountSwitchNotice: AccountSwitchNotice? = null,
+    val hasPendingLocalChanges: Boolean = false
 )
 
 /**

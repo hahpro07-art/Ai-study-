@@ -1510,7 +1510,32 @@ private fun StudyAppShell(
             pdfUndoRedoFloatingCorner = prefs.pdfUndoRedoFloatingCorner,
             onPdfPenFloatingCornerChanged = { viewModel.setPdfPenFloatingCorner(it) },
             onPdfUndoRedoFloatingCornerChanged = { viewModel.setPdfUndoRedoFloatingCorner(it) },
-            classroomActions = memoizedClassroomActions
+            classroomActions = memoizedClassroomActions,
+            onCompareSelectedSnippet = { selectedText, fileName, pageNumber ->
+                viewModel.compareSelectedPdfSnippet(selectedText, fileName, pageNumber)
+            },
+            onSaveQaAsFlashcard = { qa ->
+                val cite = if (qa.sourceFileName.isNotBlank() && qa.sourcePage != null) {
+                    "${qa.sourceFileName} (p.${qa.sourcePage})"
+                } else ""
+                viewModel.saveQaAsFlashcard(qa.question, qa.answer, cite)
+            },
+            onOpenBatchedExamSheet = { viewModel.openBatchedExamSheet() },
+            onCloseBatchedExamSheet = { viewModel.closeBatchedExamSheet() },
+            onStartBatchedExam = { count ->
+                viewModel.startBatchedInteractiveExam(
+                    subjectId = activeSubject.id,
+                    requestedCount = count,
+                    scopeFileId = workspace.scopeFileId
+                )
+            },
+            onGenerateNextExamBatch = { viewModel.generateNextExamBatch() },
+            onSelectBatchedExamAnswer = { idx, sel -> viewModel.selectBatchedExamAnswer(idx, sel) },
+            onToggleBatchedExamFlag = { idx -> viewModel.toggleBatchedExamFlag(idx) },
+            onNavigateBatchedExamIndex = { idx -> viewModel.navigateBatchedExamIndex(idx) },
+            onSubmitBatchedExam = { viewModel.submitBatchedExam() },
+            onRetestWeakBatchedExamTopics = { viewModel.retestWeakBatchedExamTopics() },
+            onResumeSavedBatchedExam = { examId -> viewModel.resumeSavedBatchedExam(examId) }
         )
     } else {
         BackHandler(enabled = activeNavTab != AppNavTab.HOME) {
@@ -1787,6 +1812,8 @@ private fun StudyAppShell(
                                 val weakTopicsCount = remember(allTopicMastery) {
                                     allTopicMastery.count { it.accuracyPercent < 70 }
                                 }
+                                val globalSearchResults by viewModel.globalSearchResults.collectAsStateWithLifecycle()
+                                val isGlobalSearching by viewModel.isGlobalSearching.collectAsStateWithLifecycle()
                                 HomeDashboardScreen(
                                     strings = strings,
                                     language = prefs.language,
@@ -1823,7 +1850,14 @@ private fun StudyAppShell(
                                             showCreateSubjectDialog = true
                                         }
                                     },
-                                    onQuickExamLab = { activeNavTab = AppNavTab.TOOLS }
+                                    onQuickExamLab = { activeNavTab = AppNavTab.TOOLS },
+                                    globalSearchResults = globalSearchResults,
+                                    isGlobalSearching = isGlobalSearching,
+                                    onGlobalSearchQueryChanged = { viewModel.runGlobalUnifiedSearch(it) },
+                                    onOpenGlobalSearchResult = { hit ->
+                                        viewModel.clearGlobalUnifiedSearch()
+                                        viewModel.openSubjectAtCitation(hit.subjectId, hit.fileId, hit.pageNumber)
+                                    }
                                 )
                             }
 
@@ -1944,7 +1978,11 @@ private fun StudyAppShell(
                                     onGenerateRevisionPlan = { viewModel.generateWeakTopicsRevisionPlan(it) },
                                     onRateFlashcardSm2 = { cardId, quality -> viewModel.rateFlashcardSm2(cardId, quality) },
                                     onOpenSubject = { viewModel.openSubject(it.id) },
-                                    onOpenAiEngineClick = { showAiEngineDialog = true }
+                                    onOpenAiEngineClick = { showAiEngineDialog = true },
+                                    onOpenBatchedExam = { subjectId ->
+                                        viewModel.openSubject(subjectId)
+                                        viewModel.openBatchedExamSheet()
+                                    }
                                 )
                             }
 

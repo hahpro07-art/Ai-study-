@@ -105,6 +105,7 @@ fun StudyToolsScreen(
     onRateFlashcardSm2: (String, RecallQuality) -> Unit,
     onOpenSubject: (StudySubject) -> Unit,
     onOpenAiEngineClick: (() -> Unit)? = null,
+    onOpenBatchedExam: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -246,7 +247,8 @@ fun StudyToolsScreen(
                         onSubmitTimedExam = onSubmitTimedExam,
                         onResetTimedExam = onResetTimedExam,
                         onGenerateRevisionPlan = onGenerateRevisionPlan,
-                        onOpenAiEngineClick = onOpenAiEngineClick
+                        onOpenAiEngineClick = onOpenAiEngineClick,
+                        onOpenBatchedExam = onOpenBatchedExam
                     )
 
                     StudyToolsTab.SM2_DECK -> Sm2SpacedRepetitionPane(
@@ -287,7 +289,8 @@ private fun TimedExamLabPane(
     onSubmitTimedExam: () -> Unit,
     onResetTimedExam: () -> Unit,
     onGenerateRevisionPlan: (String) -> Unit,
-    onOpenAiEngineClick: (() -> Unit)? = null
+    onOpenAiEngineClick: (() -> Unit)? = null,
+    onOpenBatchedExam: ((String) -> Unit)? = null
 ) {
     val semantic = MaterialTheme.scholarColors
     var difficulty by rememberSaveable { mutableStateOf(ExamDifficulty.MEDIUM) }
@@ -306,6 +309,47 @@ private fun TimedExamLabPane(
         modifier = Modifier.fillMaxSize()
     ) {
         if (examState.quiz == null) {
+            if (onOpenBatchedExam != null && selectedSubjectId.isNotBlank()) {
+                item(key = "batched_exam_entry_card") {
+                    Surface(
+                        shape = RoundedCornerShape(ScholarRadius.lg),
+                        border = studioHairlineBorder(0.75f),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("tools_open_batched_exam_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(ScholarSpacing.md),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = if (language == AppLanguage.AR) "امتحان تفاعلي بالدفعات (حتى 100 سؤال)" else "Batched Interactive Exam (up to 100 Q)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (language == AppLanguage.AR) "حفظ تلقائي • استئناف • كشف نقص التغطية • إعادة اختبار نقاط الضعف" else "Auto-save • Resume • Coverage check • Retest weak topics",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = { onOpenBatchedExam(selectedSubjectId) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("tools_launch_batched_exam_button")
+                            ) {
+                                Text(if (language == AppLanguage.AR) "فتح" else "Open")
+                            }
+                        }
+                    }
+                }
+            }
             item {
                 Surface(
                     shape = RoundedCornerShape(ScholarRadius.lg),

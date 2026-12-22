@@ -124,6 +124,8 @@ import com.example.ui.theme.ScholarSpacing
 import com.example.ui.theme.SubjectAccentColors
 import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
+import com.example.domain.rag.UnifiedKnowledgeSearchItem
+import com.example.domain.rag.UnifiedKnowledgeSearchResult
 import com.example.ui.viewmodel.DataUiState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -156,7 +158,11 @@ fun HomeDashboardScreen(
     onQuickSnapSolve: () -> Unit = {},
     onQuickSmartboard: () -> Unit = {},
     onQuickExamLab: () -> Unit = {},
-    language: AppLanguage = AppLanguage.AR
+    language: AppLanguage = AppLanguage.AR,
+    globalSearchResults: UnifiedKnowledgeSearchResult? = null,
+    isGlobalSearching: Boolean = false,
+    onGlobalSearchQueryChanged: (String) -> Unit = {},
+    onOpenGlobalSearchResult: (UnifiedKnowledgeSearchItem) -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var subjectToDelete by remember { mutableStateOf<StudySubject?>(null) }
@@ -376,13 +382,99 @@ fun HomeDashboardScreen(
                                     }
                                 }
 
-                                if (subjects.size > 1) {
+                                if (subjects.isNotEmpty()) {
                                     ScholarSearchBar(
                                         value = searchQuery,
-                                        onValueChange = { searchQuery = it },
-                                        placeholder = strings.searchSubjects,
+                                        onValueChange = {
+                                            searchQuery = it
+                                            onGlobalSearchQueryChanged(it)
+                                        },
+                                        placeholder = if (language == AppLanguage.AR) "ابحث في المواد وجميع الملفات المفهرسة..." else "Search subjects & all indexed files...",
                                         testTag = "search_subjects_input"
                                     )
+                                }
+                            }
+                        }
+
+                        if (searchQuery.trim().length >= 2 && (isGlobalSearching || globalSearchResults != null)) {
+                            item(key = "global_unified_search_results", span = { GridItemSpan(maxLineSpan) }) {
+                                val isArSearch = language == AppLanguage.AR
+                                Surface(
+                                    shape = RoundedCornerShape(ScholarRadius.lg),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = studioHairlineBorder(0.75f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("global_search_results_card")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(ScholarSpacing.md),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = if (isArSearch) "نتائج البحث الموحّد عبر المواد" else "Cross-Subject Unified Results",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            if (isGlobalSearching) {
+                                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                            }
+                                        }
+                                        if (globalSearchResults?.hasMixedSubjects == true) {
+                                            Text(
+                                                text = if (isArSearch) "تنبيه: النتائج التالية مأخوذة من مواد مختلفة وموسومة بمصدر كل نتيجة."
+                                                else "Note: Results span multiple subjects; each item lists its exact source.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.scholarColors.warning
+                                            )
+                                        }
+                                        val hits = globalSearchResults?.items.orEmpty()
+                                        if (!isGlobalSearching && hits.isEmpty()) {
+                                            Text(
+                                                text = if (isArSearch) "لا توجد مقاطع مطابقة في الملفات المفهرسة." else "No matching excerpts in indexed files.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        } else {
+                                            hits.take(6).forEach { hit ->
+                                                Surface(
+                                                    onClick = { onOpenGlobalSearchResult(hit) },
+                                                    shape = RoundedCornerShape(ScholarRadius.md),
+                                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("global_search_hit_${hit.fileId}_p${hit.pageNumber}")
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(10.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = hit.citationLabel,
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = hit.snippet,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

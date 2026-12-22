@@ -137,6 +137,9 @@ import com.example.ui.components.WorkspaceSplitDisplayMode
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.SubjectAccentColors
 import com.example.ui.theme.scholarColors
+import com.example.domain.assistant.AssistantSmartActionKind
+import com.example.domain.assistant.StructuredQaItem
+import com.example.ui.components.BatchedInteractiveExamDialog
 import com.example.ui.components.CentralAssistantSmartActionsStrip
 import com.example.ui.components.DocumentPipelineStatusStrip
 import com.example.ui.theme.studioHairlineBorder
@@ -308,7 +311,19 @@ fun SubjectWorkspaceScreen(
     onStylusWritingStateChanged: (Boolean) -> Unit = {},
     onAddPagesIncrementallyToKnowledgeBase: (pdfFileId: String, pageNumbers: List<Int>, generateExplanation: Boolean) -> Unit = { _, _, _ -> },
     onSelectExplanationVersion: (Int?) -> Unit = {},
-    onReexplainTopic: ((topicQuery: String, topicId: String?, pdfFileId: String?, reason: String) -> Unit)? = null
+    onReexplainTopic: ((topicQuery: String, topicId: String?, pdfFileId: String?, reason: String) -> Unit)? = null,
+    onCompareSelectedSnippet: (selectedText: String, fileName: String, pageNumber: Int) -> Unit = { _, _, _ -> },
+    onSaveQaAsFlashcard: (StructuredQaItem) -> Unit = {},
+    onOpenBatchedExamSheet: () -> Unit = {},
+    onCloseBatchedExamSheet: () -> Unit = {},
+    onStartBatchedExam: (requestedCount: Int) -> Unit = {},
+    onGenerateNextExamBatch: () -> Unit = {},
+    onSelectBatchedExamAnswer: (Int, Set<Int>) -> Unit = { _, _ -> },
+    onToggleBatchedExamFlag: (Int) -> Unit = {},
+    onNavigateBatchedExamIndex: (Int) -> Unit = {},
+    onSubmitBatchedExam: () -> Unit = {},
+    onRetestWeakBatchedExamTopics: () -> Unit = {},
+    onResumeSavedBatchedExam: (String) -> Unit = {}
 ) {
     var isPdfFullscreen by rememberSaveable { mutableStateOf(false) }
     var showAiMemoryDialog by remember { mutableStateOf(false) }
@@ -454,6 +469,11 @@ fun SubjectWorkspaceScreen(
             onReadingViewportChanged = onReadingViewportChanged,
             onFlushReadingPositions = onFlushReadingPositions,
             onExplainThisPage = handleExplainVisiblePage,
+            onCompareSelectedSnippet = { selectedText, fileName, pageNumber ->
+                rightTab = WorkspaceRightTab.TUTOR
+                phoneTab = PhoneTab.TUTOR
+                onCompareSelectedSnippet(selectedText, fileName, pageNumber)
+            },
             onExplainSelectedSnippet = handleExplainSnippet,
             onAnalyzePageOcr = onRunPageOcr,
             onAddAnnotation = onAddAnnotation,
@@ -644,22 +664,27 @@ fun SubjectWorkspaceScreen(
                                 onOpenWhiteboard = {
                                     onSelectStudyMode(StudyMode.WHITEBOARD)
                                     rightTab = WorkspaceRightTab.STUDY
+                                    phoneTab = PhoneTab.STUDY
                                 },
                                 onOpen3DScene = {
                                     onSelectStudyMode(StudyMode.EXPLAIN_3D)
                                     rightTab = WorkspaceRightTab.STUDY
+                                    phoneTab = PhoneTab.STUDY
                                 },
                                 onOpenAutonomousTutor = {
-                                    onBuildAutonomousSyllabus()
+                                    if (autonomousTutorState.syllabusTopics.isEmpty()) {
+                                        onBuildAutonomousSyllabus()
+                                    }
                                     onSelectStudyMode(StudyMode.WHITEBOARD)
                                     rightTab = WorkspaceRightTab.STUDY
+                                    phoneTab = PhoneTab.STUDY
                                 },
                                 onOpenInteractiveExam = {
-                                    onSelectStudyMode(StudyMode.QUIZ)
-                                    rightTab = WorkspaceRightTab.STUDY
+                                    onOpenBatchedExamSheet()
                                 },
                                 onOpenKnowledgeMap = {
                                     rightTab = WorkspaceRightTab.KNOWLEDGE
+                                    phoneTab = PhoneTab.KNOWLEDGE
                                 }
                             )
                             AiTutorPane(
@@ -702,6 +727,61 @@ fun SubjectWorkspaceScreen(
                             onTogglePinConversation = onTogglePinConversation,
                             onDeleteConversation = onDeleteConversation,
                             onLoadOlderMessages = onLoadOlderMessages,
+                            structuredResponsesByMsgKey = workspace.centralAssistantResponsesByMsgKey,
+                            onSaveQaAsFlashcard = onSaveQaAsFlashcard,
+                            onSmartAction = { action, resp ->
+                                when (action) {
+                                    AssistantSmartActionKind.OPEN_WHITEBOARD -> {
+                                        onSelectStudyMode(StudyMode.WHITEBOARD)
+                                        rightTab = WorkspaceRightTab.STUDY
+                                        phoneTab = PhoneTab.STUDY
+                                    }
+                                    AssistantSmartActionKind.OPEN_3D_SCENE -> {
+                                        onSelectStudyMode(StudyMode.EXPLAIN_3D)
+                                        rightTab = WorkspaceRightTab.STUDY
+                                        phoneTab = PhoneTab.STUDY
+                                    }
+                                    AssistantSmartActionKind.OPEN_AUTONOMOUS_TUTOR -> {
+                                        if (autonomousTutorState.syllabusTopics.isEmpty()) {
+                                            onBuildAutonomousSyllabus()
+                                        }
+                                        onSelectStudyMode(StudyMode.WHITEBOARD)
+                                        rightTab = WorkspaceRightTab.STUDY
+                                        phoneTab = PhoneTab.STUDY
+                                    }
+                                    AssistantSmartActionKind.START_INTERACTIVE_EXAM -> {
+                                        val reqCount = resp.requestedExamQuestionCount
+                                        if (reqCount != null && reqCount >= 10) {
+                                            onStartBatchedExam(reqCount)
+                                        } else {
+                                            onOpenBatchedExamSheet()
+                                        }
+                                    }
+                                    AssistantSmartActionKind.OPEN_SOURCE_PAGE -> {
+                                        resp.citations.firstOrNull()?.let { c ->
+                                            handleSourceAnchorNavigation(
+                                                PdfSourceAnchor(documentName = c.fileName, pageNumber = c.pageNumber)
+                                            )
+                                        }
+                                    }
+                                    AssistantSmartActionKind.SAVE_AS_FLASHCARD -> {
+                                        val firstQa = resp.qaItems.firstOrNull()
+                                        if (firstQa != null) {
+                                            onSaveQaAsFlashcard(firstQa)
+                                        } else {
+                                            val cite = resp.citations.firstOrNull()
+                                            onSaveQaAsFlashcard(
+                                                StructuredQaItem(
+                                                    question = resp.query.ifBlank { resp.title },
+                                                    answer = resp.bodyMarkdown.take(1200),
+                                                    sourcePage = cite?.pageNumber,
+                                                    sourceFileName = cite?.fileName.orEmpty()
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            },
                             modifier = Modifier.weight(1f)
                         )
                         }
@@ -1418,6 +1498,30 @@ fun SubjectWorkspaceScreen(
             onAddDocumentNote = onAddDocumentMemoryNote,
             onDeleteDocumentNote = onDeleteDocumentMemoryNote,
             onDismiss = { showAiMemoryDialog = false }
+        )
+    }
+
+    if (workspace.showBatchedExamSheet) {
+        BatchedInteractiveExamDialog(
+            isArabic = language == AppLanguage.AR,
+            subjectTitle = subject.title,
+            activeSession = workspace.activeBatchedExam,
+            savedSessions = workspace.savedBatchedExams,
+            isGeneratingBatch = workspace.isGeneratingExamBatch,
+            batchError = workspace.examBatchError,
+            onStartExam = onStartBatchedExam,
+            onGenerateNextBatch = onGenerateNextExamBatch,
+            onSelectAnswer = onSelectBatchedExamAnswer,
+            onToggleFlag = onToggleBatchedExamFlag,
+            onNavigateToIndex = onNavigateBatchedExamIndex,
+            onSubmitExam = onSubmitBatchedExam,
+            onRetestWeakTopics = onRetestWeakBatchedExamTopics,
+            onResumeSavedExam = onResumeSavedBatchedExam,
+            onJumpToSource = { file, page ->
+                onCloseBatchedExamSheet()
+                handleSourceAnchorNavigation(PdfSourceAnchor(documentName = file, pageNumber = page))
+            },
+            onClose = onCloseBatchedExamSheet
         )
     }
 }

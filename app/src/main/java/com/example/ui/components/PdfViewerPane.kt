@@ -225,6 +225,7 @@ fun PdfViewerPane(
     ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
     onFlushReadingPositions: () -> Unit = {},
     onExplainThisPage: () -> Unit,
+    onCompareSelectedSnippet: (selectedText: String, fileName: String, pageNumber: Int) -> Unit = { _, _, _ -> },
     onExplainSelectedSnippet: (String) -> Unit,
     onAnalyzePageOcr: () -> Unit = {},
     onAddAnnotation: (PdfPageAnnotation) -> Unit = {},
@@ -2464,6 +2465,14 @@ fun PdfViewerPane(
                             },
                             onAskAiTutor = {
                                 onExplainSelectedSnippet(selectedTextStr)
+                                activeSelection = null
+                            },
+                            onCompareSelected = {
+                                onCompareSelectedSnippet(
+                                    selectedTextStr,
+                                    selectedFile.displayName,
+                                    currentSelSnapshot.pageNumber
+                                )
                                 activeSelection = null
                             },
                             onSearchInDocument = {
