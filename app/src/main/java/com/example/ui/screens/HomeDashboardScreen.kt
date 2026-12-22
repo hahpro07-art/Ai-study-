@@ -1,12 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,61 +12,31 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Draw
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.Quiz
-import androidx.compose.material.icons.rounded.School
-import androidx.compose.material.icons.rounded.Style
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.UploadFile
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -80,65 +45,47 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.R
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
-import com.example.data.ai.AiUsageStats
-import com.example.data.ai.GeminiModelOption
+import com.example.data.local.PdfFileEntity
 import com.example.data.remote.StudyActivity
 import com.example.data.remote.StudySubject
 import com.example.domain.pdf.IngestionProgress
+import com.example.domain.rag.UnifiedKnowledgeSearchItem
+import com.example.domain.rag.UnifiedKnowledgeSearchResult
 import com.example.ui.components.AiActionableErrorCard
-import com.example.ui.components.GeminiModelUsageChip
 import com.example.ui.components.IngestionProgressCard
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import com.example.ui.components.ScholarArchitecturalMasthead
-import com.example.ui.components.ScholarAtelierMonogram
 import com.example.ui.components.ScholarBadgeTone
-import com.example.ui.components.ScholarFolioRingProgress
 import com.example.ui.components.ScholarHairlineDivider
 import com.example.ui.components.ScholarLoadingState
 import com.example.ui.components.ScholarSearchBar
 import com.example.ui.components.ScholarSectionHeader
 import com.example.ui.components.ScholarStatusBadge
-import com.example.ui.components.iconForKey
-import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.PlusJakartaSansFontFamily
+import com.example.ui.components.home.HomeAcademicGreetingHeader
+import com.example.ui.components.home.HomeActivityItemRow
+import com.example.ui.components.home.HomeEmptySubjectsCard
+import com.example.ui.components.home.HomeLearningPulseCard
+import com.example.ui.components.home.HomePrimaryFocusCard
+import com.example.ui.components.home.HomeQuickDiscoveryStrip
+import com.example.ui.components.home.HomeRecentActivityCard
+import com.example.ui.components.home.HomeRecentDocumentsShelf
+import com.example.ui.components.home.HomeSubjectCard
 import com.example.ui.theme.ScholarRadius
-import com.example.ui.theme.ScholarSizes
 import com.example.ui.theme.ScholarSpacing
-import com.example.ui.theme.SubjectAccentColors
 import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
-import com.example.domain.rag.UnifiedKnowledgeSearchItem
-import com.example.domain.rag.UnifiedKnowledgeSearchResult
 import com.example.ui.viewmodel.DataUiState
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeDashboardScreen(
     strings: StudyStrings,
     subjectsState: DataUiState<List<StudySubject>>,
     activitiesState: DataUiState<List<StudyActivity>>,
     isOnline: Boolean,
-    isDarkTheme: Boolean,
-    selectedModel: GeminiModelOption,
-    aiUsageStats: AiUsageStats,
     ingestionProgress: IngestionProgress?,
     statusBanner: String?,
     onDismissBanner: () -> Unit,
@@ -148,16 +95,15 @@ fun HomeDashboardScreen(
     onAddPdfsToExistingClick: () -> Unit,
     onEditSubject: (StudySubject) -> Unit,
     onDeleteSubject: (StudySubject) -> Unit,
-    onToggleTheme: () -> Unit,
-    onToggleLanguage: () -> Unit,
-    isSignedIn: Boolean,
-    onOpenAccountClick: () -> Unit,
     dueFlashcardsCount: Int = 0,
     weakTopicsCount: Int = 0,
     onQuickSnapSolve: () -> Unit = {},
     onQuickSmartboard: () -> Unit = {},
     onQuickExamLab: () -> Unit = {},
     language: AppLanguage = AppLanguage.AR,
+    recentDocuments: List<PdfFileEntity> = emptyList(),
+    onOpenDocument: (subjectId: String, fileId: String) -> Unit = { _, _ -> },
+    onOpenMaterialsTab: () -> Unit = {},
     globalSearchResults: UnifiedKnowledgeSearchResult? = null,
     isGlobalSearching: Boolean = false,
     onGlobalSearchQueryChanged: (String) -> Unit = {},
@@ -168,6 +114,7 @@ fun HomeDashboardScreen(
 
     val subjects = (subjectsState as? DataUiState.Success)?.data.orEmpty()
     val activities = (activitiesState as? DataUiState.Success)?.data.orEmpty()
+    val subjectsById = remember(subjects) { subjects.associateBy { it.id } }
     val filteredSubjects = remember(subjects, searchQuery) {
         if (searchQuery.isBlank()) subjects
         else subjects.filter {
@@ -175,390 +122,421 @@ fun HomeDashboardScreen(
                 it.description.contains(searchQuery, ignoreCase = true)
         }
     }
+    val sortedRecentDocs = remember(recentDocuments) {
+        recentDocuments
+            .sortedWith(
+                compareByDescending<PdfFileEntity> { it.lastReadPage > 1 }
+                    .thenByDescending { it.addedAtMillis }
+            )
+            .take(6)
+    }
     val totalFiles = remember(subjects) { subjects.sumOf { it.fileCount } }
     val avgProgress = remember(subjects) {
         if (subjects.isEmpty()) 0 else subjects.sumOf { it.progressPercent } / subjects.size
     }
+    val lastStudied = remember(subjects) {
+        subjects.firstOrNull { it.lastFileName.isNotBlank() && it.lastPageRead > 0 }
+            ?: subjects.firstOrNull()
+    }
 
-    val dashboardBody: @Composable (Modifier) -> Unit = { contentModifier ->
-        BoxWithConstraints(
-            modifier = contentModifier.fillMaxSize()
-        ) {
-            val isTablet = maxWidth >= 840.dp
-            val gridColumns = when {
-                maxWidth >= 1180.dp -> 3
-                maxWidth >= 600.dp -> 2
-                else -> 1
-            }
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxSize()
+    ) {
+        val isTablet = maxWidth >= 840.dp
+        val gridColumns = when {
+            maxWidth >= 1180.dp -> 3
+            maxWidth >= 600.dp -> 2
+            else -> 1
+        }
 
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Offline status strip
-                AnimatedVisibility(visible = !isOnline) {
-                    Surface(
-                        color = MaterialTheme.scholarColors.warningContainer,
-                        modifier = Modifier.fillMaxWidth()
+        Column(modifier = Modifier.fillMaxSize()) {
+            AnimatedVisibility(visible = !isOnline) {
+                Surface(
+                    color = MaterialTheme.scholarColors.warningContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = ScholarSpacing.md, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = ScholarSpacing.md, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
-                        ) {
-                            Icon(
-                                Icons.Rounded.CloudOff,
-                                contentDescription = null,
-                                tint = MaterialTheme.scholarColors.onWarningContainer,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = strings.offlineBanner,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.scholarColors.onWarningContainer
-                            )
-                        }
+                        Icon(
+                            Icons.Rounded.CloudOff,
+                            contentDescription = null,
+                            tint = MaterialTheme.scholarColors.onWarningContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = strings.offlineBanner,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.scholarColors.onWarningContainer
+                        )
                     }
                 }
+            }
 
-                if (!statusBanner.isNullOrBlank()) {
-                    AiActionableErrorCard(
-                        message = statusBanner,
-                        language = language,
-                        onOpenAiEngineClick = onOpenAiEngineClick,
-                        onDismiss = onDismissBanner,
-                        modifier = Modifier.padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.xs)
-                    )
-                }
+            if (!statusBanner.isNullOrBlank()) {
+                AiActionableErrorCard(
+                    message = statusBanner,
+                    language = language,
+                    onOpenAiEngineClick = onOpenAiEngineClick,
+                    onDismiss = onDismissBanner,
+                    modifier = Modifier.padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.xs)
+                )
+            }
 
-                if (ingestionProgress != null) {
-                    IngestionProgressCard(
-                        strings = strings,
-                        progress = ingestionProgress,
-                        modifier = Modifier.padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.xs)
-                    )
-                }
+            if (ingestionProgress != null) {
+                IngestionProgressCard(
+                    strings = strings,
+                    progress = ingestionProgress,
+                    modifier = Modifier.padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.xs)
+                )
+            }
 
-                Row(modifier = Modifier.fillMaxSize()) {
-                    // Main Dashboard Canvas
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(gridColumns),
-                        contentPadding = PaddingValues(
-                            horizontal = if (isTablet) ScholarSpacing.xl else ScholarSpacing.md,
-                            vertical = ScholarSpacing.md
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm),
-                        verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md),
-                        modifier = Modifier
-                            .weight(if (isTablet) 2.4f else 1f)
-                            .fillMaxHeight()
-                    ) {
-                        // 1. Compact Studio Status & Quick-Resume Header (No duplicate buttons here)
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            val lastStudied = remember(subjects) {
-                                subjects.firstOrNull { it.lastFileName.isNotBlank() && it.lastPageRead > 0 }
-                                    ?: subjects.firstOrNull()
-                            }
-                            ScholarStudioHeroCard(
+            Row(modifier = Modifier.fillMaxSize()) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(gridColumns),
+                    contentPadding = PaddingValues(
+                        horizontal = if (isTablet) ScholarSpacing.xl else ScholarSpacing.md,
+                        vertical = ScholarSpacing.md
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md),
+                    modifier = Modifier
+                        .weight(if (isTablet) 2.35f else 1f)
+                        .fillMaxHeight()
+                ) {
+                    // 1. Primary Academic Greeting & Focus Card
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)) {
+                            HomeAcademicGreetingHeader(
+                                language = language,
+                                subjectCount = subjects.size,
+                                dueFlashcardsCount = dueFlashcardsCount
+                            )
+                            HomePrimaryFocusCard(
                                 strings = strings,
                                 language = language,
                                 subjectCount = subjects.size,
                                 totalFiles = totalFiles,
                                 overallProgress = avgProgress,
                                 lastStudiedSubject = lastStudied,
-                                onResumeSubject = onOpenSubject
+                                onResumeSubject = onOpenSubject,
+                                onAddSubjectClick = onAddSubjectClick,
+                                onImportMaterialClick = onAddPdfsToExistingClick
                             )
                         }
+                    }
 
-                        // 2. SM-2 Spaced Repetition & Weak Topics Learning Pulse (only when actionable)
-                        if (dueFlashcardsCount > 0 || weakTopicsCount > 0) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                LearningPulseCard(
-                                    strings = strings,
-                                    dueFlashcardsCount = dueFlashcardsCount,
-                                    weakTopicsCount = weakTopicsCount,
-                                    onOpenStudyTools = onQuickExamLab
-                                )
-                            }
-                        }
-
-                        // 4. Subjects Command Bar (Primary Creation + PDF Upload + Search in One Logical Place)
+                    // 2. Actionable Learning Pulse (only when cards are due or weak topics exist)
+                    if (dueFlashcardsCount > 0 || weakTopicsCount > 0) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            val isAr = language == AppLanguage.AR
-                            Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)) {
+                            HomeLearningPulseCard(
+                                strings = strings,
+                                dueFlashcardsCount = dueFlashcardsCount,
+                                weakTopicsCount = weakTopicsCount,
+                                onOpenStudyTools = onQuickExamLab
+                            )
+                        }
+                    }
+
+                    // 3. Recent Materials Shelf (only when real active documents exist)
+                    if (sortedRecentDocs.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            HomeRecentDocumentsShelf(
+                                language = language,
+                                recentDocuments = sortedRecentDocs,
+                                subjectsById = subjectsById,
+                                onOpenDocument = onOpenDocument,
+                                onOpenMaterialsTab = onOpenMaterialsTab
+                            )
+                        }
+                    }
+
+                    // 4. Compact Feature Discovery Strip
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        HomeQuickDiscoveryStrip(
+                            strings = strings,
+                            language = language,
+                            onQuickSnapSolve = onQuickSnapSolve,
+                            onQuickSmartboard = onQuickSmartboard,
+                            onQuickExamLab = onQuickExamLab,
+                            onOpenMaterialsTab = onOpenMaterialsTab
+                        )
+                    }
+
+                    // 5. Subjects Header, Add Subject CTA & Cross-Subject Unified Search
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        val isAr = language == AppLanguage.AR
+                        Column(verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
-                                    ) {
-                                        Text(
-                                            text = strings.subjects,
-                                            style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onBackground
-                                        )
-                                        ScholarStatusBadge(
-                                            label = "${subjects.size}",
-                                            tone = ScholarBadgeTone.PRIMARY
-                                        )
-                                    }
-
-                                    // Single Primary Creation Action (PDF uploads live in Materials & inside each Subject Workspace)
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Button(
-                                            onClick = onAddSubjectClick,
-                                            shape = RoundedCornerShape(ScholarRadius.sm),
-                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                            modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag("add_subject_button")
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.Add,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(17.dp)
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                text = strings.addSubject,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-                                }
-
-                                if (subjects.isNotEmpty()) {
-                                    ScholarSearchBar(
-                                        value = searchQuery,
-                                        onValueChange = {
-                                            searchQuery = it
-                                            onGlobalSearchQueryChanged(it)
-                                        },
-                                        placeholder = if (language == AppLanguage.AR) "ابحث في المواد وجميع الملفات المفهرسة..." else "Search subjects & all indexed files...",
-                                        testTag = "search_subjects_input"
+                                    Text(
+                                        text = strings.subjects,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                    ScholarStatusBadge(
+                                        label = "${subjects.size}",
+                                        tone = ScholarBadgeTone.PRIMARY
                                     )
                                 }
-                            }
-                        }
 
-                        if (searchQuery.trim().length >= 2 && (isGlobalSearching || globalSearchResults != null)) {
-                            item(key = "global_unified_search_results", span = { GridItemSpan(maxLineSpan) }) {
-                                val isArSearch = language == AppLanguage.AR
-                                Surface(
-                                    shape = RoundedCornerShape(ScholarRadius.lg),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = studioHairlineBorder(0.75f),
+                                Button(
+                                    onClick = onAddSubjectClick,
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("global_search_results_card")
+                                        .heightIn(min = 48.dp)
+                                        .testTag("add_subject_button")
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(ScholarSpacing.md),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                modifier = Modifier.weight(1f)
-                                            ) {
-                                                Text(
-                                                    text = if (isArSearch) "نتائج البحث الموحّد عبر المواد" else "Cross-Subject Unified Results",
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                                val totalHits = globalSearchResults?.items?.size ?: 0
-                                                if (!isGlobalSearching && totalHits > 0) {
-                                                    ScholarStatusBadge(
-                                                        label = "$totalHits",
-                                                        tone = ScholarBadgeTone.PRIMARY
-                                                    )
-                                                }
-                                            }
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                if (isGlobalSearching) {
-                                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                                }
-                                                IconButton(
-                                                    onClick = {
-                                                        searchQuery = ""
-                                                        onGlobalSearchQueryChanged("")
-                                                    },
-                                                    modifier = Modifier.testTag("global_search_clear_button")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.Close,
-                                                        contentDescription = if (isArSearch) "مسح البحث" else "Clear search",
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        if (globalSearchResults?.hasMixedSubjects == true) {
-                                            Text(
-                                                text = if (isArSearch) "تنبيه: النتائج التالية مأخوذة من مواد مختلفة وموسومة بمصدر كل نتيجة."
-                                                else "Note: Results span multiple subjects; each item lists its exact source.",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.scholarColors.warning
-                                            )
-                                        }
-                                        val hits = globalSearchResults?.items.orEmpty()
-                                        if (!isGlobalSearching && hits.isEmpty()) {
-                                            Text(
-                                                text = if (isArSearch) "لا توجد مقاطع مطابقة في الملفات المفهرسة." else "No matching excerpts in indexed files.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        } else {
-                                            hits.take(6).forEach { hit ->
-                                                Surface(
-                                                    onClick = { onOpenGlobalSearchResult(hit) },
-                                                    shape = RoundedCornerShape(ScholarRadius.md),
-                                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .heightIn(min = 48.dp)
-                                                        .testTag("global_search_hit_${hit.fileId}_p${hit.pageNumber}")
-                                                ) {
-                                                    Column(
-                                                        modifier = Modifier.padding(10.dp),
-                                                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = hit.citationLabel,
-                                                            style = MaterialTheme.typography.labelMedium,
-                                                            fontWeight = FontWeight.SemiBold,
-                                                            color = MaterialTheme.colorScheme.primary,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        Text(
-                                                            text = hit.snippet,
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                            maxLines = 2,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // 5. Subjects Loading / Error / Empty / Grid (Immediately Above the Fold!)
-                        when (subjectsState) {
-                            is DataUiState.Loading -> {
-                                item(span = { GridItemSpan(maxLineSpan) }) {
-                                    ScholarLoadingState(label = strings.subjects)
-                                }
-                            }
-                            is DataUiState.Error -> {
-                                item(span = { GridItemSpan(maxLineSpan) }) {
-                                    AiActionableErrorCard(
-                                        message = subjectsState.message,
-                                        language = language,
-                                        onOpenAiEngineClick = onOpenAiEngineClick
+                                    Icon(
+                                        Icons.Rounded.Add,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = strings.addSubject,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
-                            is DataUiState.Success -> {
-                                if (filteredSubjects.isEmpty()) {
-                                    item(span = { GridItemSpan(maxLineSpan) }) {
-                                        EmptySubjectsCard(
-                                            strings = strings,
-                                            onAddSubjectClick = onAddSubjectClick
-                                        )
-                                    }
-                                } else {
-                                    items(
-                                        items = filteredSubjects,
-                                        key = { it.id },
-                                        contentType = { "subject_card" }
-                                    ) { subject ->
-                                        SubjectCard(
-                                            subject = subject,
-                                            strings = strings,
-                                            onClick = { onOpenSubject(subject) },
-                                            onEdit = { onEditSubject(subject) },
-                                            onDelete = { subjectToDelete = subject }
-                                        )
-                                    }
-                                }
-                            }
-                        }
 
-                        // 6. On Phones/Compact screens, show Recent Activity as a clean collapsible drawer card
-                        if (!isTablet && activities.isNotEmpty()) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                Spacer(Modifier.height(ScholarSpacing.xs))
-                                RecentActivitySection(
-                                    strings = strings,
-                                    activities = activities,
-                                    onActivityClick = { act ->
-                                        subjects.firstOrNull { it.id == act.subjectId }?.let(onOpenSubject)
-                                    }
+                            if (subjects.isNotEmpty()) {
+                                ScholarSearchBar(
+                                    value = searchQuery,
+                                    onValueChange = {
+                                        searchQuery = it
+                                        onGlobalSearchQueryChanged(it)
+                                    },
+                                    placeholder = if (isAr) "ابحث في المواد وجميع الملفات المفهرسة..." else "Search subjects & all indexed files...",
+                                    testTag = "search_subjects_input"
                                 )
                             }
                         }
                     }
 
-                    // Tablet Supporting Pane: Recent Activity Feed
-                    if (isTablet) {
-                        VerticalDivider(
-                            thickness = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                        )
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                        ) {
-                            LazyColumn(
-                                contentPadding = PaddingValues(ScholarSpacing.lg),
-                                verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
+                    if (searchQuery.trim().length >= 2 && (isGlobalSearching || globalSearchResults != null)) {
+                        item(key = "global_unified_search_results", span = { GridItemSpan(maxLineSpan) }) {
+                            val isArSearch = language == AppLanguage.AR
+                            Surface(
+                                shape = RoundedCornerShape(ScholarRadius.lg),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = studioHairlineBorder(0.75f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("global_search_results_card")
                             ) {
-                                item {
-                                    ScholarSectionHeader(
-                                        title = strings.recentActivity,
-                                        icon = Icons.Rounded.History
-                                    )
-                                    Spacer(Modifier.height(ScholarSpacing.sm))
-                                    ScholarHairlineDivider()
-                                    Spacer(Modifier.height(ScholarSpacing.xs))
-                                }
-                                if (activities.isEmpty()) {
-                                    item {
-                                        Text(
-                                            text = strings.noActivityYet,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(vertical = ScholarSpacing.md)
-                                        )
-                                    }
-                                } else {
-                                    items(activities, key = { it.id }) { act ->
-                                        ActivityItemRow(
-                                            activity = act,
-                                            onClick = {
-                                                subjects.firstOrNull { it.id == act.subjectId }
-                                                    ?.let(onOpenSubject)
+                                Column(
+                                    modifier = Modifier.padding(ScholarSpacing.md),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(
+                                                text = if (isArSearch) "نتائج البحث الموحّد عبر المواد" else "Cross-Subject Unified Results",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            val totalHits = globalSearchResults?.items?.size ?: 0
+                                            if (!isGlobalSearching && totalHits > 0) {
+                                                ScholarStatusBadge(
+                                                    label = "$totalHits",
+                                                    tone = ScholarBadgeTone.PRIMARY
+                                                )
                                             }
-                                        )
-                                        ScholarHairlineDivider(horizontalInset = 4.dp)
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (isGlobalSearching) {
+                                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    searchQuery = ""
+                                                    onGlobalSearchQueryChanged("")
+                                                },
+                                                modifier = Modifier.testTag("global_search_clear_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = if (isArSearch) "مسح البحث" else "Clear search",
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
                                     }
+                                    if (globalSearchResults?.hasMixedSubjects == true) {
+                                        Text(
+                                            text = if (isArSearch) "تنبيه: النتائج التالية مأخوذة من مواد مختلفة وموسومة بمصدر كل نتيجة."
+                                            else "Note: Results span multiple subjects; each item lists its exact source.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.scholarColors.warning
+                                        )
+                                    }
+                                    val hits = globalSearchResults?.items.orEmpty()
+                                    if (!isGlobalSearching && hits.isEmpty()) {
+                                        Text(
+                                            text = if (isArSearch) "لا توجد مقاطع مطابقة في الملفات المفهرسة." else "No matching excerpts in indexed files.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    } else {
+                                        hits.take(6).forEach { hit ->
+                                            Surface(
+                                                onClick = { onOpenGlobalSearchResult(hit) },
+                                                shape = RoundedCornerShape(ScholarRadius.md),
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("global_search_hit_${hit.fileId}_p${hit.pageNumber}")
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(10.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = hit.citationLabel,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = hit.snippet,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 6. Subjects Grid / Loading / Error / Empty
+                    when (subjectsState) {
+                        is DataUiState.Loading -> {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                ScholarLoadingState(label = strings.subjects)
+                            }
+                        }
+                        is DataUiState.Error -> {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                AiActionableErrorCard(
+                                    message = subjectsState.message,
+                                    language = language,
+                                    onOpenAiEngineClick = onOpenAiEngineClick
+                                )
+                            }
+                        }
+                        is DataUiState.Success -> {
+                            if (filteredSubjects.isEmpty()) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    HomeEmptySubjectsCard(
+                                        strings = strings,
+                                        onAddSubjectClick = onAddSubjectClick
+                                    )
+                                }
+                            } else {
+                                items(
+                                    items = filteredSubjects,
+                                    key = { it.id },
+                                    contentType = { "subject_card" }
+                                ) { subject ->
+                                    HomeSubjectCard(
+                                        subject = subject,
+                                        strings = strings,
+                                        onClick = { onOpenSubject(subject) },
+                                        onEdit = { onEditSubject(subject) },
+                                        onDelete = { subjectToDelete = subject }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 7. Recent Activity (visible top-3 preview on phones, full list in side pane on tablets)
+                    if (!isTablet && activities.isNotEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            HomeRecentActivityCard(
+                                strings = strings,
+                                language = language,
+                                activities = activities,
+                                onActivityClick = { act ->
+                                    subjects.firstOrNull { it.id == act.subjectId }?.let(onOpenSubject)
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (isTablet) {
+                    VerticalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                    )
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                    ) {
+                        LazyColumn(
+                            contentPadding = PaddingValues(ScholarSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs)
+                        ) {
+                            item {
+                                ScholarSectionHeader(
+                                    title = strings.recentActivity,
+                                    icon = Icons.Rounded.History
+                                )
+                                Spacer(Modifier.height(ScholarSpacing.sm))
+                                ScholarHairlineDivider()
+                                Spacer(Modifier.height(ScholarSpacing.xs))
+                            }
+                            if (activities.isEmpty()) {
+                                item {
+                                    Text(
+                                        text = strings.noActivityYet,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(vertical = ScholarSpacing.md)
+                                    )
+                                }
+                            } else {
+                                items(activities, key = { it.id }) { act ->
+                                    HomeActivityItemRow(
+                                        activity = act,
+                                        onClick = {
+                                            subjects.firstOrNull { it.id == act.subjectId }
+                                                ?.let(onOpenSubject)
+                                        }
+                                    )
+                                    ScholarHairlineDivider(horizontalInset = 4.dp)
                                 }
                             }
                         }
@@ -567,8 +545,6 @@ fun HomeDashboardScreen(
             }
         }
     }
-
-    dashboardBody(Modifier)
 
     subjectToDelete?.let { subj ->
         AlertDialog(
@@ -589,646 +565,5 @@ fun HomeDashboardScreen(
                 TextButton(onClick = { subjectToDelete = null }) { Text(strings.cancel) }
             }
         )
-    }
-}
-
-@Composable
-private fun ScholarStudioHeroCard(
-    strings: StudyStrings,
-    language: AppLanguage,
-    subjectCount: Int,
-    totalFiles: Int,
-    overallProgress: Int,
-    lastStudiedSubject: StudySubject?,
-    onResumeSubject: (StudySubject) -> Unit
-) {
-    val isAr = language == AppLanguage.AR
-
-    Surface(
-        shape = RoundedCornerShape(ScholarRadius.lg),
-        color = MaterialTheme.colorScheme.surface,
-        border = studioHairlineBorder(0.85f),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Calm Editorial Overview + Open Inline Telemetry
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.md),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = if (isAr) "ملخص المسار الأكاديمي" else "ACADEMIC OVERVIEW",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        HeroInlineStatPill(
-                            label = strings.subjects,
-                            value = "$subjectCount"
-                        )
-                        HeroInlineStatPill(
-                            label = if (isAr) "الملفات" else "Files",
-                            value = "$totalFiles"
-                        )
-                        HeroInlineStatPill(
-                            label = if (isAr) "الإتقان" else "Mastery",
-                            value = "$overallProgress%",
-                            highlight = true
-                        )
-                    }
-                }
-
-                // Clean Midnight Navy × Calm Sky Blue Mastery Ring
-                val clamped = (overallProgress / 100f).coerceIn(0f, 1f)
-                val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                val progressColor = MaterialTheme.colorScheme.secondary
-                Box(
-                    modifier = Modifier.size(52.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val strokePx = 4.5.dp.toPx()
-                        drawArc(
-                            color = trackColor,
-                            startAngle = -90f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                        )
-                        if (clamped > 0f) {
-                            drawArc(
-                                color = progressColor,
-                                startAngle = -90f,
-                                sweepAngle = 360f * clamped,
-                                useCenter = false,
-                                style = Stroke(width = strokePx, cap = StrokeCap.Round)
-                            )
-                        }
-                    }
-                    Text(
-                        text = "$overallProgress%",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-
-            // 1-Tap "Continue Learning" hairline-separated footer row (zero nested box!)
-            if (lastStudiedSubject != null) {
-                val accent = SubjectAccentColors[
-                    lastStudiedSubject.colorIndex.coerceIn(0, SubjectAccentColors.lastIndex)
-                ]
-                ScholarHairlineDivider()
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .clickable { onResumeSubject(lastStudiedSubject) }
-                        .padding(horizontal = ScholarSpacing.md, vertical = 10.dp)
-                        .testTag("recent_subject_${lastStudiedSubject.id}"),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(ScholarRadius.sm))
-                            .background(accent.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = iconForKey(lastStudiedSubject.iconKey),
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(1.dp)
-                    ) {
-                        Text(
-                            text = "${strings.homeContinueLearning}: ${lastStudiedSubject.title}",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (lastStudiedSubject.lastFileName.isNotBlank() && lastStudiedSubject.lastPageRead > 0) {
-                                strings.lastReadLabel(
-                                    lastStudiedSubject.lastFileName.take(28),
-                                    lastStudiedSubject.lastPageRead
-                                )
-                            } else {
-                                strings.progressLabel(lastStudiedSubject.progressPercent)
-                            },
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = if (isAr) "متابعة" else "Resume",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeroInlineStatPill(
-    label: String,
-    value: String,
-    highlight: Boolean = false
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily),
-            fontWeight = FontWeight.Bold,
-            color = if (highlight) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-
-@Composable
-private fun SubjectCard(
-    subject: StudySubject,
-    strings: StudyStrings,
-    onClick: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val accent = SubjectAccentColors[subject.colorIndex.coerceIn(0, SubjectAccentColors.lastIndex)]
-    var menuExpanded by remember { mutableStateOf(false) }
-
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(ScholarRadius.md),
-        border = studioHairlineBorder(0.8f),
-        color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("subject_card_${subject.id}")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min)
-        ) {
-            // Signature Vertical Hardcover Book-Spine Accent Strip
-            Box(
-                modifier = Modifier
-                    .width(5.dp)
-                    .fillMaxHeight()
-                    .background(accent)
-            )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(ScholarSpacing.md),
-                verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(ScholarRadius.xs),
-                        color = accent.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
-                        modifier = Modifier.size(42.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = iconForKey(subject.iconKey),
-                                contentDescription = subject.title,
-                                tint = accent,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = subject.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (subject.description.isNotBlank()) {
-                            Text(
-                                text = subject.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Box {
-                        IconButton(
-                            onClick = { menuExpanded = true },
-                            modifier = Modifier.size(ScholarSizes.minTouchTarget)
-                        ) {
-                            Icon(
-                                Icons.Rounded.MoreVert,
-                                contentDescription = "Options",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = menuExpanded,
-                            onDismissRequest = { menuExpanded = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(strings.editSubjectTitle) },
-                                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                                onClick = {
-                                    menuExpanded = false
-                                    onEdit()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(strings.delete, color = MaterialTheme.colorScheme.error) },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Rounded.Delete,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onDelete()
-                                }
-                            )
-                        }
-                    }
-                }
-
-                ScholarHairlineDivider()
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                shape = RoundedCornerShape(ScholarRadius.xs)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.PictureAsPdf,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(13.dp),
-                                        tint = accent
-                                    )
-                                    Text(
-                                        text = strings.filesCount(subject.fileCount),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                shape = RoundedCornerShape(ScholarRadius.xs)
-                            ) {
-                                Text(
-                                    text = strings.pagesCount(subject.totalPages),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
-                        if (subject.lastPageRead > 0 && subject.lastFileName.isNotBlank()) {
-                            Text(
-                                text = strings.lastReadLabel(subject.lastFileName.take(22), subject.lastPageRead),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.width(ScholarSpacing.sm))
-
-                    // Precision Canvas Circular Folio Mastery Ring
-                    ScholarFolioRingProgress(
-                        progress = (subject.progressPercent / 100f).coerceIn(0f, 1f),
-                        accentColor = accent,
-                        size = 48.dp
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmptySubjectsCard(
-    strings: StudyStrings,
-    onAddSubjectClick: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(ScholarRadius.lg),
-        color = MaterialTheme.colorScheme.surface,
-        border = studioHairlineBorder(0.7f),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = ScholarSpacing.xl, vertical = ScholarSpacing.xxl),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
-        ) {
-            Image(
-                painter = painterResource(id = R.drawable.img_empty_library),
-                contentDescription = strings.noSubjectsTitle,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(width = 200.dp, height = 144.dp)
-                    .clip(RoundedCornerShape(ScholarRadius.md))
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = strings.noSubjectsTitle,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
-            )
-            Text(
-                text = strings.noSubjectsHint,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(4.dp))
-            Button(
-                onClick = onAddSubjectClick,
-                shape = RoundedCornerShape(ScholarRadius.sm),
-                modifier = Modifier
-                    .height(ScholarSizes.buttonHeight)
-                    .testTag("empty_add_subject_button")
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(strings.addSubject, style = MaterialTheme.typography.labelLarge)
-            }
-        }
-    }
-}
-
-@Composable
-private fun RecentActivitySection(
-    strings: StudyStrings,
-    activities: List<StudyActivity>,
-    onActivityClick: (StudyActivity) -> Unit
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Surface(
-        shape = RoundedCornerShape(ScholarRadius.md),
-        color = MaterialTheme.colorScheme.surface,
-        border = studioHairlineBorder(0.68f),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { expanded = !expanded }
-                    .padding(horizontal = ScholarSpacing.md, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.History,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = strings.recentActivity,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    ScholarStatusBadge(
-                        label = "${activities.size}",
-                        tone = ScholarBadgeTone.NEUTRAL
-                    )
-                }
-                Text(
-                    text = if (expanded) "▲" else "▼",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-            AnimatedVisibility(visible = expanded) {
-                Column {
-                    ScholarHairlineDivider()
-                    val displayed = activities.take(6)
-                    displayed.forEachIndexed { idx, act ->
-                        ActivityItemRow(activity = act, onClick = { onActivityClick(act) })
-                        if (idx < displayed.lastIndex) {
-                            ScholarHairlineDivider(horizontalInset = ScholarSpacing.md)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ActivityItemRow(
-    activity: StudyActivity,
-    onClick: () -> Unit
-) {
-    val semantic = MaterialTheme.scholarColors
-    val (icon, nodeColor) = when (activity.activityType) {
-        "UPLOAD" -> Icons.Rounded.UploadFile to MaterialTheme.colorScheme.primary
-        "QUIZ" -> Icons.Rounded.Quiz to semantic.brassAccent
-        "FLASHCARD" -> Icons.Rounded.Style to MaterialTheme.colorScheme.tertiary
-        else -> Icons.Rounded.AutoAwesome to MaterialTheme.colorScheme.primary
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
-    ) {
-        // Editorial timeline node marker
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(nodeColor)
-        )
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(ScholarRadius.xs))
-                .background(nodeColor.copy(alpha = 0.11f)),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = nodeColor,
-                modifier = Modifier.size(17.dp)
-            )
-        }
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = activity.subjectTitle,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = activity.detail,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun LearningPulseCard(
-    strings: StudyStrings,
-    dueFlashcardsCount: Int,
-    weakTopicsCount: Int,
-    onOpenStudyTools: () -> Unit
-) {
-    val semantic = MaterialTheme.scholarColors
-    val accent = if (weakTopicsCount > 0) semantic.warning else MaterialTheme.colorScheme.primary
-    val iconBg = if (weakTopicsCount > 0) semantic.warningContainer else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-
-    Surface(
-        onClick = onOpenStudyTools,
-        shape = RoundedCornerShape(ScholarRadius.md),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
-        color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("home_learning_pulse_card")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(42.dp)
-                    .clip(RoundedCornerShape(ScholarRadius.sm))
-                    .background(iconBg),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = if (weakTopicsCount > 0) Icons.Rounded.WarningAmber else Icons.Rounded.Flip,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = strings.analyticsWeakPulseTitle,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                val details = buildList {
-                    if (dueFlashcardsCount > 0) add(strings.sm2DueToday(dueFlashcardsCount))
-                    if (weakTopicsCount > 0) add("${strings.analyticsWeakBadge}: $weakTopicsCount")
-                }.joinToString("  •  ")
-                Text(
-                    text = details,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            FilledTonalButton(
-                onClick = onOpenStudyTools,
-                shape = RoundedCornerShape(ScholarRadius.sm),
-                modifier = Modifier
-                    .heightIn(min = ScholarSizes.buttonHeight)
-                    .testTag("pulse_open_tools_button")
-            ) {
-                Text(strings.navTools, style = MaterialTheme.typography.labelLarge)
-            }
-        }
     }
 }

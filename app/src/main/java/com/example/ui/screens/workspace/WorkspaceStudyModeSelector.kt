@@ -84,7 +84,8 @@ fun WorkspaceStudyModeSelector(
     strings: StudyStrings,
     language: AppLanguage,
     onSelectMode: (StudyMode) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    modeAvailability: Map<StudyMode, Boolean> = emptyMap()
 ) {
     val isAr = language == AppLanguage.AR
     var selectedGroup by remember(activeMode) {
@@ -95,7 +96,7 @@ fun WorkspaceStudyModeSelector(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         // Row 1: 3 clear academic groups + Catalog sheet trigger
@@ -117,6 +118,7 @@ fun WorkspaceStudyModeSelector(
                 ) {
                     StudyModeGroup.entries.forEach { group ->
                         val isGroupSelected = selectedGroup == group
+                        val hasGroupSavedWork = group.modes.any { modeAvailability[it] == true }
                         Surface(
                             shape = RoundedCornerShape(ScholarRadius.xs),
                             color = if (isGroupSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
@@ -135,11 +137,11 @@ fun WorkspaceStudyModeSelector(
                             Row(
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
                             ) {
                                 Text(
                                     text = group.title(isAr),
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (isGroupSelected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (isGroupSelected) MaterialTheme.colorScheme.onPrimary
                                     else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -147,13 +149,21 @@ fun WorkspaceStudyModeSelector(
                                     overflow = TextOverflow.Ellipsis,
                                     textAlign = TextAlign.Center
                                 )
+                                if (hasGroupSavedWork && !isGroupSelected) {
+                                    Spacer(Modifier.width(4.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(ScholarRadius.pill),
+                                        color = MaterialTheme.scholarColors.success,
+                                        modifier = Modifier.size(6.dp)
+                                    ) {}
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Full grouped Study Catalog trigger (replaces flat dropdown)
+            // Full grouped Study Catalog trigger
             Surface(
                 shape = RoundedCornerShape(ScholarRadius.sm),
                 color = MaterialTheme.colorScheme.secondaryContainer,
@@ -164,12 +174,12 @@ fun WorkspaceStudyModeSelector(
                     .testTag("study_mode_grouped_picker_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Text(
-                        text = if (isAr) "الكل" else "All",
+                        text = if (isAr) "الكل (11)" else "All (11)",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -185,7 +195,7 @@ fun WorkspaceStudyModeSelector(
             }
         }
 
-        // Row 2: Focused modes within the active group only (2–6 sleek pills)
+        // Row 2: Focused modes within the active group only (2–6 sleek pills with saved indicator)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -195,12 +205,13 @@ fun WorkspaceStudyModeSelector(
         ) {
             selectedGroup.modes.forEach { mode ->
                 val isSelected = activeMode == mode
+                val hasSaved = modeAvailability[mode] == true
                 Surface(
                     shape = RoundedCornerShape(ScholarRadius.pill),
                     color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer
                     else MaterialTheme.colorScheme.surfaceContainerLow,
                     border = BorderStroke(
-                        width = if (isSelected) 1.dp else 0.75.dp,
+                        width = if (isSelected) 1.25.dp else 0.75.dp,
                         color = if (isSelected) MaterialTheme.colorScheme.secondary
                         else MaterialTheme.scholarColors.hairlineBorder
                     ),
@@ -224,12 +235,19 @@ fun WorkspaceStudyModeSelector(
                         )
                         Text(
                             text = mode.localizedLabel(strings),
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             color = if (isSelected) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1
                         )
+                        if (hasSaved) {
+                            Surface(
+                                shape = RoundedCornerShape(ScholarRadius.pill),
+                                color = MaterialTheme.scholarColors.success,
+                                modifier = Modifier.size(6.dp)
+                            ) {}
+                        }
                     }
                 }
             }
@@ -244,24 +262,27 @@ fun WorkspaceStudyModeSelector(
             containerColor = MaterialTheme.colorScheme.surface
         ) {
             LazyColumn(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 580.dp)
+                    .heightIn(max = 600.dp)
             ) {
                 item {
-                    Text(
-                        text = if (isAr) "أوضاع الدراسة" else "Study Modes",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = if (isAr) "اختر الأداة المناسبة للفهم أو التصوّر أو التدريب." else "Pick the right tool to understand, visualize, or practice.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = if (isAr) "مركز الدراسة — جميع الأدوات" else "Study Hub — All Tools",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = if (isAr) "اختر الأداة المناسبة للفهم أو التصوّر أو التدريب. النقطة الخضراء تعني وجود محتوى محفوظ."
+                            else "Pick a tool to understand, visualize, or practice. Green badges show saved work.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
 
                 StudyModeGroup.entries.forEach { group ->
@@ -282,6 +303,7 @@ fun WorkspaceStudyModeSelector(
                             }
                             group.modes.forEach { mode ->
                                 val isSelected = activeMode == mode
+                                val hasSaved = modeAvailability[mode] == true
                                 Surface(
                                     shape = RoundedCornerShape(ScholarRadius.md),
                                     color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
@@ -290,6 +312,7 @@ fun WorkspaceStudyModeSelector(
                                     else BorderStroke(0.5.dp, MaterialTheme.scholarColors.hairlineBorder),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
                                         .clip(RoundedCornerShape(ScholarRadius.md))
                                         .clickable {
                                             selectedGroup = group
@@ -311,12 +334,31 @@ fun WorkspaceStudyModeSelector(
                                         )
                                         Spacer(Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = mode.localizedLabel(strings),
-                                                style = MaterialTheme.typography.labelLarge,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = mode.localizedLabel(strings),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                if (hasSaved) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(ScholarRadius.pill),
+                                                        color = MaterialTheme.scholarColors.successContainer
+                                                    ) {
+                                                        Text(
+                                                            text = if (isAr) "محفوظ" else "Saved",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = MaterialTheme.scholarColors.onSuccessContainer,
+                                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                             Text(
                                                 text = mode.workspaceDescription(isAr),
                                                 style = MaterialTheme.typography.bodySmall,

@@ -21,6 +21,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -38,13 +39,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Spacer
@@ -1320,11 +1319,19 @@ private fun StudyAppShell(
 
         val navItems: List<Triple<AppNavTab, String, ImageVector>> = listOf(
             Triple(AppNavTab.HOME, strings.navHome, Icons.Rounded.Home),
-            Triple(AppNavTab.SOLVER, strings.navSolver, Icons.Rounded.CameraAlt),
+            Triple(AppNavTab.SOLVER, strings.navSolver, Icons.Rounded.DocumentScanner),
             Triple(AppNavTab.MATERIALS, strings.navMaterials, Icons.Rounded.FolderCopy),
             Triple(AppNavTab.TOOLS, strings.navTools, Icons.Rounded.AutoAwesome),
             Triple(AppNavTab.SETTINGS, strings.navSettings, Icons.Rounded.Settings)
         )
+
+        val contextualTopBarSubtitle = when (activeNavTab) {
+            AppNavTab.HOME -> strings.appSubtitle
+            AppNavTab.SOLVER -> strings.navSolver
+            AppNavTab.MATERIALS -> strings.navMaterials
+            AppNavTab.TOOLS -> strings.navTools
+            AppNavTab.SETTINGS -> strings.navSettings
+        }
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val useNavRail = maxWidth >= 840.dp
@@ -1365,7 +1372,7 @@ private fun StudyAppShell(
                                                     )
                                             )
                                             Text(
-                                                text = strings.appSubtitle,
+                                                text = contextualTopBarSubtitle,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
@@ -1531,94 +1538,94 @@ private fun StudyAppShell(
                         )
                     }
 
+                    val allActivePdfFiles by viewModel.allActivePdfFiles.collectAsStateWithLifecycle()
+
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
                     ) {
-                        when (activeNavTab) {
-                            AppNavTab.HOME -> {
-                                val activitiesState by viewModel.activitiesState.collectAsStateWithLifecycle()
-                                val allLocalFlashcards by viewModel.allLocalFlashcards.collectAsStateWithLifecycle()
-                                val allTopicMastery by viewModel.allTopicMastery.collectAsStateWithLifecycle()
-                                val dueFlashcardsCount = remember(allLocalFlashcards) {
-                                    allLocalFlashcards.count { Sm2Scheduler.isDue(it.nextReviewAtMillis) }
-                                }
-                                val weakTopicsCount = remember(allTopicMastery) {
-                                    allTopicMastery.count { it.accuracyPercent < 70 }
-                                }
-                                val globalSearchResults by viewModel.globalSearchResults.collectAsStateWithLifecycle()
-                                val isGlobalSearching by viewModel.isGlobalSearching.collectAsStateWithLifecycle()
-                                HomeDashboardScreen(
-                                    strings = strings,
-                                    language = prefs.language,
-                                    subjectsState = subjectsState,
-                                    activitiesState = activitiesState,
-                                    isOnline = isOnline,
-                                    isDarkTheme = isDarkTheme,
-                                    selectedModel = prefs.selectedModel,
-                                    aiUsageStats = aiUsageStats,
-                                    ingestionProgress = workspace.ingestionProgress,
-                                    statusBanner = workspace.statusBannerMessage,
-                                    onDismissBanner = { viewModel.dismissBanner() },
-                                    onOpenAiEngineClick = { showAiEngineDialog = true },
-                                    onOpenSubject = { viewModel.openSubject(it.id) },
-                                    onAddSubjectClick = { showCreateSubjectDialog = true },
-                                    onAddPdfsToExistingClick = { showPickSubjectForPdf = true },
-                                    onEditSubject = { subjectToEdit = it },
-                                    onDeleteSubject = { viewModel.deleteSubject(it.id) },
-                                    onToggleTheme = { viewModel.toggleTheme(isDarkTheme) },
-                                    onToggleLanguage = { viewModel.toggleLanguage() },
-                                    isSignedIn = currentUser != null,
-                                    onOpenAccountClick = { onSetShowAccountDialog(true) },
-                                    dueFlashcardsCount = dueFlashcardsCount,
-                                    weakTopicsCount = weakTopicsCount,
-                                    onQuickSnapSolve = { activeNavTab = AppNavTab.SOLVER },
-                                    onQuickSmartboard = {
-                                        val first = subjects.firstOrNull()
-                                        if (first != null) {
-                                            viewModel.openSubject(first.id)
-                                            viewModel.selectStudyMode(StudyMode.WHITEBOARD)
-                                        } else {
-                                            showCreateSubjectDialog = true
-                                        }
-                                    },
-                                    onQuickExamLab = { activeNavTab = AppNavTab.TOOLS },
-                                    globalSearchResults = globalSearchResults,
-                                    isGlobalSearching = isGlobalSearching,
-                                    onGlobalSearchQueryChanged = { viewModel.runGlobalUnifiedSearch(it) },
-                                    onOpenGlobalSearchResult = { hit ->
-                                        viewModel.clearGlobalUnifiedSearch()
-                                        viewModel.openSubjectAtCitation(hit.subjectId, hit.fileId, hit.pageNumber)
+                        Crossfade(targetState = activeNavTab, label = "main_nav_tab") { currentTab ->
+                            when (currentTab) {
+                                AppNavTab.HOME -> {
+                                    val activitiesState by viewModel.activitiesState.collectAsStateWithLifecycle()
+                                    val allLocalFlashcards by viewModel.allLocalFlashcards.collectAsStateWithLifecycle()
+                                    val allTopicMastery by viewModel.allTopicMastery.collectAsStateWithLifecycle()
+                                    val dueFlashcardsCount = remember(allLocalFlashcards) {
+                                        allLocalFlashcards.count { Sm2Scheduler.isDue(it.nextReviewAtMillis) }
                                     }
-                                )
-                            }
+                                    val weakTopicsCount = remember(allTopicMastery) {
+                                        allTopicMastery.count { it.accuracyPercent < 70 }
+                                    }
+                                    val globalSearchResults by viewModel.globalSearchResults.collectAsStateWithLifecycle()
+                                    val isGlobalSearching by viewModel.isGlobalSearching.collectAsStateWithLifecycle()
+                                    HomeDashboardScreen(
+                                        strings = strings,
+                                        language = prefs.language,
+                                        subjectsState = subjectsState,
+                                        activitiesState = activitiesState,
+                                        isOnline = isOnline,
+                                        ingestionProgress = workspace.ingestionProgress,
+                                        statusBanner = workspace.statusBannerMessage,
+                                        onDismissBanner = { viewModel.dismissBanner() },
+                                        onOpenAiEngineClick = { showAiEngineDialog = true },
+                                        onOpenSubject = { viewModel.openSubject(it.id) },
+                                        onAddSubjectClick = { showCreateSubjectDialog = true },
+                                        onAddPdfsToExistingClick = { showPickSubjectForPdf = true },
+                                        onEditSubject = { subjectToEdit = it },
+                                        onDeleteSubject = { viewModel.deleteSubject(it.id) },
+                                        dueFlashcardsCount = dueFlashcardsCount,
+                                        weakTopicsCount = weakTopicsCount,
+                                        onQuickSnapSolve = { activeNavTab = AppNavTab.SOLVER },
+                                        onQuickSmartboard = {
+                                            val first = subjects.firstOrNull()
+                                            if (first != null) {
+                                                viewModel.openSubject(first.id)
+                                                viewModel.selectStudyMode(StudyMode.WHITEBOARD)
+                                            } else {
+                                                showCreateSubjectDialog = true
+                                            }
+                                        },
+                                        onQuickExamLab = { activeNavTab = AppNavTab.TOOLS },
+                                        recentDocuments = allActivePdfFiles,
+                                        onOpenDocument = { sid, fileId ->
+                                            viewModel.openSubject(sid, initialPdfFileId = fileId)
+                                        },
+                                        onOpenMaterialsTab = { activeNavTab = AppNavTab.MATERIALS },
+                                        globalSearchResults = globalSearchResults,
+                                        isGlobalSearching = isGlobalSearching,
+                                        onGlobalSearchQueryChanged = { viewModel.runGlobalUnifiedSearch(it) },
+                                        onOpenGlobalSearchResult = { hit ->
+                                            viewModel.clearGlobalUnifiedSearch()
+                                            viewModel.openSubjectAtCitation(hit.subjectId, hit.fileId, hit.pageNumber)
+                                        }
+                                    )
+                                }
 
-                            AppNavTab.SOLVER -> {
-                                val solverState by viewModel.solverState.collectAsStateWithLifecycle()
-                                val homeworkHistory by viewModel.homeworkHistory.collectAsStateWithLifecycle()
-                                HomeworkSolverScreen(
-                                    strings = strings,
-                                    language = prefs.language,
-                                    solverState = solverState,
-                                    history = homeworkHistory,
-                                    onSolveProblem = { text, uri, subjectTag ->
-                                        viewModel.solveHomework(text, uri, subjectTag, context)
-                                    },
-                                    onAskFollowUp = { viewModel.askHomeworkFollowUp(it) },
-                                    onLoadHistoryItem = { viewModel.loadHomeworkFromHistory(it) },
-                                    onDeleteHistoryItem = { viewModel.deleteHomeworkSolution(it) },
-                                    onClearSolution = { viewModel.clearActiveHomework() },
-                                    onOpenAiEngineClick = { showAiEngineDialog = true }
-                                )
-                            }
+                                AppNavTab.SOLVER -> {
+                                    val solverState by viewModel.solverState.collectAsStateWithLifecycle()
+                                    val homeworkHistory by viewModel.homeworkHistory.collectAsStateWithLifecycle()
+                                    HomeworkSolverScreen(
+                                        strings = strings,
+                                        language = prefs.language,
+                                        solverState = solverState,
+                                        history = homeworkHistory,
+                                        onSolveProblem = { text, uri, subjectTag ->
+                                            viewModel.solveHomework(text, uri, subjectTag, context)
+                                        },
+                                        onAskFollowUp = { viewModel.askHomeworkFollowUp(it) },
+                                        onLoadHistoryItem = { viewModel.loadHomeworkFromHistory(it) },
+                                        onDeleteHistoryItem = { viewModel.deleteHomeworkSolution(it) },
+                                        onClearSolution = { viewModel.clearActiveHomework() },
+                                        onOpenAiEngineClick = { showAiEngineDialog = true }
+                                    )
+                                }
 
-                            AppNavTab.MATERIALS -> {
-                                val allActivePdfFiles by viewModel.allActivePdfFiles.collectAsStateWithLifecycle()
-                                val trashedPdfFiles by viewModel.trashedPdfFiles.collectAsStateWithLifecycle()
-                                val allPipelineSnapshots by remember {
-                                    viewModel.observeAllDocumentPipelineSnapshots()
-                                }.collectAsStateWithLifecycle(initialValue = emptyMap())
+                                AppNavTab.MATERIALS -> {
+                                    val trashedPdfFiles by viewModel.trashedPdfFiles.collectAsStateWithLifecycle()
+                                    val allPipelineSnapshots by remember {
+                                        viewModel.observeAllDocumentPipelineSnapshots()
+                                    }.collectAsStateWithLifecycle(initialValue = emptyMap())
                                 com.example.ui.components.MaterialsLibraryScreen(
                                     strings = strings,
                                     language = prefs.language,
@@ -1796,6 +1803,7 @@ private fun StudyAppShell(
                                 )
                             }
                         }
+                    }
                     }
                 }
             }

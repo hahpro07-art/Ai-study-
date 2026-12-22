@@ -197,42 +197,50 @@ fun PickSubjectForPdfDialog(
         containerColor = MaterialTheme.colorScheme.surface,
         title = { Text(strings.selectTargetSubject, style = MaterialTheme.typography.titleLarge) },
         text = {
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                items(subjects, key = { it.id }) { subject ->
-                    val accent = SubjectAccentColors[subject.colorIndex.coerceIn(0, SubjectAccentColors.lastIndex)]
-                    Surface(
-                        onClick = { onSubjectPicked(subject) },
-                        shape = RoundedCornerShape(ScholarRadius.sm),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = studioHairlineBorder(0.68f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("pick_subject_${subject.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(ScholarSpacing.sm),
-                            verticalAlignment = Alignment.CenterVertically
+            if (subjects.isEmpty()) {
+                Text(
+                    text = strings.noSubjectsHint,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(subjects, key = { it.id }) { subject ->
+                        val accent = SubjectAccentColors[subject.colorIndex.coerceIn(0, SubjectAccentColors.lastIndex)]
+                        Surface(
+                            onClick = { onSubjectPicked(subject) },
+                            shape = RoundedCornerShape(ScholarRadius.sm),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = studioHairlineBorder(0.68f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("pick_subject_${subject.id}")
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(accent.copy(alpha = 0.14f)),
-                                contentAlignment = Alignment.Center
+                            Row(
+                                modifier = Modifier.padding(horizontal = ScholarSpacing.sm, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(iconForKey(subject.iconKey), contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
-                            }
-                            Spacer(Modifier.width(ScholarSpacing.sm))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(subject.title, style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    strings.filesCount(subject.fileCount),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(accent.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(iconForKey(subject.iconKey), contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+                                }
+                                Spacer(Modifier.width(ScholarSpacing.sm))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(subject.title, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        strings.filesCount(subject.fileCount),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
