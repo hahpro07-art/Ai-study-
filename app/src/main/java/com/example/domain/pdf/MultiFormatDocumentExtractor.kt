@@ -34,9 +34,13 @@ enum class DocumentFormat(val badge: String, val extension: String) {
                 lower.endsWith(".pptx") || mime.contains("presentationml") -> PPTX
                 lower.endsWith(".xlsx") || mime.contains("spreadsheetml") -> XLSX
                 lower.endsWith(".epub") || mime.contains("epub") -> EPUB
-                lower.endsWith(".txt") || lower.endsWith(".md") || mime.startsWith("text/") -> TXT
+                lower.endsWith(".txt") || lower.endsWith(".md") ||
+                    lower.endsWith(".csv") || lower.endsWith(".log") ||
+                    mime.startsWith("text/") -> TXT
                 lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
                     lower.endsWith(".png") || lower.endsWith(".webp") ||
+                    lower.endsWith(".bmp") || lower.endsWith(".gif") ||
+                    lower.endsWith(".heic") || lower.endsWith(".tif") || lower.endsWith(".tiff") ||
                     mime.startsWith("image/") -> IMAGE
                 else -> PDF
             }
@@ -137,12 +141,36 @@ object MultiFormatDocumentExtractor {
     }
 
     suspend fun extractTxtPages(file: File): List<ExtractedDocumentPage> = withContext(Dispatchers.IO) {
-        val raw = runCatching { file.readText(Charsets.UTF_8) }.getOrDefault("")
+        val raw = readTextPreservingEncoding(file)
         val paragraphs = raw.split(Regex("\\r?\\n\\s*\\r?\\n"))
             .map { it.trim() }
             .filter { it.isNotEmpty() }
         paginateParagraphs(paragraphs)
     }
+
+    fun readTextPreservingEncoding(file: File): String = runCatching {
+        val bytes = file.readBytes()
+        if (bytes.isEmpty()) return@runCatching ""
+        val text = when {
+            bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte() ->
+                String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+            bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte() ->
+                String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+            bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() ->
+                String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+            else -> {
+                val utf8 = String(bytes, Charsets.UTF_8)
+                // Fall back cleanly if invalid UTF-8 replacement chars dominate (e.g. Windows-1256 Arabic TXT)
+                if (utf8.count { it == '\uFFFD' } > 2) {
+                    runCatching { String(bytes, java.nio.charset.Charset.forName("windows-1256")) }
+                        .getOrElse { String(bytes, Charsets.ISO_8859_1) }
+                } else {
+                    utf8
+                }
+            }
+        }
+        text.replace("\r\n", "\n").replace('\r', '\n')
+    }.getOrDefault("")
 
     suspend fun extractEpubPages(file: File): List<ExtractedDocumentPage> = withContext(Dispatchers.IO) {
         val htmlEntries = sortedMapOf<String, String>()
@@ -187,7 +215,37 @@ object MultiFormatDocumentExtractor {
             .filter { it.length >= 2 }
     }
 
-    suspend fun decodeSampledImageBitmap(file: File, maxDimensionPx: Int = 1280): Bitmap? = withContext(Dispatchers.IO) {
+    suspend fun readImageMetadata(file: File): Pair<Int, Int>? = withContext(Dispatchers.IO) {
+        runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            val w = bounds.outWidth
+            val h = bounds.outHeight
+            if (w <= 0 || h <= 0) return@runCatching null
+            val orientation = runCatching {
+                ExifInterface(file.absolutePath).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+            when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90,
+                ExifInterface.ORIENTATION_ROTATE_270,
+                ExifInterface.ORIENTATION_TRANSPOSE,
+                ExifInterface.ORIENTATION_TRANSVERSE -> h to w
+                else -> w to h
+            }
+        }.getOrNull()
+    }
+
+    suspend fun decodeSampledImageBitmap(file: File, maxDimensionPx: Int = 1440): Bitmap? =
+        decodeImageForViewing(file = file, maxDimensionPx = maxDimensionPx, preserveTransparency = false)
+
+    suspend fun decodeImageForViewing(
+        file: File,
+        maxDimensionPx: Int = 2400,
+        preserveTransparency: Boolean = true
+    ): Bitmap? = withContext(Dispatchers.IO) {
         runCatching {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.absolutePath, bounds)
@@ -198,13 +256,22 @@ object MultiFormatDocumentExtractor {
             while (width / inSampleSize > maxDimensionPx || height / inSampleSize > maxDimensionPx) {
                 inSampleSize *= 2
             }
-            val opts = BitmapFactory.Options().apply {
-                this.inSampleSize = inSampleSize
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
-            val decoded = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return@runCatching null
+            val decoded = try {
+                val opts = BitmapFactory.Options().apply {
+                    this.inSampleSize = inSampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                BitmapFactory.decodeFile(file.absolutePath, opts)
+            } catch (_: OutOfMemoryError) {
+                val fallbackOpts = BitmapFactory.Options().apply {
+                    this.inSampleSize = (inSampleSize * 2).coerceAtLeast(2)
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                BitmapFactory.decodeFile(file.absolutePath, fallbackOpts)
+            } ?: return@runCatching null
+
             val oriented = applyExifOrientation(file, decoded)
-            flattenAlphaOntoWhiteIfNeeded(oriented)
+            if (preserveTransparency) oriented else flattenAlphaOntoWhiteIfNeeded(oriented)
         }.getOrNull()
     }
 

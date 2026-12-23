@@ -14,13 +14,14 @@ import kotlin.math.abs
 
 /**
  * Pure-Kotlin offline PowerPoint (.pptx) visual parser.
- * Extracts exact slide dimensions, theme palette, backgrounds, shapes, positioned text boxes,
- * tables, embedded images (ppt/media/), and speaker notes using JDK ZipFile + XmlPullParser.
+ * Extracts exact slide dimensions, theme palette, slideMaster -> slideLayout -> slide background &
+ * style inheritance, gradient fills, flipped connectors, image crops, corner radii, tables,
+ * charts, high-resolution embedded images (up to 2400px ARGB_8888), and speaker notes.
  */
 object PptxVisualParser {
 
-    private const val MAX_IMAGE_DIM_PX = 1024
-    private const val MAX_MEDIA_BYTES = 12 * 1024 * 1024
+    private const val MAX_IMAGE_DIM_PX = 2400
+    private const val MAX_MEDIA_BYTES = 24 * 1024 * 1024
     private const val MAX_SLIDES = 250
 
     suspend fun parse(file: File): PptxPresentation = withContext(Dispatchers.IO) {
@@ -45,18 +46,28 @@ object PptxVisualParser {
                         ?.let { normalizeZipPath("ppt/slides", it) }
                     val notesText = notesPath?.let { parseNotesText(readEntryText(zip, it)) }.orEmpty()
 
-                    // Inherit background from slideLayout if slide doesn't declare its own
+                    // Inherit background from slideLayout -> slideMaster if slide omits its own
                     val layoutPath = rels.values.firstOrNull { it.contains("slideLayouts/") }
                         ?.let { normalizeZipPath("ppt/slides", it) }
+                    var masterBg: PptxBackground? = null
                     val layoutBg = layoutPath?.let { lp ->
                         val lpXml = readEntryText(zip, lp) ?: ""
                         val lpRelsPath = lp.replace(Regex("^ppt/slideLayouts/([^/]+)$"), "ppt/slideLayouts/_rels/$1.rels")
                         val lpRels = parseRelationships(zip, lpRelsPath)
+                        val masterPath = lpRels.values.firstOrNull { it.contains("slideMasters/") }
+                            ?.let { normalizeZipPath("ppt/slideLayouts", it) }
+                        masterBg = masterPath?.let { mp ->
+                            val mpXml = readEntryText(zip, mp) ?: ""
+                            val mpRelsPath = mp.replace(Regex("^ppt/slideMasters/([^/]+)$"), "ppt/slideMasters/_rels/$1.rels")
+                            val mpRels = parseRelationships(zip, mpRelsPath)
+                            extractBackground(mpXml, theme, zip, "ppt/slideMasters", mpRels, bitmapCache)
+                        }
                         extractBackground(lpXml, theme, zip, "ppt/slideLayouts", lpRels, bitmapCache)
                     }
 
                     val slideBg = extractBackground(slideXml, theme, zip, "ppt/slides", rels, bitmapCache)
                         ?: layoutBg
+                        ?: masterBg
                         ?: PptxBackground(solidColor = theme.resolve("bg1") ?: AndroidColor.WHITE)
 
                     val elements = parseSlideElements(
@@ -266,12 +277,12 @@ object PptxVisualParser {
         runCatching {
             val parser = newParser(xml)
             var event = parser.eventType
-            // Transform stack for group shapes (grpSp)
             data class GroupTransform(
                 val x: Float, val y: Float, val w: Float, val h: Float,
                 val chX: Float, val chY: Float, val chW: Float, val chH: Float
             )
             val groupStack = ArrayDeque<GroupTransform>()
+            var grpSpPrDepth = -1
 
             fun mapRect(x: Float, y: Float, w: Float, h: Float): PptxRectNorm {
                 var mx = x
@@ -298,22 +309,19 @@ object PptxVisualParser {
                 if (event == XmlPullParser.START_TAG) {
                     when (localName(parser.name)) {
                         "grpSp" -> {
-                            // Push placeholder transform; filled by grpSpPr -> xfrm
                             groupStack.addLast(GroupTransform(0f, 0f, slideW, slideH, 0f, 0f, slideW, slideH))
                         }
+                        "grpSpPr" -> grpSpPrDepth = parser.depth
                         "xfrm" -> {
-                            if (groupStack.isNotEmpty()) {
+                            if (grpSpPrDepth > 0 && groupStack.isNotEmpty()) {
                                 val parsed = parseXfrm(parser)
-                                // Replace top only if it belongs to grpSpPr (detected via chExt presence)
-                                if (parsed.hasChildTransform) {
-                                    groupStack.removeLast()
-                                    groupStack.addLast(
-                                        GroupTransform(
-                                            x = parsed.x, y = parsed.y, w = parsed.w, h = parsed.h,
-                                            chX = parsed.chX, chY = parsed.chY, chW = parsed.chW, chH = parsed.chH
-                                        )
+                                groupStack.removeLast()
+                                groupStack.addLast(
+                                    GroupTransform(
+                                        x = parsed.x, y = parsed.y, w = parsed.w, h = parsed.h,
+                                        chX = parsed.chX, chY = parsed.chY, chW = parsed.chW, chH = parsed.chH
                                     )
-                                }
+                                )
                             }
                         }
                         "sp", "cxnSp" -> {
@@ -326,8 +334,13 @@ object PptxVisualParser {
                             parseGraphicFrameElement(parser, theme, rels, zip, ::mapRect)?.let { elements.add(it) }
                         }
                     }
-                } else if (event == XmlPullParser.END_TAG && localName(parser.name) == "grpSp") {
-                    if (groupStack.isNotEmpty()) groupStack.removeLast()
+                } else if (event == XmlPullParser.END_TAG) {
+                    val tag = localName(parser.name)
+                    if (tag == "grpSpPr" && parser.depth == grpSpPrDepth) {
+                        grpSpPrDepth = -1
+                    } else if (tag == "grpSp") {
+                        if (groupStack.isNotEmpty()) groupStack.removeLast()
+                    }
                 }
                 event = parser.next()
             }
@@ -339,7 +352,8 @@ object PptxVisualParser {
         val x: Float = 0f, val y: Float = 0f, val w: Float = 0f, val h: Float = 0f,
         val chX: Float = 0f, val chY: Float = 0f, val chW: Float = 0f, val chH: Float = 0f,
         val rotDeg: Float = 0f,
-        val hasChildTransform: Boolean = false
+        val flipH: Boolean = false,
+        val flipV: Boolean = false
     )
 
     private fun parseXfrm(parser: XmlPullParser): XfrmData {
@@ -352,9 +366,10 @@ object PptxVisualParser {
         var chY = 0f
         var chW = 0f
         var chH = 0f
-        var hasChild = false
         val rotRaw = parser.getAttributeValue(null, "rot")?.toFloatOrNull() ?: 0f
         val rotDeg = rotRaw / 60_000f
+        val flipH = parser.getAttributeValue(null, "flipH") == "1"
+        val flipV = parser.getAttributeValue(null, "flipV") == "1"
 
         var event = parser.next()
         while (!(event == XmlPullParser.END_TAG && parser.depth == startDepth) && event != XmlPullParser.END_DOCUMENT) {
@@ -369,12 +384,10 @@ object PptxVisualParser {
                         h = parser.getAttributeValue(null, "cy")?.toFloatOrNull() ?: 0f
                     }
                     "chOff" -> {
-                        hasChild = true
                         chX = parser.getAttributeValue(null, "x")?.toFloatOrNull() ?: 0f
                         chY = parser.getAttributeValue(null, "y")?.toFloatOrNull() ?: 0f
                     }
                     "chExt" -> {
-                        hasChild = true
                         chW = parser.getAttributeValue(null, "cx")?.toFloatOrNull() ?: 0f
                         chH = parser.getAttributeValue(null, "cy")?.toFloatOrNull() ?: 0f
                     }
@@ -382,7 +395,7 @@ object PptxVisualParser {
             }
             event = parser.next()
         }
-        return XfrmData(x, y, w, h, chX, chY, chW, chH, rotDeg, hasChild)
+        return XfrmData(x, y, w, h, chX, chY, chW, chH, rotDeg, flipH, flipV)
     }
 
     private fun parseShapeElement(
@@ -393,9 +406,12 @@ object PptxVisualParser {
         val startDepth = parser.depth
         var xfrm: XfrmData? = null
         var shapeKind = PptxShapeKind.RECT
+        var cornerRadiusRatio = 0.14f
         var hasHeadArrow = false
         var hasTailArrow = false
         var fillColor: Int? = null
+        var gradFirstColor: Int? = null
+        var gradEndColor: Int? = null
         var noFill = false
         var strokeColor: Int? = null
         var strokeWidthPt = 0f
@@ -406,6 +422,7 @@ object PptxVisualParser {
         var inSpPr = false
         var inLn = false
         var inSolidFill = false
+        var inGradFill = false
         var inTxBody = false
         var inLstStyle = false
         var defaultFontPt = 16f
@@ -447,6 +464,14 @@ object PptxVisualParser {
                                 else -> PptxShapeKind.OTHER
                             }
                         }
+                        inSpPr && tag == "gd" -> {
+                            if (parser.getAttributeValue(null, "name") == "adj") {
+                                val rawAdj = parser.getAttributeValue(null, "fmla")?.removePrefix("val ")?.toFloatOrNull()
+                                if (rawAdj != null) {
+                                    cornerRadiusRatio = (rawAdj / 100_000f).coerceIn(0f, 0.5f)
+                                }
+                            }
+                        }
                         inSpPr && tag == "ln" -> {
                             inLn = true
                             val wEmu = parser.getAttributeValue(null, "w")?.toFloatOrNull()
@@ -464,19 +489,27 @@ object PptxVisualParser {
                             if (inLn) noLine = true else noFill = true
                         }
                         inSpPr && tag == "solidFill" -> inSolidFill = true
-                        inSpPr && inSolidFill && (tag == "srgbClr" || tag == "schemeClr") -> {
+                        inSpPr && !inLn && tag == "gradFill" -> inGradFill = true
+                        inSpPr && (inSolidFill || inGradFill) && (tag == "srgbClr" || tag == "schemeClr") -> {
                             val c = resolveColorFromTag(parser, theme)
                             if (c != null) {
-                                if (inLn) strokeColor = c else fillColor = c
+                                when {
+                                    inLn -> strokeColor = c
+                                    inGradFill -> {
+                                        if (gradFirstColor == null) gradFirstColor = c else gradEndColor = c
+                                    }
+                                    inSolidFill -> fillColor = c
+                                }
                             }
                         }
                     }
                 }
                 XmlPullParser.END_TAG -> {
                     when (localName(parser.name)) {
-                        "spPr" -> { inSpPr = false; inLn = false; inSolidFill = false }
+                        "spPr" -> { inSpPr = false; inLn = false; inSolidFill = false; inGradFill = false }
                         "ln" -> inLn = false
                         "solidFill" -> inSolidFill = false
+                        "gradFill" -> inGradFill = false
                         "lstStyle" -> inLstStyle = false
                         "txBody" -> inTxBody = false
                     }
@@ -486,22 +519,28 @@ object PptxVisualParser {
         }
 
         val xf = xfrm ?: return null
-        if (xf.w <= 0f || xf.h <= 0f) return null
-        val finalFill = if (noFill) null else fillColor
+        if (xf.w <= 0f && xf.h <= 0f) return null
+        if (shapeKind != PptxShapeKind.LINE && (xf.w <= 0f || xf.h <= 0f)) return null
+        val finalFill = if (noFill) null else (fillColor ?: gradFirstColor)
+        val finalGradEnd = if (noFill || fillColor != null) null else gradEndColor
         val finalStroke = if (noLine) null else strokeColor
         if (finalFill == null && finalStroke == null && paragraphs.isEmpty()) return null
 
         return PptxSlideElement.Shape(
-            bounds = mapRect(xf.x, xf.y, xf.w, xf.h),
+            bounds = mapRect(xf.x, xf.y, xf.w.coerceAtLeast(1f), xf.h.coerceAtLeast(1f)),
             kind = shapeKind,
             fillColorArgb = finalFill,
+            gradientEndColorArgb = finalGradEnd,
             strokeColorArgb = finalStroke,
             strokeWidthPt = if (finalStroke != null) strokeWidthPt.coerceAtLeast(0.75f) else 0f,
             paragraphs = paragraphs,
             verticalCenter = verticalCenter,
             rotationDeg = if (abs(xf.rotDeg) > 0.5f) xf.rotDeg else 0f,
             hasHeadArrow = hasHeadArrow,
-            hasTailArrow = hasTailArrow
+            hasTailArrow = hasTailArrow,
+            cornerRadiusRatio = cornerRadiusRatio,
+            flipH = xf.flipH,
+            flipV = xf.flipV
         )
     }
 
@@ -515,6 +554,10 @@ object PptxVisualParser {
         val startDepth = parser.depth
         var xfrm: XfrmData? = null
         var embedId: String? = null
+        var cropL = 0f
+        var cropT = 0f
+        var cropR = 0f
+        var cropB = 0f
 
         var event = parser.next()
         while (!(event == XmlPullParser.END_TAG && parser.depth == startDepth) && event != XmlPullParser.END_DOCUMENT) {
@@ -522,6 +565,12 @@ object PptxVisualParser {
                 when (localName(parser.name)) {
                     "xfrm" -> xfrm = parseXfrm(parser)
                     "blip" -> if (embedId == null) embedId = getEmbedAttr(parser)
+                    "srcRect" -> {
+                        cropL = ((parser.getAttributeValue(null, "l")?.toFloatOrNull() ?: 0f) / 100_000f).coerceIn(0f, 0.45f)
+                        cropT = ((parser.getAttributeValue(null, "t")?.toFloatOrNull() ?: 0f) / 100_000f).coerceIn(0f, 0.45f)
+                        cropR = ((parser.getAttributeValue(null, "r")?.toFloatOrNull() ?: 0f) / 100_000f).coerceIn(0f, 0.45f)
+                        cropB = ((parser.getAttributeValue(null, "b")?.toFloatOrNull() ?: 0f) / 100_000f).coerceIn(0f, 0.45f)
+                    }
                 }
             }
             event = parser.next()
@@ -530,11 +579,28 @@ object PptxVisualParser {
         val xf = xfrm ?: return null
         if (xf.w <= 0f || xf.h <= 0f) return null
         val target = embedId?.let { rels[it] } ?: return null
-        val bitmap = decodeZipBitmap(zip, normalizeZipPath("ppt/slides", target), bitmapCache) ?: return null
+        val decoded = decodeZipBitmap(zip, normalizeZipPath("ppt/slides", target), bitmapCache) ?: return null
+        val finalBitmap = if (cropL + cropR > 0.01f || cropT + cropB > 0.01f) {
+            val cw = decoded.width
+            val ch = decoded.height
+            val sx = (cw * cropL).toInt().coerceIn(0, (cw - 2).coerceAtLeast(0))
+            val sy = (ch * cropT).toInt().coerceIn(0, (ch - 2).coerceAtLeast(0))
+            val sw = (cw * (1f - cropL - cropR)).toInt().coerceIn(1, (cw - sx).coerceAtLeast(1))
+            val sh = (ch * (1f - cropT - cropB)).toInt().coerceIn(1, (ch - sy).coerceAtLeast(1))
+            runCatching { Bitmap.createBitmap(decoded, sx, sy, sw, sh) }.getOrDefault(decoded)
+        } else {
+            decoded
+        }
         return PptxSlideElement.Image(
             bounds = mapRect(xf.x, xf.y, xf.w, xf.h),
-            bitmap = bitmap,
-            rotationDeg = if (abs(xf.rotDeg) > 0.5f) xf.rotDeg else 0f
+            bitmap = finalBitmap,
+            rotationDeg = if (abs(xf.rotDeg) > 0.5f) xf.rotDeg else 0f,
+            cropLeft = cropL,
+            cropTop = cropT,
+            cropRight = cropR,
+            cropBottom = cropB,
+            flipH = xf.flipH,
+            flipV = xf.flipV
         )
     }
 
@@ -928,8 +994,16 @@ object PptxVisualParser {
             while (bounds.outWidth / sample > MAX_IMAGE_DIM_PX || bounds.outHeight / sample > MAX_IMAGE_DIM_PX) {
                 sample *= 2
             }
-            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val bmp = try {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            } catch (_: OutOfMemoryError) {
+                opts.inSampleSize = (sample * 2).coerceAtLeast(2)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            }
             if (bmp != null) cache[entryPath] = bmp
             bmp
         }.getOrNull()

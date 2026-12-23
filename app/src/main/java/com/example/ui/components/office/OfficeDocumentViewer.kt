@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.Button
@@ -42,8 +44,11 @@ import com.example.domain.office.PptxPresentation
 import com.example.domain.office.PptxVisualParser
 import com.example.domain.office.XlsxVisualParser
 import com.example.domain.office.XlsxWorkbook
+import com.example.domain.pdf.MultiFormatDocumentExtractor
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.scholarColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 
 private sealed interface OfficeLoadState {
@@ -51,13 +56,15 @@ private sealed interface OfficeLoadState {
     data class PptxReady(val presentation: PptxPresentation) : OfficeLoadState
     data class DocxReady(val document: DocxDocument) : OfficeLoadState
     data class XlsxReady(val workbook: XlsxWorkbook) : OfficeLoadState
+    data class TxtReady(val text: String, val lineCount: Int) : OfficeLoadState
+    data class ImageReady(val file: File) : OfficeLoadState
     data class Failed(val message: String) : OfficeLoadState
 }
 
 /**
- * Unified offline visual viewer for PPTX, DOCX, and XLSX documents.
- * Renders real slides, styled Word pages, and interactive Excel spreadsheets
- * with zero internet required, plus a one-tap "Open externally" fallback button.
+ * Unified offline visual viewer for PPTX, DOCX, XLSX, TXT/MD/CSV, and standalone IMAGE documents.
+ * Renders real slides, styled Word pages, interactive spreadsheets, rich plain-text reader,
+ * and adaptive high-res image/scan viewer with a one-tap "Open externally" button.
  */
 @Composable
 fun OfficeDocumentViewer(
@@ -105,7 +112,14 @@ fun OfficeDocumentViewer(
                     OfficeLoadState.XlsxReady(parsed)
                 }
             }
-            else -> OfficeLoadState.Failed(if (isAr) "صيغة غير مدعومة للعرض المرئي." else "Unsupported visual Office format.")
+            "TXT" -> {
+                val content = withContext(Dispatchers.IO) {
+                    MultiFormatDocumentExtractor.readTextPreservingEncoding(file)
+                }
+                OfficeLoadState.TxtReady(content, content.count { it == '\n' } + 1)
+            }
+            "IMAGE", "IMG" -> OfficeLoadState.ImageReady(file)
+            else -> OfficeLoadState.Failed(if (isAr) "صيغة غير مدعومة للعرض المرئي." else "Unsupported visual document format.")
         }
     }.value
 
@@ -113,6 +127,8 @@ fun OfficeDocumentViewer(
     val (formatIcon, formatLabel, formatTint) = when (upperFormat) {
         "PPTX" -> Triple(Icons.Rounded.Slideshow, if (isAr) "عرض PowerPoint" else "PowerPoint Deck", MaterialTheme.colorScheme.error)
         "XLSX" -> Triple(Icons.Rounded.TableChart, if (isAr) "جدول Excel" else "Excel Workbook", semantic.success)
+        "TXT" -> Triple(Icons.Rounded.Article, if (isAr) "مستند نصي" else "Text Document", MaterialTheme.colorScheme.secondary)
+        "IMAGE", "IMG" -> Triple(Icons.Rounded.Image, if (isAr) "صورة / مستند ممسوح" else "Image / Scan", MaterialTheme.colorScheme.tertiary)
         else -> Triple(Icons.Rounded.Description, if (isAr) "مستند Word" else "Word Document", MaterialTheme.colorScheme.primary)
     }
 
@@ -120,6 +136,8 @@ fun OfficeDocumentViewer(
         is OfficeLoadState.PptxReady -> if (isAr) "${state.presentation.slides.size} شريحة" else "${state.presentation.slides.size} slides"
         is OfficeLoadState.DocxReady -> if (isAr) "${state.document.blocks.size} عنصر منسّق" else "${state.document.blocks.size} styled blocks"
         is OfficeLoadState.XlsxReady -> if (isAr) "${state.workbook.sheets.size} ورقة" else "${state.workbook.sheets.size} sheets"
+        is OfficeLoadState.TxtReady -> if (isAr) "${state.lineCount} سطر" else "${state.lineCount} lines"
+        is OfficeLoadState.ImageReady -> if (isAr) "دقة أصلية كاملة" else "Original lossless quality"
         else -> if (isAr) "عرض دون إنترنت" else "Offline viewer"
     }
 
@@ -278,6 +296,24 @@ fun OfficeDocumentViewer(
                     currentPageNumber = currentPageNumber,
                     isAr = isAr,
                     onSelectPage = onSelectPage,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            is OfficeLoadState.TxtReady -> {
+                TxtDocumentViewer(
+                    rawText = state.text,
+                    fileName = file?.name.orEmpty(),
+                    isAr = isAr,
+                    initialPaperTheme = initialDocxPaperTheme,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            is OfficeLoadState.ImageReady -> {
+                ImageAndScanViewer(
+                    file = state.file,
+                    isAr = isAr,
                     modifier = Modifier.weight(1f)
                 )
             }

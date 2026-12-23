@@ -139,19 +139,29 @@ sealed interface PptxSlideElement {
         override val bounds: PptxRectNorm,
         val kind: PptxShapeKind = PptxShapeKind.RECT,
         val fillColorArgb: Int? = null,
+        val gradientEndColorArgb: Int? = null,
         val strokeColorArgb: Int? = null,
         val strokeWidthPt: Float = 0f,
         val paragraphs: List<PptxParagraph> = emptyList(),
         val verticalCenter: Boolean = false,
         val rotationDeg: Float = 0f,
         val hasHeadArrow: Boolean = false,
-        val hasTailArrow: Boolean = false
+        val hasTailArrow: Boolean = false,
+        val cornerRadiusRatio: Float = 0.12f,
+        val flipH: Boolean = false,
+        val flipV: Boolean = false
     ) : PptxSlideElement
 
     data class Image(
         override val bounds: PptxRectNorm,
         val bitmap: Bitmap,
-        val rotationDeg: Float = 0f
+        val rotationDeg: Float = 0f,
+        val cropLeft: Float = 0f,
+        val cropTop: Float = 0f,
+        val cropRight: Float = 0f,
+        val cropBottom: Float = 0f,
+        val flipH: Boolean = false,
+        val flipV: Boolean = false
     ) : PptxSlideElement
 
     data class Table(
@@ -209,7 +219,10 @@ data class DocxRun(
     val fontSizeSp: Float? = null,
     val colorArgb: Int? = null,
     val highlightArgb: Int? = null,
-    val hyperlinkUrl: String? = null
+    val hyperlinkUrl: String? = null,
+    val isSuperscript: Boolean = false,
+    val isSubscript: Boolean = false,
+    val isMonospace: Boolean = false
 )
 
 sealed interface DocxBlock {
@@ -221,7 +234,12 @@ sealed interface DocxBlock {
         val bulletPrefix: String? = null,
         val indentLevel: Int = 0,
         val shadingColorArgb: Int? = null,
-        val hasLeftBorder: Boolean = false
+        val hasLeftBorder: Boolean = false,
+        val leftBorderColorArgb: Int? = null,
+        val spaceBeforeDp: Float = 0f,
+        val spaceAfterDp: Float = 0f,
+        val lineSpacingMultiplier: Float = 1.48f,
+        val leftIndentDp: Float = 0f
     ) : DocxBlock
 
     data class Image(
@@ -242,7 +260,10 @@ data class DocxTableCell(
     val paragraphs: List<DocxBlock.Paragraph>,
     val fillColorArgb: Int? = null,
     val colSpan: Int = 1,
-    val isHeader: Boolean = false
+    val rowSpan: Int = 1,
+    val isHeader: Boolean = false,
+    val images: List<DocxBlock.Image> = emptyList(),
+    val isVerticalMergedContinuation: Boolean = false
 )
 
 data class DocxOutlineItem(
@@ -305,7 +326,14 @@ data class XlsxCell(
     val isItalic: Boolean = false,
     val fillColorArgb: Int? = null,
     val textColorArgb: Int? = null,
-    val align: OfficeTextAlign = OfficeTextAlign.START
+    val align: OfficeTextAlign = OfficeTextAlign.START,
+    val wrapText: Boolean = false,
+    val isFormula: Boolean = false,
+    val formulaText: String = "",
+    val hasTopBorder: Boolean = false,
+    val hasBottomBorder: Boolean = false,
+    val hasLeftBorder: Boolean = false,
+    val hasRightBorder: Boolean = false
 )
 
 data class XlsxSheet(
@@ -314,8 +342,13 @@ data class XlsxSheet(
     val colCount: Int,
     val cells: Map<Long, XlsxCell>, // key = (row.toLong() shl 32) or col.toLong()
     val columnWidthsDp: Map<Int, Float> = emptyMap(),
+    val rowHeightsDp: Map<Int, Float> = emptyMap(),
     val mergedRanges: List<XlsxMergedRange> = emptyList(),
-    val wasTruncated: Boolean = false
+    val wasTruncated: Boolean = false,
+    val hiddenRows: Set<Int> = emptySet(),
+    val hiddenCols: Set<Int> = emptySet(),
+    val frozenRows: Int = 0,
+    val frozenCols: Int = 0
 ) {
     fun cellAt(row: Int, col: Int): XlsxCell? = cells[cellKey(row, col)]
 

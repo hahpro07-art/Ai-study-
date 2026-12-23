@@ -540,6 +540,7 @@ fun PdfViewerPane(
                                 "PPTX" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
                                 "XLSX" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                                 "TXT" -> "text/plain"
+                                "IMAGE", "IMG" -> "image/*"
                                 else -> "application/pdf"
                             }
                             com.example.domain.pdf.PdfPrintAndShareHelper.shareDocumentFile(context, file, docName, mime)
@@ -565,7 +566,7 @@ fun PdfViewerPane(
                 )
             }
 
-            val isOfficeVisualFormat = selectedFile?.docFormat?.uppercase() in setOf("PPTX", "DOCX", "XLSX")
+            val isOfficeVisualFormat = selectedFile?.docFormat?.uppercase() in setOf("PPTX", "DOCX", "XLSX", "TXT", "IMAGE", "IMG")
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
@@ -635,7 +636,7 @@ fun PdfViewerPane(
                     }
 
                     isOfficeVisualFormat -> {
-                        val officeFile = pdfLocalFile ?: selectedFile.localPath.takeIf { it.isNotBlank() }?.let { File(it) }
+                        val officeFile = effectivePdfLocalFile
                         OfficeDocumentViewer(
                             file = officeFile,
                             docFormat = selectedFile.docFormat,
@@ -1656,6 +1657,7 @@ private fun PdfViewerContinuousReadingList(
                     pageNumber = pageNum,
                     totalPages = safeTotalPages,
                     basePageWidthDp = basePageWidthDp,
+                    basePageWidthPx = basePageWidthPx.roundToInt().coerceAtLeast(720),
                     pdfLocalFile = effectivePdfLocalFile,
                     pdfPageRenderer = pdfPageRenderer,
                     pageEntity = pagesByNumber[pageNum],

@@ -340,11 +340,11 @@ class PdfPageRenderer(
                         session.dimensionsByPage[pageIndexZeroBased] = PdfPageDimensions(rawW, rawH)
                         val aspect = rawH.toFloat() / rawW.toFloat()
 
-                        var width = bucketWidth.coerceIn(480, 1760)
+                        var width = bucketWidth.coerceIn(480, 3600)
                         var height = (width * aspect).toInt().coerceAtLeast(320)
-                        if (height > 2360) {
-                            val clampScale = 2360f / height.toFloat()
-                            height = 2360
+                        if (height > 4800) {
+                            val clampScale = 4800f / height.toFloat()
+                            height = 4800
                             width = (width * clampScale).toInt().coerceAtLeast(320)
                         }
 
@@ -360,12 +360,15 @@ class PdfPageRenderer(
                         canvas.drawColor(Color.WHITE)
                         page.render(rawBitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
 
-                        // PDF pages are opaque white: copy from reusable scratch buffer into compact RGB_565 (50% less RAM & GPU upload)
-                        runCatching {
-                            rawBitmap.copy(Bitmap.Config.RGB_565, false)
-                        }.getOrNull() ?: runCatching {
+                        // Preserve full 24-bit color, transparency compositing, and subpixel font/vector crispness (ARGB_8888)
+                        try {
                             rawBitmap.copy(Bitmap.Config.ARGB_8888, false)
-                        }.getOrNull()
+                        } catch (_: OutOfMemoryError) {
+                            renderCache.trimToFraction(0.25f)
+                            runCatching {
+                                rawBitmap.copy(Bitmap.Config.RGB_565, false)
+                            }.getOrNull()
+                        }
                     }
                 } catch (_: Exception) {
                     null

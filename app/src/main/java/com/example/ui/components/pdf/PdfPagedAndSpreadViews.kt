@@ -225,12 +225,17 @@ private fun PdfStaticRenderedPageCard(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
-        val targetWidthPx = with(density) { maxWidth.toPx().toInt().coerceIn(480, 2200) }
+        val targetWidthPx = with(density) {
+            com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(
+                maxWidth.toPx().toInt().coerceIn(720, 2880),
+                1.0f
+            )
+        }
         val bitmap by produceState<Bitmap?>(
             initialValue = null,
             key1 = pdfFileId,
             key2 = pageNumber,
-            key3 = pdfLocalFile?.absolutePath
+            key3 = "${pdfLocalFile?.absolutePath}:${pdfLocalFile?.lastModified()}:$targetWidthPx"
         ) {
             if (pdfLocalFile == null || pdfPageRenderer == null || !pdfLocalFile.exists()) {
                 value = null

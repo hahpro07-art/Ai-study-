@@ -20,11 +20,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -32,11 +34,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.office.PptxShapeKind
 import com.example.domain.office.PptxSlideElement
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.sin
 
 /**
- * Draws PowerPoint connector lines with arrowheads and geometric preset shapes
- * (triangle, diamond, block arrows) using native Compose Canvas paths.
+ * Draws PowerPoint connector lines (horizontal, vertical, diagonal, flipped) with arrowheads
+ * and geometric preset shapes (triangle, diamond, block arrows) including gradient fills
+ * using native Compose Canvas paths.
  */
 @Composable
 internal fun PptxVectorShapeBackdrop(
@@ -45,37 +51,87 @@ internal fun PptxVectorShapeBackdrop(
     modifier: Modifier = Modifier
 ) {
     val fillCol = element.fillColorArgb?.let { Color(it) }
+    val gradEndCol = element.gradientEndColorArgb?.let { Color(it) }
     val strokeCol = element.strokeColorArgb?.let { Color(it) }
-    Canvas(modifier = modifier.fillMaxSize()) {
+
+    Canvas(
+        modifier = modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                scaleX = if (element.flipH) -1f else 1f
+                scaleY = if (element.flipV) -1f else 1f
+            }
+    ) {
         val w = size.width
         val h = size.height
+        val fillBrush = if (fillCol != null && gradEndCol != null) {
+            Brush.verticalGradient(listOf(fillCol, gradEndCol))
+        } else {
+            null
+        }
+
+        fun drawFilledAndStroked(path: Path) {
+            when {
+                fillBrush != null -> drawPath(path, brush = fillBrush, style = Fill)
+                fillCol != null -> drawPath(path, color = fillCol, style = Fill)
+            }
+            if (strokeCol != null && strokeWidthPx > 0f) {
+                drawPath(path, color = strokeCol, style = Stroke(strokeWidthPx))
+            }
+        }
+
         when (element.kind) {
             PptxShapeKind.LINE -> {
                 val c = strokeCol ?: fillCol ?: Color(0xFF334155)
                 val sw = strokeWidthPx.coerceAtLeast(1.8f)
-                val yMid = h / 2f
+                val isNearlyHorizontal = h <= max(12f, w * 0.14f)
+                val isNearlyVertical = w <= max(12f, h * 0.14f)
+                val start = when {
+                    isNearlyHorizontal -> Offset(0f, h / 2f)
+                    isNearlyVertical -> Offset(w / 2f, 0f)
+                    else -> Offset(0f, 0f)
+                }
+                val end = when {
+                    isNearlyHorizontal -> Offset(w, h / 2f)
+                    isNearlyVertical -> Offset(w / 2f, h)
+                    else -> Offset(w, h)
+                }
                 drawLine(
                     color = c,
-                    start = Offset(0f, yMid),
-                    end = Offset(w, yMid),
+                    start = start,
+                    end = end,
                     strokeWidth = sw,
                     cap = StrokeCap.Round
                 )
+                val angle = atan2((end.y - start.y).toDouble(), (end.x - start.x).toDouble())
                 val arrowSize = (sw * 3.8f).coerceIn(8f, max(w, h) * 0.28f)
                 if (element.hasHeadArrow) {
+                    val headAngle = angle + Math.PI
                     val p = Path().apply {
-                        moveTo(0f, yMid)
-                        lineTo(arrowSize, yMid - arrowSize * 0.6f)
-                        lineTo(arrowSize, yMid + arrowSize * 0.6f)
+                        moveTo(start.x, start.y)
+                        lineTo(
+                            (start.x - arrowSize * cos(headAngle - 0.5)).toFloat(),
+                            (start.y - arrowSize * sin(headAngle - 0.5)).toFloat()
+                        )
+                        lineTo(
+                            (start.x - arrowSize * cos(headAngle + 0.5)).toFloat(),
+                            (start.y - arrowSize * sin(headAngle + 0.5)).toFloat()
+                        )
                         close()
                     }
                     drawPath(p, color = c, style = Fill)
                 }
                 if (element.hasTailArrow) {
                     val p = Path().apply {
-                        moveTo(w, yMid)
-                        lineTo(w - arrowSize, yMid - arrowSize * 0.6f)
-                        lineTo(w - arrowSize, yMid + arrowSize * 0.6f)
+                        moveTo(end.x, end.y)
+                        lineTo(
+                            (end.x - arrowSize * cos(angle - 0.5)).toFloat(),
+                            (end.y - arrowSize * sin(angle - 0.5)).toFloat()
+                        )
+                        lineTo(
+                            (end.x - arrowSize * cos(angle + 0.5)).toFloat(),
+                            (end.y - arrowSize * sin(angle + 0.5)).toFloat()
+                        )
                         close()
                     }
                     drawPath(p, color = c, style = Fill)
@@ -89,8 +145,7 @@ internal fun PptxVectorShapeBackdrop(
                     lineTo(0f, h)
                     close()
                 }
-                if (fillCol != null) drawPath(p, fillCol, style = Fill)
-                if (strokeCol != null && strokeWidthPx > 0f) drawPath(p, strokeCol, style = Stroke(strokeWidthPx))
+                drawFilledAndStroked(p)
             }
 
             PptxShapeKind.DIAMOND -> {
@@ -101,8 +156,7 @@ internal fun PptxVectorShapeBackdrop(
                     lineTo(0f, h / 2f)
                     close()
                 }
-                if (fillCol != null) drawPath(p, fillCol, style = Fill)
-                if (strokeCol != null && strokeWidthPx > 0f) drawPath(p, strokeCol, style = Stroke(strokeWidthPx))
+                drawFilledAndStroked(p)
             }
 
             PptxShapeKind.RIGHT_ARROW -> {
@@ -119,8 +173,7 @@ internal fun PptxVectorShapeBackdrop(
                     lineTo(0f, shaftBot)
                     close()
                 }
-                if (fillCol != null) drawPath(p, fillCol, style = Fill)
-                if (strokeCol != null && strokeWidthPx > 0f) drawPath(p, strokeCol, style = Stroke(strokeWidthPx))
+                drawFilledAndStroked(p)
             }
 
             PptxShapeKind.LEFT_ARROW -> {
@@ -137,8 +190,7 @@ internal fun PptxVectorShapeBackdrop(
                     lineTo(w, shaftBot)
                     close()
                 }
-                if (fillCol != null) drawPath(p, fillCol, style = Fill)
-                if (strokeCol != null && strokeWidthPx > 0f) drawPath(p, strokeCol, style = Stroke(strokeWidthPx))
+                drawFilledAndStroked(p)
             }
 
             PptxShapeKind.UP_ARROW -> {
@@ -155,8 +207,7 @@ internal fun PptxVectorShapeBackdrop(
                     lineTo(shaftR, h)
                     close()
                 }
-                if (fillCol != null) drawPath(p, fillCol, style = Fill)
-                if (strokeCol != null && strokeWidthPx > 0f) drawPath(p, strokeCol, style = Stroke(strokeWidthPx))
+                drawFilledAndStroked(p)
             }
 
             PptxShapeKind.DOWN_ARROW -> {
@@ -173,8 +224,7 @@ internal fun PptxVectorShapeBackdrop(
                     lineTo(shaftR, 0f)
                     close()
                 }
-                if (fillCol != null) drawPath(p, fillCol, style = Fill)
-                if (strokeCol != null && strokeWidthPx > 0f) drawPath(p, strokeCol, style = Stroke(strokeWidthPx))
+                drawFilledAndStroked(p)
             }
 
             else -> Unit
@@ -231,7 +281,7 @@ internal fun PptxChartPreviewView(
                 modifier = Modifier.weight(1f)
             )
             Text(
-                text = if (isAr) "معاينة" else "Preview",
+                text = element.seriesName.ifBlank { if (isAr) "معاينة" else "Chart" },
                 fontSize = (8.5f * fontScaleFactor).coerceIn(6f, 10f).sp,
                 color = Color(0xFF64748B)
             )

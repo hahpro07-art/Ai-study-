@@ -2158,9 +2158,9 @@ class StudyAppViewModel(
                 navStateController.currentSnapshot()
             }
 
-            // Native PDF pages are rendered & cached directly by PdfContinuousPageSurface via PdfPageRenderer.
-            // Only decode a fallback bitmap for standalone IMAGE documents to eliminate duplicate rendering!
-            val needsFallbackBitmap = format == DocumentFormat.IMAGE && (!isSameFile || _workspace.value.renderedBitmap == null)
+            // Native PDF pages are rendered & cached by PdfContinuousPageSurface via PdfPageRenderer,
+            // and standalone IMAGE files are adaptively decoded (2048px -> 4096px) by ImageAndScanViewer.
+            val needsFallbackBitmap = false
 
             _workspace.update {
                 it.copy(

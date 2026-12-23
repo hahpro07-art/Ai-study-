@@ -157,26 +157,27 @@ class PdfRenderCache(
         "$fileKey#$pageIndexZeroBased#$bucketWidthPx"
 
     companion object {
-        private val RESOLUTION_BUCKETS = intArrayOf(720, 960, 1320, 1760)
+        private val RESOLUTION_BUCKETS = intArrayOf(720, 1080, 1440, 2048, 2880, 3600)
 
         fun defaultCacheBudgetBytes(): Long {
             val maxHeap = runCatching { Runtime.getRuntime().maxMemory() }.getOrDefault(256L * 1024L * 1024L)
-            return (maxHeap / 7L).coerceIn(16L * 1024L * 1024L, 56L * 1024L * 1024L)
+            return (maxHeap / 5L).coerceIn(24L * 1024L * 1024L, 96L * 1024L * 1024L)
         }
 
         /**
          * Quantizes requested pixel width + zoom factor into discrete adaptive resolution buckets
-         * so smooth pinch-zoom gestures reuse cached bitmaps without heavy 25MB allocations.
+         * so both native-screen DPI and 2x-4x magnification stay razor sharp without blurry upscaling.
          */
         fun quantizeTargetWidthPx(baseWidthPx: Int, zoomScale: Float): Int {
             val effectiveZoom = when {
-                zoomScale <= 1.20f -> 1.0f
-                zoomScale <= 1.75f -> 1.38f
-                zoomScale <= 2.45f -> 1.75f
-                else -> 2.15f
+                zoomScale <= 1.15f -> 1.0f
+                zoomScale <= 1.60f -> 1.45f
+                zoomScale <= 2.25f -> 2.0f
+                zoomScale <= 3.10f -> 2.75f
+                else -> 3.4f
             }
-            val rawTarget = (baseWidthPx.coerceAtLeast(640) * effectiveZoom).toInt().coerceIn(640, 1760)
-            return RESOLUTION_BUCKETS.minByOrNull { kotlin.math.abs(it - rawTarget) } ?: 960
+            val rawTarget = (baseWidthPx.coerceAtLeast(640) * effectiveZoom).toInt().coerceIn(640, 3600)
+            return RESOLUTION_BUCKETS.minByOrNull { kotlin.math.abs(it - rawTarget) } ?: 1080
         }
 
         private fun estimateBitmapBytes(bitmap: Bitmap): Long {

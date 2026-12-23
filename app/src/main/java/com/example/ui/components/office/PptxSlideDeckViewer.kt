@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.example.ui.components.office
 
 import androidx.compose.animation.AnimatedVisibility
@@ -7,7 +9,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -21,35 +22,39 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SpeakerNotes
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -84,10 +89,13 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.domain.office.OfficeTextAlign
 import com.example.domain.office.PptxParagraph
 import com.example.domain.office.PptxPresentation
@@ -97,11 +105,12 @@ import com.example.domain.office.PptxSlideElement
 import com.example.ui.theme.ScholarRadius
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlin.math.min
 
 /**
- * Offline visual PowerPoint (.pptx) slide deck viewer with exact slide ratios,
- * backgrounds, shapes, positioned rich text, embedded images, tables, speaker notes,
- * pinch-to-zoom, and page synchronization for AI citations.
+ * Offline visual PowerPoint (.pptx) slide deck viewer with proportional 16:9 / 4:3 scaling,
+ * inherited backgrounds, gradient & rounded vector shapes, flipped images, tables, charts,
+ * speaker notes, slide grid navigator, in-deck search, pinch-to-zoom from 1.0x, and fullscreen pager.
  */
 @Composable
 internal fun PptxSlideDeckViewer(
@@ -123,20 +132,50 @@ internal fun PptxSlideDeckViewer(
         return
     }
 
+    val slideBaseWidthPt = remember(presentation.slideWidthEmu) {
+        (presentation.slideWidthEmu / 12_700f).coerceIn(480f, 1400f)
+    }
+
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var expandedNotesSlide by remember { mutableIntStateOf(-1) }
     var lastScrolledFromExternal by remember { mutableIntStateOf(-1) }
+    var showSlideGrid by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var showPresentationMode by remember { mutableStateOf(false) }
+
+    val matchingSlides = remember(slides, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) emptyList()
+        else slides.filter { slide ->
+            slide.speakerNotes.contains(q, ignoreCase = true) ||
+                slide.elements.any { el ->
+                    when (el) {
+                        is PptxSlideElement.Shape -> el.paragraphs.any { p ->
+                            p.runs.any { it.text.contains(q, ignoreCase = true) }
+                        }
+                        is PptxSlideElement.Table -> el.rows.any { row ->
+                            row.any { cell -> cell.paragraphs.any { p -> p.runs.any { it.text.contains(q, ignoreCase = true) } } }
+                        }
+                        is PptxSlideElement.Chart -> el.title.contains(q, ignoreCase = true)
+                        else -> false
+                    }
+                }
+        }
+    }
 
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
-        val next = (zoomScale * zoomChange).coerceIn(1f, 2.8f)
+        val next = (zoomScale * zoomChange).coerceIn(1f, 3.0f)
         zoomScale = next
+        val maxPanX = 680f * (next - 1f).coerceAtLeast(0f)
+        val maxPanY = 460f * (next - 1f).coerceAtLeast(0f)
         panOffset = if (next > 1.02f) {
             Offset(
-                x = (panOffset.x + panChange.x).coerceIn(-600f, 600f),
-                y = (panOffset.y + panChange.y).coerceIn(-400f, 400f)
+                x = (panOffset.x + panChange.x).coerceIn(-maxPanX, maxPanX),
+                y = (panOffset.y + panChange.y).coerceIn(-maxPanY, maxPanY)
             )
         } else {
             Offset.Zero
@@ -163,124 +202,201 @@ internal fun PptxSlideDeckViewer(
     }
 
     val safeCurrent = currentPageNumber.coerceIn(1, slides.size)
-    val activeSlide = slides.getOrNull(safeCurrent - 1)
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surfaceContainer)
+            .testTag("pptx_slide_deck_viewer")
     ) {
-        LazyColumn(
-            state = listState,
-            userScrollEnabled = zoomScale <= 1.05f,
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 92.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onDoubleTap = {
-                            zoomScale = if (zoomScale > 1.2f) 1f else 1.85f
-                            panOffset = Offset.Zero
-                        }
-                    )
-                }
-                .then(
-                    if (zoomScale > 1.02f) {
-                        Modifier.transformable(state = transformState)
-                    } else {
-                        Modifier
-                    }
-                )
-        ) {
-            itemsIndexed(slides, key = { _, s -> "slide_${s.slideNumber}" }) { _, slide ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 920.dp)
-                        .graphicsLayer {
-                            scaleX = if (slide.slideNumber == safeCurrent) zoomScale else 1f
-                            scaleY = if (slide.slideNumber == safeCurrent) zoomScale else 1f
-                            translationX = if (slide.slideNumber == safeCurrent) panOffset.x else 0f
-                            translationY = if (slide.slideNumber == safeCurrent) panOffset.y else 0f
-                        },
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (showSearch) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (isAr) "شريحة ${slide.slideNumber} / ${slides.size}" else "Slide ${slide.slideNumber} / ${slides.size}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (slide.speakerNotes.isNotBlank()) {
-                            Surface(
-                                onClick = {
-                                    expandedNotesSlide = if (expandedNotesSlide == slide.slideNumber) -1 else slide.slideNumber
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                placeholder = { Text(if (isAr) "ابحث في الشرائح والملاحظات..." else "Search slides & speaker notes...") },
+                                trailingIcon = {
+                                    IconButton(onClick = {
+                                        if (searchQuery.isNotEmpty()) searchQuery = "" else showSearch = false
+                                    }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = if (isAr) "مسح" else "Clear")
+                                    }
                                 },
-                                shape = RoundedCornerShape(ScholarRadius.pill),
-                                color = if (expandedNotesSlide == slide.slideNumber) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("pptx_search_input")
+                            )
+                        }
+                        if (searchQuery.isNotBlank()) {
+                            if (matchingSlides.isEmpty()) {
+                                Text(
+                                    text = if (isAr) "لا توجد نتائج مطابقة" else "No matching slides",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
+                                )
+                            } else {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.SpeakerNotes,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(
-                                        text = if (isAr) "ملاحظات المحاضر" else "Speaker notes",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
+                                    itemsIndexed(matchingSlides, key = { _, s -> "hit_${s.slideNumber}" }) { _, s ->
+                                        Surface(
+                                            onClick = {
+                                                onSelectPage(s.slideNumber)
+                                                scope.launch { listState.animateScrollToItem(s.slideNumber - 1) }
+                                            },
+                                            shape = RoundedCornerShape(ScholarRadius.sm),
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Text(
+                                                text = if (isAr) "شريحة ${s.slideNumber}" else "Slide ${s.slideNumber}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                     }
+                }
+            }
 
-                    PptxSlideCanvasCard(
-                        slide = slide,
-                        aspectRatio = presentation.aspectRatio,
-                        isSelected = slide.slideNumber == safeCurrent
-                    )
-
-                    AnimatedVisibility(
-                        visible = expandedNotesSlide == slide.slideNumber && slide.speakerNotes.isNotBlank(),
-                        enter = expandVertically(),
-                        exit = shrinkVertically()
+            LazyColumn(
+                state = listState,
+                userScrollEnabled = zoomScale <= 1.05f,
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                zoomScale = if (zoomScale > 1.2f) 1f else 1.85f
+                                panOffset = Offset.Zero
+                            }
+                        )
+                    }
+                    .transformable(state = transformState, canPan = { zoomScale > 1.02f })
+            ) {
+                itemsIndexed(slides, key = { _, s -> "slide_${s.slideNumber}" }) { _, slide ->
+                    val isCurrentSlide = slide.slideNumber == safeCurrent
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 920.dp)
+                            .graphicsLayer {
+                                scaleX = if (isCurrentSlide) zoomScale else 1f
+                                scaleY = if (isCurrentSlide) zoomScale else 1f
+                                translationX = if (isCurrentSlide) panOffset.x else 0f
+                                translationY = if (isCurrentSlide) panOffset.y else 0f
+                            },
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(ScholarRadius.sm),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth()
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = slide.speakerNotes,
-                                style = MaterialTheme.typography.bodySmall,
+                                text = buildString {
+                                    append(if (isAr) "شريحة ${slide.slideNumber} / ${slides.size}" else "Slide ${slide.slideNumber} / ${slides.size}")
+                                    val title = slide.inferredTitle
+                                    if (title.isNotBlank()) append(" • $title")
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(12.dp)
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
+                            if (slide.speakerNotes.isNotBlank()) {
+                                Surface(
+                                    onClick = {
+                                        expandedNotesSlide = if (expandedNotesSlide == slide.slideNumber) -1 else slide.slideNumber
+                                    },
+                                    shape = RoundedCornerShape(ScholarRadius.pill),
+                                    color = if (expandedNotesSlide == slide.slideNumber) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHigh
+                                    },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.SpeakerNotes,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = if (isAr) "ملاحظات المحاضر" else "Speaker notes",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        PptxSlideCanvasCard(
+                            slide = slide,
+                            aspectRatio = presentation.aspectRatio,
+                            slideBaseWidthPt = slideBaseWidthPt,
+                            isSelected = isCurrentSlide,
+                            isAr = isAr
+                        )
+
+                        AnimatedVisibility(
+                            visible = expandedNotesSlide == slide.slideNumber && slide.speakerNotes.isNotBlank(),
+                            enter = expandVertically(),
+                            exit = shrinkVertically()
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(ScholarRadius.sm),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = slide.speakerNotes,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Floating slide navigation & thumbnail strip capsule
+        // Floating slide navigation & tools capsule
         Surface(
             shape = RoundedCornerShape(ScholarRadius.pill),
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
@@ -311,13 +427,20 @@ internal fun PptxSlideDeckViewer(
                     )
                 }
 
-                Text(
-                    text = "$safeCurrent / ${slides.size}",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                )
+                Surface(
+                    onClick = { showSlideGrid = true },
+                    shape = RoundedCornerShape(ScholarRadius.pill),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Text(
+                        text = "$safeCurrent / ${slides.size}",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
 
                 IconButton(
                     onClick = {
@@ -338,44 +461,58 @@ internal fun PptxSlideDeckViewer(
                         onClick = { zoomScale = 1f; panOffset = Offset.Zero },
                         shape = RoundedCornerShape(ScholarRadius.pill),
                         color = MaterialTheme.colorScheme.primaryContainer,
-                        modifier = Modifier.padding(end = 6.dp)
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .minimumInteractiveComponentSize()
                     ) {
                         Text(
                             text = "${(zoomScale * 100).toInt()}%",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
-                } else if (slides.size > 1) {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier
-                            .widthIn(max = 180.dp)
-                            .padding(end = 8.dp)
+                } else if (slides.size in 2..12) {
+                    // Decorative visual indicator dots; tap counter or Grid button to pick any slide
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier.padding(horizontal = 4.dp)
                     ) {
-                        itemsIndexed(slides, key = { idx, _ -> "dot_$idx" }) { idx, _ ->
-                            val pageNum = idx + 1
-                            val isCurrent = pageNum == safeCurrent
+                        slides.forEachIndexed { idx, _ ->
+                            val isCurrent = (idx + 1) == safeCurrent
                             Box(
                                 modifier = Modifier
-                                    .size(width = if (isCurrent) 20.dp else 7.dp, height = 7.dp)
+                                    .size(width = if (isCurrent) 16.dp else 6.dp, height = 6.dp)
                                     .clip(CircleShape)
                                     .background(
                                         if (isCurrent) MaterialTheme.colorScheme.primary
                                         else MaterialTheme.colorScheme.outlineVariant
                                     )
-                                    .clickable {
-                                        onSelectPage(pageNum)
-                                        scope.launch { listState.animateScrollToItem(idx) }
-                                    }
                             )
                         }
                     }
                 }
 
-                // Fullscreen presentation mode trigger
-                var showPresentationMode by remember { mutableStateOf(false) }
+                IconButton(
+                    onClick = { showSearch = !showSearch },
+                    modifier = Modifier.testTag("pptx_search_toggle_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = if (isAr) "بحث في الشرائح" else "Search slides"
+                    )
+                }
+
+                IconButton(
+                    onClick = { showSlideGrid = true },
+                    modifier = Modifier.testTag("pptx_grid_toggle_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GridView,
+                        contentDescription = if (isAr) "عرض شبكة الشرائح" else "Slide overview"
+                    )
+                }
+
                 IconButton(
                     onClick = { showPresentationMode = true },
                     modifier = Modifier.testTag("pptx_fullscreen_present_button")
@@ -385,65 +522,161 @@ internal fun PptxSlideDeckViewer(
                         contentDescription = if (isAr) "وضع العرض الكامل" else "Presentation mode"
                     )
                 }
+            }
+        }
 
-                if (showPresentationMode) {
-                    Dialog(
-                        onDismissRequest = { showPresentationMode = false },
-                        properties = DialogProperties(usePlatformDefaultWidth = false)
-                    ) {
-                        val pagerState = rememberPagerState(
-                            initialPage = (safeCurrent - 1).coerceIn(0, (slides.size - 1).coerceAtLeast(0))
-                        ) { slides.size }
-                        LaunchedEffect(pagerState.currentPage) {
-                            onSelectPage(pagerState.currentPage + 1)
+        if (showSlideGrid) {
+            Dialog(
+                onDismissRequest = { showSlideGrid = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(ScholarRadius.lg),
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp)
+                ) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (isAr) "جميع الشرائح (${slides.size})" else "All Slides (${slides.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            IconButton(onClick = { showSlideGrid = false }) {
+                                Icon(Icons.Rounded.Close, contentDescription = if (isAr) "إغلاق" else "Close")
+                            }
                         }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 156.dp),
+                            contentPadding = PaddingValues(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            itemsIndexed(slides, key = { _, s -> "grid_${s.slideNumber}" }) { idx, s ->
+                                val isCurrent = s.slideNumber == safeCurrent
+                                Surface(
+                                    onClick = {
+                                        showSlideGrid = false
+                                        onSelectPage(s.slideNumber)
+                                        scope.launch { listState.animateScrollToItem(idx) }
+                                    },
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
+                                    color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(
+                                        width = if (isCurrent) 1.5.dp else 0.75.dp,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "#${s.slideNumber}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            if (s.speakerNotes.isNotBlank()) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.SpeakerNotes,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(14.dp),
+                                                    tint = MaterialTheme.colorScheme.secondary
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = s.inferredTitle.ifBlank {
+                                                if (isAr) "شريحة ${s.slideNumber}" else "Slide ${s.slideNumber}"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showPresentationMode) {
+            Dialog(
+                onDismissRequest = { showPresentationMode = false },
+                properties = DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                val pagerState = rememberPagerState(
+                    initialPage = (safeCurrent - 1).coerceIn(0, (slides.size - 1).coerceAtLeast(0))
+                ) { slides.size }
+                LaunchedEffect(pagerState.currentPage) {
+                    onSelectPage(pagerState.currentPage + 1)
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF0B0F17))
+                ) {
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxSize()
+                    ) { idx ->
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color(0xFF0B0F17))
+                                .padding(16.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            HorizontalPager(
-                                state = pagerState,
-                                modifier = Modifier.fillMaxSize()
-                            ) { idx ->
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(16.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    PptxSlideCanvasCard(
-                                        slide = slides[idx],
-                                        aspectRatio = presentation.aspectRatio,
-                                        isSelected = false,
-                                        isAr = isAr
-                                    )
-                                }
-                            }
-                            LinearProgressIndicator(
-                                progress = { (pagerState.currentPage + 1f) / slides.size.coerceAtLeast(1) },
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth()
+                            PptxSlideCanvasCard(
+                                slide = slides[idx],
+                                aspectRatio = presentation.aspectRatio,
+                                slideBaseWidthPt = slideBaseWidthPt,
+                                isSelected = false,
+                                isAr = isAr
                             )
-                            Surface(
-                                shape = RoundedCornerShape(ScholarRadius.pill),
-                                color = Color.Black.copy(alpha = 0.65f),
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(16.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = "${pagerState.currentPage + 1} / ${slides.size}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(start = 14.dp, end = 4.dp)
-                                    )
-                                    IconButton(onClick = { showPresentationMode = false }) {
-                                        Icon(Icons.Rounded.Close, contentDescription = if (isAr) "إغلاق العرض" else "Exit presentation", tint = Color.White)
-                                    }
-                                }
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { (pagerState.currentPage + 1f) / slides.size.coerceAtLeast(1) },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(ScholarRadius.pill),
+                        color = Color.Black.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(16.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "${pagerState.currentPage + 1} / ${slides.size}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                modifier = Modifier.padding(start = 14.dp, end = 4.dp)
+                            )
+                            IconButton(onClick = { showPresentationMode = false }) {
+                                Icon(Icons.Rounded.Close, contentDescription = if (isAr) "إغلاق العرض" else "Exit presentation", tint = Color.White)
                             }
                         }
                     }
@@ -457,6 +690,7 @@ internal fun PptxSlideDeckViewer(
 private fun PptxSlideCanvasCard(
     slide: PptxSlide,
     aspectRatio: Float,
+    slideBaseWidthPt: Float,
     isSelected: Boolean,
     isAr: Boolean = false
 ) {
@@ -488,8 +722,8 @@ private fun PptxSlideCanvasCard(
     ) {
         val slideW = maxWidth
         val slideH = maxHeight
-        // Scale font size relative to standard 960dp wide 16:9 PowerPoint canvas (~13.33 in * 72 pt)
-        val fontScaleFactor = (slideW.value / 720f).coerceIn(0.32f, 1.35f)
+        // Proportionally scales OOXML point sizes to rendered slide width (handles both 4:3 720pt and 16:9 960pt)
+        val fontScaleFactor = (slideW.value / slideBaseWidthPt).coerceIn(0.32f, 1.45f)
 
         if (bgImage != null) {
             Image(
@@ -520,6 +754,10 @@ private fun PptxSlideCanvasCard(
                                 .offset(x = ex, y = ey)
                                 .size(width = ew, height = eh)
                                 .rotate(element.rotationDeg)
+                                .graphicsLayer {
+                                    scaleX = if (element.flipH) -1f else 1f
+                                    scaleY = if (element.flipV) -1f else 1f
+                                }
                         )
                     }
                 }
@@ -607,9 +845,20 @@ private fun PptxShapeView(
     }
 
     val shape: Shape = when (element.kind) {
-        PptxShapeKind.ROUND_RECT -> RoundedCornerShape((8f * fontScaleFactor).dp)
+        PptxShapeKind.ROUND_RECT -> {
+            val radiusDp = (min(w.value, h.value) * element.cornerRadiusRatio.coerceIn(0.03f, 0.45f)).dp
+            RoundedCornerShape(radiusDp)
+        }
         PptxShapeKind.ELLIPSE -> CircleShape
         else -> RoundedCornerShape(0.dp)
+    }
+
+    val fillCol = element.fillColorArgb?.let { Color(it) }
+    val gradEndCol = element.gradientEndColorArgb?.let { Color(it) }
+    val fillModifier = when {
+        fillCol != null && gradEndCol != null -> Modifier.background(Brush.verticalGradient(listOf(fillCol, gradEndCol)))
+        fillCol != null -> Modifier.background(fillCol)
+        else -> Modifier
     }
 
     val boxMod = Modifier
@@ -617,9 +866,7 @@ private fun PptxShapeView(
         .size(width = w, height = h)
         .rotate(element.rotationDeg)
         .clip(shape)
-        .then(
-            if (element.fillColorArgb != null) Modifier.background(Color(element.fillColorArgb)) else Modifier
-        )
+        .then(fillModifier)
         .then(
             if (element.strokeColorArgb != null && element.strokeWidthPt > 0f) {
                 Modifier.border(

@@ -134,6 +134,7 @@ internal fun PdfContinuousPageSurface(
     pageNumber: Int,
     totalPages: Int,
     basePageWidthDp: Dp,
+    basePageWidthPx: Int = 1080,
     pdfLocalFile: File?,
     pdfPageRenderer: PdfPageRenderer?,
     pageEntity: PdfPageEntity?,
@@ -171,11 +172,14 @@ internal fun PdfContinuousPageSurface(
     }
     val fileExists = fileMeta.first
     val fileModified = fileMeta.second
+    val adaptiveBaseWidthPx = remember(basePageWidthPx) {
+        com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(basePageWidthPx.coerceAtLeast(720), 1.0f)
+    }
 
     var lastValidBitmap by remember(pdfFileId, pageNumber) {
         mutableStateOf(
             pdfLocalFile?.takeIf { fileExists }?.let { file ->
-                pdfPageRenderer?.getCachedPageBitmap(file, pageNumber, 960, 1.0f)
+                pdfPageRenderer?.getCachedPageBitmap(file, pageNumber, adaptiveBaseWidthPx, 1.0f)
             } ?: fallbackCurrentPageBitmap
         )
     }
@@ -190,20 +194,22 @@ internal fun PdfContinuousPageSurface(
     val zoomBucket by remember {
         derivedStateOf {
             when {
-                gestureState.zoomScale < 1.30f -> 1.0f
-                gestureState.zoomScale < 1.90f -> 1.45f
-                gestureState.zoomScale < 2.65f -> 1.90f
-                else -> 2.35f
+                gestureState.zoomScale < 1.25f -> 1.0f
+                gestureState.zoomScale < 1.75f -> 1.45f
+                gestureState.zoomScale < 2.40f -> 2.0f
+                gestureState.zoomScale < 3.15f -> 2.75f
+                else -> 3.4f
             }
         }
     }
 
     val pageBitmap by produceState<Bitmap?>(
         initialValue = lastValidBitmap ?: pdfLocalFile?.takeIf { fileExists }?.let { file ->
-            pdfPageRenderer?.getCachedPageBitmap(file, pageNumber, 960, zoomBucket)
+            pdfPageRenderer?.getCachedPageBitmap(file, pageNumber, adaptiveBaseWidthPx, zoomBucket)
         } ?: fallbackCurrentPageBitmap,
         pdfFileId,
         pageNumber,
+        adaptiveBaseWidthPx,
         zoomBucket,
         pdfLocalFile?.absolutePath,
         fileExists,
@@ -214,18 +220,18 @@ internal fun PdfContinuousPageSurface(
         if (file != null && renderer != null && fileExists) {
             isPageRenderInFlight = true
             try {
-                val cached = renderer.getCachedPageBitmap(file, pageNumber, 960, zoomBucket)
+                val cached = renderer.getCachedPageBitmap(file, pageNumber, adaptiveBaseWidthPx, zoomBucket)
                 if (cached != null && !cached.isRecycled) {
                     lastValidBitmap = cached
                     value = cached
                 }
                 if (zoomBucket > 1.0f) {
-                    delay(130L)
+                    delay(110L)
                 }
                 val rendered = renderer.renderPageToBitmap(
                     file = file,
                     pageNumber = pageNumber,
-                    maxDimension = 960,
+                    maxDimension = adaptiveBaseWidthPx,
                     zoomScale = zoomBucket
                 )
                 if (rendered != null && !rendered.isRecycled) {

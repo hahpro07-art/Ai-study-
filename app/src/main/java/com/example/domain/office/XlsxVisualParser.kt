@@ -1,25 +1,33 @@
 package com.example.domain.office
 
+import android.graphics.Color as AndroidColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
 import java.io.File
 import java.io.StringReader
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 import java.util.zip.ZipFile
 import kotlin.math.abs
+import kotlin.math.roundToLong
 
 /**
  * Pure-Kotlin offline Excel (.xlsx) visual parser.
- * Extracts ordered workbook sheets, shared strings, basic font/fill/alignment styles,
- * merged cells, column widths, and formatted values using JDK ZipFile + XmlPullParser.
+ * Resolves OOXML theme colors + tints, indexed palette colors, custom number/date/currency/percentage
+ * formats, cell borders, wrapText, formulas, custom row heights & column widths, hidden rows/cols,
+ * merged cells, and frozen panes.
  */
 object XlsxVisualParser {
 
-    private const val MAX_ROWS = 250
-    private const val MAX_COLS = 40
-    private const val MAX_SHEETS = 20
+    private const val MAX_ROWS = 500
+    private const val MAX_COLS = 60
+    private const val MAX_SHEETS = 30
 
     private data class FontStyle(
         val bold: Boolean = false,
@@ -27,17 +35,28 @@ object XlsxVisualParser {
         val colorArgb: Int? = null
     )
 
+    private data class BorderFlags(
+        val top: Boolean = false,
+        val bottom: Boolean = false,
+        val left: Boolean = false,
+        val right: Boolean = false
+    )
+
     private data class CellXfStyle(
         val fontIdx: Int = 0,
         val fillIdx: Int = 0,
+        val borderIdx: Int = 0,
         val numFmtId: Int = 0,
-        val align: OfficeTextAlign = OfficeTextAlign.START
+        val align: OfficeTextAlign = OfficeTextAlign.START,
+        val wrapText: Boolean = false
     )
 
     private data class XlsxStyles(
         val fonts: List<FontStyle> = emptyList(),
         val fills: List<Int?> = emptyList(),
-        val cellXfs: List<CellXfStyle> = emptyList()
+        val borders: List<BorderFlags> = emptyList(),
+        val cellXfs: List<CellXfStyle> = emptyList(),
+        val customNumFmts: Map<Int, String> = emptyMap()
     )
 
     suspend fun parse(file: File): XlsxWorkbook = withContext(Dispatchers.IO) {
@@ -46,8 +65,9 @@ object XlsxVisualParser {
         }
         try {
             ZipFile(file).use { zip ->
+                val themePalette = parseThemePalette(zip)
                 val sharedStrings = parseSharedStrings(zip)
-                val styles = parseStyles(zip)
+                val styles = parseStyles(zip, themePalette)
                 val sheetEntries = resolveSheets(zip).take(MAX_SHEETS)
 
                 val sheets = sheetEntries.map { (sheetName, sheetPath) ->
@@ -58,6 +78,64 @@ object XlsxVisualParser {
         } catch (e: Exception) {
             XlsxWorkbook(warningMessage = e.message ?: "Unable to parse XLSX file.")
         }
+    }
+
+    private fun parseThemePalette(zip: ZipFile): List<Int> {
+        // Standard OOXML Excel index order: 0=lt1, 1=dk1, 2=lt2, 3=dk2, 4..9=accent1..accent6
+        val defaults = mutableListOf(
+            AndroidColor.WHITE,
+            AndroidColor.BLACK,
+            AndroidColor.parseColor("#E7E6E6"),
+            AndroidColor.parseColor("#44546A"),
+            AndroidColor.parseColor("#4472C4"),
+            AndroidColor.parseColor("#ED7D31"),
+            AndroidColor.parseColor("#A5A5A5"),
+            AndroidColor.parseColor("#FFC000"),
+            AndroidColor.parseColor("#5B9BD5"),
+            AndroidColor.parseColor("#70AD47")
+        )
+        val themePath = zip.entries().asSequence().map { it.name }
+            .firstOrNull { it.matches(Regex("^xl/theme/theme\\d+\\.xml$", RegexOption.IGNORE_CASE)) }
+            ?: return defaults
+        val xml = readEntryText(zip, themePath) ?: return defaults
+        val keyToIndex = mapOf(
+            "lt1" to 0, "dk1" to 1, "lt2" to 2, "dk2" to 3,
+            "accent1" to 4, "accent2" to 5, "accent3" to 6, "accent4" to 7, "accent5" to 8, "accent6" to 9
+        )
+        runCatching {
+            val parser = newParser(xml)
+            var event = parser.eventType
+            var insideClr = false
+            var currentKey: String? = null
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> {
+                        val tag = localName(parser.name)
+                        when {
+                            tag == "clrScheme" -> insideClr = true
+                            insideClr && currentKey == null && tag in keyToIndex -> currentKey = tag
+                            insideClr && currentKey != null && tag == "srgbClr" -> {
+                                OfficeColorUtil.parseHexColor(parser.getAttributeValue(null, "val"))?.let { c ->
+                                    keyToIndex[currentKey]?.let { defaults[it] = c }
+                                }
+                            }
+                            insideClr && currentKey != null && tag == "sysClr" -> {
+                                OfficeColorUtil.parseHexColor(parser.getAttributeValue(null, "lastClr"))?.let { c ->
+                                    keyToIndex[currentKey]?.let { defaults[it] = c }
+                                }
+                            }
+                        }
+                    }
+                    XmlPullParser.END_TAG -> {
+                        val tag = localName(parser.name)
+                        if (tag == "clrScheme") insideClr = false
+                        else if (tag == currentKey) currentKey = null
+                    }
+                }
+                event = parser.next()
+            }
+        }
+        return defaults
     }
 
     private fun resolveSheets(zip: ZipFile): List<Pair<String, String>> {
@@ -136,11 +214,13 @@ object XlsxVisualParser {
         return list
     }
 
-    private fun parseStyles(zip: ZipFile): XlsxStyles {
+    private fun parseStyles(zip: ZipFile, themePalette: List<Int>): XlsxStyles {
         val xml = readEntryText(zip, "xl/styles.xml") ?: return XlsxStyles()
         val fonts = mutableListOf<FontStyle>()
         val fills = mutableListOf<Int?>()
+        val borders = mutableListOf<BorderFlags>()
         val cellXfs = mutableListOf<CellXfStyle>()
+        val customNumFmts = mutableMapOf<Int, String>()
 
         runCatching {
             val parser = newParser(xml)
@@ -151,41 +231,68 @@ object XlsxVisualParser {
             var fItalic = false
             var fColor: Int? = null
             var inFill = false
+            var fillPattern = ""
             var fillColor: Int? = null
+            var inBorder = false
+            var bTop = false
+            var bBot = false
+            var bLeft = false
+            var bRight = false
             var inXf = false
             var xfFont = 0
             var xfFill = 0
+            var xfBorder = 0
             var xfNumFmt = 0
             var xfAlign = OfficeTextAlign.START
+            var xfWrap = false
 
             while (event != XmlPullParser.END_DOCUMENT) {
                 when (event) {
                     XmlPullParser.START_TAG -> {
                         val tag = localName(parser.name)
                         when {
-                            tag == "fonts" || tag == "fills" || tag == "cellXfs" -> section = tag
+                            tag == "numFmts" || tag == "fonts" || tag == "fills" || tag == "borders" || tag == "cellXfs" -> {
+                                section = tag
+                            }
+                            section == "numFmts" && tag == "numFmt" -> {
+                                val id = parser.getAttributeValue(null, "numFmtId")?.toIntOrNull()
+                                val code = parser.getAttributeValue(null, "formatCode")
+                                if (id != null && !code.isNullOrBlank()) customNumFmts[id] = code
+                            }
                             section == "fonts" && tag == "font" -> {
                                 inFont = true; fBold = false; fItalic = false; fColor = null
                             }
                             inFont && tag == "b" -> fBold = parser.getAttributeValue(null, "val") != "0"
                             inFont && tag == "i" -> fItalic = parser.getAttributeValue(null, "val") != "0"
-                            inFont && tag == "color" -> {
-                                val rgb = parser.getAttributeValue(null, "rgb")
-                                fColor = parseExcelRgb(rgb)
-                            }
+                            inFont && tag == "color" -> fColor = resolveExcelColor(parser, themePalette)
                             section == "fills" && tag == "fill" -> {
-                                inFill = true; fillColor = null
+                                inFill = true; fillPattern = ""; fillColor = null
+                            }
+                            inFill && tag == "patternFill" -> {
+                                fillPattern = parser.getAttributeValue(null, "patternType").orEmpty()
                             }
                             inFill && tag == "fgColor" -> {
-                                val rgb = parser.getAttributeValue(null, "rgb")
-                                fillColor = parseExcelRgb(rgb)
+                                if (!fillPattern.equals("none", ignoreCase = true) &&
+                                    !fillPattern.equals("gray125", ignoreCase = true)
+                                ) {
+                                    fillColor = resolveExcelColor(parser, themePalette)
+                                }
                             }
+                            section == "borders" && tag == "border" -> {
+                                inBorder = true; bTop = false; bBot = false; bLeft = false; bRight = false
+                            }
+                            inBorder && tag == "top" -> if (hasBorderStyle(parser)) bTop = true
+                            inBorder && tag == "bottom" -> if (hasBorderStyle(parser)) bBot = true
+                            inBorder && tag == "left" -> if (hasBorderStyle(parser)) bLeft = true
+                            inBorder && tag == "right" -> if (hasBorderStyle(parser)) bRight = true
                             section == "cellXfs" && tag == "xf" -> {
                                 inXf = true
                                 xfFont = parser.getAttributeValue(null, "fontId")?.toIntOrNull() ?: 0
                                 xfFill = parser.getAttributeValue(null, "fillId")?.toIntOrNull() ?: 0
+                                xfBorder = parser.getAttributeValue(null, "borderId")?.toIntOrNull() ?: 0
                                 xfNumFmt = parser.getAttributeValue(null, "numFmtId")?.toIntOrNull() ?: 0
                                 xfAlign = OfficeTextAlign.START
+                                xfWrap = false
                             }
                             inXf && tag == "alignment" -> {
                                 xfAlign = when (parser.getAttributeValue(null, "horizontal")?.lowercase()) {
@@ -193,6 +300,8 @@ object XlsxVisualParser {
                                     "right" -> OfficeTextAlign.END
                                     else -> OfficeTextAlign.START
                                 }
+                                xfWrap = parser.getAttributeValue(null, "wrapText") == "1" ||
+                                    parser.getAttributeValue(null, "wrapText").equals("true", true)
                             }
                         }
                     }
@@ -205,8 +314,11 @@ object XlsxVisualParser {
                             tag == "fill" && inFill -> {
                                 fills.add(fillColor); inFill = false
                             }
+                            tag == "border" && inBorder -> {
+                                borders.add(BorderFlags(bTop, bBot, bLeft, bRight)); inBorder = false
+                            }
                             tag == "xf" && inXf -> {
-                                cellXfs.add(CellXfStyle(xfFont, xfFill, xfNumFmt, xfAlign)); inXf = false
+                                cellXfs.add(CellXfStyle(xfFont, xfFill, xfBorder, xfNumFmt, xfAlign, xfWrap)); inXf = false
                             }
                             tag == section -> section = ""
                         }
@@ -215,7 +327,12 @@ object XlsxVisualParser {
                 event = parser.next()
             }
         }
-        return XlsxStyles(fonts, fills, cellXfs)
+        return XlsxStyles(fonts, fills, borders, cellXfs, customNumFmts)
+    }
+
+    private fun hasBorderStyle(parser: XmlPullParser): Boolean {
+        val style = parser.getAttributeValue(null, "style")
+        return !style.isNullOrBlank() && !style.equals("none", ignoreCase = true)
     }
 
     private fun parseSheet(
@@ -228,10 +345,15 @@ object XlsxVisualParser {
         val xml = readEntryText(zip, sheetPath) ?: return XlsxSheet(sheetName, 0, 0, emptyMap())
         val cells = HashMap<Long, XlsxCell>()
         val colWidths = HashMap<Int, Float>()
+        val rowHeights = HashMap<Int, Float>()
+        val hiddenRows = HashSet<Int>()
+        val hiddenCols = HashSet<Int>()
         val merged = mutableListOf<XlsxMergedRange>()
         var maxRow = 0
         var maxCol = 0
         var truncated = false
+        var frozenRows = 0
+        var frozenCols = 0
 
         runCatching {
             val parser = newParser(xml)
@@ -241,29 +363,48 @@ object XlsxVisualParser {
             var cellType = ""
             var styleIdx = -1
             var inV = false
+            var inF = false
             var inIsT = false
             var valueBuf = StringBuilder()
+            var formulaBuf = StringBuilder()
 
             while (event != XmlPullParser.END_DOCUMENT) {
                 when (event) {
                     XmlPullParser.START_TAG -> {
                         when (localName(parser.name)) {
+                            "pane" -> {
+                                val state = parser.getAttributeValue(null, "state")
+                                if (state == null || state.startsWith("frozen")) {
+                                    frozenRows = parser.getAttributeValue(null, "ySplit")?.toFloatOrNull()?.toInt()?.coerceIn(0, 10) ?: 0
+                                    frozenCols = parser.getAttributeValue(null, "xSplit")?.toFloatOrNull()?.toInt()?.coerceIn(0, 5) ?: 0
+                                }
+                            }
                             "col" -> {
                                 val min = (parser.getAttributeValue(null, "min")?.toIntOrNull() ?: 1) - 1
                                 val max = (parser.getAttributeValue(null, "max")?.toIntOrNull() ?: (min + 1)) - 1
                                 val w = parser.getAttributeValue(null, "width")?.toFloatOrNull()
-                                if (w != null && w > 0f) {
-                                    val dpWidth = (w * 8.2f).coerceIn(58f, 260f)
-                                    for (c in min.coerceAtLeast(0)..max.coerceAtMost(MAX_COLS - 1)) {
-                                        colWidths[c] = dpWidth
+                                val isHidden = parser.getAttributeValue(null, "hidden") == "1"
+                                for (c in min.coerceAtLeast(0)..max.coerceAtMost(MAX_COLS - 1)) {
+                                    if (w != null && w > 0f) {
+                                        colWidths[c] = (w * 8.4f).coerceIn(60f, 280f)
                                     }
+                                    if (isHidden) hiddenCols.add(c)
                                 }
                             }
                             "row" -> {
                                 val r = (parser.getAttributeValue(null, "r")?.toIntOrNull() ?: (currentRowIdx + 1)) - 1
                                 currentRowIdx = r.coerceAtLeast(0)
                                 currentColIdx = 0
-                                if (currentRowIdx >= MAX_ROWS) truncated = true
+                                if (currentRowIdx < MAX_ROWS) {
+                                    parser.getAttributeValue(null, "ht")?.toFloatOrNull()?.let { ht ->
+                                        rowHeights[currentRowIdx] = (ht * 1.45f).coerceIn(30f, 140f)
+                                    }
+                                    if (parser.getAttributeValue(null, "hidden") == "1") {
+                                        hiddenRows.add(currentRowIdx)
+                                    }
+                                } else {
+                                    truncated = true
+                                }
                             }
                             "c" -> {
                                 val ref = parser.getAttributeValue(null, "r")
@@ -273,8 +414,10 @@ object XlsxVisualParser {
                                 cellType = parser.getAttributeValue(null, "t").orEmpty()
                                 styleIdx = parser.getAttributeValue(null, "s")?.toIntOrNull() ?: -1
                                 valueBuf = StringBuilder()
+                                formulaBuf = StringBuilder()
                             }
                             "v" -> inV = true
+                            "f" -> inF = true
                             "t" -> if (cellType == "inlineStr") inIsT = true
                             "mergeCell" -> {
                                 val rangeStr = parser.getAttributeValue(null, "ref")
@@ -283,28 +426,36 @@ object XlsxVisualParser {
                         }
                     }
                     XmlPullParser.TEXT -> {
-                        if (inV || inIsT) valueBuf.append(parser.text.orEmpty())
+                        when {
+                            inV || inIsT -> valueBuf.append(parser.text.orEmpty())
+                            inF -> formulaBuf.append(parser.text.orEmpty())
+                        }
                     }
                     XmlPullParser.END_TAG -> {
                         when (localName(parser.name)) {
                             "v" -> inV = false
+                            "f" -> inF = false
                             "t" -> inIsT = false
                             "c" -> {
                                 if (currentRowIdx in 0 until MAX_ROWS && currentColIdx in 0 until MAX_COLS) {
                                     val raw = valueBuf.toString()
+                                    val formula = formulaBuf.toString().trim()
                                     val xf = styles.cellXfs.getOrNull(styleIdx)
                                     val font = xf?.let { styles.fonts.getOrNull(it.fontIdx) }
                                     val fill = xf?.let { styles.fills.getOrNull(it.fillIdx) }
+                                    val border = xf?.let { styles.borders.getOrNull(it.borderIdx) }
 
                                     val isNumeric = cellType.isEmpty() || cellType == "n"
+                                    val numFmtId = xf?.numFmtId ?: 0
+                                    val fmtCode = styles.customNumFmts[numFmtId]
                                     val display = when (cellType) {
                                         "s" -> raw.toIntOrNull()?.let { sharedStrings.getOrNull(it) }.orEmpty()
                                         "inlineStr", "str" -> raw
                                         "b" -> if (raw == "1") "TRUE" else "FALSE"
-                                        else -> formatExcelNumber(raw, xf?.numFmtId ?: 0)
+                                        else -> formatExcelNumber(raw, numFmtId, fmtCode)
                                     }
 
-                                    if (display.isNotEmpty() || fill != null) {
+                                    if (display.isNotEmpty() || fill != null || formula.isNotEmpty()) {
                                         val align = when {
                                             xf?.align != null && xf.align != OfficeTextAlign.START -> xf.align
                                             isNumeric && display.isNotEmpty() -> OfficeTextAlign.END
@@ -314,13 +465,20 @@ object XlsxVisualParser {
                                             row = currentRowIdx,
                                             col = currentColIdx,
                                             displayText = display,
-                                            rawValue = if (cellType == "s") display else raw,
+                                            rawValue = if (formula.isNotEmpty()) "=$formula" else if (cellType == "s") display else raw,
                                             isNumeric = isNumeric && display.isNotEmpty(),
                                             isBold = font?.bold == true,
                                             isItalic = font?.italic == true,
                                             fillColorArgb = fill,
                                             textColorArgb = font?.colorArgb,
-                                            align = align
+                                            align = align,
+                                            wrapText = xf?.wrapText == true || display.contains('\n'),
+                                            isFormula = formula.isNotEmpty(),
+                                            formulaText = if (formula.isNotEmpty()) "=$formula" else "",
+                                            hasTopBorder = border?.top == true,
+                                            hasBottomBorder = border?.bottom == true,
+                                            hasLeftBorder = border?.left == true,
+                                            hasRightBorder = border?.right == true
                                         )
                                         if (currentRowIdx + 1 > maxRow) maxRow = currentRowIdx + 1
                                         if (currentColIdx + 1 > maxCol) maxCol = currentColIdx + 1
@@ -342,8 +500,13 @@ object XlsxVisualParser {
             colCount = maxCol,
             cells = cells,
             columnWidthsDp = colWidths,
+            rowHeightsDp = rowHeights,
             mergedRanges = merged.filter { it.startRow < MAX_ROWS && it.startCol < MAX_COLS },
-            wasTruncated = truncated
+            wasTruncated = truncated,
+            hiddenRows = hiddenRows,
+            hiddenCols = hiddenCols,
+            frozenRows = frozenRows,
+            frozenCols = frozenCols
         )
     }
 
@@ -372,22 +535,104 @@ object XlsxVisualParser {
         return XlsxMergedRange(r1, c1, r2, c2)
     }
 
-    private fun formatExcelNumber(raw: String, numFmtId: Int): String {
+    private fun formatExcelNumber(raw: String, numFmtId: Int, customCode: String?): String {
         val d = raw.toDoubleOrNull() ?: return raw
-        if (numFmtId in listOf(9, 10)) {
+        val lowerCode = customCode?.lowercase().orEmpty()
+
+        // Percentage formats (built-in 9, 10 or custom %)
+        if (numFmtId in listOf(9, 10) || lowerCode.contains("%")) {
             val pct = d * 100.0
             return if (abs(pct - pct.toLong()) < 1e-6) "${pct.toLong()}%" else String.format(Locale.US, "%.1f%%", pct)
         }
-        if (abs(d - d.toLong()) < 1e-9 && abs(d) < 1e12) {
-            return d.toLong().toString()
+
+        // Excel serial date formats (14..22 or custom yy/mm/dd format without literal text escape)
+        val looksLikeDateCode = numFmtId in 14..22 ||
+            (lowerCode.isNotBlank() && !lowerCode.contains("#") && !lowerCode.contains("0") &&
+                (lowerCode.contains("yy") || (lowerCode.contains("mm") && lowerCode.contains("dd"))))
+        if (looksLikeDateCode && d in 1.0..100_000.0) {
+            return formatExcelSerialDate(d, includeTime = numFmtId == 22 || lowerCode.contains("h:"))
         }
-        return String.format(Locale.US, "%.2f", d).trimEnd('0').trimEnd('.')
+
+        // Currency prefix detection
+        val currencySymbol = when {
+            numFmtId in 5..8 -> "$"
+            lowerCode.contains("€") -> "€"
+            lowerCode.contains("£") -> "£"
+            lowerCode.contains("$") -> "$"
+            else -> ""
+        }
+
+        // Thousands-separated formats (3, 4, 5..8, 37..44, or custom '#,##')
+        val useGrouping = numFmtId in setOf(3, 4, 5, 6, 7, 8, 37, 38, 39, 40) || lowerCode.contains("#,##")
+        if (useGrouping) {
+            val syms = DecimalFormatSymbols(Locale.US)
+            val hasDecimals = numFmtId in setOf(4, 6, 8, 39, 40) || lowerCode.contains(".0")
+            val pattern = if (hasDecimals) "#,##0.00" else "#,##0.##"
+            val formatted = DecimalFormat(pattern, syms).format(d)
+            return if (currencySymbol.isNotEmpty()) "$currencySymbol$formatted" else formatted
+        }
+
+        if (abs(d - d.toLong()) < 1e-9 && abs(d) < 1e12) {
+            val intStr = d.toLong().toString()
+            return if (currencySymbol.isNotEmpty()) "$currencySymbol$intStr" else intStr
+        }
+        val dec = String.format(Locale.US, "%.4f", d).trimEnd('0').trimEnd('.')
+        return if (currencySymbol.isNotEmpty()) "$currencySymbol$dec" else dec
+    }
+
+    private fun formatExcelSerialDate(serial: Double, includeTime: Boolean): String {
+        val days = serial.toInt()
+        val fracDay = (serial - days).coerceIn(0.0, 0.99999)
+        // Excel 1900 epoch with Lotus 1900 leap-year bug offset
+        val adjustedDays = if (days > 59) days - 1 else days
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"), Locale.US).apply {
+            clear()
+            set(1899, Calendar.DECEMBER, 31)
+            add(Calendar.DAY_OF_YEAR, adjustedDays)
+            val totalSeconds = (fracDay * 86_400.0).roundToLong().toInt()
+            add(Calendar.SECOND, totalSeconds)
+        }
+        val fmtPattern = if (includeTime) "yyyy-MM-dd HH:mm" else "yyyy-MM-dd"
+        return SimpleDateFormat(fmtPattern, Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }.format(cal.time)
+    }
+
+    private fun resolveExcelColor(parser: XmlPullParser, themePalette: List<Int>): Int? {
+        val rgb = parser.getAttributeValue(null, "rgb")
+        parseExcelRgb(rgb)?.let { return it }
+
+        val themeIdx = parser.getAttributeValue(null, "theme")?.toIntOrNull()
+        if (themeIdx != null && themeIdx in themePalette.indices) {
+            var base = themePalette[themeIdx]
+            val tintVal = parser.getAttributeValue(null, "tint")?.toFloatOrNull()
+            if (tintVal != null) {
+                base = applyExcelTint(base, tintVal)
+            }
+            return base
+        }
+
+        val indexed = parser.getAttributeValue(null, "indexed")?.toIntOrNull()
+        if (indexed != null) {
+            return INDEXED_EXCEL_COLORS[indexed]
+        }
+        return null
+    }
+
+    private fun applyExcelTint(baseColor: Int, tint: Float): Int {
+        val r = AndroidColor.red(baseColor) / 255f
+        val g = AndroidColor.green(baseColor) / 255f
+        val b = AndroidColor.blue(baseColor) / 255f
+        fun adj(c: Float): Int {
+            val out = if (tint < 0f) c * (1f + tint) else c * (1f - tint) + tint
+            return (out * 255f).toInt().coerceIn(0, 255)
+        }
+        return AndroidColor.rgb(adj(r), adj(g), adj(b))
     }
 
     private fun parseExcelRgb(rgb: String?): Int? {
         if (rgb.isNullOrBlank()) return null
         val clean = rgb.trim().uppercase()
-        // Ignore default transparent/black placeholder "00000000"
         if (clean == "00000000") return null
         return OfficeColorUtil.parseHexColor(if (clean.length == 8 && clean.startsWith("FF")) clean.substring(2) else clean)
     }
@@ -438,4 +683,30 @@ object XlsxVisualParser {
         }
 
     private fun localName(raw: String): String = raw.substringAfter(':')
+
+    private val INDEXED_EXCEL_COLORS: Map<Int, Int> = mapOf(
+        0 to AndroidColor.BLACK,
+        1 to AndroidColor.WHITE,
+        2 to AndroidColor.RED,
+        3 to AndroidColor.GREEN,
+        4 to AndroidColor.BLUE,
+        5 to AndroidColor.YELLOW,
+        6 to AndroidColor.MAGENTA,
+        7 to AndroidColor.CYAN,
+        8 to AndroidColor.BLACK,
+        9 to AndroidColor.WHITE,
+        10 to AndroidColor.parseColor("#FF0000"),
+        11 to AndroidColor.parseColor("#00FF00"),
+        12 to AndroidColor.parseColor("#0000FF"),
+        13 to AndroidColor.parseColor("#FFFF00"),
+        17 to AndroidColor.parseColor("#008000"),
+        18 to AndroidColor.parseColor("#000080"),
+        22 to AndroidColor.parseColor("#C0C0C0"),
+        23 to AndroidColor.parseColor("#808080"),
+        41 to AndroidColor.parseColor("#3366FF"),
+        42 to AndroidColor.parseColor("#33CCCC"),
+        43 to AndroidColor.parseColor("#99CC00"),
+        44 to AndroidColor.parseColor("#FFCC00"),
+        47 to AndroidColor.parseColor("#666699")
+    )
 }

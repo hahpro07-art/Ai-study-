@@ -13,13 +13,33 @@ import java.util.zip.ZipFile
 
 /**
  * Pure-Kotlin offline Word (.docx) visual parser.
- * Extracts styled paragraphs (headings, bold, italic, underline, strike, colors, highlight,
- * alignment, RTL, bullets, shading), inline embedded images (word/media/), and tables.
+ * Preserves high-resolution embedded images (up to 2400px ARGB_8888), resolves word/styles.xml
+ * style inheritance, paragraph spacing/indentation/borders, super/subscript & monospace runs,
+ * numbered & bullet lists, hyperlinks, highlights, RTL/LTR alignment, headers/footers,
+ * page breaks, and rich tables (including cell images and vertical/horizontal merges).
  */
 object DocxVisualParser {
 
-    private const val MAX_IMAGE_DIM_PX = 1024
-    private const val MAX_MEDIA_BYTES = 12 * 1024 * 1024
+    private const val MAX_IMAGE_DIM_PX = 2400
+    private const val MAX_MEDIA_BYTES = 24 * 1024 * 1024
+
+    private data class WordStyleDef(
+        val styleId: String,
+        val basedOn: String? = null,
+        val outlineLevel: Int? = null, // 0..5 -> heading 1..6
+        val nameLower: String = "",
+        val align: OfficeTextAlign? = null,
+        val spaceBeforeDp: Float? = null,
+        val spaceAfterDp: Float? = null,
+        val lineSpacingMultiplier: Float? = null,
+        val leftIndentDp: Float? = null,
+        val bold: Boolean? = null,
+        val italic: Boolean? = null,
+        val underline: Boolean? = null,
+        val fontSizeSp: Float? = null,
+        val colorArgb: Int? = null,
+        val isMonospace: Boolean? = null
+    )
 
     suspend fun parse(file: File): DocxDocument = withContext(Dispatchers.IO) {
         if (!file.exists() || file.length() < 20L) {
@@ -33,10 +53,11 @@ object DocxVisualParser {
                 } ?: return@withContext DocxDocument(warningMessage = "Invalid DOCX structure.")
 
                 val bitmapCache = HashMap<String, Bitmap>()
+                val styles = parseStyles(zip)
                 val numberingFormats = parseNumberingFormats(zip)
                 val headers = extractHeadersOrFooters(zip, "header")
                 val footers = extractHeadersOrFooters(zip, "footer")
-                val blocks = parseDocumentBlocks(xml, rels, zip, bitmapCache, numberingFormats)
+                val blocks = parseDocumentBlocks(xml, rels, zip, bitmapCache, numberingFormats, styles)
                 DocxDocument(blocks = blocks, headers = headers, footers = footers)
             }
         } catch (e: Exception) {
@@ -44,12 +65,192 @@ object DocxVisualParser {
         }
     }
 
+    private fun parseStyles(zip: ZipFile): Map<String, WordStyleDef> {
+        val entry = zip.getEntry("word/styles.xml") ?: return emptyMap()
+        val xml = runCatching { zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() } }
+            .getOrNull() ?: return emptyMap()
+
+        val rawMap = LinkedHashMap<String, WordStyleDef>()
+        runCatching {
+            val parser = newParser(xml)
+            var event = parser.eventType
+            var currentId: String? = null
+            var nameLower = ""
+            var basedOn: String? = null
+            var outlineLevel: Int? = null
+            var align: OfficeTextAlign? = null
+            var spaceBefore: Float? = null
+            var spaceAfter: Float? = null
+            var lineMult: Float? = null
+            var leftIndent: Float? = null
+            var bold: Boolean? = null
+            var italic: Boolean? = null
+            var underline: Boolean? = null
+            var sizeSp: Float? = null
+            var color: Int? = null
+            var mono: Boolean? = null
+            var inPPr = false
+            var inRPr = false
+
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> {
+                        val tag = localName(parser.name)
+                        when {
+                            tag == "style" -> {
+                                currentId = getAttrByLocalName(parser, "styleId")
+                                nameLower = ""
+                                basedOn = null
+                                outlineLevel = null
+                                align = null
+                                spaceBefore = null
+                                spaceAfter = null
+                                lineMult = null
+                                leftIndent = null
+                                bold = null
+                                italic = null
+                                underline = null
+                                sizeSp = null
+                                color = null
+                                mono = null
+                            }
+                            currentId != null && tag == "name" -> {
+                                nameLower = getValAttr(parser)?.lowercase().orEmpty()
+                            }
+                            currentId != null && tag == "basedOn" -> {
+                                basedOn = getValAttr(parser)
+                            }
+                            currentId != null && tag == "pPr" -> inPPr = true
+                            currentId != null && tag == "rPr" -> inRPr = true
+                            inPPr && tag == "outlineLvl" -> {
+                                outlineLevel = getValAttr(parser)?.toIntOrNull()?.coerceIn(0, 5)
+                            }
+                            inPPr && tag == "jc" -> {
+                                align = parseJc(getValAttr(parser))
+                            }
+                            inPPr && tag == "spacing" -> {
+                                getAttrByLocalName(parser, "before")?.toFloatOrNull()?.let {
+                                    spaceBefore = (it / 20f).coerceIn(0f, 36f)
+                                }
+                                getAttrByLocalName(parser, "after")?.toFloatOrNull()?.let {
+                                    spaceAfter = (it / 20f).coerceIn(0f, 36f)
+                                }
+                                val lineVal = getAttrByLocalName(parser, "line")?.toFloatOrNull()
+                                val lineRule = getAttrByLocalName(parser, "lineRule")
+                                if (lineVal != null && (lineRule == null || lineRule.equals("auto", true))) {
+                                    lineMult = (lineVal / 240f).coerceIn(1.1f, 2.4f)
+                                }
+                            }
+                            inPPr && tag == "ind" -> {
+                                val leftTwips = (getAttrByLocalName(parser, "left")
+                                    ?: getAttrByLocalName(parser, "start"))?.toFloatOrNull()
+                                if (leftTwips != null) {
+                                    leftIndent = (leftTwips / 20f).coerceIn(0f, 80f)
+                                }
+                            }
+                            inRPr && tag == "b" -> {
+                                val v = getValAttr(parser)
+                                bold = v != "0" && !v.equals("false", ignoreCase = true)
+                            }
+                            inRPr && tag == "i" -> {
+                                val v = getValAttr(parser)
+                                italic = v != "0" && !v.equals("false", ignoreCase = true)
+                            }
+                            inRPr && tag == "u" -> {
+                                val v = getValAttr(parser)
+                                underline = v != "none" && v != "0"
+                            }
+                            inRPr && tag == "sz" -> {
+                                getValAttr(parser)?.toFloatOrNull()?.let {
+                                    sizeSp = (it / 2f).coerceIn(9f, 38f)
+                                }
+                            }
+                            inRPr && tag == "color" -> {
+                                val c = getValAttr(parser)
+                                if (!c.equals("auto", ignoreCase = true)) {
+                                    color = OfficeColorUtil.parseHexColor(c)
+                                }
+                            }
+                            inRPr && tag == "rFonts" -> {
+                                val fontName = (getAttrByLocalName(parser, "ascii")
+                                    ?: getAttrByLocalName(parser, "hAnsi")
+                                    ?: getAttrByLocalName(parser, "cs")).orEmpty()
+                                if (isMonospaceFontName(fontName)) mono = true
+                            }
+                        }
+                    }
+                    XmlPullParser.END_TAG -> {
+                        when (localName(parser.name)) {
+                            "pPr" -> inPPr = false
+                            "rPr" -> inRPr = false
+                            "style" -> {
+                                currentId?.let { id ->
+                                    rawMap[id] = WordStyleDef(
+                                        styleId = id,
+                                        basedOn = basedOn,
+                                        outlineLevel = outlineLevel,
+                                        nameLower = nameLower,
+                                        align = align,
+                                        spaceBeforeDp = spaceBefore,
+                                        spaceAfterDp = spaceAfter,
+                                        lineSpacingMultiplier = lineMult,
+                                        leftIndentDp = leftIndent,
+                                        bold = bold,
+                                        italic = italic,
+                                        underline = underline,
+                                        fontSizeSp = sizeSp,
+                                        colorArgb = color,
+                                        isMonospace = mono
+                                    )
+                                }
+                                currentId = null
+                                inPPr = false
+                                inRPr = false
+                            }
+                        }
+                    }
+                }
+                event = parser.next()
+            }
+        }
+
+        // Flatten inheritance up to 6 hops
+        val resolved = LinkedHashMap<String, WordStyleDef>()
+        for ((id, def) in rawMap) {
+            var curr: WordStyleDef? = def
+            var merged = def
+            var hops = 0
+            while (curr?.basedOn != null && hops < 6) {
+                val parent = rawMap[curr.basedOn] ?: break
+                merged = merged.copy(
+                    outlineLevel = merged.outlineLevel ?: parent.outlineLevel,
+                    align = merged.align ?: parent.align,
+                    spaceBeforeDp = merged.spaceBeforeDp ?: parent.spaceBeforeDp,
+                    spaceAfterDp = merged.spaceAfterDp ?: parent.spaceAfterDp,
+                    lineSpacingMultiplier = merged.lineSpacingMultiplier ?: parent.lineSpacingMultiplier,
+                    leftIndentDp = merged.leftIndentDp ?: parent.leftIndentDp,
+                    bold = merged.bold ?: parent.bold,
+                    italic = merged.italic ?: parent.italic,
+                    underline = merged.underline ?: parent.underline,
+                    fontSizeSp = merged.fontSizeSp ?: parent.fontSizeSp,
+                    colorArgb = merged.colorArgb ?: parent.colorArgb,
+                    isMonospace = merged.isMonospace ?: parent.isMonospace
+                )
+                curr = parent
+                hops++
+            }
+            resolved[id] = merged
+        }
+        return resolved
+    }
+
     private fun parseDocumentBlocks(
         xml: String,
         rels: Map<String, String>,
         zip: ZipFile,
         bitmapCache: MutableMap<String, Bitmap>,
-        numberingFormats: Map<String, String> = emptyMap()
+        numberingFormats: Map<String, String>,
+        styles: Map<String, WordStyleDef>
     ): List<DocxBlock> {
         val blocks = mutableListOf<DocxBlock>()
         val parser = newParser(xml)
@@ -61,7 +262,7 @@ object DocxVisualParser {
                 when (localName(parser.name)) {
                     "p" -> {
                         val (para, images, hasPageBreak) = parseParagraphWithImagesAndBreak(
-                            parser, rels, zip, bitmapCache, numberingFormats, listCounters
+                            parser, rels, zip, bitmapCache, numberingFormats, listCounters, styles
                         )
                         if (para != null) blocks.add(para)
                         blocks.addAll(images)
@@ -71,7 +272,7 @@ object DocxVisualParser {
                         }
                     }
                     "tbl" -> {
-                        parseTable(parser, rels, zip, bitmapCache, numberingFormats)?.let { blocks.add(it) }
+                        parseTable(parser, rels, zip, bitmapCache, numberingFormats, styles)?.let { blocks.add(it) }
                     }
                 }
             }
@@ -86,29 +287,55 @@ object DocxVisualParser {
         val hasPageBreak: Boolean
     )
 
+    private fun resolveHeadingLevel(styleId: String?, styleDef: WordStyleDef?): Int {
+        val candidates = listOfNotNull(styleId?.lowercase(), styleDef?.nameLower)
+        for (s in candidates) {
+            when {
+                s == "title" -> return 1
+                s == "subtitle" -> return 2
+                s.contains("heading1") || s == "heading 1" || s == "titre 1" || s == "1" -> return 1
+                s.contains("heading2") || s == "heading 2" || s == "titre 2" -> return 2
+                s.contains("heading3") || s == "heading 3" || s == "titre 3" -> return 3
+                s.contains("heading4") || s == "heading 4" || s == "titre 4" -> return 4
+                s.startsWith("heading") || s.startsWith("titre") -> return 5
+            }
+        }
+        val outline = styleDef?.outlineLevel
+        if (outline != null && outline in 0..5) return outline + 1
+        return 0
+    }
+
     private fun parseParagraphWithImagesAndBreak(
         parser: XmlPullParser,
         rels: Map<String, String>,
         zip: ZipFile,
         bitmapCache: MutableMap<String, Bitmap>,
         numberingFormats: Map<String, String>,
-        listCounters: MutableMap<String, Int>
+        listCounters: MutableMap<String, Int>,
+        styles: Map<String, WordStyleDef>
     ): ParsedParaResult {
         val startDepth = parser.depth
         val runs = mutableListOf<DocxRun>()
         val images = mutableListOf<DocxBlock.Image>()
 
+        var appliedStyle: WordStyleDef? = null
         var headingLevel = 0
-        var align = OfficeTextAlign.START
+        var explicitAlign: OfficeTextAlign? = null
         var isRtl = false
         var hasNumPr = false
         var numId = ""
         var indentLevel = 0
         var shadingColor: Int? = null
         var hasLeftBorder = false
+        var leftBorderColor: Int? = null
+        var spaceBeforeDp: Float? = null
+        var spaceAfterDp: Float? = null
+        var lineSpacingMult: Float? = null
+        var leftIndentDp: Float? = null
         var hasPageBreak = false
 
         var inPPr = false
+        var inPBdr = false
         var inNumPr = false
         var inRun = false
         var inRPr = false
@@ -116,13 +343,16 @@ object DocxVisualParser {
         var currentHyperlinkUrl: String? = null
 
         var runBuf = StringBuilder()
-        var bold = false
-        var italic = false
-        var underline = false
+        var bold: Boolean? = null
+        var italic: Boolean? = null
+        var underline: Boolean? = null
         var strike = false
         var sizeSp: Float? = null
         var colorArgb: Int? = null
         var highlightArgb: Int? = null
+        var isSuperscript = false
+        var isSubscript = false
+        var isMonospace: Boolean? = null
 
         var event = parser.next()
         while (!(event == XmlPullParser.END_TAG && parser.depth == startDepth) && event != XmlPullParser.END_DOCUMENT) {
@@ -132,27 +362,36 @@ object DocxVisualParser {
                     when {
                         tag == "pPr" -> inPPr = true
                         inPPr && tag == "pStyle" -> {
-                            val styleVal = getValAttr(parser)?.lowercase().orEmpty()
-                            headingLevel = when {
-                                styleVal == "title" || styleVal.contains("heading1") || styleVal == "heading 1" || styleVal == "1" -> 1
-                                styleVal.contains("heading2") || styleVal == "heading 2" || styleVal == "subtitle" -> 2
-                                styleVal.contains("heading3") || styleVal == "heading 3" -> 3
-                                styleVal.contains("heading4") || styleVal == "heading 4" -> 4
-                                styleVal.startsWith("heading") -> 5
-                                else -> 0
-                            }
+                            val styleVal = getValAttr(parser)
+                            appliedStyle = styleVal?.let { styles[it] }
+                            headingLevel = resolveHeadingLevel(styleVal, appliedStyle)
                         }
                         inPPr && tag == "jc" -> {
-                            align = when (getValAttr(parser)?.lowercase()) {
-                                "center" -> OfficeTextAlign.CENTER
-                                "right", "end" -> OfficeTextAlign.END
-                                "both", "distribute" -> OfficeTextAlign.JUSTIFY
-                                else -> OfficeTextAlign.START
-                            }
+                            explicitAlign = parseJc(getValAttr(parser))
                         }
                         inPPr && tag == "bidi" -> {
                             val v = getValAttr(parser)
                             isRtl = v == null || v == "1" || v.equals("true", ignoreCase = true)
+                        }
+                        inPPr && tag == "spacing" -> {
+                            getAttrByLocalName(parser, "before")?.toFloatOrNull()?.let {
+                                spaceBeforeDp = (it / 20f).coerceIn(0f, 36f)
+                            }
+                            getAttrByLocalName(parser, "after")?.toFloatOrNull()?.let {
+                                spaceAfterDp = (it / 20f).coerceIn(0f, 36f)
+                            }
+                            val lineVal = getAttrByLocalName(parser, "line")?.toFloatOrNull()
+                            val lineRule = getAttrByLocalName(parser, "lineRule")
+                            if (lineVal != null && (lineRule == null || lineRule.equals("auto", true))) {
+                                lineSpacingMult = (lineVal / 240f).coerceIn(1.1f, 2.4f)
+                            }
+                        }
+                        inPPr && tag == "ind" -> {
+                            val leftTwips = (getAttrByLocalName(parser, "left")
+                                ?: getAttrByLocalName(parser, "start"))?.toFloatOrNull()
+                            if (leftTwips != null) {
+                                leftIndentDp = (leftTwips / 20f).coerceIn(0f, 80f)
+                            }
                         }
                         inPPr && tag == "numPr" -> {
                             inNumPr = true
@@ -171,9 +410,18 @@ object DocxVisualParser {
                                 shadingColor = OfficeColorUtil.parseHexColor(fill)
                             }
                         }
-                        inPPr && (tag == "left" || tag == "start") -> {
-                            val sz = parser.getAttributeValue(null, "w:sz") ?: parser.getAttributeValue(null, "sz")
-                            if ((sz?.toIntOrNull() ?: 0) > 0) hasLeftBorder = true
+                        inPPr && tag == "pBdr" -> inPBdr = true
+                        inPPr && inPBdr && (tag == "left" || tag == "start") -> {
+                            val sz = getAttrByLocalName(parser, "sz")?.toIntOrNull() ?: 0
+                            val bVal = getValAttr(parser)
+                            val col = getAttrByLocalName(parser, "color")
+                            val notDisabled = !bVal.equals("none", true) && !bVal.equals("nil", true)
+                            if (sz > 0 || (bVal != null && notDisabled) || (col != null && notDisabled)) {
+                                hasLeftBorder = true
+                                if (!col.equals("auto", ignoreCase = true)) {
+                                    leftBorderColor = OfficeColorUtil.parseHexColor(col)
+                                }
+                            }
                         }
                         tag == "hyperlink" -> {
                             val rid = getAttrByLocalName(parser, "id")
@@ -185,13 +433,16 @@ object DocxVisualParser {
                         tag == "r" -> {
                             inRun = true
                             runBuf = StringBuilder()
-                            bold = false
-                            italic = false
-                            underline = currentHyperlinkUrl != null
+                            bold = null
+                            italic = null
+                            underline = if (currentHyperlinkUrl != null) true else null
                             strike = false
                             sizeSp = null
                             colorArgb = if (currentHyperlinkUrl != null) AndroidColor.parseColor("#2563EB") else null
                             highlightArgb = null
+                            isSuperscript = false
+                            isSubscript = false
+                            isMonospace = null
                         }
                         tag == "rPr" && inRun -> inRPr = true
                         inRPr && tag == "b" -> {
@@ -212,7 +463,7 @@ object DocxVisualParser {
                         }
                         inRPr && tag == "sz" -> {
                             getValAttr(parser)?.toFloatOrNull()?.let {
-                                sizeSp = (it / 2f).coerceIn(9f, 36f)
+                                sizeSp = (it / 2f).coerceIn(9f, 38f)
                             }
                         }
                         inRPr && tag == "color" -> {
@@ -223,6 +474,18 @@ object DocxVisualParser {
                         }
                         inRPr && tag == "highlight" -> {
                             highlightArgb = mapWordHighlightColor(getValAttr(parser))
+                        }
+                        inRPr && tag == "vertAlign" -> {
+                            when (getValAttr(parser)?.lowercase()) {
+                                "superscript" -> isSuperscript = true
+                                "subscript" -> isSubscript = true
+                            }
+                        }
+                        inRPr && tag == "rFonts" -> {
+                            val fontName = (getAttrByLocalName(parser, "ascii")
+                                ?: getAttrByLocalName(parser, "hAnsi")
+                                ?: getAttrByLocalName(parser, "cs")).orEmpty()
+                            if (isMonospaceFontName(fontName)) isMonospace = true
                         }
                         tag == "t" && inRun -> inText = true
                         tag == "tab" && inRun -> runBuf.append("    ")
@@ -241,7 +504,7 @@ object DocxVisualParser {
                             if (target != null) {
                                 val bmp = decodeZipBitmap(zip, normalizeZipPath("word", target), bitmapCache)
                                 if (bmp != null) {
-                                    val ratio = if (bmp.height > 0) (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.4f, 3.2f) else 1.6f
+                                    val ratio = if (bmp.height > 0) (bmp.width.toFloat() / bmp.height.toFloat()).coerceIn(0.35f, 3.5f) else 1.6f
                                     images.add(DocxBlock.Image(bmp, ratio))
                                 }
                             }
@@ -254,6 +517,7 @@ object DocxVisualParser {
                 XmlPullParser.END_TAG -> {
                     when (localName(parser.name)) {
                         "numPr" -> inNumPr = false
+                        "pBdr" -> inPBdr = false
                         "pPr" -> inPPr = false
                         "t" -> inText = false
                         "rPr" -> inRPr = false
@@ -265,14 +529,17 @@ object DocxVisualParser {
                                 runs.add(
                                     DocxRun(
                                         text = str,
-                                        bold = bold,
-                                        italic = italic,
-                                        underline = underline,
+                                        bold = bold ?: (appliedStyle?.bold == true),
+                                        italic = italic ?: (appliedStyle?.italic == true),
+                                        underline = underline ?: (appliedStyle?.underline == true),
                                         strike = strike,
-                                        fontSizeSp = sizeSp,
-                                        colorArgb = colorArgb,
+                                        fontSizeSp = sizeSp ?: appliedStyle?.fontSizeSp,
+                                        colorArgb = colorArgb ?: appliedStyle?.colorArgb,
                                         highlightArgb = highlightArgb,
-                                        hyperlinkUrl = currentHyperlinkUrl
+                                        hyperlinkUrl = currentHyperlinkUrl,
+                                        isSuperscript = isSuperscript,
+                                        isSubscript = isSubscript,
+                                        isMonospace = isMonospace ?: (appliedStyle?.isMonospace == true)
                                     )
                                 )
                             }
@@ -285,7 +552,7 @@ object DocxVisualParser {
         }
 
         val bulletPrefix = if (hasNumPr) {
-            val counterKey = "${numId}_${indentLevel}"
+            val counterKey = "${numId}_$indentLevel"
             val numFmt = numberingFormats[counterKey] ?: numberingFormats[numId].orEmpty()
             if (numFmt == "decimal" || numFmt == "lowerLetter" || numFmt == "upperLetter" || numFmt == "lowerRoman" || numFmt == "upperRoman") {
                 val next = (listCounters[counterKey] ?: 0) + 1
@@ -305,12 +572,17 @@ object DocxVisualParser {
             DocxBlock.Paragraph(
                 runs = runs,
                 headingLevel = headingLevel,
-                align = align,
+                align = explicitAlign ?: appliedStyle?.align ?: OfficeTextAlign.START,
                 isRtl = isRtl,
                 bulletPrefix = bulletPrefix,
                 indentLevel = indentLevel,
                 shadingColorArgb = shadingColor,
-                hasLeftBorder = hasLeftBorder
+                hasLeftBorder = hasLeftBorder,
+                leftBorderColorArgb = leftBorderColor,
+                spaceBeforeDp = spaceBeforeDp ?: appliedStyle?.spaceBeforeDp ?: 0f,
+                spaceAfterDp = spaceAfterDp ?: appliedStyle?.spaceAfterDp ?: 0f,
+                lineSpacingMultiplier = lineSpacingMult ?: appliedStyle?.lineSpacingMultiplier ?: 1.48f,
+                leftIndentDp = leftIndentDp ?: appliedStyle?.leftIndentDp ?: 0f
             )
         } else null
         return ParsedParaResult(paragraph, images, hasPageBreak)
@@ -321,7 +593,8 @@ object DocxVisualParser {
         rels: Map<String, String>,
         zip: ZipFile,
         bitmapCache: MutableMap<String, Bitmap>,
-        numberingFormats: Map<String, String> = emptyMap()
+        numberingFormats: Map<String, String>,
+        styles: Map<String, WordStyleDef>
     ): DocxBlock.Table? {
         val startDepth = parser.depth
         val rows = mutableListOf<List<DocxTableCell>>()
@@ -334,7 +607,12 @@ object DocxVisualParser {
                     when (localName(parser.name)) {
                         "tr" -> currentRow = mutableListOf()
                         "tc" -> {
-                            val cell = parseTableCell(parser, rels, zip, bitmapCache, isHeaderRow = rows.isEmpty(), numberingFormats = numberingFormats)
+                            val cell = parseTableCell(
+                                parser, rels, zip, bitmapCache,
+                                isHeaderRow = rows.isEmpty(),
+                                numberingFormats = numberingFormats,
+                                styles = styles
+                            )
                             currentRow?.add(cell)
                         }
                     }
@@ -357,12 +635,15 @@ object DocxVisualParser {
         zip: ZipFile,
         bitmapCache: MutableMap<String, Bitmap>,
         isHeaderRow: Boolean,
-        numberingFormats: Map<String, String> = emptyMap()
+        numberingFormats: Map<String, String>,
+        styles: Map<String, WordStyleDef>
     ): DocxTableCell {
         val startDepth = parser.depth
         val paras = mutableListOf<DocxBlock.Paragraph>()
+        val cellImages = mutableListOf<DocxBlock.Image>()
         var fillColor: Int? = null
         var colSpan = 1
+        var isVerticalMergedContinuation = false
         val localCounters = HashMap<String, Int>()
 
         var event = parser.next()
@@ -378,9 +659,18 @@ object DocxVisualParser {
                     "gridSpan" -> {
                         colSpan = getValAttr(parser)?.toIntOrNull()?.coerceAtLeast(1) ?: 1
                     }
+                    "vMerge" -> {
+                        val v = getValAttr(parser)
+                        if (v == null || !v.equals("restart", ignoreCase = true)) {
+                            isVerticalMergedContinuation = true
+                        }
+                    }
                     "p" -> {
-                        val res = parseParagraphWithImagesAndBreak(parser, rels, zip, bitmapCache, numberingFormats, localCounters)
+                        val res = parseParagraphWithImagesAndBreak(
+                            parser, rels, zip, bitmapCache, numberingFormats, localCounters, styles
+                        )
                         if (res.paragraph != null) paras.add(res.paragraph)
+                        if (res.images.isNotEmpty()) cellImages.addAll(res.images)
                     }
                 }
             }
@@ -390,7 +680,9 @@ object DocxVisualParser {
             paragraphs = paras,
             fillColorArgb = fillColor,
             colSpan = colSpan,
-            isHeader = isHeaderRow
+            isHeader = isHeaderRow,
+            images = cellImages,
+            isVerticalMergedContinuation = isVerticalMergedContinuation
         )
     }
 
@@ -473,6 +765,19 @@ object DocxVisualParser {
         }.distinct()
     }
 
+    private fun parseJc(value: String?): OfficeTextAlign = when (value?.lowercase()) {
+        "center" -> OfficeTextAlign.CENTER
+        "right", "end" -> OfficeTextAlign.END
+        "both", "distribute" -> OfficeTextAlign.JUSTIFY
+        else -> OfficeTextAlign.START
+    }
+
+    private fun isMonospaceFontName(name: String): Boolean {
+        val l = name.lowercase()
+        return l.contains("courier") || l.contains("consolas") || l.contains("monaco") ||
+            l.contains("menlo") || l.contains("mono") || l.contains("fira code")
+    }
+
     private fun mapWordHighlightColor(name: String?): Int? = when (name?.lowercase()) {
         "yellow" -> AndroidColor.parseColor("#FEF08A")
         "green" -> AndroidColor.parseColor("#BBF7D0")
@@ -523,7 +828,16 @@ object DocxVisualParser {
             while (bounds.outWidth / sample > MAX_IMAGE_DIM_PX || bounds.outHeight / sample > MAX_IMAGE_DIM_PX) {
                 sample *= 2
             }
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val bmp = try {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            } catch (_: OutOfMemoryError) {
+                opts.inSampleSize = (sample * 2).coerceAtLeast(2)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            }
             if (bmp != null) cache[entryPath] = bmp
             bmp
         }.getOrNull()

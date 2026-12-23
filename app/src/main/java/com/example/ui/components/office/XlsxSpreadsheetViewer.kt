@@ -20,28 +20,43 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -49,14 +64,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.office.OfficeTextAlign
+import com.example.domain.office.XlsxMergedRange
 import com.example.domain.office.XlsxSheet
 import com.example.domain.office.XlsxWorkbook
 import com.example.ui.theme.ScholarRadius
+import kotlinx.coroutines.launch
 
 /**
- * Interactive offline Excel (.xlsx) spreadsheet viewer with sticky row/column headers,
- * cell colors/styles, merged cell widths, formula/value inspector bar, copy action,
- * and bottom sheet tabs.
+ * Interactive offline Excel (.xlsx) spreadsheet viewer with dark/light grid palette,
+ * sticky column headers, custom row heights & text wrapping, horizontal + vertical merged spans,
+ * hidden row/col filtering, explicit cell borders, formula bar (`fx`), in-sheet search,
+ * copy action, zoom scaling, and bottom sheet tabs.
  */
 @Composable
 internal fun XlsxSpreadsheetViewer(
@@ -78,92 +96,221 @@ internal fun XlsxSpreadsheetViewer(
         return
     }
 
+    val isSystemDark = MaterialTheme.colorScheme.surface.let {
+        (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.45f
+    }
+    val gridBg = if (isSystemDark) Color(0xFF141820) else Color.White
+    val headerBg = if (isSystemDark) Color(0xFF1E2532) else Color(0xFFF1F5F9)
+    val rowNumBg = if (isSystemDark) Color(0xFF1A202B) else Color(0xFFF8FAFC)
+    val headerTextColor = if (isSystemDark) Color(0xFFCBD5E1) else Color(0xFF334155)
+    val gridLineColor = if (isSystemDark) Color(0xFF2D3748) else Color(0xFFCBD5E1)
+    val cellBorderAccent = if (isSystemDark) Color(0xFF94A3B8) else Color(0xFF475569)
+    val defaultInkColor = if (isSystemDark) Color(0xFFE2E8F0) else Color(0xFF0F172A)
+
     val clipboard = LocalClipboardManager.current
     var activeSheetIdx by remember(sheets.size, currentPageNumber) {
         mutableIntStateOf((currentPageNumber - 1).coerceIn(0, sheets.lastIndex))
     }
     val sheet = sheets[activeSheetIdx.coerceIn(0, sheets.lastIndex)]
     var selectedCellCoord by remember(activeSheetIdx) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var zoomScale by remember { mutableFloatStateOf(1f) }
+    var showSearch by remember { mutableStateOf(false) }
+    var searchQuery by remember(activeSheetIdx) { mutableStateOf("") }
+    var activeMatchIdx by remember(activeSheetIdx) { mutableIntStateOf(0) }
 
     val selectedCell = selectedCellCoord?.let { (r, c) -> sheet.cellAt(r, c) }
     val selectedRef = selectedCellCoord?.let { (r, c) -> "${XlsxSheet.columnLabel(c)}${r + 1}" }
 
-    val rowHeaderWidth = 44.dp
-    val defaultColWidth = 112.dp
-    val rowHeight = 36.dp
-    val headerHeight = 30.dp
-    val visibleRows = sheet.rowCount.coerceAtLeast(1)
-    val visibleCols = sheet.colCount.coerceAtLeast(1)
-    val hScroll = rememberScrollState()
-
-    val mergedByOrigin = remember(sheet.mergedRanges) {
-        sheet.mergedRanges.associateBy { it.startRow to it.startCol }
+    val visibleRowIndices = remember(sheet) {
+        (0 until sheet.rowCount.coerceAtLeast(1)).filter { it !in sheet.hiddenRows }
     }
-    val hiddenByMerge = remember(sheet.mergedRanges) {
-        buildSet {
+    val visibleColIndices = remember(sheet) {
+        (0 until sheet.colCount.coerceAtLeast(1)).filter { it !in sheet.hiddenCols }
+    }
+    val visibleColIndexSet = remember(visibleColIndices) { visibleColIndices.toSet() }
+
+    val rowHeaderWidth = (44f * zoomScale.coerceIn(0.85f, 1.3f)).dp
+    val defaultColWidthDp = 112f * zoomScale
+    val headerHeight = (30f * zoomScale.coerceIn(0.85f, 1.35f)).dp
+    val hScroll = rememberScrollState()
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+
+    val mergedByCoord = remember(sheet.mergedRanges) {
+        buildMap<Long, XlsxMergedRange> {
             for (m in sheet.mergedRanges) {
                 for (r in m.startRow..m.endRow) {
                     for (c in m.startCol..m.endCol) {
-                        if (r != m.startRow || c != m.startCol) {
-                            add(XlsxSheet.cellKey(r, c))
-                        }
+                        put(XlsxSheet.cellKey(r, c), m)
                     }
                 }
             }
         }
     }
 
+    val searchMatches = remember(sheet, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) emptyList()
+        else sheet.cells.values
+            .filter { it.row !in sheet.hiddenRows && it.col !in sheet.hiddenCols && it.displayText.contains(q, ignoreCase = true) }
+            .sortedWith(compareBy({ it.row }, { it.col }))
+            .map { it.row to it.col }
+    }
+
+    LaunchedEffect(searchQuery) {
+        activeMatchIdx = 0
+    }
+
+    fun jumpToMatch(index: Int) {
+        val coord = searchMatches.getOrNull(index) ?: return
+        selectedCellCoord = coord
+        val listRow = visibleRowIndices.indexOf(coord.first)
+        if (listRow >= 0) {
+            scope.launch { listState.animateScrollToItem(listRow) }
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(gridBg)
             .testTag("xlsx_spreadsheet_viewer")
     ) {
-        // Formula / active cell inspector bar
+        // Formula / active cell inspector bar + Zoom & Search controls
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(ScholarRadius.xs),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+            Column {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = selectedRef ?: "fx",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-                Text(
-                    text = selectedCell?.displayText
-                        ?: if (isAr) "اضغط على أي خلية لعرض قيمتها الكاملة" else "Tap any cell to inspect its full value",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (selectedCell != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                if (selectedCell != null && selectedCell.displayText.isNotEmpty()) {
-                    IconButton(
-                        onClick = { clipboard.setText(AnnotatedString(selectedCell.displayText)) }
+                    Surface(
+                        shape = RoundedCornerShape(ScholarRadius.xs),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
-                            contentDescription = if (isAr) "نسخ الخلية" else "Copy cell",
-                            modifier = Modifier.size(18.dp),
-                            tint = MaterialTheme.colorScheme.primary
+                        Text(
+                            text = selectedRef ?: "fx",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
+                    }
+                    val inspectorText = when {
+                        selectedCell == null -> if (isAr) "اضغط على أي خلية لعرض قيمتها" else "Tap any cell to inspect"
+                        selectedCell.isFormula && selectedCell.formulaText.isNotBlank() -> {
+                            val fx = if (selectedCell.formulaText.startsWith("=")) selectedCell.formulaText else "=${selectedCell.formulaText}"
+                            "$fx  →  ${selectedCell.displayText}"
+                        }
+                        else -> selectedCell.displayText
+                    }
+                    Text(
+                        text = inspectorText,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = if (selectedCell?.isFormula == true) FontFamily.Monospace else FontFamily.Default
+                        ),
+                        color = if (selectedCell != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (selectedCell != null && selectedCell.displayText.isNotEmpty()) {
+                        IconButton(
+                            onClick = { clipboard.setText(AnnotatedString(selectedCell.displayText)) }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = if (isAr) "نسخ الخلية" else "Copy cell",
+                                modifier = Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { zoomScale = (zoomScale - 0.15f).coerceAtLeast(0.75f) },
+                        enabled = zoomScale > 0.77f,
+                        modifier = Modifier.testTag("xlsx_zoom_out_button")
+                    ) {
+                        Icon(Icons.Rounded.Remove, contentDescription = if (isAr) "تصغير الجدول" else "Zoom out", modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(
+                        onClick = { zoomScale = (zoomScale + 0.15f).coerceAtMost(1.65f) },
+                        enabled = zoomScale < 1.63f,
+                        modifier = Modifier.testTag("xlsx_zoom_in_button")
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = if (isAr) "تكبير الجدول" else "Zoom in", modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(
+                        onClick = { showSearch = !showSearch },
+                        modifier = Modifier.testTag("xlsx_search_toggle_button")
+                    ) {
+                        Icon(Icons.Rounded.Search, contentDescription = if (isAr) "بحث في الجدول" else "Search sheet", modifier = Modifier.size(18.dp))
+                    }
+                }
+
+                if (showSearch) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            placeholder = { Text(if (isAr) "ابحث في هذه الورقة..." else "Search active sheet...") },
+                            trailingIcon = if (searchQuery.isNotEmpty()) {
+                                {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = if (isAr) "مسح" else "Clear")
+                                    }
+                                }
+                            } else null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("xlsx_search_input")
+                        )
+                        if (searchQuery.isNotBlank()) {
+                            val total = searchMatches.size
+                            val cursor = if (total == 0) 0 else activeMatchIdx.coerceIn(0, total - 1) + 1
+                            Text(
+                                text = "$cursor/$total",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                            IconButton(
+                                onClick = {
+                                    if (searchMatches.isNotEmpty()) {
+                                        activeMatchIdx = (activeMatchIdx - 1 + searchMatches.size) % searchMatches.size
+                                        jumpToMatch(activeMatchIdx)
+                                    }
+                                },
+                                enabled = searchMatches.isNotEmpty()
+                            ) {
+                                Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = if (isAr) "السابق" else "Previous match")
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (searchMatches.isNotEmpty()) {
+                                        activeMatchIdx = (activeMatchIdx + 1) % searchMatches.size
+                                        jumpToMatch(activeMatchIdx)
+                                    }
+                                },
+                                enabled = searchMatches.isNotEmpty()
+                            ) {
+                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = if (isAr) "التالي" else "Next match")
+                            }
+                        }
                     }
                 }
             }
@@ -176,9 +323,9 @@ internal fun XlsxSpreadsheetViewer(
             ) {
                 Text(
                     text = if (isAr) {
-                        "تم عرض أول 250 صفاً و40 عموداً للحفاظ على السرعة. افتح الملف بتطبيق خارجي لكامل الجدول."
+                        "تم عرض أول ${sheet.rowCount} صفاً و${sheet.colCount} عموداً للحفاظ على السرعة. افتح الملف بتطبيق خارجي لكامل الجدول."
                     } else {
-                        "Showing first 250 rows × 40 columns for smooth scrolling. Open externally for full workbook."
+                        "Showing first ${sheet.rowCount} rows × ${sheet.colCount} columns for smooth scrolling. Open externally for full workbook."
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -192,29 +339,29 @@ internal fun XlsxSpreadsheetViewer(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(headerHeight)
-                .background(Color(0xFFF1F5F9))
+                .background(headerBg)
         ) {
             Box(
                 modifier = Modifier
                     .width(rowHeaderWidth)
                     .height(headerHeight)
-                    .border(0.5.dp, Color(0xFFCBD5E1))
+                    .border(0.5.dp, gridLineColor)
             )
             Row(modifier = Modifier.horizontalScroll(hScroll)) {
-                for (c in 0 until visibleCols) {
-                    val colW = sheet.columnWidthsDp[c]?.dp ?: defaultColWidth
+                for (c in visibleColIndices) {
+                    val colW = ((sheet.columnWidthsDp[c] ?: 112f) * zoomScale).dp
                     Box(
                         modifier = Modifier
                             .width(colW)
                             .height(headerHeight)
-                            .border(0.5.dp, Color(0xFFCBD5E1)),
+                            .border(0.5.dp, gridLineColor),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = XlsxSheet.columnLabel(c),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF334155)
+                            color = headerTextColor
                         )
                     }
                 }
@@ -223,14 +370,28 @@ internal fun XlsxSpreadsheetViewer(
 
         // Scrollable data rows
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
         ) {
             items(
-                count = visibleRows,
+                items = visibleRowIndices,
                 key = { rowIndex -> rowIndex }
             ) { r ->
+                // Calculate dynamic row height accounting for custom XML height and wrapText
+                val baseRowH = (sheet.rowHeightsDp[r] ?: 36f)
+                val maxWrapLines = visibleColIndices.maxOfOrNull { c ->
+                    val cell = sheet.cellAt(r, c)
+                    if (cell != null && cell.wrapText && cell.displayText.isNotBlank()) {
+                        val approxColChars = (((sheet.columnWidthsDp[c] ?: 112f) - 12f) / 7f).coerceAtLeast(8f)
+                        val lineCount = (cell.displayText.length / approxColChars).toInt() + 1 + cell.displayText.count { it == '\n' }
+                        lineCount.coerceIn(1, 5)
+                    } else 1
+                } ?: 1
+                val rowHeightDp = maxOf(baseRowH, 20f + maxWrapLines * 17f) * zoomScale
+                val rowHeight = rowHeightDp.dp
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -241,74 +402,146 @@ internal fun XlsxSpreadsheetViewer(
                         modifier = Modifier
                             .width(rowHeaderWidth)
                             .height(rowHeight)
-                            .background(Color(0xFFF8FAFC))
-                            .border(0.5.dp, Color(0xFFCBD5E1)),
+                            .background(rowNumBg)
+                            .border(0.5.dp, gridLineColor),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = "${r + 1}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF475569)
+                            color = headerTextColor
                         )
                     }
 
                     Row(modifier = Modifier.horizontalScroll(hScroll)) {
-                        var c = 0
-                        while (c < visibleCols) {
-                            val key = XlsxSheet.cellKey(r, c)
-                            if (key in hiddenByMerge) {
-                                c++
+                        var colPos = 0
+                        while (colPos < visibleColIndices.size) {
+                            val c = visibleColIndices[colPos]
+                            val merge = mergedByCoord[XlsxSheet.cellKey(r, c)]
+                            val isHorizontalContinuation = merge != null && c > merge.startCol
+                            if (isHorizontalContinuation) {
+                                colPos++
                                 continue
                             }
-                            val merge = mergedByOrigin[r to c]
-                            val colSpanEnd = (merge?.endCol ?: c).coerceAtMost(visibleCols - 1)
+                            val isVerticalContinuation = merge != null && r > merge.startRow && c == merge.startCol
+
+                            val colSpanEnd = (merge?.endCol ?: c).coerceAtMost(sheet.colCount - 1)
                             var totalW = 0f
+                            var nextColPos = colPos + 1
                             for (mc in c..colSpanEnd) {
-                                totalW += sheet.columnWidthsDp[mc] ?: defaultColWidth.value
+                                if (mc in visibleColIndexSet) {
+                                    totalW += (sheet.columnWidthsDp[mc] ?: 112f) * zoomScale
+                                }
+                                if (mc > c && nextColPos < visibleColIndices.size && visibleColIndices[nextColPos] == mc) {
+                                    nextColPos++
+                                }
                             }
-                            val cell = sheet.cellAt(r, c)
-                            val isSelected = selectedCellCoord == (r to c)
-                            val cellBg = cell?.fillColorArgb?.let { Color(it) } ?: Color.White
-                            val textColor = cell?.textColorArgb?.let { Color(it) } ?: Color(0xFF0F172A)
-                            val align = when (cell?.align) {
+                            if (totalW <= 1f) totalW = defaultColWidthDp
+
+                            val originCell = if (isVerticalContinuation) {
+                                sheet.cellAt(merge!!.startRow, merge.startCol)
+                            } else {
+                                sheet.cellAt(r, c)
+                            }
+                            val displayCell = if (isVerticalContinuation) null else originCell
+
+                            val coordForSelect = if (merge != null) (merge.startRow to merge.startCol) else (r to c)
+                            val isSelected = selectedCellCoord == coordForSelect
+                            val isSearchHit = searchQuery.isNotBlank() &&
+                                displayCell?.displayText?.contains(searchQuery.trim(), ignoreCase = true) == true
+
+                            val rawFill = originCell?.fillColorArgb?.let { Color(it) }
+                            val cellBg = when {
+                                isSearchHit -> Color(0xFFFEF08A)
+                                rawFill != null -> rawFill
+                                else -> gridBg
+                            }
+                            val textColor = when {
+                                isSearchHit -> Color(0xFF0F172A)
+                                displayCell?.textColorArgb != null -> {
+                                    val cColor = Color(displayCell.textColorArgb)
+                                    val luminance = 0.299f * cColor.red + 0.587f * cColor.green + 0.114f * cColor.blue
+                                    if (isSystemDark && rawFill == null && luminance < 0.28f) defaultInkColor else cColor
+                                }
+                                else -> defaultInkColor
+                            }
+                            val align = when (displayCell?.align) {
                                 OfficeTextAlign.CENTER -> Alignment.Center
                                 OfficeTextAlign.END -> Alignment.CenterEnd
                                 else -> Alignment.CenterStart
                             }
-                            val textAlign = when (cell?.align) {
+                            val textAlign = when (displayCell?.align) {
                                 OfficeTextAlign.CENTER -> TextAlign.Center
                                 OfficeTextAlign.END -> TextAlign.End
                                 else -> TextAlign.Start
                             }
 
+                            val suppressTop = isVerticalContinuation
+                            val suppressBottom = merge != null && r < merge.endRow
+
                             Box(
                                 modifier = Modifier
                                     .width(totalW.dp)
                                     .height(rowHeight)
-                                    .background(if (isSelected) cellBg.copy(alpha = 0.85f) else cellBg)
-                                    .border(
-                                        width = if (isSelected) 1.5.dp else 0.5.dp,
-                                        color = if (isSelected) MaterialTheme.colorScheme.primary else Color(0xFFCBD5E1)
-                                    )
-                                    .clickable { selectedCellCoord = r to c }
-                                    .padding(horizontal = 6.dp),
+                                    .background(if (isSelected) cellBg.copy(alpha = 0.88f) else cellBg)
+                                    .drawBehind {
+                                        val gridW = 0.5.dp.toPx()
+                                        val accentW = 1.25.dp.toPx()
+                                        if (isSelected) {
+                                            drawRect(
+                                                color = Color(0xFF2563EB),
+                                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
+                                            )
+                                        } else {
+                                            if (!suppressTop) {
+                                                drawLine(
+                                                    color = if (originCell?.hasTopBorder == true) cellBorderAccent else gridLineColor,
+                                                    start = Offset(0f, 0f),
+                                                    end = Offset(size.width, 0f),
+                                                    strokeWidth = if (originCell?.hasTopBorder == true) accentW else gridW
+                                                )
+                                            }
+                                            if (!suppressBottom) {
+                                                drawLine(
+                                                    color = if (originCell?.hasBottomBorder == true) cellBorderAccent else gridLineColor,
+                                                    start = Offset(0f, size.height),
+                                                    end = Offset(size.width, size.height),
+                                                    strokeWidth = if (originCell?.hasBottomBorder == true) accentW else gridW
+                                                )
+                                            }
+                                            drawLine(
+                                                color = if (originCell?.hasLeftBorder == true) cellBorderAccent else gridLineColor,
+                                                start = Offset(0f, 0f),
+                                                end = Offset(0f, size.height),
+                                                strokeWidth = if (originCell?.hasLeftBorder == true) accentW else gridW
+                                            )
+                                            drawLine(
+                                                color = if (originCell?.hasRightBorder == true) cellBorderAccent else gridLineColor,
+                                                start = Offset(size.width, 0f),
+                                                end = Offset(size.width, size.height),
+                                                strokeWidth = if (originCell?.hasRightBorder == true) accentW else gridW
+                                            )
+                                        }
+                                    }
+                                    .clickable { selectedCellCoord = coordForSelect }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
                                 contentAlignment = align
                             ) {
-                                if (cell != null && cell.displayText.isNotEmpty()) {
+                                if (displayCell != null && displayCell.displayText.isNotEmpty()) {
                                     Text(
-                                        text = cell.displayText,
+                                        text = displayCell.displayText,
                                         color = textColor,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (cell.isBold) FontWeight.Bold else FontWeight.Normal,
-                                        fontStyle = if (cell.isItalic) FontStyle.Italic else FontStyle.Normal,
+                                        fontSize = (12f * zoomScale).coerceIn(9f, 18f).sp,
+                                        fontWeight = if (displayCell.isBold) FontWeight.Bold else FontWeight.Normal,
+                                        fontStyle = if (displayCell.isItalic) FontStyle.Italic else FontStyle.Normal,
                                         textAlign = textAlign,
-                                        maxLines = 1,
+                                        maxLines = if (displayCell.wrapText) 5 else 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                 }
                             }
-                            c = colSpanEnd + 1
+                            colPos = nextColPos
                         }
                     }
                 }
@@ -339,7 +572,9 @@ internal fun XlsxSpreadsheetViewer(
                         width = if (isActive) 1.dp else 0.5.dp,
                         color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
                     ),
-                    modifier = Modifier.testTag("xlsx_sheet_tab_$idx")
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("xlsx_sheet_tab_$idx")
                 ) {
                     Text(
                         text = s.name,
