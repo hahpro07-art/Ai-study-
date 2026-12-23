@@ -318,10 +318,7 @@ object ExternalAiProvidersClient {
     ): RestGenerateResult = withContext(Dispatchers.IO) {
         val orderedKeys = orderKeysForAttempt(parseApiKeys(rawApiKey))
         if (orderedKeys.isEmpty()) {
-            throw GeminiApiHttpException(
-                401,
-                "${provider.displayNameEn} API key is not configured."
-            )
+            throw GeminiApiHttpException(401, "${provider.displayNameEn} API key is not configured.")
         }
         val effectivePrompt = sanitizePrompt(
             if (expectJson && !responseSchemaKey.isNullOrBlank()) {
@@ -334,243 +331,35 @@ object ExternalAiProvidersClient {
         val candidates = AiFallbackPolicy.orderByQuotaAvailability(
             modelCandidates.ifEmpty { GeminiModelOption.forProvider(provider).map { it.modelId } }
         )
-        val primaryRequestedModel = candidates.firstOrNull().orEmpty()
-        val boundedReadTimeout = readTimeoutMs.coerceIn(1_500, 75_000)
-        var lastError: Throwable? = null
+        val session = ExtUnarySession(
+            provider = provider,
+            candidates = candidates,
+            primaryRequestedModel = candidates.firstOrNull().orEmpty(),
+            inlineParts = inlineParts,
+            effectivePrompt = effectivePrompt,
+            expectJson = expectJson,
+            boundedReadTimeout = readTimeoutMs.coerceIn(1_500, 75_000),
+            maxOutputTokens = maxOutputTokens,
+            systemInstruction = systemInstruction,
+            conversationHistory = conversationHistory,
+            onAttemptFailed = onAttemptFailed
+        )
 
         for ((keyIndex, cleanKey) in orderedKeys.withIndex()) {
             currentCoroutineContext().ensureActive()
-            val hasNextKey = keyIndex < orderedKeys.lastIndex
-            var keyInvalid = false
-            var keyHitQuota = false
-            var keyHitOverload = false
-
-            for (modelId in candidates) {
-                currentCoroutineContext().ensureActive()
-                val profile = compatibilityProfile(provider, modelId)
-                var useJsonFormat = expectJson && profile.supportsJsonObjectFormat
-                var allowMultimodal = inlineParts.isNotEmpty()
-                var transientRetries = 0
-                var schemaFallbackCount = 0
-
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    var conn: HttpURLConnection? = null
-                    var cancelHandle: kotlinx.coroutines.DisposableHandle? = null
-                    try {
-                        val endpoint = buildGenerationEndpoint(provider)
-                        val payload = buildProviderPayload(
-                            provider = provider,
-                            modelId = modelId,
-                            inlineParts = if (allowMultimodal) inlineParts else emptyList(),
-                            textPrompt = effectivePrompt,
-                            systemInstruction = systemInstruction,
-                            conversationHistory = conversationHistory,
-                            stream = false,
-                            includeStreamOptions = false,
-                            useJsonObjectFormat = useJsonFormat,
-                            maxOutputTokens = maxOutputTokens
-                        )
-                        val opened = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                            requestMethod = "POST"
-                            doOutput = true
-                            connectTimeout = CONNECT_TIMEOUT_MS
-                            readTimeout = boundedReadTimeout
-                            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                            setRequestProperty("Accept", "application/json")
-                            applyAuthHeaders(this, provider, cleanKey)
-                        }
-                        conn = opened
-                        cancelHandle = currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion { cause ->
-                            if (cause != null) runCatching { opened.disconnect() }
-                        }
-                        OutputStreamWriter(opened.outputStream, Charsets.UTF_8).use { writer ->
-                            writer.write(payload)
-                            writer.flush()
-                        }
-
-                        val code = opened.responseCode
-                        val body = readStreamText(if (code in 200..299) opened.inputStream else opened.errorStream)
-                        if (code !in 200..299) {
-                            val errMsg = parseErrorMessage(provider, body, code)
-                            val httpEx = GeminiApiHttpException(code, errMsg)
-                            lastError = httpEx
-                            onAttemptFailed?.invoke(modelId, code, errMsg)
-                            Log.w(
-                                EXT_AI_TAG,
-                                "${provider.displayNameEn} ($modelId) HTTP $code: ${AiSecretRedactor.redact(errMsg)}"
-                            )
-
-                            // HTTP 400 compatibility fallbacks BEFORE giving up on the payload
-                            if (code == 400 && schemaFallbackCount < 2) {
-                                if (useJsonFormat) {
-                                    useJsonFormat = false
-                                    schemaFallbackCount++
-                                    continue
-                                }
-                                if (allowMultimodal) {
-                                    allowMultimodal = false
-                                    schemaFallbackCount++
-                                    continue
-                                }
-                            }
-                            if (code == 401 || code == 403) {
-                                keyInvalid = true
-                                if (hasNextKey) break else throw httpEx
-                            }
-                            if (code == 413) {
-                                // Payload too large: permanent client error — never retry identically
-                                throw httpEx
-                            }
-                            if (code == 400) {
-                                // Unrecoverable HTTP 400 after schema/multimodal fallbacks:
-                                // do NOT loop through other keys or retry the same invalid request!
-                                throw httpEx
-                            }
-                            if (code == 429 || code == 404) {
-                                if (code == 429) keyHitQuota = true
-                                if (!hasNextKey || code == 404) {
-                                    AiFallbackPolicy.markModelExhausted(
-                                        modelId = modelId,
-                                        errorMessage = errMsg,
-                                        isDailyOrUnavailable = code == 404,
-                                        isUnavailable404 = code == 404
-                                    )
-                                }
-                                break
-                            }
-                            if (AiRetryPolicy.isTransientServerStatus(code)) {
-                                keyHitOverload = true
-                                if (transientRetries < AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES) {
-                                    val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(transientRetries)
-                                    transientRetries++
-                                    Log.w(
-                                        EXT_AI_TAG,
-                                        "${provider.displayNameEn} ($modelId) transient HTTP $code — backoff ${backoffMs}ms (retry $transientRetries/${AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES})"
-                                    )
-                                    if (backoffMs > 0L) delay(backoffMs)
-                                    continue
-                                }
-                                AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
-                                break
-                            }
-                            throw httpEx
-                        }
-
-                        markKeyHealthy(cleanKey)
-                        val root = try {
-                            JSONObject(body)
-                        } catch (je: Exception) {
-                            throw AiInvalidJsonResponseException(
-                                provider = provider,
-                                modelId = modelId,
-                                detail = "Non-JSON HTTP $code body: ${body.take(180)}",
-                                cause = je
-                            )
-                        }
-                        // Guard against providers returning HTTP 200 with an embedded {"error": ...} payload
-                        parseEmbeddedErrorPayload(provider, root)?.let { embedded ->
-                            lastError = embedded
-                            onAttemptFailed?.invoke(modelId, embedded.statusCode, embedded.message)
-                            if (AiRetryPolicy.isTransientServerStatus(embedded.statusCode) &&
-                                transientRetries < AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES
-                            ) {
-                                val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(transientRetries)
-                                transientRetries++
-                                if (backoffMs > 0L) delay(backoffMs)
-                                continue
-                            }
-                            if (AiRetryPolicy.isPermanentNonRetryableStatus(embedded.statusCode)) {
-                                throw embedded
-                            }
-                            break
-                        }
-
-                        val (rawText, usage, reportedModel) = if (provider == AiProvider.ANTHROPIC) {
-                            parseAnthropicUnaryResponse(root)
-                        } else {
-                            parseOpenAiUnaryResponse(root)
-                        }
-                        val finalText = if (expectJson) extractJsonObject(rawText) else rawText
-                        if (finalText.isBlank()) {
-                            val emptyMsg = "${provider.displayNameEn} returned an empty response for $modelId."
-                            onAttemptFailed?.invoke(modelId, code, emptyMsg)
-                            lastError = IllegalStateException(emptyMsg)
-                            break
-                        }
-
-                        AiFallbackPolicy.markModelHealthy(modelId)
-                        val actualModel = reportedModel.ifBlank { modelId }
-                        val wasFallback = !modelId.equals(primaryRequestedModel, ignoreCase = true)
-                        return@withContext RestGenerateResult(
-                            text = finalText,
-                            modelUsed = actualModel,
-                            usage = usage.copy(
-                                requestedModelId = primaryRequestedModel.ifBlank { modelId },
-                                actualModelVersion = actualModel,
-                                wasFallback = wasFallback
-                            ),
-                            requestedModelId = primaryRequestedModel.ifBlank { modelId },
-                            wasFallback = wasFallback
-                        )
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: GeminiApiHttpException) {
-                        lastError = e
-                        if (AiRetryPolicy.isPermanentNonRetryableStatus(e.statusCode)) throw e
-                        break
-                    } catch (e: AiInvalidJsonResponseException) {
-                        lastError = e
-                        onAttemptFailed?.invoke(modelId, null, AiSecretRedactor.redact(e.message))
-                        throw e
-                    } catch (e: SocketTimeoutException) {
-                        lastError = e
-                        keyHitOverload = true
-                        onAttemptFailed?.invoke(modelId, 408, "SocketTimeoutException: ${e.localizedMessage ?: "timed out"}")
-                        if (transientRetries < AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES) {
-                            val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(transientRetries)
-                            transientRetries++
-                            if (backoffMs > 0L) delay(backoffMs)
-                            continue
-                        }
-                        AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
-                        break
-                    } catch (e: Exception) {
-                        lastError = e
-                        onAttemptFailed?.invoke(modelId, null, AiSecretRedactor.redact(e.localizedMessage ?: e.javaClass.simpleName))
-                        val isOfflineOrDns = e is java.net.UnknownHostException || e is java.net.ConnectException
-                        if (isOfflineOrDns) throw e
-                        break
-                    } finally {
-                        cancelHandle?.dispose()
-                        cancelHandle = null
-                        conn?.disconnect()
-                    }
-                }
-                if (keyInvalid) break
-            }
-
-            if (hasNextKey) {
-                when {
-                    keyInvalid || keyHitQuota -> markKeyCoolingDown(cleanKey, KEY_QUOTA_COOLDOWN_MS)
-                    keyHitOverload -> markKeyCoolingDown(cleanKey, KEY_OVERLOAD_COOLDOWN_MS)
-                }
-            }
+            val result = tryExternalUnaryWithKey(
+                session = session,
+                cleanKey = cleanKey,
+                hasNextKey = keyIndex < orderedKeys.lastIndex
+            )
+            if (result != null) return@withContext result
         }
-        throw lastError ?: IllegalStateException("All ${provider.displayNameEn} model candidates failed.")
+        throw session.lastError ?: IllegalStateException("All ${provider.displayNameEn} model candidates failed.")
     }
 
     /**
      * Real-time SSE streaming for Groq, OpenRouter, OpenAI, DeepSeek, and Anthropic.
      * Emits cumulative text snapshots matching [GeminiDirectRestClient.streamGenerateContent].
-     *
-     * Fixes:
-     * - Stateful UTF-8 [SseEventStreamParser] handling split/fragmented JSON & multi-line SSE events
-     * - Immediate termination on `[DONE]` (zero hang) + clean EOF flush without final event
-     * - Upfront read timeout (no post-open mutation bug)
-     * - HTTP 400 compatibility retry (drops `stream_options` / multimodal if rejected)
-     * - Bounded exponential backoff + jitter on transient HTTP 5xx/408 before failing over
-     * - Preserves valid partial text via [AiStreamingInterruptedException] on mid-stream disconnect
      */
     fun streamGenerateContent(
         provider: AiProvider,
@@ -596,279 +385,604 @@ object ExternalAiProvidersClient {
         val candidates = AiFallbackPolicy.orderByQuotaAvailability(
             modelCandidates.ifEmpty { GeminiModelOption.forProvider(provider).map { it.modelId } }
         )
-        val primaryRequestedModel = candidates.firstOrNull().orEmpty()
-        val boundedReadTimeout = readTimeoutMs.coerceIn(1_500, 90_000)
-        var lastError: Throwable? = null
-        var succeeded = false
+        val session = ExtStreamSession(
+            provider = provider,
+            candidates = candidates,
+            primaryRequestedModel = candidates.firstOrNull().orEmpty(),
+            inlineParts = inlineParts,
+            effectivePrompt = effectivePrompt,
+            maxOutputTokens = maxOutputTokens,
+            boundedReadTimeout = readTimeoutMs.coerceIn(1_500, 90_000),
+            systemInstruction = systemInstruction,
+            conversationHistory = conversationHistory,
+            onAttemptFailed = onAttemptFailed,
+            onCompleted = onCompleted
+        )
 
         for ((keyIndex, cleanKey) in orderedKeys.withIndex()) {
             currentCoroutineContext().ensureActive()
-            val hasNextKey = keyIndex < orderedKeys.lastIndex
-            var keyInvalid = false
-            var keyHitQuota = false
-            var keyHitOverload = false
+            val succeeded = tryExternalStreamWithKey(
+                session = session,
+                cleanKey = cleanKey,
+                hasNextKey = keyIndex < orderedKeys.lastIndex,
+                onEmitSnapshot = { emit(it) }
+            )
+            if (succeeded) return@flow
+        }
 
-            for (modelId in candidates) {
+        throw session.lastError ?: IllegalStateException("${provider.displayNameEn} streaming failed.")
+    }.flowOn(Dispatchers.IO)
+
+    private sealed interface ExtStepOutcome<out T> {
+        data object RetrySameModel : ExtStepOutcome<Nothing>
+        data object NextModel : ExtStepOutcome<Nothing>
+        data object RotateKey : ExtStepOutcome<Nothing>
+        data class Done<T>(val value: T) : ExtStepOutcome<T>
+    }
+
+    private class ExtUnarySession(
+        val provider: AiProvider,
+        val candidates: List<String>,
+        val primaryRequestedModel: String,
+        val inlineParts: List<RestInlinePart>,
+        val effectivePrompt: String,
+        val expectJson: Boolean,
+        val boundedReadTimeout: Int,
+        val maxOutputTokens: Int,
+        val systemInstruction: String?,
+        val conversationHistory: List<ProviderChatMessage>,
+        val onAttemptFailed: ((modelId: String, statusCode: Int?, errorMessage: String) -> Unit)?
+    ) {
+        var lastError: Throwable? = null
+    }
+
+    private class ExtRetryFlags(
+        var useJsonFormat: Boolean = false,
+        var includeStreamOptions: Boolean = false,
+        var allowMultimodal: Boolean = true
+    ) {
+        var transientRetries: Int = 0
+        var schemaFallbackCount: Int = 0
+    }
+
+    private suspend fun tryExternalUnaryWithKey(
+        session: ExtUnarySession,
+        cleanKey: String,
+        hasNextKey: Boolean
+    ): RestGenerateResult? {
+        var keyInvalid = false
+        var keyHitQuota = false
+        var keyHitOverload = false
+
+        for (modelId in session.candidates) {
+            currentCoroutineContext().ensureActive()
+            val profile = compatibilityProfile(session.provider, modelId)
+            val flags = ExtRetryFlags(
+                useJsonFormat = session.expectJson && profile.supportsJsonObjectFormat,
+                allowMultimodal = session.inlineParts.isNotEmpty()
+            )
+            while (true) {
                 currentCoroutineContext().ensureActive()
-                val profile = compatibilityProfile(provider, modelId)
-                var includeStreamOptions = profile.supportsStreamOptions
-                var allowMultimodal = inlineParts.isNotEmpty()
-                var transientRetries = 0
-                var schemaFallbackCount = 0
+                val step = executeExternalUnaryAttempt(
+                    session = session,
+                    modelId = modelId,
+                    cleanKey = cleanKey,
+                    hasNextKey = hasNextKey,
+                    flags = flags,
+                    onKeyInvalid = { keyInvalid = true },
+                    onQuota = { keyHitQuota = true },
+                    onOverload = { keyHitOverload = true }
+                )
+                when (step) {
+                    is ExtStepOutcome.Done -> return step.value
+                    ExtStepOutcome.RetrySameModel -> continue
+                    ExtStepOutcome.NextModel -> break
+                    ExtStepOutcome.RotateKey -> break
+                }
+            }
+            if (keyInvalid) break
+        }
 
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    var conn: HttpURLConnection? = null
-                    var cancelHandle: kotlinx.coroutines.DisposableHandle? = null
-                    val accumulated = StringBuilder()
-                    var latestUsage = RestUsage()
-                    var latestFinishReason = ""
-                    var reportedModel = ""
-                    var emittedAny = false
+        if (hasNextKey) {
+            when {
+                keyInvalid || keyHitQuota -> markKeyCoolingDown(cleanKey, KEY_QUOTA_COOLDOWN_MS)
+                keyHitOverload -> markKeyCoolingDown(cleanKey, KEY_OVERLOAD_COOLDOWN_MS)
+            }
+        }
+        return null
+    }
 
-                    try {
-                        val endpoint = buildGenerationEndpoint(provider)
-                        val payload = buildProviderPayload(
-                            provider = provider,
-                            modelId = modelId,
-                            inlineParts = if (allowMultimodal) inlineParts else emptyList(),
-                            textPrompt = effectivePrompt,
-                            systemInstruction = systemInstruction,
-                            conversationHistory = conversationHistory,
-                            stream = true,
-                            includeStreamOptions = includeStreamOptions,
-                            useJsonObjectFormat = false,
-                            maxOutputTokens = maxOutputTokens
-                        )
-                        val opened = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                            requestMethod = "POST"
-                            doOutput = true
-                            connectTimeout = CONNECT_TIMEOUT_MS
-                            readTimeout = boundedReadTimeout
-                            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                            setRequestProperty("Accept", "text/event-stream")
-                            applyAuthHeaders(this, provider, cleanKey)
-                        }
-                        conn = opened
-                        cancelHandle = currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion { cause ->
-                            if (cause != null) runCatching { opened.disconnect() }
-                        }
-                        OutputStreamWriter(opened.outputStream, Charsets.UTF_8).use { writer ->
-                            writer.write(payload)
-                            writer.flush()
-                        }
+    private suspend fun executeExternalUnaryAttempt(
+        session: ExtUnarySession,
+        modelId: String,
+        cleanKey: String,
+        hasNextKey: Boolean,
+        flags: ExtRetryFlags,
+        onKeyInvalid: () -> Unit,
+        onQuota: () -> Unit,
+        onOverload: () -> Unit
+    ): ExtStepOutcome<RestGenerateResult> {
+        val provider = session.provider
+        var conn: HttpURLConnection? = null
+        var cancelHandle: kotlinx.coroutines.DisposableHandle? = null
+        return try {
+            val endpoint = buildGenerationEndpoint(provider)
+            val payload = buildProviderPayload(
+                provider = provider,
+                modelId = modelId,
+                inlineParts = if (flags.allowMultimodal) session.inlineParts else emptyList(),
+                textPrompt = session.effectivePrompt,
+                systemInstruction = session.systemInstruction,
+                conversationHistory = session.conversationHistory,
+                stream = false,
+                includeStreamOptions = false,
+                useJsonObjectFormat = flags.useJsonFormat,
+                maxOutputTokens = session.maxOutputTokens
+            )
+            val opened = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = session.boundedReadTimeout
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("Accept", "application/json")
+                applyAuthHeaders(this, provider, cleanKey)
+            }
+            conn = opened
+            cancelHandle = currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion { cause ->
+                if (cause != null) runCatching { opened.disconnect() }
+            }
+            OutputStreamWriter(opened.outputStream, Charsets.UTF_8).use { writer ->
+                writer.write(payload)
+                writer.flush()
+            }
 
-                        val code = opened.responseCode
-                        if (code !in 200..299) {
-                            val errBody = readStreamText(opened.errorStream)
-                            val errMsg = parseErrorMessage(provider, errBody, code)
-                            val httpEx = GeminiApiHttpException(code, errMsg)
-                            lastError = httpEx
-                            onAttemptFailed?.invoke(modelId, code, errMsg)
-                            Log.w(
-                                EXT_AI_TAG,
-                                "Streaming ${provider.displayNameEn} ($modelId) HTTP $code: ${AiSecretRedactor.redact(errMsg)}"
-                            )
+            val code = opened.responseCode
+            val body = readStreamText(if (code in 200..299) opened.inputStream else opened.errorStream)
+            if (code !in 200..299) {
+                val errMsg = parseErrorMessage(provider, body, code)
+                val httpEx = GeminiApiHttpException(code, errMsg)
+                session.lastError = httpEx
+                session.onAttemptFailed?.invoke(modelId, code, errMsg)
+                Log.w(EXT_AI_TAG, "${provider.displayNameEn} ($modelId) HTTP $code: ${AiSecretRedactor.redact(errMsg)}")
 
-                            // HTTP 400 streaming compatibility fallbacks
-                            if (code == 400 && schemaFallbackCount < 2) {
-                                if (includeStreamOptions) {
-                                    includeStreamOptions = false
-                                    schemaFallbackCount++
-                                    continue
-                                }
-                                if (allowMultimodal) {
-                                    allowMultimodal = false
-                                    schemaFallbackCount++
-                                    continue
-                                }
-                            }
-                            if (code == 401 || code == 403) {
-                                keyInvalid = true
-                                if (hasNextKey) break else throw httpEx
-                            }
-                            if (code == 413 || code == 400) {
-                                throw httpEx
-                            }
-                            if (code == 429 || code == 404) {
-                                if (code == 429) keyHitQuota = true
-                                if (!hasNextKey || code == 404) {
-                                    AiFallbackPolicy.markModelExhausted(
-                                        modelId = modelId,
-                                        errorMessage = errMsg,
-                                        isDailyOrUnavailable = code == 404,
-                                        isUnavailable404 = code == 404
-                                    )
-                                }
-                                break
-                            }
-                            if (AiRetryPolicy.isTransientServerStatus(code)) {
-                                keyHitOverload = true
-                                if (transientRetries < AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES) {
-                                    val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(transientRetries)
-                                    transientRetries++
-                                    if (backoffMs > 0L) delay(backoffMs)
-                                    continue
-                                }
-                                AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
-                                break
-                            }
-                            throw httpEx
-                        }
-
-                        markKeyHealthy(cleanKey)
-                        var streamEmbeddedError: GeminiApiHttpException? = null
-                        SseEventStreamParser.readEvents(opened.inputStream) { sseEvent ->
-                            val jsonStr = sseEvent.data
-                            val obj = runCatching { JSONObject(jsonStr) }.getOrNull() ?: return@readEvents
-
-                            // Check for in-stream JSON error frame (OpenRouter / Groq / Anthropic)
-                            parseEmbeddedErrorPayload(provider, obj)?.let { embedded ->
-                                streamEmbeddedError = embedded
-                                return@readEvents
-                            }
-
-                            val delta = if (provider == AiProvider.ANTHROPIC) {
-                                parseAnthropicSseDelta(obj, sseEvent.eventType)
-                            } else {
-                                parseOpenAiSseDelta(obj)
-                            } ?: return@readEvents
-
-                            if (delta.modelVersion.isNotEmpty()) reportedModel = delta.modelVersion
-                            if (delta.finishReason.isNotEmpty()) latestFinishReason = delta.finishReason
-                            if (delta.usage != null) latestUsage = mergeUsage(latestUsage, delta.usage)
-                            if (delta.textPiece.isNotEmpty()) {
-                                emittedAny = true
-                                accumulated.append(delta.textPiece)
-                                emit(accumulated.toString())
-                            }
-                        }
-
-                        val embedded = streamEmbeddedError
-                        if (embedded != null) {
-                            if (emittedAny && accumulated.isNotBlank()) {
-                                throw AiStreamingInterruptedException(
-                                    partialText = accumulated.toString(),
-                                    provider = provider,
-                                    modelId = modelId,
-                                    reason = "HTTP ${embedded.statusCode}",
-                                    cause = embedded
-                                )
-                            }
-                            lastError = embedded
-                            onAttemptFailed?.invoke(modelId, embedded.statusCode, embedded.message)
-                            if (AiRetryPolicy.isTransientServerStatus(embedded.statusCode) &&
-                                transientRetries < AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES
-                            ) {
-                                val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(transientRetries)
-                                transientRetries++
-                                if (backoffMs > 0L) delay(backoffMs)
-                                continue
-                            }
-                            if (AiRetryPolicy.isPermanentNonRetryableStatus(embedded.statusCode)) {
-                                throw embedded
-                            }
-                            break
-                        }
-
-                        if (accumulated.isNotBlank()) {
-                            AiFallbackPolicy.markModelHealthy(modelId)
-                            val actualModel = reportedModel.ifBlank { modelId }
-                            val wasFallback = !modelId.equals(primaryRequestedModel, ignoreCase = true)
-                            val normalizedFinish = normalizeFinishReason(latestFinishReason)
-                            onCompleted(
-                                actualModel,
-                                latestUsage.copy(
-                                    finishReason = normalizedFinish,
-                                    requestedModelId = primaryRequestedModel.ifBlank { modelId },
-                                    actualModelVersion = actualModel,
-                                    wasFallback = wasFallback
-                                )
-                            )
-                            succeeded = true
-                            break
-                        } else {
-                            val emptyMsg = "${provider.displayNameEn} ($modelId) returned an empty stream."
-                            onAttemptFailed?.invoke(modelId, code, emptyMsg)
-                            lastError = IllegalStateException(emptyMsg)
-                            break
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: AiStreamingInterruptedException) {
-                        throw e
-                    } catch (e: GeminiApiHttpException) {
-                        lastError = e
-                        if (emittedAny && accumulated.isNotBlank()) {
-                            throw AiStreamingInterruptedException(
-                                partialText = accumulated.toString(),
-                                provider = provider,
-                                modelId = modelId,
-                                reason = "HTTP ${e.statusCode}",
-                                cause = e
-                            )
-                        }
-                        if (AiRetryPolicy.isPermanentNonRetryableStatus(e.statusCode)) throw e
-                        break
-                    } catch (e: SocketTimeoutException) {
-                        lastError = e
-                        keyHitOverload = true
-                        onAttemptFailed?.invoke(modelId, 408, "SocketTimeoutException: ${e.localizedMessage ?: "timed out"}")
-                        if (emittedAny && accumulated.isNotBlank()) {
-                            throw AiStreamingInterruptedException(
-                                partialText = accumulated.toString(),
-                                provider = provider,
-                                modelId = modelId,
-                                reason = "StreamTimeout",
-                                cause = e
-                            )
-                        }
-                        if (transientRetries < AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES) {
-                            val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(transientRetries)
-                            transientRetries++
-                            if (backoffMs > 0L) delay(backoffMs)
-                            continue
-                        }
-                        AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
-                        break
-                    } catch (e: Exception) {
-                        lastError = e
-                        onAttemptFailed?.invoke(modelId, null, AiSecretRedactor.redact(e.localizedMessage ?: e.javaClass.simpleName))
-                        if (emittedAny && accumulated.isNotBlank()) {
-                            // Mid-stream disconnect: preserve all valid partial text cleanly!
-                            throw AiStreamingInterruptedException(
-                                partialText = accumulated.toString(),
-                                provider = provider,
-                                modelId = modelId,
-                                reason = e.javaClass.simpleName,
-                                cause = e
-                            )
-                        }
-                        val isOfflineOrDns = e is java.net.UnknownHostException || e is java.net.ConnectException
-                        if (isOfflineOrDns) throw e
-                        break
-                    } finally {
-                        cancelHandle?.dispose()
-                        cancelHandle = null
-                        conn?.disconnect()
-                        conn = null
+                if (code == 400 && flags.schemaFallbackCount < 2) {
+                    if (flags.useJsonFormat) {
+                        flags.useJsonFormat = false
+                        flags.schemaFallbackCount++
+                        return ExtStepOutcome.RetrySameModel
+                    }
+                    if (flags.allowMultimodal) {
+                        flags.allowMultimodal = false
+                        flags.schemaFallbackCount++
+                        return ExtStepOutcome.RetrySameModel
                     }
                 }
-                if (succeeded || keyInvalid) break
+                if (code == 401 || code == 403) {
+                    onKeyInvalid()
+                    if (hasNextKey) return ExtStepOutcome.RotateKey else throw httpEx
+                }
+                if (code == 413 || code == 400) throw httpEx
+                if (code == 429 || code == 404) {
+                    if (code == 429) onQuota()
+                    if (!hasNextKey || code == 404) {
+                        AiFallbackPolicy.markModelExhausted(
+                            modelId = modelId,
+                            errorMessage = errMsg,
+                            isDailyOrUnavailable = code == 404,
+                            isUnavailable404 = code == 404
+                        )
+                    }
+                    return ExtStepOutcome.NextModel
+                }
+                if (AiRetryPolicy.isTransientServerStatus(code)) {
+                    onOverload()
+                    if (flags.transientRetries < AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES) {
+                        val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(flags.transientRetries)
+                        flags.transientRetries++
+                        Log.w(
+                            EXT_AI_TAG,
+                            "${provider.displayNameEn} ($modelId) transient HTTP $code — backoff ${backoffMs}ms (retry ${flags.transientRetries}/${AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES})"
+                        )
+                        if (backoffMs > 0L) delay(backoffMs)
+                        return ExtStepOutcome.RetrySameModel
+                    }
+                    AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
+                    return ExtStepOutcome.NextModel
+                }
+                throw httpEx
             }
-            if (succeeded) break
-            if (hasNextKey) {
-                when {
-                    keyInvalid || keyHitQuota -> markKeyCoolingDown(cleanKey, KEY_QUOTA_COOLDOWN_MS)
-                    keyHitOverload -> markKeyCoolingDown(cleanKey, KEY_OVERLOAD_COOLDOWN_MS)
+
+            markKeyHealthy(cleanKey)
+            val root = try {
+                JSONObject(body)
+            } catch (je: Exception) {
+                throw AiInvalidJsonResponseException(
+                    provider = provider,
+                    modelId = modelId,
+                    detail = "Non-JSON HTTP $code body: ${body.take(180)}",
+                    cause = je
+                )
+            }
+            parseEmbeddedErrorPayload(provider, root)?.let { embedded ->
+                session.lastError = embedded
+                session.onAttemptFailed?.invoke(modelId, embedded.statusCode, embedded.message)
+                if (AiRetryPolicy.isTransientServerStatus(embedded.statusCode) &&
+                    flags.transientRetries < AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES
+                ) {
+                    val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(flags.transientRetries)
+                    flags.transientRetries++
+                    if (backoffMs > 0L) delay(backoffMs)
+                    return ExtStepOutcome.RetrySameModel
+                }
+                if (AiRetryPolicy.isPermanentNonRetryableStatus(embedded.statusCode)) throw embedded
+                return ExtStepOutcome.NextModel
+            }
+
+            val (rawText, usage, reportedModel) = if (provider == AiProvider.ANTHROPIC) {
+                parseAnthropicUnaryResponse(root)
+            } else {
+                parseOpenAiUnaryResponse(root)
+            }
+            val finalText = if (session.expectJson) extractJsonObject(rawText) else rawText
+            if (finalText.isBlank()) {
+                val emptyMsg = "${provider.displayNameEn} returned an empty response for $modelId."
+                session.onAttemptFailed?.invoke(modelId, code, emptyMsg)
+                session.lastError = IllegalStateException(emptyMsg)
+                return ExtStepOutcome.NextModel
+            }
+
+            AiFallbackPolicy.markModelHealthy(modelId)
+            val actualModel = reportedModel.ifBlank { modelId }
+            val wasFallback = !modelId.equals(session.primaryRequestedModel, ignoreCase = true)
+            ExtStepOutcome.Done(
+                RestGenerateResult(
+                    text = finalText,
+                    modelUsed = actualModel,
+                    usage = usage.copy(
+                        requestedModelId = session.primaryRequestedModel.ifBlank { modelId },
+                        actualModelVersion = actualModel,
+                        wasFallback = wasFallback
+                    ),
+                    requestedModelId = session.primaryRequestedModel.ifBlank { modelId },
+                    wasFallback = wasFallback
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: GeminiApiHttpException) {
+            session.lastError = e
+            if (AiRetryPolicy.isPermanentNonRetryableStatus(e.statusCode)) throw e
+            ExtStepOutcome.NextModel
+        } catch (e: AiInvalidJsonResponseException) {
+            session.lastError = e
+            session.onAttemptFailed?.invoke(modelId, null, AiSecretRedactor.redact(e.message))
+            throw e
+        } catch (e: SocketTimeoutException) {
+            session.lastError = e
+            onOverload()
+            session.onAttemptFailed?.invoke(modelId, 408, "SocketTimeoutException: ${e.localizedMessage ?: "timed out"}")
+            if (flags.transientRetries < AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES) {
+                val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(flags.transientRetries)
+                flags.transientRetries++
+                if (backoffMs > 0L) delay(backoffMs)
+                return ExtStepOutcome.RetrySameModel
+            }
+            AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
+            ExtStepOutcome.NextModel
+        } catch (e: Exception) {
+            session.lastError = e
+            session.onAttemptFailed?.invoke(modelId, null, AiSecretRedactor.redact(e.localizedMessage ?: e.javaClass.simpleName))
+            val isOfflineOrDns = e is java.net.UnknownHostException || e is java.net.ConnectException
+            if (isOfflineOrDns) throw e
+            ExtStepOutcome.NextModel
+        } finally {
+            cancelHandle?.dispose()
+            conn?.disconnect()
+        }
+    }
+
+    private class ExtStreamSession(
+        val provider: AiProvider,
+        val candidates: List<String>,
+        val primaryRequestedModel: String,
+        val inlineParts: List<RestInlinePart>,
+        val effectivePrompt: String,
+        val maxOutputTokens: Int,
+        val boundedReadTimeout: Int,
+        val systemInstruction: String?,
+        val conversationHistory: List<ProviderChatMessage>,
+        val onAttemptFailed: ((modelId: String, statusCode: Int?, errorMessage: String) -> Unit)?,
+        val onCompleted: (modelUsed: String, usage: RestUsage) -> Unit
+    ) {
+        var lastError: Throwable? = null
+    }
+
+    private suspend fun tryExternalStreamWithKey(
+        session: ExtStreamSession,
+        cleanKey: String,
+        hasNextKey: Boolean,
+        onEmitSnapshot: suspend (String) -> Unit
+    ): Boolean {
+        var keyInvalid = false
+        var keyHitQuota = false
+        var keyHitOverload = false
+        var succeeded = false
+
+        for (modelId in session.candidates) {
+            currentCoroutineContext().ensureActive()
+            val profile = compatibilityProfile(session.provider, modelId)
+            val flags = ExtRetryFlags(
+                includeStreamOptions = profile.supportsStreamOptions,
+                allowMultimodal = session.inlineParts.isNotEmpty()
+            )
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val step = executeExternalStreamAttempt(
+                    session = session,
+                    modelId = modelId,
+                    cleanKey = cleanKey,
+                    hasNextKey = hasNextKey,
+                    flags = flags,
+                    onKeyInvalid = { keyInvalid = true },
+                    onQuota = { keyHitQuota = true },
+                    onOverload = { keyHitOverload = true },
+                    onEmitSnapshot = onEmitSnapshot
+                )
+                when (step) {
+                    is ExtStepOutcome.Done -> {
+                        succeeded = step.value
+                        break
+                    }
+                    ExtStepOutcome.RetrySameModel -> continue
+                    ExtStepOutcome.NextModel -> break
+                    ExtStepOutcome.RotateKey -> break
                 }
             }
+            if (succeeded || keyInvalid) break
         }
+        if (succeeded) return true
+        if (hasNextKey) {
+            when {
+                keyInvalid || keyHitQuota -> markKeyCoolingDown(cleanKey, KEY_QUOTA_COOLDOWN_MS)
+                keyHitOverload -> markKeyCoolingDown(cleanKey, KEY_OVERLOAD_COOLDOWN_MS)
+            }
+        }
+        return false
+    }
 
-        if (!succeeded) {
-            throw lastError ?: IllegalStateException("${provider.displayNameEn} streaming failed.")
+    private suspend fun executeExternalStreamAttempt(
+        session: ExtStreamSession,
+        modelId: String,
+        cleanKey: String,
+        hasNextKey: Boolean,
+        flags: ExtRetryFlags,
+        onKeyInvalid: () -> Unit,
+        onQuota: () -> Unit,
+        onOverload: () -> Unit,
+        onEmitSnapshot: suspend (String) -> Unit
+    ): ExtStepOutcome<Boolean> {
+        val provider = session.provider
+        var conn: HttpURLConnection? = null
+        var cancelHandle: kotlinx.coroutines.DisposableHandle? = null
+        val accumulated = StringBuilder()
+        var latestUsage = RestUsage()
+        var latestFinishReason = ""
+        var reportedModel = ""
+        var emittedAny = false
+
+        return try {
+            val endpoint = buildGenerationEndpoint(provider)
+            val payload = buildProviderPayload(
+                provider = provider,
+                modelId = modelId,
+                inlineParts = if (flags.allowMultimodal) session.inlineParts else emptyList(),
+                textPrompt = session.effectivePrompt,
+                systemInstruction = session.systemInstruction,
+                conversationHistory = session.conversationHistory,
+                stream = true,
+                includeStreamOptions = flags.includeStreamOptions,
+                useJsonObjectFormat = false,
+                maxOutputTokens = session.maxOutputTokens
+            )
+            val opened = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = CONNECT_TIMEOUT_MS
+                readTimeout = session.boundedReadTimeout
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("Accept", "text/event-stream")
+                applyAuthHeaders(this, provider, cleanKey)
+            }
+            conn = opened
+            cancelHandle = currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion { cause ->
+                if (cause != null) runCatching { opened.disconnect() }
+            }
+            OutputStreamWriter(opened.outputStream, Charsets.UTF_8).use { writer ->
+                writer.write(payload)
+                writer.flush()
+            }
+
+            val code = opened.responseCode
+            if (code !in 200..299) {
+                val errBody = readStreamText(opened.errorStream)
+                val errMsg = parseErrorMessage(provider, errBody, code)
+                val httpEx = GeminiApiHttpException(code, errMsg)
+                session.lastError = httpEx
+                session.onAttemptFailed?.invoke(modelId, code, errMsg)
+                Log.w(EXT_AI_TAG, "Streaming ${provider.displayNameEn} ($modelId) HTTP $code: ${AiSecretRedactor.redact(errMsg)}")
+
+                if (code == 400 && flags.schemaFallbackCount < 2) {
+                    if (flags.includeStreamOptions) {
+                        flags.includeStreamOptions = false
+                        flags.schemaFallbackCount++
+                        return ExtStepOutcome.RetrySameModel
+                    }
+                    if (flags.allowMultimodal) {
+                        flags.allowMultimodal = false
+                        flags.schemaFallbackCount++
+                        return ExtStepOutcome.RetrySameModel
+                    }
+                }
+                if (code == 401 || code == 403) {
+                    onKeyInvalid()
+                    if (hasNextKey) return ExtStepOutcome.RotateKey else throw httpEx
+                }
+                if (code == 413 || code == 400) throw httpEx
+                if (code == 429 || code == 404) {
+                    if (code == 429) onQuota()
+                    if (!hasNextKey || code == 404) {
+                        AiFallbackPolicy.markModelExhausted(
+                            modelId = modelId,
+                            errorMessage = errMsg,
+                            isDailyOrUnavailable = code == 404,
+                            isUnavailable404 = code == 404
+                        )
+                    }
+                    return ExtStepOutcome.NextModel
+                }
+                if (AiRetryPolicy.isTransientServerStatus(code)) {
+                    onOverload()
+                    if (flags.transientRetries < AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES) {
+                        val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(flags.transientRetries)
+                        flags.transientRetries++
+                        if (backoffMs > 0L) delay(backoffMs)
+                        return ExtStepOutcome.RetrySameModel
+                    }
+                    AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
+                    return ExtStepOutcome.NextModel
+                }
+                throw httpEx
+            }
+
+            markKeyHealthy(cleanKey)
+            var streamEmbeddedError: GeminiApiHttpException? = null
+            SseEventStreamParser.readEvents(opened.inputStream) { sseEvent ->
+                val obj = runCatching { JSONObject(sseEvent.data) }.getOrNull() ?: return@readEvents
+                parseEmbeddedErrorPayload(provider, obj)?.let { embedded ->
+                    streamEmbeddedError = embedded
+                    return@readEvents
+                }
+                val delta = if (provider == AiProvider.ANTHROPIC) {
+                    parseAnthropicSseDelta(obj, sseEvent.eventType)
+                } else {
+                    parseOpenAiSseDelta(obj)
+                } ?: return@readEvents
+
+                if (delta.modelVersion.isNotEmpty()) reportedModel = delta.modelVersion
+                if (delta.finishReason.isNotEmpty()) latestFinishReason = delta.finishReason
+                if (delta.usage != null) latestUsage = mergeUsage(latestUsage, delta.usage)
+                if (delta.textPiece.isNotEmpty()) {
+                    emittedAny = true
+                    accumulated.append(delta.textPiece)
+                    onEmitSnapshot(accumulated.toString())
+                }
+            }
+
+            val embedded = streamEmbeddedError
+            if (embedded != null) {
+                if (emittedAny && accumulated.isNotBlank()) {
+                    throw AiStreamingInterruptedException(
+                        partialText = accumulated.toString(),
+                        provider = provider,
+                        modelId = modelId,
+                        reason = "HTTP ${embedded.statusCode}",
+                        cause = embedded
+                    )
+                }
+                session.lastError = embedded
+                session.onAttemptFailed?.invoke(modelId, embedded.statusCode, embedded.message)
+                if (AiRetryPolicy.isTransientServerStatus(embedded.statusCode) &&
+                    flags.transientRetries < AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES
+                ) {
+                    val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(flags.transientRetries)
+                    flags.transientRetries++
+                    if (backoffMs > 0L) delay(backoffMs)
+                    return ExtStepOutcome.RetrySameModel
+                }
+                if (AiRetryPolicy.isPermanentNonRetryableStatus(embedded.statusCode)) throw embedded
+                return ExtStepOutcome.NextModel
+            }
+
+            if (accumulated.isNotBlank()) {
+                AiFallbackPolicy.markModelHealthy(modelId)
+                val actualModel = reportedModel.ifBlank { modelId }
+                val wasFallback = !modelId.equals(session.primaryRequestedModel, ignoreCase = true)
+                val normalizedFinish = normalizeFinishReason(latestFinishReason)
+                session.onCompleted(
+                    actualModel,
+                    latestUsage.copy(
+                        finishReason = normalizedFinish,
+                        requestedModelId = session.primaryRequestedModel.ifBlank { modelId },
+                        actualModelVersion = actualModel,
+                        wasFallback = wasFallback
+                    )
+                )
+                ExtStepOutcome.Done(true)
+            } else {
+                val emptyMsg = "${provider.displayNameEn} ($modelId) returned an empty stream."
+                session.onAttemptFailed?.invoke(modelId, code, emptyMsg)
+                session.lastError = IllegalStateException(emptyMsg)
+                ExtStepOutcome.NextModel
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AiStreamingInterruptedException) {
+            throw e
+        } catch (e: GeminiApiHttpException) {
+            session.lastError = e
+            if (emittedAny && accumulated.isNotBlank()) {
+                throw AiStreamingInterruptedException(
+                    partialText = accumulated.toString(),
+                    provider = provider,
+                    modelId = modelId,
+                    reason = "HTTP ${e.statusCode}",
+                    cause = e
+                )
+            }
+            if (AiRetryPolicy.isPermanentNonRetryableStatus(e.statusCode)) throw e
+            ExtStepOutcome.NextModel
+        } catch (e: SocketTimeoutException) {
+            session.lastError = e
+            onOverload()
+            session.onAttemptFailed?.invoke(modelId, 408, "SocketTimeoutException: ${e.localizedMessage ?: "timed out"}")
+            if (emittedAny && accumulated.isNotBlank()) {
+                throw AiStreamingInterruptedException(
+                    partialText = accumulated.toString(),
+                    provider = provider,
+                    modelId = modelId,
+                    reason = "StreamTimeout",
+                    cause = e
+                )
+            }
+            if (flags.transientRetries < AiRetryPolicy.DEFAULT_MAX_TRANSIENT_RETRIES) {
+                val backoffMs = AiRetryPolicy.computeBackoffWithJitterMs(flags.transientRetries)
+                flags.transientRetries++
+                if (backoffMs > 0L) delay(backoffMs)
+                return ExtStepOutcome.RetrySameModel
+            }
+            AiFallbackPolicy.markModelTemporarilyOverloaded(modelId)
+            ExtStepOutcome.NextModel
+        } catch (e: Exception) {
+            session.lastError = e
+            session.onAttemptFailed?.invoke(modelId, null, AiSecretRedactor.redact(e.localizedMessage ?: e.javaClass.simpleName))
+            if (emittedAny && accumulated.isNotBlank()) {
+                throw AiStreamingInterruptedException(
+                    partialText = accumulated.toString(),
+                    provider = provider,
+                    modelId = modelId,
+                    reason = e.javaClass.simpleName,
+                    cause = e
+                )
+            }
+            val isOfflineOrDns = e is java.net.UnknownHostException || e is java.net.ConnectException
+            if (isOfflineOrDns) throw e
+            ExtStepOutcome.NextModel
+        } finally {
+            cancelHandle?.dispose()
+            conn?.disconnect()
         }
-    }.flowOn(Dispatchers.IO)
+    }
 
     // ─── Per-Provider Endpoint & Auth Builders ──────────────────────────────────
 

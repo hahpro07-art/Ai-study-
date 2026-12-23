@@ -228,7 +228,7 @@ internal fun XlsxSpreadsheetViewer(
                 .fillMaxWidth()
         ) {
             items(
-                items = visibleRows,
+                count = visibleRows,
                 key = { rowIndex -> rowIndex }
             ) { r ->
                 Row(

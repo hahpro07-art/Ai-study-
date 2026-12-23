@@ -291,7 +291,7 @@ object IncomingDocumentIntentHandler {
         }
     }
 
-    private fun inspectAndStageUri(
+    private suspend fun inspectAndStageUri(
         context: Context,
         uri: Uri,
         hintMime: String,

@@ -1899,7 +1899,7 @@ private fun StudyAppShell(
                 incomingPreviewPayload = null
                 activeNavTab = AppNavTab.SOLVER
                 if (content.isNotBlank()) {
-                    viewModel.solveHomework(content, null, "GENERAL", context)
+                    viewModel.solveHomework(content, null, com.example.data.ai.HomeworkSubjectTag.GENERAL, context)
                 }
             },
             onCreateNoteFromSharedText = { subjectId, title, content ->
