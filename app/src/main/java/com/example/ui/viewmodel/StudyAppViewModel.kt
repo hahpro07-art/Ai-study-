@@ -690,7 +690,9 @@ class StudyAppViewModel(
     fun updateNotificationPreferences(prefs: com.example.domain.ecosystem.NotificationPreferences) {
         viewModelScope.launch {
             prefsRepo.setNotificationPreferences(prefs)
-            com.example.domain.ecosystem.StudyReminderWorker.schedule(getApplication(), prefs)
+            appContext?.let { ctx ->
+                com.example.domain.ecosystem.StudyReminderWorker.schedule(ctx, prefs)
+            }
         }
     }
 
@@ -701,7 +703,7 @@ class StudyAppViewModel(
     }
 
     fun refreshEcosystemWidgetsAndShortcuts() {
-        val ctx = getApplication<Application>()
+        val ctx = appContext ?: return
         com.example.domain.ecosystem.StudyWidgetUpdater.refreshAllAsync(ctx)
         com.example.domain.ecosystem.DynamicShortcutsManager.refreshAsync(ctx)
     }
@@ -709,6 +711,7 @@ class StudyAppViewModel(
     fun saveSharedTextAsMaterial(subjectId: String, title: String, content: String) {
         val cleanContent = content.trim()
         if (cleanContent.isEmpty()) return
+        val ctx = appContext ?: return
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 val safeTitle = title
@@ -717,7 +720,7 @@ class StudyAppViewModel(
                     .take(60)
                     .ifBlank { "Shared_Note_${System.currentTimeMillis()}" }
                 val fileName = if (safeTitle.endsWith(".txt", ignoreCase = true)) safeTitle else "$safeTitle.txt"
-                val stagingDir = java.io.File(getApplication<Application>().cacheDir, "incoming_docs").apply { mkdirs() }
+                val stagingDir = java.io.File(ctx.cacheDir, "incoming_docs").apply { mkdirs() }
                 val targetFile = java.io.File(stagingDir, fileName)
                 targetFile.writeText(cleanContent, Charsets.UTF_8)
                 val targetSid = ensureTargetSubjectId(subjectId)

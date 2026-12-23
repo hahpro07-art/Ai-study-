@@ -114,17 +114,17 @@ class Phase8EcosystemAndViewersTest {
         assertEquals(
             "PDF",
             IncomingDocumentIntentHandler.detectFormatFromHeaderAndMeta(
-                header = pdfMagic,
-                hintMime = "application/octet-stream",
-                fileName = "unknown.bin"
+                headerBytes = pdfMagic,
+                mimeType = "application/octet-stream",
+                displayName = "unknown.bin"
             )
         )
         assertEquals(
             "DOCX",
             IncomingDocumentIntentHandler.detectFormatFromHeaderAndMeta(
-                header = byteArrayOf(0x50, 0x4B, 0x03, 0x04),
-                hintMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                fileName = "notes.docx"
+                headerBytes = byteArrayOf(0x50, 0x4B, 0x03, 0x04),
+                mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                displayName = "notes.docx"
             )
         )
         assertEquals(

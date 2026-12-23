@@ -155,7 +155,13 @@ class ProfessorMediaPlaybackService : Service() {
             artist
         }
 
-        val notification = Notification.Builder(this, StudyNotificationManager.CHANNEL_PROFESSOR_PLAYBACK)
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, StudyNotificationManager.CHANNEL_PROFESSOR_PLAYBACK)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        val notification = builder
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(stepText)
