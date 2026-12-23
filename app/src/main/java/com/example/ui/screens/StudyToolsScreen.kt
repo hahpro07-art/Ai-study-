@@ -60,7 +60,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
-import com.example.R
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.ai.ExamDifficulty
@@ -72,7 +71,6 @@ import com.example.domain.study.RecallQuality
 import com.example.domain.study.Sm2Scheduler
 import com.example.ui.components.AiActionableErrorCard
 import com.example.ui.components.QuizQuestionCard
-import com.example.ui.components.ScholarArchitecturalMasthead
 import com.example.ui.components.ScholarBadgeTone
 import com.example.ui.components.ScholarEmptyState
 import com.example.ui.components.ScholarHairlineDivider

@@ -316,14 +316,14 @@ object PptxVisualParser {
                                 }
                             }
                         }
-                        "sp" -> {
+                        "sp", "cxnSp" -> {
                             parseShapeElement(parser, theme, ::mapRect)?.let { elements.add(it) }
                         }
                         "pic" -> {
                             parseImageElement(parser, rels, zip, bitmapCache, ::mapRect)?.let { elements.add(it) }
                         }
                         "graphicFrame" -> {
-                            parseTableGraphicFrame(parser, theme, ::mapRect)?.let { elements.add(it) }
+                            parseGraphicFrameElement(parser, theme, rels, zip, ::mapRect)?.let { elements.add(it) }
                         }
                     }
                 } else if (event == XmlPullParser.END_TAG && localName(parser.name) == "grpSp") {
@@ -393,6 +393,8 @@ object PptxVisualParser {
         val startDepth = parser.depth
         var xfrm: XfrmData? = null
         var shapeKind = PptxShapeKind.RECT
+        var hasHeadArrow = false
+        var hasTailArrow = false
         var fillColor: Int? = null
         var noFill = false
         var strokeColor: Int? = null
@@ -434,7 +436,13 @@ object PptxVisualParser {
                             shapeKind = when (parser.getAttributeValue(null, "prst")) {
                                 "roundRect", "snipRoundRect" -> PptxShapeKind.ROUND_RECT
                                 "ellipse" -> PptxShapeKind.ELLIPSE
-                                "line", "straightConnector1" -> PptxShapeKind.LINE
+                                "line", "straightConnector1", "bentConnector3", "curvedConnector3" -> PptxShapeKind.LINE
+                                "triangle", "rtTriangle" -> PptxShapeKind.TRIANGLE
+                                "diamond" -> PptxShapeKind.DIAMOND
+                                "rightArrow", "notchedRightArrow", "chevron" -> PptxShapeKind.RIGHT_ARROW
+                                "leftArrow" -> PptxShapeKind.LEFT_ARROW
+                                "upArrow" -> PptxShapeKind.UP_ARROW
+                                "downArrow" -> PptxShapeKind.DOWN_ARROW
                                 "rect", null -> PptxShapeKind.RECT
                                 else -> PptxShapeKind.OTHER
                             }
@@ -443,6 +451,14 @@ object PptxVisualParser {
                             inLn = true
                             val wEmu = parser.getAttributeValue(null, "w")?.toFloatOrNull()
                             strokeWidthPt = if (wEmu != null) (wEmu / 12_700f).coerceIn(0.5f, 8f) else 1f
+                        }
+                        inSpPr && inLn && tag == "headEnd" -> {
+                            val type = parser.getAttributeValue(null, "type")
+                            if (!type.isNullOrBlank() && type != "none") hasHeadArrow = true
+                        }
+                        inSpPr && inLn && tag == "tailEnd" -> {
+                            val type = parser.getAttributeValue(null, "type")
+                            if (!type.isNullOrBlank() && type != "none") hasTailArrow = true
                         }
                         inSpPr && tag == "noFill" -> {
                             if (inLn) noLine = true else noFill = true
@@ -483,7 +499,9 @@ object PptxVisualParser {
             strokeWidthPt = if (finalStroke != null) strokeWidthPt.coerceAtLeast(0.75f) else 0f,
             paragraphs = paragraphs,
             verticalCenter = verticalCenter,
-            rotationDeg = if (abs(xf.rotDeg) > 0.5f) xf.rotDeg else 0f
+            rotationDeg = if (abs(xf.rotDeg) > 0.5f) xf.rotDeg else 0f,
+            hasHeadArrow = hasHeadArrow,
+            hasTailArrow = hasTailArrow
         )
     }
 
@@ -520,16 +538,19 @@ object PptxVisualParser {
         )
     }
 
-    private fun parseTableGraphicFrame(
+    private fun parseGraphicFrameElement(
         parser: XmlPullParser,
         theme: PptxThemePalette,
+        rels: Map<String, String>,
+        zip: ZipFile,
         mapRect: (Float, Float, Float, Float) -> PptxRectNorm
-    ): PptxSlideElement.Table? {
+    ): PptxSlideElement? {
         val startDepth = parser.depth
         var xfrm: XfrmData? = null
         val colWidths = mutableListOf<Float>()
         val rows = mutableListOf<List<PptxTableCell>>()
         var currentRow: MutableList<PptxTableCell>? = null
+        var chartRelId: String? = null
 
         var event = parser.next()
         while (!(event == XmlPullParser.END_TAG && parser.depth == startDepth) && event != XmlPullParser.END_DOCUMENT) {
@@ -544,6 +565,10 @@ object PptxVisualParser {
                         "tc" -> {
                             currentRow?.add(parseTableCell(parser, theme))
                         }
+                        "chart" -> {
+                            chartRelId = parser.getAttributeValue(null, "r:id")
+                                ?: parser.getAttributeValue(null, "id")
+                        }
                     }
                 }
                 XmlPullParser.END_TAG -> {
@@ -557,13 +582,94 @@ object PptxVisualParser {
         }
 
         val xf = xfrm ?: return null
-        if (xf.w <= 0f || xf.h <= 0f || rows.isEmpty()) return null
-        val totalCol = colWidths.sum().takeIf { it > 0f } ?: 1f
-        val weights = if (colWidths.isNotEmpty()) colWidths.map { it / totalCol } else emptyList()
-        return PptxSlideElement.Table(
-            bounds = mapRect(xf.x, xf.y, xf.w, xf.h),
-            rows = rows,
-            columnWeights = weights
+        if (xf.w <= 0f || xf.h <= 0f) return null
+        if (rows.isNotEmpty()) {
+            val totalCol = colWidths.sum().takeIf { it > 0f } ?: 1f
+            val weights = if (colWidths.isNotEmpty()) colWidths.map { it / totalCol } else emptyList()
+            return PptxSlideElement.Table(
+                bounds = mapRect(xf.x, xf.y, xf.w, xf.h),
+                rows = rows,
+                columnWeights = weights
+            )
+        }
+        if (!chartRelId.isNullOrBlank()) {
+            val target = rels[chartRelId]
+            if (!target.isNullOrBlank()) {
+                return parseChartPreview(zip, normalizeZipPath("ppt/slides", target), mapRect(xf.x, xf.y, xf.w, xf.h))
+            }
+        }
+        return null
+    }
+
+    private fun parseChartPreview(
+        zip: ZipFile,
+        entryPath: String,
+        bounds: PptxRectNorm
+    ): PptxSlideElement.Chart? {
+        val entry = zip.getEntry(entryPath) ?: return null
+        val xml = runCatching { zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() } }
+            .getOrNull() ?: return null
+        var title = ""
+        var chartKind = "BAR"
+        var seriesName = ""
+        val categories = mutableListOf<String>()
+        val values = mutableListOf<Float>()
+
+        runCatching {
+            val parser = newParser(xml)
+            var inTitle = false
+            var inCat = false
+            var inVal = false
+            var inSeriesTx = false
+            var inText = false
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> {
+                        when (localName(parser.name)) {
+                            "barChart", "bar3DChart" -> chartKind = "BAR"
+                            "lineChart", "line3DChart", "areaChart" -> chartKind = "LINE"
+                            "pieChart", "pie3DChart", "doughnutChart" -> chartKind = "PIE"
+                            "title" -> inTitle = true
+                            "cat" -> inCat = true
+                            "val" -> inVal = true
+                            "tx" -> if (!inTitle && !inCat && !inVal) inSeriesTx = true
+                            "t", "v" -> inText = true
+                        }
+                    }
+                    XmlPullParser.TEXT -> if (inText) {
+                        val txt = parser.text.orEmpty().trim()
+                        if (txt.isNotEmpty()) {
+                            when {
+                                inTitle && title.length < 100 -> title = if (title.isEmpty()) txt else "$title $txt"
+                                inSeriesTx && seriesName.isEmpty() -> seriesName = txt.take(60)
+                                inCat && categories.size < 20 -> categories.add(txt.take(24))
+                                inVal && values.size < 20 -> txt.toFloatOrNull()?.let { values.add(it) }
+                            }
+                        }
+                    }
+                    XmlPullParser.END_TAG -> {
+                        when (localName(parser.name)) {
+                            "title" -> inTitle = false
+                            "cat" -> inCat = false
+                            "val" -> inVal = false
+                            "tx" -> inSeriesTx = false
+                            "t", "v" -> inText = false
+                        }
+                    }
+                }
+                event = parser.next()
+            }
+        }
+
+        if (values.isEmpty() && title.isBlank()) return null
+        return PptxSlideElement.Chart(
+            bounds = bounds,
+            title = title,
+            chartKind = chartKind,
+            categories = categories,
+            values = values,
+            seriesName = seriesName
         )
     }
 

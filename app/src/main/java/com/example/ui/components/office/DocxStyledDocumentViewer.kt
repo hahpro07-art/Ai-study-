@@ -17,28 +17,39 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
@@ -52,23 +63,27 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.domain.ecosystem.DocxPaperTheme
 import com.example.domain.office.DocxBlock
 import com.example.domain.office.DocxDocument
 import com.example.domain.office.OfficeTextAlign
 import com.example.ui.theme.ScholarRadius
+import kotlinx.coroutines.launch
 
 /**
- * Offline visual Word (.docx) document viewer displaying headings, rich formatting,
- * colors, highlights, RTL/LTR paragraphs, lists, inline images, and bordered tables
- * on an academic A4-style paper surface.
+ * Professional offline Word (.docx) document viewer displaying headings, rich formatting,
+ * numbered & bullet lists, hyperlinks, colors, highlights, RTL/LTR paragraphs, headers/footers,
+ * page breaks, inline images, and bordered tables on an academic A4-style paper surface.
  */
 @Composable
 internal fun DocxStyledDocumentViewer(
     document: DocxDocument,
     isAr: Boolean,
+    initialPaperTheme: DocxPaperTheme = DocxPaperTheme.AUTO,
     modifier: Modifier = Modifier
 ) {
     if (document.blocks.isEmpty()) {
@@ -82,9 +97,42 @@ internal fun DocxStyledDocumentViewer(
         return
     }
 
+    val isSystemDark = MaterialTheme.colorScheme.surface.let {
+        (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.45f
+    }
+    var paperTheme by remember(initialPaperTheme) { mutableStateOf(initialPaperTheme) }
+    var showSearch by remember { mutableStateOf(false) }
+    var showOutline by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
     var textScale by remember { mutableFloatStateOf(1f) }
     val transformState = rememberTransformableState { zoomChange, _, _ ->
         textScale = (textScale * zoomChange).coerceIn(0.8f, 1.85f)
+    }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+
+    val effectiveDark = paperTheme == DocxPaperTheme.DARK || (paperTheme == DocxPaperTheme.AUTO && isSystemDark)
+    val paperBg = when (paperTheme) {
+        DocxPaperTheme.LIGHT -> Color.White
+        DocxPaperTheme.SEPIA -> Color(0xFFF6EFE2)
+        DocxPaperTheme.DARK -> Color(0xFF171B22)
+        DocxPaperTheme.AUTO -> if (isSystemDark) Color(0xFF171B22) else Color.White
+    }
+    val paperBorder = when (paperTheme) {
+        DocxPaperTheme.SEPIA -> Color(0xFFD8CBB2)
+        else -> if (effectiveDark) Color(0xFF2D3542) else Color(0xFFCBD5E1)
+    }
+    val defaultBodyInk = if (effectiveDark) Color(0xFFE2E8F0) else Color(0xFF1E293B)
+    val defaultHeadingInk = if (effectiveDark) Color(0xFFF8FAFC) else Color(0xFF0F172A)
+
+    // Group blocks by explicit page breaks for clean visual paper separation
+    val outlineItems = remember(document) { document.outline }
+    val matchCount = remember(document, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) 0
+        else document.blocks.count { block ->
+            block is DocxBlock.Paragraph && block.runs.joinToString("") { it.text }.contains(q, ignoreCase = true)
+        }
     }
 
     Box(
@@ -97,34 +145,214 @@ internal fun DocxStyledDocumentViewer(
             .then(if (textScale > 1.02f) Modifier.transformable(state = transformState) else Modifier)
             .testTag("docx_visual_viewer")
     ) {
-        LazyColumn(
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 72.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding()
-        ) {
-            item {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color.White,
-                    shadowElevation = 4.dp,
-                    border = BorderStroke(0.5.dp, Color(0xFFCBD5E1)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 780.dp)
-                ) {
-                    Column(
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Compact Word Reader Toolbar: Search, Outline, Paper Theme
+            Surface(
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 24.dp, vertical = 28.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        for (block in document.blocks) {
-                            when (block) {
-                                is DocxBlock.Paragraph -> DocxParagraphView(block, textScale)
-                                is DocxBlock.Image -> DocxImageView(block)
-                                is DocxBlock.Table -> DocxTableView(block, textScale)
+                        IconButton(
+                            onClick = { showSearch = !showSearch },
+                            modifier = Modifier.testTag("docx_search_toggle_button")
+                        ) {
+                            Icon(Icons.Rounded.Search, contentDescription = if (isAr) "بحث" else "Search")
+                        }
+                        if (outlineItems.isNotEmpty()) {
+                            IconButton(
+                                onClick = { showOutline = !showOutline },
+                                modifier = Modifier.testTag("docx_outline_toggle_button")
+                            ) {
+                                Icon(Icons.Rounded.FormatListBulleted, contentDescription = if (isAr) "فهرس العناوين" else "Outline")
+                            }
+                        }
+                        Spacer(modifier = Modifier.weight(1f))
+                        listOf(
+                            DocxPaperTheme.LIGHT to (if (isAr) "فاتح" else "Light"),
+                            DocxPaperTheme.SEPIA to (if (isAr) "سيبيا" else "Sepia"),
+                            DocxPaperTheme.DARK to (if (isAr) "ليلي" else "Dark")
+                        ).forEach { (themeOpt, label) ->
+                            val selected = paperTheme == themeOpt
+                            Surface(
+                                onClick = { paperTheme = themeOpt },
+                                shape = RoundedCornerShape(ScholarRadius.pill),
+                                color = if (selected) MaterialTheme.colorScheme.secondaryContainer
+                                else MaterialTheme.colorScheme.surfaceContainerLow
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (showSearch) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                placeholder = { Text(if (isAr) "ابحث داخل المستند..." else "Search document...") },
+                                trailingIcon = if (searchQuery.isNotEmpty()) {
+                                    {
+                                        IconButton(onClick = { searchQuery = "" }) {
+                                            Icon(Icons.Rounded.Close, contentDescription = if (isAr) "مسح" else "Clear")
+                                        }
+                                    }
+                                } else null,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("docx_search_input")
+                            )
+                            if (searchQuery.isNotBlank()) {
+                                Text(
+                                    text = if (isAr) "$matchCount نتيجة" else "$matchCount hit${if (matchCount == 1) "" else "s"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    if (showOutline && outlineItems.isNotEmpty()) {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(outlineItems, key = { "docx_out_${it.blockIndex}" }) { item ->
+                                Surface(
+                                    onClick = {
+                                        showOutline = false
+                                        scope.launch { listState.animateScrollToItem(item.blockIndex.coerceAtLeast(0)) }
+                                    },
+                                    shape = RoundedCornerShape(ScholarRadius.sm),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                ) {
+                                    Text(
+                                        text = item.title,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .widthIn(max = 180.dp)
+                                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                }
+            }
+
+            SelectionContainer(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 72.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .navigationBarsPadding()
+                ) {
+                    if (document.headers.isNotEmpty()) {
+                        item(key = "docx_headers") {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = paperBg.copy(alpha = 0.85f),
+                                border = BorderStroke(0.5.dp, paperBorder),
+                                modifier = Modifier.fillMaxWidth().widthIn(max = 780.dp)
+                            ) {
+                                Text(
+                                    text = document.headers.joinToString(" • "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = defaultBodyInk.copy(alpha = 0.65f),
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    item(key = "docx_paper_card") {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = paperBg,
+                            shadowElevation = 4.dp,
+                            border = BorderStroke(0.5.dp, paperBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 780.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                for (block in document.blocks) {
+                                    when (block) {
+                                        is DocxBlock.Paragraph -> DocxParagraphView(
+                                            para = block,
+                                            textScale = textScale,
+                                            defaultBodyInk = defaultBodyInk,
+                                            defaultHeadingInk = defaultHeadingInk,
+                                            highlightQuery = searchQuery.trim()
+                                        )
+                                        is DocxBlock.Image -> DocxImageView(block)
+                                        is DocxBlock.Table -> DocxTableView(block, textScale)
+                                        is DocxBlock.PageBreak -> {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                HorizontalDivider(modifier = Modifier.weight(1f), color = paperBorder)
+                                                Text(
+                                                    text = if (isAr) "صفحة ${block.pageIndexAfter}" else "Page ${block.pageIndexAfter}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = defaultBodyInk.copy(alpha = 0.55f)
+                                                )
+                                                HorizontalDivider(modifier = Modifier.weight(1f), color = paperBorder)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (document.footers.isNotEmpty()) {
+                        item(key = "docx_footers") {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = paperBg.copy(alpha = 0.85f),
+                                border = BorderStroke(0.5.dp, paperBorder),
+                                modifier = Modifier.fillMaxWidth().widthIn(max = 780.dp)
+                            ) {
+                                Text(
+                                    text = document.footers.joinToString(" • "),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = defaultBodyInk.copy(alpha = 0.65f),
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
                             }
                         }
                     }
@@ -157,7 +385,10 @@ internal fun DocxStyledDocumentViewer(
 @Composable
 private fun DocxParagraphView(
     para: DocxBlock.Paragraph,
-    textScale: Float
+    textScale: Float,
+    defaultBodyInk: Color = Color(0xFF1E293B),
+    defaultHeadingInk: Color = Color(0xFF0F172A),
+    highlightQuery: String = ""
 ) {
     val baseSp = when (para.headingLevel) {
         1 -> 22f
@@ -175,12 +406,12 @@ private fun DocxParagraphView(
         OfficeTextAlign.START -> if (para.isRtl) TextAlign.Right else TextAlign.Left
     }
 
-    val annotated: AnnotatedString = remember(para, textScale, baseSp) {
+    val annotated: AnnotatedString = remember(para, textScale, baseSp, defaultBodyInk, defaultHeadingInk, highlightQuery) {
         buildAnnotatedString {
             if (!para.bulletPrefix.isNullOrBlank()) {
                 pushStyle(
                     SpanStyle(
-                        color = Color(0xFF0F172A),
+                        color = defaultHeadingInk,
                         fontSize = (baseSp * textScale).sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -195,8 +426,9 @@ private fun DocxParagraphView(
                     run.strike -> TextDecoration.LineThrough
                     else -> TextDecoration.None
                 }
-                val defaultInk = if (isHeading) Color(0xFF0F172A) else Color(0xFF1E293B)
+                val defaultInk = if (isHeading) defaultHeadingInk else defaultBodyInk
                 val sizeSp = ((run.fontSizeSp ?: baseSp) * textScale).coerceIn(10f, 38f).sp
+                val startIdx = length
                 pushStyle(
                     SpanStyle(
                         color = run.colorArgb?.let { Color(it) } ?: defaultInk,
@@ -209,6 +441,17 @@ private fun DocxParagraphView(
                 )
                 append(run.text)
                 pop()
+                if (highlightQuery.isNotEmpty()) {
+                    var idx = run.text.indexOf(highlightQuery, ignoreCase = true)
+                    while (idx >= 0) {
+                        addStyle(
+                            SpanStyle(background = Color(0xFFFDE047), color = Color(0xFF0F172A)),
+                            startIdx + idx,
+                            startIdx + idx + highlightQuery.length
+                        )
+                        idx = run.text.indexOf(highlightQuery, startIndex = idx + highlightQuery.length, ignoreCase = true)
+                    }
+                }
             }
         }
     }

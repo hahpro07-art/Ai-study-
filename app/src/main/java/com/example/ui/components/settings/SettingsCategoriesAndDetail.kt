@@ -76,6 +76,7 @@ import com.example.ui.theme.studioHairlineBorder
 enum class SettingsCategory {
     ACCOUNT,
     APPEARANCE,
+    ECOSYSTEM_AND_READER,
     AI_AND_TOOLS,
     DATA_AND_BACKUP,
     UPDATES_AND_ABOUT

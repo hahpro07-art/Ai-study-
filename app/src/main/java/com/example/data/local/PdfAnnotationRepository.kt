@@ -1,7 +1,6 @@
 package com.example.data.local
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -13,7 +12,6 @@ import android.graphics.pdf.PdfDocument
 import com.example.domain.pdf.FreehandInkEngine
 import com.example.domain.pdf.InkSmoothingLevel
 import com.example.domain.pdf.NormalizedStrokePoint
-import com.example.domain.pdf.PdfAnnotationGeometry
 import com.example.domain.pdf.PdfAnnotationTool
 import com.example.domain.pdf.PdfPageAnnotation
 import com.example.domain.pdf.PdfPageRenderer
@@ -36,7 +34,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 

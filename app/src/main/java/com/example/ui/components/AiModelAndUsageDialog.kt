@@ -79,7 +79,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import com.example.core.AiFallbackPolicy
-import com.example.core.AppCheckDiagnosticReport
 import com.example.core.AppCheckDiagnosticStatus
 import com.example.core.AppLanguage
 import com.example.core.StudyErrorFormatter
@@ -97,10 +96,8 @@ import com.example.data.ai.ModelQuotaStatus
 import com.example.data.ai.ProviderApiKeys
 import com.example.data.local.AiUsageLogEntity
 import com.example.domain.ai.TokenDiagnosticsAggregator
-import com.example.ui.theme.MidnightNavy
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ScholarRadius
-import com.example.ui.theme.ScholarSpacing
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder

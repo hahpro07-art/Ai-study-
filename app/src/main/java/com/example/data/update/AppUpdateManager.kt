@@ -2,7 +2,6 @@ package com.example.data.update
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.content.pm.PackageManager
 import android.os.Build
 import com.example.BuildConfig
 import kotlinx.coroutines.CoroutineScope

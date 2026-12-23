@@ -246,11 +246,31 @@ fun PdfViewerPane(
     keepScreenOn: Boolean = false,
     onToggleKeepScreenOn: (() -> Unit)? = null,
     onOpenBatchedExam: (() -> Unit)? = null,
+    initialReadingMode: com.example.domain.ecosystem.PdfReadingMode = com.example.domain.ecosystem.PdfReadingMode.CONTINUOUS_VERTICAL,
+    initialZoomPreset: com.example.domain.ecosystem.PdfZoomPreset = com.example.domain.ecosystem.PdfZoomPreset.FIT_WIDTH,
+    initialNightMode: Boolean = false,
+    onReadingModeChanged: ((com.example.domain.ecosystem.PdfReadingMode) -> Unit)? = null,
+    onZoomPresetChanged: ((com.example.domain.ecosystem.PdfZoomPreset) -> Unit)? = null,
+    onNightModeChanged: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val isAr = language == AppLanguage.AR
+
+    // Phase 8 reading mode, zoom preset, night mode & recently visited history
+    var pdfReadingMode by remember(selectedFile?.id, initialReadingMode) { mutableStateOf(initialReadingMode) }
+    var pdfZoomPreset by remember(selectedFile?.id, initialZoomPreset) { mutableStateOf(initialZoomPreset) }
+    var pdfNightMode by remember(selectedFile?.id, initialNightMode) { mutableStateOf(initialNightMode) }
+    var recentlyVisitedPages by remember(selectedFile?.id) { mutableStateOf<List<Int>>(emptyList()) }
+    LaunchedEffect(currentPageNumber, selectedFile?.id) {
+        if (selectedFile != null && currentPageNumber > 0) {
+            recentlyVisitedPages = com.example.domain.pdf.PdfReadingHistoryTracker.recordVisit(
+                recentlyVisitedPages,
+                currentPageNumber
+            )
+        }
+    }
 
     // Secondary UI overlays & dialogs
     var showTextOverlay by remember { mutableStateOf(false) }
@@ -927,7 +947,45 @@ fun PdfViewerPane(
                     onSelectSplitMode = onSelectSplitMode,
                     keepScreenOn = keepScreenOn,
                     onToggleKeepScreenOn = onToggleKeepScreenOn,
-                    onOpenBatchedExam = onOpenBatchedExam
+                    onOpenBatchedExam = onOpenBatchedExam,
+                    pdfReadingMode = pdfReadingMode,
+                    onSelectReadingMode = { nextMode ->
+                        pdfReadingMode = nextMode
+                        onReadingModeChanged?.invoke(nextMode)
+                    },
+                    pdfZoomPreset = pdfZoomPreset,
+                    onSelectZoomPreset = { nextPreset ->
+                        pdfZoomPreset = nextPreset
+                        gestureState.resetZoomAndPan()
+                        onZoomPresetChanged?.invoke(nextPreset)
+                    },
+                    pdfNightMode = pdfNightMode,
+                    onToggleNightMode = {
+                        val next = !pdfNightMode
+                        pdfNightMode = next
+                        onNightModeChanged?.invoke(next)
+                    },
+                    onShareDocument = {
+                        val file = effectivePdfLocalFile
+                        val docName = selectedFile?.displayName.orEmpty().ifBlank { "Document.pdf" }
+                        if (file != null && file.exists()) {
+                            val mime = when (selectedFile?.docFormat?.uppercase()) {
+                                "DOCX" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                "PPTX" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                                "XLSX" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                "TXT" -> "text/plain"
+                                else -> "application/pdf"
+                            }
+                            com.example.domain.pdf.PdfPrintAndShareHelper.shareDocumentFile(context, file, docName, mime)
+                        }
+                    },
+                    onPrintDocument = {
+                        val file = effectivePdfLocalFile
+                        val docName = selectedFile?.displayName.orEmpty().ifBlank { "Document.pdf" }
+                        if (file != null && file.exists() && selectedFile?.docFormat.equals("PDF", ignoreCase = true)) {
+                            com.example.domain.pdf.PdfPrintAndShareHelper.printPdfFile(context, file, docName)
+                        }
+                    }
                 )
             }
 
@@ -1020,6 +1078,38 @@ fun PdfViewerPane(
                             currentPageNumber = currentPageNumber,
                             isAr = isAr,
                             onSelectPage = onSelectPage,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    pdfReadingMode == com.example.domain.ecosystem.PdfReadingMode.SINGLE_PAGE &&
+                        gestureState.interactionMode == PdfInteractionMode.READ -> {
+                        com.example.ui.components.pdf.PdfSinglePagePagerView(
+                            pdfFileId = selectedFile.id,
+                            pdfLocalFile = effectivePdfLocalFile,
+                            pdfPageRenderer = pdfPageRenderer,
+                            currentPageNumber = currentPageNumber,
+                            totalPages = safeTotalPages,
+                            zoomPreset = pdfZoomPreset,
+                            nightMode = pdfNightMode,
+                            isAr = isAr,
+                            onPageChanged = onSelectPage,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    pdfReadingMode == com.example.domain.ecosystem.PdfReadingMode.TWO_PAGE_SPREAD &&
+                        gestureState.interactionMode == PdfInteractionMode.READ -> {
+                        com.example.ui.components.pdf.PdfTwoPageSpreadPagerView(
+                            pdfFileId = selectedFile.id,
+                            pdfLocalFile = effectivePdfLocalFile,
+                            pdfPageRenderer = pdfPageRenderer,
+                            currentPageNumber = currentPageNumber,
+                            totalPages = safeTotalPages,
+                            zoomPreset = pdfZoomPreset,
+                            nightMode = pdfNightMode,
+                            isAr = isAr,
+                            onPageChanged = onSelectPage,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
@@ -1293,6 +1383,7 @@ fun PdfViewerPane(
                                         activeSelection = activeSelection?.takeIf { it.pageNumber == pageNum },
                                         isAr = isAr,
                                         isScrollInProgress = { listState.isScrollInProgress },
+                                        nightMode = pdfNightMode,
                                         onLongPressSelectWord = { targetPage, normX, normY ->
                                             if (listState.isScrollInProgress) return@PdfContinuousPageSurface
                                             coroutineScope.launch {
@@ -1908,6 +1999,7 @@ fun PdfViewerPane(
             fileAnnotations = fileAnnotations,
             allDocumentPages = allDocumentPages,
             isAr = isAr,
+            recentlyVisitedPages = recentlyVisitedPages,
             onJumpToPage = { targetPage ->
                 activeSelection = null
                 onSelectPage(targetPage)

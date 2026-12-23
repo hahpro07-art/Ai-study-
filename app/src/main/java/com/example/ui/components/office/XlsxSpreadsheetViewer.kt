@@ -226,7 +226,10 @@ internal fun XlsxSpreadsheetViewer(
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-            items(visibleRows) { r ->
+            items(
+                items = visibleRows,
+                key = { rowIndex -> rowIndex }
+            ) { r ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

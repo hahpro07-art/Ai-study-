@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="static_ai_solver"
+        android:shortcutLongLabel="@string/shortcut_solver_long"
+        android:shortcutShortLabel="@string/shortcut_solver_short">
+        <intent
+            android:action="com.example.action.OPEN_SOLVER"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.aistudio.studycompanion.kxmvrt">
+            <extra
+                android:name="ecosystem_target"
+                android:value="solver" />
+            <extra
+                android:name="ecosystem_origin"
+                android:value="shortcut_static" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="static_materials"
+        android:shortcutLongLabel="@string/shortcut_materials_long"
+        android:shortcutShortLabel="@string/shortcut_materials_short">
+        <intent
+            android:action="com.example.action.OPEN_MATERIALS"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.aistudio.studycompanion.kxmvrt">
+            <extra
+                android:name="ecosystem_target"
+                android:value="materials" />
+            <extra
+                android:name="ecosystem_origin"
+                android:value="shortcut_static" />
+        </intent>
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutId="static_study_tools"
+        android:shortcutLongLabel="@string/shortcut_tools_long"
+        android:shortcutShortLabel="@string/shortcut_tools_short">
+        <intent
+            android:action="com.example.action.OPEN_STUDY_TOOLS"
+            android:targetClass="com.example.MainActivity"
+            android:targetPackage="com.aistudio.studycompanion.kxmvrt">
+            <extra
+                android:name="ecosystem_target"
+                android:value="study_tools" />
+            <extra
+                android:name="ecosystem_origin"
+                android:value="shortcut_static" />
+        </intent>
+    </shortcut>
+</shortcuts>

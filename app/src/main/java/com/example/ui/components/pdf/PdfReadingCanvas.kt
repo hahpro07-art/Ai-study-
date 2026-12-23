@@ -153,6 +153,7 @@ internal fun PdfContinuousPageSurface(
     activeSelection: PdfTextSelectionRange?,
     isAr: Boolean,
     isScrollInProgress: () -> Boolean,
+    nightMode: Boolean = false,
     onLongPressSelectWord: (pageNumber: Int, normX: Float, normY: Float) -> Unit,
     onLongPressDragExpand: (pageNumber: Int, normX: Float, normY: Float) -> Unit,
     onHandleDragStart: (pageNumber: Int, isStartHandle: Boolean) -> Unit,
@@ -303,12 +304,26 @@ internal fun PdfContinuousPageSurface(
             val displayImageBitmap = remember(displayBitmap) {
                 displayBitmap?.takeIf { !it.isRecycled }?.asImageBitmap()
             }
+            val nightModeFilter = remember(nightMode) {
+                if (nightMode) {
+                    val matrix = floatArrayOf(
+                        -0.88f, 0f, 0f, 0f, 224f,
+                        0f, -0.88f, 0f, 0f, 224f,
+                        0f, 0f, -0.84f, 0f, 220f,
+                        0f, 0f, 0f, 1f, 0f
+                    )
+                    androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+                        androidx.compose.ui.graphics.ColorMatrix(matrix)
+                    )
+                } else null
+            }
 
             if (displayImageBitmap != null) {
                 Image(
                     bitmap = displayImageBitmap,
                     contentDescription = if (isAr) "صفحة PDF رقم $pageNumber" else "PDF page $pageNumber",
                     contentScale = ContentScale.FillBounds,
+                    colorFilter = nightModeFilter,
                     modifier = directInkModifier
                 )
             } else if (isPageRenderInFlight || isFallbackRendering || isRecoveringPdfFromCloud) {

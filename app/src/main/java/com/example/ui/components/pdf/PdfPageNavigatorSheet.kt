@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -68,6 +67,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import com.example.data.local.PdfPageEntity
 import com.example.domain.pdf.PdfPageAnnotation
 import com.example.domain.pdf.PdfPageRenderer
+import com.example.domain.pdf.PdfOutlineEntry
+import com.example.domain.pdf.PdfOutlineExtractor
 import com.example.ui.components.PdfPageJumpParser
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.scholarColors
@@ -98,6 +99,7 @@ fun PdfPageNavigatorSheet(
     fileAnnotations: List<PdfPageAnnotation>,
     allDocumentPages: List<PdfPageEntity>,
     isAr: Boolean,
+    recentlyVisitedPages: List<Int> = emptyList(),
     onJumpToPage: (Int) -> Unit,
     onInvalidPageInput: (String) -> Unit,
     onDismiss: () -> Unit
@@ -107,6 +109,11 @@ fun PdfPageNavigatorSheet(
     var activeTab by remember { mutableStateOf(PageNavigatorTab.THUMBNAILS) }
     var sliderPage by remember(currentPageNumber) { mutableFloatStateOf(currentPageNumber.coerceIn(1, safeTotal).toFloat()) }
     var pageInput by remember(currentPageNumber) { mutableStateOf(currentPageNumber.coerceIn(1, safeTotal).toString()) }
+    var pdfOutline by remember(pdfLocalFile?.absolutePath) { mutableStateOf<List<PdfOutlineEntry>>(emptyList()) }
+
+    LaunchedEffect(pdfLocalFile?.absolutePath) {
+        pdfOutline = PdfOutlineExtractor.extractOutline(pdfLocalFile)
+    }
 
     val annotationsByPage = remember(fileAnnotations) {
         fileAnnotations.groupBy { it.pageNumber }.toSortedMap()
@@ -146,6 +153,49 @@ fun PdfPageNavigatorSheet(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            // Recently Visited Pages Quick Strip
+            val recentFiltered = remember(recentlyVisitedPages, currentPageNumber, safeTotal) {
+                recentlyVisitedPages.filter { it in 1..safeTotal && it != currentPageNumber }.take(6)
+            }
+            if (recentFiltered.isNotEmpty()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (isAr) "زرتها مؤخراً:" else "Recent:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    recentFiltered.forEach { page ->
+                        Surface(
+                            shape = RoundedCornerShape(ScholarRadius.pill),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .clip(RoundedCornerShape(ScholarRadius.pill))
+                                .clickable {
+                                    onJumpToPage(page)
+                                    onDismiss()
+                                }
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = if (isAr) "ص $page" else "p.$page",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // Direct Jump Slider + Numeric Input
@@ -430,6 +480,78 @@ fun PdfPageNavigatorSheet(
                             .fillMaxWidth()
                             .weight(1f)
                     ) {
+                        if (pdfOutline.isNotEmpty()) {
+                            item(key = "pdf_embedded_outline_header") {
+                                Text(
+                                    text = if (isAr) "فهرس المستند الأصلي (${pdfOutline.size})" else "Document Outline (${pdfOutline.size})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                )
+                            }
+                            items(
+                                items = pdfOutline,
+                                key = { "toc_${it.pageNumber}_${it.depth}_${it.title.hashCode()}" }
+                            ) { entry ->
+                                Surface(
+                                    shape = RoundedCornerShape(ScholarRadius.md),
+                                    color = if (entry.pageNumber == currentPageNumber) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerLow
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = (entry.depth * 14).dp)
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(ScholarRadius.md))
+                                        .clickable {
+                                            onJumpToPage(entry.pageNumber)
+                                            onDismiss()
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Bookmark,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = entry.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (entry.depth == 0) FontWeight.SemiBold else FontWeight.Normal,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            text = if (isAr) "ص ${entry.pageNumber}" else "p.${entry.pageNumber}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            if (textPages.isNotEmpty()) {
+                                item(key = "pdf_text_index_divider") {
+                                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                    Text(
+                                        text = if (isAr) "فهرس الصفحات النصية" else "Page Text Index",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
                         items(
                             items = textPages,
                             key = { "outline_page_${it.pageNumber}" }

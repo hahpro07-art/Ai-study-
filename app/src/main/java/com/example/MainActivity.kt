@@ -39,7 +39,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -52,22 +51,8 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
-import com.example.ui.components.ScholarAtelierMonogram
-import com.example.ui.theme.MonoFontFamily
-import com.example.ui.theme.OxfordCobalt
-import com.example.ui.theme.ScholarRadius
-import com.example.ui.theme.ScholarSpacing
-import com.example.ui.theme.scholarColors
 import com.example.ui.theme.studioHairlineBorder
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -77,15 +62,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -99,13 +80,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -131,7 +110,6 @@ import com.example.data.local.PdfFileEntity
 import com.example.data.local.PdfStorageManager
 import com.example.data.local.StudyLocalDatabase
 import com.example.data.remote.StudyCloudRepository
-import com.example.data.remote.StudyMode
 import androidx.lifecycle.lifecycleScope
 import com.example.data.remote.InteractiveAuthUiState
 import com.example.data.remote.StudySubject
@@ -148,7 +126,6 @@ import com.example.ui.components.AiModelAndUsageDialog
 import com.example.ui.components.GeminiModelUsageChip
 import com.example.ui.components.PickSubjectForPdfDialog
 import com.example.ui.components.SubjectEditorDialog
-import com.example.ui.screens.HomeDashboardScreen
 import com.example.ui.screens.HomeworkSolverScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StudyToolsScreen
@@ -195,6 +172,7 @@ private val OFFICE_AND_EPUB_MIME_TYPES = arrayOf(
 
 class MainActivity : ComponentActivity() {
     internal val pendingTaskNavigationIntent = kotlinx.coroutines.flow.MutableStateFlow<Intent?>(null)
+    internal val pendingEcosystemIntent = kotlinx.coroutines.flow.MutableStateFlow<Intent?>(null)
     @Volatile
     private var lastStylusScanMs: Long = 0L
     @Volatile
@@ -262,6 +240,15 @@ class MainActivity : ComponentActivity() {
         ).isNullOrBlank()
         if (hasTaskExtras) {
             pendingTaskNavigationIntent.value = Intent(intent)
+        }
+
+        val action = intent.action
+        val isIncomingDoc = action == Intent.ACTION_VIEW ||
+            action == Intent.ACTION_SEND ||
+            action == Intent.ACTION_SEND_MULTIPLE
+        val isEcosystemDeepLink = com.example.domain.ecosystem.StudyDeepLinkContract.isDeepLinkIntent(intent)
+        if (isIncomingDoc || isEcosystemDeepLink) {
+            pendingEcosystemIntent.value = Intent(intent)
         }
     }
 
@@ -1049,15 +1036,24 @@ private fun StudyAppShell(
     var pendingUploadSubjectId by remember { mutableStateOf<String?>(null) }
     var pendingImageSubjectId by remember { mutableStateOf<String?>(null) }
     var pendingReplaceTarget by remember { mutableStateOf<PdfFileEntity?>(null) }
+    var incomingPreviewPayload by remember {
+        mutableStateOf<com.example.domain.ecosystem.IncomingIntentPayload?>(null)
+    }
+    var tempOpenPdfMeta by remember {
+        mutableStateOf<com.example.domain.ecosystem.IncomingFileMetadata?>(null)
+    }
 
     // Graceful runtime POST_NOTIFICATIONS request on Android 13+ (never blocks WorkManager execution if denied!)
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ -> /* Tasks execute cleanly regardless of notification permission */ }
 
-    // Reconcile any interrupted/Force-Stopped tasks honestly on app start
+    // Reconcile any interrupted/Force-Stopped tasks honestly on app start + refresh ecosystem channels/widgets/shortcuts
     LaunchedEffect(sessionKey) {
         viewModel.reconcileBackgroundTasks()
+        com.example.domain.ecosystem.StudyNotificationManager.ensureChannels(context, prefs.language)
+        com.example.domain.ecosystem.StudyReminderWorker.schedule(context, prefs.notificationPrefs)
+        viewModel.refreshEcosystemWidgetsAndShortcuts()
     }
 
     val hasActiveBackgroundTasks = remember(backgroundTasks) { backgroundTasks.any { it.isActive } }
@@ -1146,7 +1142,90 @@ private fun StudyAppShell(
         mainActivity?.pendingTaskNavigationIntent?.value = null
     }
 
+    val pendingEcoIntent by (mainActivity?.pendingEcosystemIntent
+        ?: remember { kotlinx.coroutines.flow.MutableStateFlow<Intent?>(null) }).collectAsStateWithLifecycle()
+    val allActiveDocsForIncoming by viewModel.allActivePdfFiles.collectAsStateWithLifecycle()
     val subjects = (subjectsState as? DataUiState.Success)?.data.orEmpty()
+
+    LaunchedEffect(pendingEcoIntent) {
+        val ecoIntent = pendingEcoIntent ?: return@LaunchedEffect
+        val deepLink = com.example.domain.ecosystem.StudyDeepLinkContract.parse(ecoIntent)
+        if (deepLink != null) {
+            when (deepLink.target) {
+                com.example.domain.ecosystem.StudyDeepLinkContract.TARGET_DOCUMENT -> {
+                    val targetSid = deepLink.subjectId.ifBlank { com.example.data.local.UNFILED_SUBJECT_ID }
+                    if (deepLink.documentId.isNotBlank()) {
+                        viewModel.openSubjectAtCitation(
+                            subjectId = targetSid,
+                            fileId = deepLink.documentId,
+                            pageNumber = deepLink.pageNumber ?: 1
+                        )
+                    } else {
+                        viewModel.openSubject(targetSid)
+                    }
+                }
+                com.example.domain.ecosystem.StudyDeepLinkContract.TARGET_SOLVER -> {
+                    activeNavTab = AppNavTab.SOLVER
+                }
+                com.example.domain.ecosystem.StudyDeepLinkContract.TARGET_MATERIALS -> {
+                    activeNavTab = AppNavTab.LIBRARY
+                }
+                com.example.domain.ecosystem.StudyDeepLinkContract.TARGET_SETTINGS -> {
+                    activeNavTab = AppNavTab.SETTINGS
+                }
+                com.example.domain.ecosystem.StudyDeepLinkContract.TARGET_SUBJECT,
+                com.example.domain.ecosystem.StudyDeepLinkContract.TARGET_AI_PROFESSOR,
+                com.example.domain.ecosystem.StudyDeepLinkContract.TARGET_RECENT_SESSION -> {
+                    val targetSid = deepLink.subjectId.ifBlank { subjects.firstOrNull()?.id.orEmpty() }
+                    if (targetSid.isNotBlank()) {
+                        viewModel.openSubject(targetSid)
+                    } else {
+                        activeNavTab = AppNavTab.LIBRARY
+                    }
+                }
+                com.example.domain.ecosystem.StudyDeepLinkContract.TARGET_FLASHCARDS,
+                com.example.domain.ecosystem.StudyDeepLinkContract.TARGET_EXAM,
+                com.example.domain.ecosystem.StudyDeepLinkContract.TARGET_STUDY_TOOLS -> {
+                    val targetSubject = subjects.firstOrNull { it.id == deepLink.subjectId }
+                        ?: subjects.firstOrNull()
+                    if (targetSubject != null) {
+                        subjectToolsTarget = targetSubject
+                    } else {
+                        activeNavTab = AppNavTab.LIBRARY
+                    }
+                }
+            }
+            mainActivity?.pendingEcosystemIntent?.value = null
+            return@LaunchedEffect
+        }
+
+        // Otherwise handle incoming ACTION_VIEW / ACTION_SEND / ACTION_SEND_MULTIPLE
+        val knownPages = allActiveDocsForIncoming.associate { it.id to it.lastReadPage.coerceAtLeast(1) }
+        val payload = com.example.domain.ecosystem.IncomingDocumentIntentHandler.parseAndStageIntent(
+            context = context,
+            intent = ecoIntent,
+            existingFiles = allActiveDocsForIncoming,
+            knownReadingPagesByFileId = knownPages,
+            pageRenderer = viewModel.pageRenderer
+        )
+        if (payload != null) {
+            if (payload is com.example.domain.ecosystem.IncomingIntentPayload.OpenExternalPdf &&
+                payload.file.isValid &&
+                prefs.readerPrefs.defaultPdfOpenBehavior == com.example.domain.ecosystem.DefaultPdfOpenBehavior.TEMP_VIEW_FIRST
+            ) {
+                tempOpenPdfMeta = payload.file
+            } else if (payload is com.example.domain.ecosystem.IncomingIntentPayload.OpenExternalPdf &&
+                payload.file.isValid &&
+                payload.file.isDuplicateOfFileId == null &&
+                prefs.readerPrefs.defaultPdfOpenBehavior == com.example.domain.ecosystem.DefaultPdfOpenBehavior.AUTO_IMPORT
+            ) {
+                viewModel.ingestPdfsForSubject(com.example.data.local.UNFILED_SUBJECT_ID, listOf(payload.file.uri))
+            } else {
+                incomingPreviewPayload = payload
+            }
+        }
+        mainActivity?.pendingEcosystemIntent?.value = null
+    }
     val activeSubject = remember(subjects, workspace.activeSubjectId, prefs.language) {
         if (workspace.activeSubjectId == com.example.data.local.UNFILED_SUBJECT_ID) {
             StudySubject(
@@ -1375,14 +1454,11 @@ private fun StudyAppShell(
             },
             onExportAnnotatedPdf = {
                 viewModel.exportCurrentAnnotatedPdf { exportedFile ->
-                    runCatching {
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "application/pdf"
-                            putExtra(Intent.EXTRA_SUBJECT, exportedFile.name)
-                            putExtra(Intent.EXTRA_TEXT, exportedFile.absolutePath)
-                        }
-                        context.startActivity(Intent.createChooser(shareIntent, exportedFile.name))
-                    }
+                    com.example.domain.pdf.PdfPrintAndShareHelper.shareDocumentFile(
+                        context = context,
+                        file = exportedFile,
+                        displayName = exportedFile.name
+                    )
                 }
             }
         )
@@ -1759,6 +1835,15 @@ private fun StudyAppShell(
                                     },
                                     onSaveCustomUpdateEndpoint = { endpoint ->
                                         appUpdateManager.setCustomManifestEndpoint(endpoint)
+                                    },
+                                    notificationPrefs = prefs.notificationPrefs,
+                                    readerPrefs = prefs.readerPrefs,
+                                    onUpdateNotificationPrefs = { viewModel.updateNotificationPreferences(it) },
+                                    onUpdateReaderPrefs = { viewModel.updateReaderPreferences(it) },
+                                    onRequestNotificationPermission = {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                        }
                                     }
                                 )
                             }
@@ -1772,6 +1857,83 @@ private fun StudyAppShell(
     LaunchedEffect(activeSubject?.id) {
         if (activeSubject != null) {
             subjectToolsTarget = null
+        }
+    }
+
+    incomingPreviewPayload?.let { payload ->
+        com.example.ui.ecosystem.IncomingImportPreviewDialog(
+            payload = payload,
+            subjects = subjects,
+            language = prefs.language,
+            onDismiss = { incomingPreviewPayload = null },
+            onConfirmImportFiles = { subjectId, files, skipDuplicates ->
+                val uris = files
+                    .filter { it.isValid && (!skipDuplicates || it.isDuplicateOfFileId == null) }
+                    .map { it.uri }
+                if (uris.isNotEmpty()) {
+                    viewModel.ingestPdfsForSubject(subjectId, uris)
+                    viewModel.refreshEcosystemWidgetsAndShortcuts()
+                }
+                incomingPreviewPayload = null
+            },
+            onOpenPdfTemporarily = { meta ->
+                incomingPreviewPayload = null
+                tempOpenPdfMeta = meta
+            },
+            onOpenExistingDocument = { existingFileId ->
+                val existing = allActiveDocsForIncoming.firstOrNull { it.id == existingFileId }
+                incomingPreviewPayload = null
+                if (existing != null) {
+                    viewModel.openSubjectAtCitation(
+                        subjectId = existing.subjectId,
+                        fileId = existing.id,
+                        pageNumber = existing.lastReadPage.coerceAtLeast(1)
+                    )
+                }
+            },
+            onSaveSharedTextAsMaterial = { subjectId, title, content ->
+                incomingPreviewPayload = null
+                viewModel.saveSharedTextAsMaterial(subjectId, title, content)
+            },
+            onAskAiAboutSharedText = { content ->
+                incomingPreviewPayload = null
+                activeNavTab = AppNavTab.SOLVER
+                if (content.isNotBlank()) {
+                    viewModel.solveHomework(content, null, "GENERAL", context)
+                }
+            },
+            onCreateNoteFromSharedText = { subjectId, title, content ->
+                incomingPreviewPayload = null
+                viewModel.saveSharedTextAsMaterial(subjectId, title.ifBlank { "Study Note" }, content)
+            }
+        )
+    }
+
+    tempOpenPdfMeta?.let { meta ->
+        Dialog(
+            onDismissRequest = { tempOpenPdfMeta = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            com.example.ui.ecosystem.TemporaryPdfReaderScreen(
+                fileMeta = meta,
+                pageRenderer = viewModel.pageRenderer,
+                language = prefs.language,
+                onClose = { tempOpenPdfMeta = null },
+                onImportToMaterials = { importMeta ->
+                    tempOpenPdfMeta = null
+                    viewModel.ingestPdfsForSubject(
+                        subjectId = com.example.data.local.UNFILED_SUBJECT_ID,
+                        uris = listOf(importMeta.uri)
+                    )
+                    viewModel.refreshEcosystemWidgetsAndShortcuts()
+                },
+                onSharePdf = { file, name ->
+                    com.example.domain.pdf.PdfPrintAndShareHelper.shareDocumentFile(context, file, name)
+                },
+                onPrintPdf = { file, name ->
+                    com.example.domain.pdf.PdfPrintAndShareHelper.printPdfFile(context, file, name)
+                }
+            )
         }
     }
 

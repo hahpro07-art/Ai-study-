@@ -105,7 +105,11 @@ data class AppPreferences(
     val pdfUndoRedoFloatingCorner: com.example.domain.pdf.PdfFloatingCorner =
         com.example.domain.pdf.PdfFloatingCorner.BOTTOM_LEFT,
     val accountIdentity: AccountIdentityPreferences = AccountIdentityPreferences(),
-    val cloudBackup: CloudBackupPreferences = CloudBackupPreferences()
+    val cloudBackup: CloudBackupPreferences = CloudBackupPreferences(),
+    val notificationPrefs: com.example.domain.ecosystem.NotificationPreferences =
+        com.example.domain.ecosystem.NotificationPreferences(),
+    val readerPrefs: com.example.domain.ecosystem.ReaderPreferences =
+        com.example.domain.ecosystem.ReaderPreferences()
 ) {
     val providerApiKeys: com.example.data.ai.ProviderApiKeys
         get() = com.example.data.ai.ProviderApiKeys(
@@ -246,6 +250,34 @@ class PreferencesRepository(private val context: Context) {
         val BACKUP_INITIAL_RESTORE_UID = stringPreferencesKey("backup_initial_restore_uid")
         val DELETED_SUBJECT_IDS = stringSetPreferencesKey("sync_deleted_subject_ids")
         val DELETED_PDF_IDS = stringSetPreferencesKey("sync_deleted_pdf_ids")
+
+        // Phase 8 — Smart Notifications & Reader Ecosystem Preferences
+        val NOTIF_FLASHCARDS = booleanPreferencesKey("p8_notif_flashcards")
+        val NOTIF_STUDY_SESSIONS = booleanPreferencesKey("p8_notif_study_sessions")
+        val NOTIF_EXAMS = booleanPreferencesKey("p8_notif_exams")
+        val NOTIF_AI_PROCESSING = booleanPreferencesKey("p8_notif_ai_processing")
+        val NOTIF_PROFESSOR_PLAYBACK = booleanPreferencesKey("p8_notif_professor_playback")
+        val NOTIF_DAILY_SUMMARY = booleanPreferencesKey("p8_notif_daily_summary")
+        val NOTIF_MISSED_REVIEW = booleanPreferencesKey("p8_notif_missed_review")
+        val NOTIF_QUIET_HOURS_ENABLED = booleanPreferencesKey("p8_notif_quiet_enabled")
+        val NOTIF_QUIET_START_HOUR = intPreferencesKey("p8_notif_quiet_start_hour")
+        val NOTIF_QUIET_END_HOUR = intPreferencesKey("p8_notif_quiet_end_hour")
+        val NOTIF_FREQUENCY = stringPreferencesKey("p8_notif_frequency")
+        val NOTIF_STUDY_HOUR = intPreferencesKey("p8_notif_study_hour")
+        val NOTIF_STUDY_MINUTE = intPreferencesKey("p8_notif_study_minute")
+        val NOTIF_SUMMARY_HOUR = intPreferencesKey("p8_notif_summary_hour")
+        val NOTIF_SUMMARY_MINUTE = intPreferencesKey("p8_notif_summary_minute")
+        val NOTIF_EXAM_REMINDERS_JSON = stringPreferencesKey("p8_notif_exam_reminders_json")
+
+        val READER_DEFAULT_PDF_BEHAVIOR = stringPreferencesKey("p8_reader_default_pdf_behavior")
+        val READER_PDF_MODE = stringPreferencesKey("p8_reader_pdf_mode")
+        val READER_PDF_ZOOM_PRESET = stringPreferencesKey("p8_reader_pdf_zoom_preset")
+        val READER_PDF_NIGHT_MODE = booleanPreferencesKey("p8_reader_pdf_night_mode")
+        val READER_PDF_LANDSCAPE = booleanPreferencesKey("p8_reader_pdf_landscape")
+        val READER_DOCX_PAPER_THEME = stringPreferencesKey("p8_reader_docx_paper_theme")
+        val READER_DOCX_PAGINATED = booleanPreferencesKey("p8_reader_docx_paginated")
+        val READER_PPTX_NOTES = booleanPreferencesKey("p8_reader_pptx_notes")
+        val READER_PROFESSOR_BG_PLAYBACK = booleanPreferencesKey("p8_reader_professor_bg_playback")
     }
 
     /**
@@ -472,7 +504,40 @@ class PreferencesRepository(private val context: Context) {
                 .firstOrNull { it.name == prefs[Keys.PDF_UNDO_REDO_FLOATING_CORNER] }
                 ?: com.example.domain.pdf.PdfFloatingCorner.BOTTOM_LEFT,
             accountIdentity = identityPrefs,
-            cloudBackup = cloudBackupPrefs
+            cloudBackup = cloudBackupPrefs,
+            notificationPrefs = com.example.domain.ecosystem.NotificationPreferences(
+                flashcardRemindersEnabled = prefs[Keys.NOTIF_FLASHCARDS] ?: true,
+                studySessionRemindersEnabled = prefs[Keys.NOTIF_STUDY_SESSIONS] ?: true,
+                examRemindersEnabled = prefs[Keys.NOTIF_EXAMS] ?: true,
+                aiProcessingNotificationsEnabled = prefs[Keys.NOTIF_AI_PROCESSING] ?: true,
+                professorPlaybackNotificationsEnabled = prefs[Keys.NOTIF_PROFESSOR_PLAYBACK] ?: true,
+                dailySummaryEnabled = prefs[Keys.NOTIF_DAILY_SUMMARY] ?: true,
+                missedReviewReminderEnabled = prefs[Keys.NOTIF_MISSED_REVIEW] ?: false,
+                quietHoursEnabled = prefs[Keys.NOTIF_QUIET_HOURS_ENABLED] ?: true,
+                quietHoursStartHour = (prefs[Keys.NOTIF_QUIET_START_HOUR] ?: 22).coerceIn(0, 23),
+                quietHoursEndHour = (prefs[Keys.NOTIF_QUIET_END_HOUR] ?: 7).coerceIn(0, 23),
+                reminderFrequency = com.example.domain.ecosystem.ReminderFrequency.fromKey(prefs[Keys.NOTIF_FREQUENCY]),
+                studyReminderHour = (prefs[Keys.NOTIF_STUDY_HOUR] ?: 19).coerceIn(0, 23),
+                studyReminderMinute = (prefs[Keys.NOTIF_STUDY_MINUTE] ?: 0).coerceIn(0, 59),
+                dailySummaryHour = (prefs[Keys.NOTIF_SUMMARY_HOUR] ?: 21).coerceIn(0, 23),
+                dailySummaryMinute = (prefs[Keys.NOTIF_SUMMARY_MINUTE] ?: 0).coerceIn(0, 59),
+                examReminders = com.example.domain.ecosystem.ExamReminderItem.decodeList(
+                    prefs[Keys.NOTIF_EXAM_REMINDERS_JSON].orEmpty()
+                )
+            ),
+            readerPrefs = com.example.domain.ecosystem.ReaderPreferences(
+                defaultPdfOpenBehavior = com.example.domain.ecosystem.DefaultPdfOpenBehavior.fromKey(
+                    prefs[Keys.READER_DEFAULT_PDF_BEHAVIOR]
+                ),
+                pdfReadingMode = com.example.domain.ecosystem.PdfReadingMode.fromKey(prefs[Keys.READER_PDF_MODE]),
+                pdfZoomPreset = com.example.domain.ecosystem.PdfZoomPreset.fromKey(prefs[Keys.READER_PDF_ZOOM_PRESET]),
+                pdfNightMode = prefs[Keys.READER_PDF_NIGHT_MODE] ?: false,
+                pdfLandscapeReading = prefs[Keys.READER_PDF_LANDSCAPE] ?: false,
+                docxPaperTheme = com.example.domain.ecosystem.DocxPaperTheme.fromKey(prefs[Keys.READER_DOCX_PAPER_THEME]),
+                docxPaginatedMode = prefs[Keys.READER_DOCX_PAGINATED] ?: true,
+                pptxShowSpeakerNotes = prefs[Keys.READER_PPTX_NOTES] ?: false,
+                professorBackgroundPlaybackEnabled = prefs[Keys.READER_PROFESSOR_BG_PLAYBACK] ?: true
+            )
         )
     }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
@@ -1027,6 +1092,44 @@ class PreferencesRepository(private val context: Context) {
         setHideRepeatedInformation(restored.hideRepeatedInformation)
         setPdfPenFloatingCorner(restored.pdfPenFloatingCorner)
         setPdfUndoRedoFloatingCorner(restored.pdfUndoRedoFloatingCorner)
+    }
+
+    // --- PHASE 8: SMART NOTIFICATIONS & READER PREFERENCES ---
+    suspend fun setNotificationPreferences(notif: com.example.domain.ecosystem.NotificationPreferences) {
+        context.studyPrefsDataStore.edit { prefs ->
+            prefs[Keys.NOTIF_FLASHCARDS] = notif.flashcardRemindersEnabled
+            prefs[Keys.NOTIF_STUDY_SESSIONS] = notif.studySessionRemindersEnabled
+            prefs[Keys.NOTIF_EXAMS] = notif.examRemindersEnabled
+            prefs[Keys.NOTIF_AI_PROCESSING] = notif.aiProcessingNotificationsEnabled
+            prefs[Keys.NOTIF_PROFESSOR_PLAYBACK] = notif.professorPlaybackNotificationsEnabled
+            prefs[Keys.NOTIF_DAILY_SUMMARY] = notif.dailySummaryEnabled
+            prefs[Keys.NOTIF_MISSED_REVIEW] = notif.missedReviewReminderEnabled
+            prefs[Keys.NOTIF_QUIET_HOURS_ENABLED] = notif.quietHoursEnabled
+            prefs[Keys.NOTIF_QUIET_START_HOUR] = notif.quietHoursStartHour.coerceIn(0, 23)
+            prefs[Keys.NOTIF_QUIET_END_HOUR] = notif.quietHoursEndHour.coerceIn(0, 23)
+            prefs[Keys.NOTIF_FREQUENCY] = notif.reminderFrequency.key
+            prefs[Keys.NOTIF_STUDY_HOUR] = notif.studyReminderHour.coerceIn(0, 23)
+            prefs[Keys.NOTIF_STUDY_MINUTE] = notif.studyReminderMinute.coerceIn(0, 59)
+            prefs[Keys.NOTIF_SUMMARY_HOUR] = notif.dailySummaryHour.coerceIn(0, 23)
+            prefs[Keys.NOTIF_SUMMARY_MINUTE] = notif.dailySummaryMinute.coerceIn(0, 59)
+            prefs[Keys.NOTIF_EXAM_REMINDERS_JSON] = com.example.domain.ecosystem.ExamReminderItem.encodeList(
+                notif.examReminders
+            )
+        }
+    }
+
+    suspend fun setReaderPreferences(reader: com.example.domain.ecosystem.ReaderPreferences) {
+        context.studyPrefsDataStore.edit { prefs ->
+            prefs[Keys.READER_DEFAULT_PDF_BEHAVIOR] = reader.defaultPdfOpenBehavior.key
+            prefs[Keys.READER_PDF_MODE] = reader.pdfReadingMode.key
+            prefs[Keys.READER_PDF_ZOOM_PRESET] = reader.pdfZoomPreset.key
+            prefs[Keys.READER_PDF_NIGHT_MODE] = reader.pdfNightMode
+            prefs[Keys.READER_PDF_LANDSCAPE] = reader.pdfLandscapeReading
+            prefs[Keys.READER_DOCX_PAPER_THEME] = reader.docxPaperTheme.key
+            prefs[Keys.READER_DOCX_PAGINATED] = reader.docxPaginatedMode
+            prefs[Keys.READER_PPTX_NOTES] = reader.pptxShowSpeakerNotes
+            prefs[Keys.READER_PROFESSOR_BG_PLAYBACK] = reader.professorBackgroundPlaybackEnabled
+        }
     }
 }
 

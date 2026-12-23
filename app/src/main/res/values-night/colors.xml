@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Phase 8 Widget Palette (Dark) -->
+    <color name="widget_surface">#FF0F172A</color>
+    <color name="widget_surface_border">#FF334155</color>
+    <color name="widget_surface_variant">#FF1E293B</color>
+    <color name="widget_chip_bg">#FF1E293B</color>
+    <color name="widget_primary">#FF60A5FA</color>
+    <color name="widget_on_primary">#FF0B1120</color>
+    <color name="widget_text_primary">#FFF8FAFC</color>
+    <color name="widget_text_secondary">#FFCBD5E1</color>
+    <color name="widget_accent_success">#FF34D399</color>
+    <color name="widget_accent_warning">#FFFBBF24</color>
+    <color name="widget_progress_track">#FF1E3A5F</color>
+</resources>

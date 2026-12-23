@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -38,7 +37,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -911,7 +909,10 @@ fun KnowledgeBasePane(
                             (selectedSummaryFilter == "ALL" || selectedSummaryFilter == "UNITS")
                         ) {
                             item { SectionHeader(Icons.AutoMirrored.Rounded.MenuBook, "${strings.unitsAndChapters} (${knowledgeBase.units.size})") }
-                            items(knowledgeBase.units) { unit ->
+                            itemsIndexed(
+                                items = knowledgeBase.units,
+                                key = { idx, unit -> "kb_unit_${idx}_${unit.fileName}_${unit.pageNumber}_${unit.unitTitle.hashCode()}" }
+                            ) { _, unit ->
                                 val anchor = remember(unit, pdfFiles) {
                                     if (unit.fileName.isBlank()) null
                                     else PdfSourceNavigator.resolveAnchorAgainstMaterial(
@@ -988,7 +989,10 @@ fun KnowledgeBasePane(
                             (selectedSummaryFilter == "ALL" || selectedSummaryFilter == "CONCEPTS")
                         ) {
                             item { SectionHeader(Icons.Rounded.Bookmark, "${strings.keyConcepts} (${knowledgeBase.concepts.size})") }
-                            items(knowledgeBase.concepts) { concept ->
+                            itemsIndexed(
+                                items = knowledgeBase.concepts,
+                                key = { idx, concept -> "kb_concept_${idx}_${concept.fileName}_${concept.pageNumber}_${concept.term.hashCode()}" }
+                            ) { _, concept ->
                                 val anchor = remember(concept, pdfFiles) {
                                     if (concept.fileName.isBlank()) null
                                     else PdfSourceNavigator.resolveAnchorAgainstMaterial(
@@ -1047,7 +1051,10 @@ fun KnowledgeBasePane(
                             (selectedSummaryFilter == "ALL" || selectedSummaryFilter == "CONFLICTS")
                         ) {
                             item { SectionHeader(Icons.Rounded.WarningAmber, "${strings.duplicatesAndConflicts} (${knowledgeBase.conflictsAndDuplicates.size})") }
-                            items(knowledgeBase.conflictsAndDuplicates) { item ->
+                            itemsIndexed(
+                                items = knowledgeBase.conflictsAndDuplicates,
+                                key = { idx, item -> "kb_conflict_${idx}_${item.kind}_${item.topic.hashCode()}" }
+                            ) { _, item ->
                                 val isConflict = item.kind.equals("CONFLICT", ignoreCase = true)
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
@@ -1080,7 +1087,10 @@ fun KnowledgeBasePane(
                             (selectedSummaryFilter == "ALL" || selectedSummaryFilter == "GLOSSARY")
                         ) {
                             item { SectionHeader(Icons.Rounded.Translate, "${strings.scientificGlossary} (${knowledgeBase.glossary.size})") }
-                            items(knowledgeBase.glossary) { term ->
+                            itemsIndexed(
+                                items = knowledgeBase.glossary,
+                                key = { idx, term -> "kb_gloss_${idx}_${term.fileName}_${term.pageNumber}_${term.termEnglish.hashCode()}" }
+                            ) { _, term ->
                                 val anchor = remember(term, pdfFiles) {
                                     if (term.fileName.isBlank()) null
                                     else PdfSourceNavigator.resolveAnchorAgainstMaterial(
@@ -1411,7 +1421,10 @@ private fun CrossFileConnectedIdeasSection(
                     else "Auto-Linked Shared Topics Across Files (${autoCrossFileLinks.size})"
                 )
             }
-            items(autoCrossFileLinks) { link ->
+            itemsIndexed(
+                items = autoCrossFileLinks,
+                key = { idx, link -> "kb_crosslink_${idx}_${link.conceptTitle.hashCode()}" }
+            ) { _, link ->
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     border = studioHairlineBorder(),

@@ -6,7 +6,6 @@ import com.example.data.ai.DocumentIntelligenceModelConfig
 import com.example.data.ai.GeminiModelOption
 import com.example.data.ai.MaxTokensTruncatedException
 import com.example.data.ai.StudyAiService
-import com.example.data.local.DocumentBlockEntity
 import com.example.data.local.DocumentCoverageEntity
 import com.example.data.local.DocumentIntelligenceDao
 import com.example.data.local.DocumentProcessingJobEntity

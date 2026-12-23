@@ -7,4 +7,17 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+
+    <!-- Phase 8 Widget Palette (Light) -->
+    <color name="widget_surface">#FFF8FAFC</color>
+    <color name="widget_surface_border">#FFCBD5E1</color>
+    <color name="widget_surface_variant">#FFEFF6FF</color>
+    <color name="widget_chip_bg">#FFE2E8F0</color>
+    <color name="widget_primary">#FF1D4ED8</color>
+    <color name="widget_on_primary">#FFFFFFFF</color>
+    <color name="widget_text_primary">#FF0F172A</color>
+    <color name="widget_text_secondary">#FF475569</color>
+    <color name="widget_accent_success">#FF047857</color>
+    <color name="widget_accent_warning">#FFB45309</color>
+    <color name="widget_progress_track">#FFDBEAFE</color>
 </resources>

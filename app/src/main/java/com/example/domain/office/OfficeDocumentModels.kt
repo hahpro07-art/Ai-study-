@@ -113,7 +113,9 @@ data class PptxParagraph(
     val indentLevel: Int = 0
 )
 
-enum class PptxShapeKind { RECT, ROUND_RECT, ELLIPSE, LINE, OTHER }
+enum class PptxShapeKind {
+    RECT, ROUND_RECT, ELLIPSE, LINE, TRIANGLE, DIAMOND, RIGHT_ARROW, LEFT_ARROW, UP_ARROW, DOWN_ARROW, OTHER
+}
 
 data class PptxRectNorm(
     val x: Float,
@@ -141,7 +143,9 @@ sealed interface PptxSlideElement {
         val strokeWidthPt: Float = 0f,
         val paragraphs: List<PptxParagraph> = emptyList(),
         val verticalCenter: Boolean = false,
-        val rotationDeg: Float = 0f
+        val rotationDeg: Float = 0f,
+        val hasHeadArrow: Boolean = false,
+        val hasTailArrow: Boolean = false
     ) : PptxSlideElement
 
     data class Image(
@@ -155,6 +159,15 @@ sealed interface PptxSlideElement {
         val rows: List<List<PptxTableCell>>,
         val columnWeights: List<Float> = emptyList()
     ) : PptxSlideElement
+
+    data class Chart(
+        override val bounds: PptxRectNorm,
+        val title: String = "",
+        val chartKind: String = "BAR", // BAR, LINE, PIE
+        val categories: List<String> = emptyList(),
+        val values: List<Float> = emptyList(),
+        val seriesName: String = ""
+    ) : PptxSlideElement
 }
 
 data class PptxSlide(
@@ -162,7 +175,14 @@ data class PptxSlide(
     val background: PptxBackground = PptxBackground(),
     val elements: List<PptxSlideElement> = emptyList(),
     val speakerNotes: String = ""
-)
+) {
+    val inferredTitle: String
+        get() = elements.filterIsInstance<PptxSlideElement.Shape>()
+            .sortedBy { it.bounds.y }
+            .firstNotNullOfOrNull { shape ->
+                shape.paragraphs.firstOrNull()?.runs?.joinToString("") { it.text }?.trim()?.takeIf { it.isNotBlank() }
+            }.orEmpty()
+}
 
 data class PptxPresentation(
     val slideWidthEmu: Long = 12_192_000L, // Standard 16:9 default (13.333 in)
@@ -188,7 +208,8 @@ data class DocxRun(
     val strike: Boolean = false,
     val fontSizeSp: Float? = null,
     val colorArgb: Int? = null,
-    val highlightArgb: Int? = null
+    val highlightArgb: Int? = null,
+    val hyperlinkUrl: String? = null
 )
 
 sealed interface DocxBlock {
@@ -211,6 +232,10 @@ sealed interface DocxBlock {
     data class Table(
         val rows: List<List<DocxTableCell>>
     ) : DocxBlock
+
+    data class PageBreak(
+        val pageIndexAfter: Int
+    ) : DocxBlock
 }
 
 data class DocxTableCell(
@@ -220,10 +245,46 @@ data class DocxTableCell(
     val isHeader: Boolean = false
 )
 
+data class DocxOutlineItem(
+    val title: String,
+    val headingLevel: Int,
+    val blockIndex: Int
+)
+
 data class DocxDocument(
     val blocks: List<DocxBlock> = emptyList(),
-    val warningMessage: String? = null
-)
+    val warningMessage: String? = null,
+    val headers: List<String> = emptyList(),
+    val footers: List<String> = emptyList()
+) {
+    val outline: List<DocxOutlineItem>
+        get() = blocks.mapIndexedNotNull { idx, block ->
+            if (block is DocxBlock.Paragraph && block.headingLevel in 1..4) {
+                val txt = block.runs.joinToString("") { it.text }.trim()
+                if (txt.isNotBlank()) DocxOutlineItem(txt, block.headingLevel, idx) else null
+            } else null
+        }
+
+    fun plainTextSummary(maxChars: Int = 12_000): String = buildString {
+        for (block in blocks) {
+            if (length >= maxChars) break
+            when (block) {
+                is DocxBlock.Paragraph -> {
+                    val t = block.runs.joinToString("") { it.text }.trim()
+                    if (t.isNotBlank()) appendLine(t)
+                }
+                is DocxBlock.Table -> {
+                    block.rows.forEach { row ->
+                        appendLine(row.joinToString(" | ") { cell ->
+                            cell.paragraphs.joinToString(" ") { p -> p.runs.joinToString("") { it.text } }.trim()
+                        })
+                    }
+                }
+                is DocxBlock.Image, is DocxBlock.PageBreak -> Unit
+            }
+        }
+    }.take(maxChars)
+}
 
 // ---------- Excel (XLSX) Models ----------
 

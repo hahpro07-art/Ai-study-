@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -49,10 +48,8 @@ import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.local.PdfFileEntity
 import com.example.data.remote.StudySubject
-import com.example.ui.components.ScholarBadgeTone
 import com.example.ui.components.ScholarGroupedContainer
 import com.example.ui.components.ScholarSectionHeader
-import com.example.ui.components.ScholarStatusBadge
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSizes

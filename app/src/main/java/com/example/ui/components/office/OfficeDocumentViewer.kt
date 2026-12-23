@@ -66,6 +66,7 @@ fun OfficeDocumentViewer(
     currentPageNumber: Int,
     isAr: Boolean,
     onSelectPage: (Int) -> Unit,
+    initialDocxPaperTheme: com.example.domain.ecosystem.DocxPaperTheme = com.example.domain.ecosystem.DocxPaperTheme.AUTO,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -266,6 +267,7 @@ fun OfficeDocumentViewer(
                 DocxStyledDocumentViewer(
                     document = state.document,
                     isAr = isAr,
+                    initialPaperTheme = initialDocxPaperTheme,
                     modifier = Modifier.weight(1f)
                 )
             }

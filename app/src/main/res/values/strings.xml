@@ -1,5 +1,30 @@
 <resources>
     <string name="app_name">AI Study Companion</string>
+
+    <!-- Phase 8 Widgets -->
+    <string name="widget_dashboard_label">Continue Learning</string>
+    <string name="widget_dashboard_desc">Resume your last opened document, subject, and reading page.</string>
+    <string name="widget_revision_label">Daily Revision</string>
+    <string name="widget_revision_desc">SM-2 flashcards due, overdue, and daily revision progress.</string>
+    <string name="widget_quick_actions_label">Quick Study Actions</string>
+    <string name="widget_quick_actions_desc">Jump straight to AI Solver, Materials, AI Professor, Exam, or Flashcards.</string>
+    <string name="widget_progress_label">Study Progress</string>
+    <string name="widget_progress_desc">Weekly study sessions, exam performance, mastery, and weak topics.</string>
+    <string name="widget_minimal_label">Quick Resume</string>
+    <string name="widget_minimal_desc">Compact one-tap resume for your last studied material.</string>
+    <string name="widget_action_continue">Continue</string>
+    <string name="widget_action_resume">Resume</string>
+    <string name="widget_action_start_review">Start Review</string>
+
+    <!-- Phase 8 App Shortcuts -->
+    <string name="shortcut_solver_short">AI Solver</string>
+    <string name="shortcut_solver_long">Open AI Homework Solver</string>
+    <string name="shortcut_materials_short">My Materials</string>
+    <string name="shortcut_materials_long">Browse Study Materials</string>
+    <string name="shortcut_tools_short">Study Tools</string>
+    <string name="shortcut_tools_long">Open Study Tools Hub</string>
+
+    <!-- Phase 8 Quick Settings Tiles -->
+    <string name="tile_study_session_label">Study Session</string>
+    <string name="tile_quick_solver_label">AI Solver</string>
 </resources>
-
-

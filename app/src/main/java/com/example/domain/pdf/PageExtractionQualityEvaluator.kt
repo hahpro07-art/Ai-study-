@@ -1,6 +1,5 @@
 package com.example.domain.pdf
 
-import com.example.domain.intelligence.DocumentStructureExtractor
 
 enum class PageOcrDecision {
     CLEAN_NATIVE,

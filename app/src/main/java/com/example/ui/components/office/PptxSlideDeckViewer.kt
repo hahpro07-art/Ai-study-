@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,12 +34,19 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.SpeakerNotes
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -367,6 +373,81 @@ internal fun PptxSlideDeckViewer(
                         }
                     }
                 }
+
+                // Fullscreen presentation mode trigger
+                var showPresentationMode by remember { mutableStateOf(false) }
+                IconButton(
+                    onClick = { showPresentationMode = true },
+                    modifier = Modifier.testTag("pptx_fullscreen_present_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Fullscreen,
+                        contentDescription = if (isAr) "وضع العرض الكامل" else "Presentation mode"
+                    )
+                }
+
+                if (showPresentationMode) {
+                    Dialog(
+                        onDismissRequest = { showPresentationMode = false },
+                        properties = DialogProperties(usePlatformDefaultWidth = false)
+                    ) {
+                        val pagerState = rememberPagerState(
+                            initialPage = (safeCurrent - 1).coerceIn(0, (slides.size - 1).coerceAtLeast(0))
+                        ) { slides.size }
+                        LaunchedEffect(pagerState.currentPage) {
+                            onSelectPage(pagerState.currentPage + 1)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xFF0B0F17))
+                        ) {
+                            HorizontalPager(
+                                state = pagerState,
+                                modifier = Modifier.fillMaxSize()
+                            ) { idx ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(16.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    PptxSlideCanvasCard(
+                                        slide = slides[idx],
+                                        aspectRatio = presentation.aspectRatio,
+                                        isSelected = false,
+                                        isAr = isAr
+                                    )
+                                }
+                            }
+                            LinearProgressIndicator(
+                                progress = { (pagerState.currentPage + 1f) / slides.size.coerceAtLeast(1) },
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(ScholarRadius.pill),
+                                color = Color.Black.copy(alpha = 0.65f),
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(16.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "${pagerState.currentPage + 1} / ${slides.size}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(start = 14.dp, end = 4.dp)
+                                    )
+                                    IconButton(onClick = { showPresentationMode = false }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = if (isAr) "إغلاق العرض" else "Exit presentation", tint = Color.White)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -376,7 +457,8 @@ internal fun PptxSlideDeckViewer(
 private fun PptxSlideCanvasCard(
     slide: PptxSlide,
     aspectRatio: Float,
-    isSelected: Boolean
+    isSelected: Boolean,
+    isAr: Boolean = false
 ) {
     val bgBrush = remember(slide.background) {
         val start = Color(slide.background.solidColor)
@@ -463,6 +545,18 @@ private fun PptxSlideCanvasCard(
                         fontScaleFactor = fontScaleFactor
                     )
                 }
+
+                is PptxSlideElement.Chart -> {
+                    PptxChartPreviewView(
+                        element = element,
+                        x = ex,
+                        y = ey,
+                        w = ew,
+                        h = eh,
+                        fontScaleFactor = fontScaleFactor,
+                        isAr = isAr
+                    )
+                }
             }
         }
     }
@@ -477,6 +571,41 @@ private fun PptxShapeView(
     h: Dp,
     fontScaleFactor: Float
 ) {
+    val isVectorShape = element.kind == PptxShapeKind.LINE ||
+        element.kind == PptxShapeKind.TRIANGLE ||
+        element.kind == PptxShapeKind.DIAMOND ||
+        element.kind == PptxShapeKind.RIGHT_ARROW ||
+        element.kind == PptxShapeKind.LEFT_ARROW ||
+        element.kind == PptxShapeKind.UP_ARROW ||
+        element.kind == PptxShapeKind.DOWN_ARROW
+
+    if (isVectorShape) {
+        val density = LocalDensity.current
+        val strokePx = with(density) { (element.strokeWidthPt * fontScaleFactor).coerceAtLeast(0.7f).dp.toPx() }
+        Box(
+            modifier = Modifier
+                .offset(x = x, y = y)
+                .size(width = w, height = h)
+                .rotate(element.rotationDeg),
+            contentAlignment = if (element.verticalCenter) Alignment.Center else Alignment.TopStart
+        ) {
+            PptxVectorShapeBackdrop(element = element, strokeWidthPx = strokePx)
+            if (element.paragraphs.isNotEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = (6f * fontScaleFactor).dp, vertical = (2f * fontScaleFactor).dp),
+                    verticalArrangement = Arrangement.spacedBy((2.5f * fontScaleFactor).dp)
+                ) {
+                    for (para in element.paragraphs) {
+                        PptxParagraphView(para = para, fontScaleFactor = fontScaleFactor)
+                    }
+                }
+            }
+        }
+        return
+    }
+
     val shape: Shape = when (element.kind) {
         PptxShapeKind.ROUND_RECT -> RoundedCornerShape((8f * fontScaleFactor).dp)
         PptxShapeKind.ELLIPSE -> CircleShape

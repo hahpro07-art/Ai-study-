@@ -1,7 +1,6 @@
 package com.example.domain.text
 
 import com.example.core.AppLanguage
-import com.example.domain.tutor.SmartboardValidator
 
 /**
  * Intelligent Educational Writing & Bilingual RTL/LTR Formatter (Section 11).

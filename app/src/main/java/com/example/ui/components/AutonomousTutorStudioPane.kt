@@ -12,7 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -66,7 +65,6 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -88,7 +86,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -248,6 +245,59 @@ fun AutonomousTutorStudioPane(
     val isListening by speechController.isListening.collectAsStateWithLifecycle()
     val partialSpeech by speechController.partialTranscript.collectAsStateWithLifecycle()
     val speechError by speechController.errorMessage.collectAsStateWithLifecycle()
+
+    // Phase 8: Synchronize AI Professor audio/lesson state with MediaSession notification controls
+    DisposableEffect(audioEngine) {
+        com.example.domain.voice.ProfessorPlaybackStateBus.setCommandHandler { cmd ->
+            when (cmd) {
+                com.example.domain.voice.ProfessorMediaCommand.PAUSE -> audioEngine.pause()
+                com.example.domain.voice.ProfessorMediaCommand.RESUME -> audioEngine.resume()
+                com.example.domain.voice.ProfessorMediaCommand.STOP -> {
+                    audioEngine.stop()
+                    com.example.domain.voice.ProfessorPlaybackStateBus.clear()
+                    com.example.domain.voice.ProfessorMediaPlaybackService.stopService(context)
+                }
+            }
+        }
+        onDispose {
+            com.example.domain.voice.ProfessorPlaybackStateBus.setCommandHandler(null)
+            com.example.domain.voice.ProfessorPlaybackStateBus.clear()
+            com.example.domain.voice.ProfessorMediaPlaybackService.stopService(context)
+        }
+    }
+
+    LaunchedEffect(playbackState, activeSegmentIndex, state.activeTopic, state.segments.size, language) {
+        val isActive = playbackState == AudioPlaybackState.PLAYING ||
+            playbackState == AudioPlaybackState.PAUSED ||
+            playbackState == AudioPlaybackState.LOADING
+        if (isActive) {
+            val lessonTitle = state.activeTopic?.topicTitle.orEmpty()
+                .ifBlank { if (isAr) "درس الأستاذ الذكي" else "AI Professor Lesson" }
+            val sessionTitle = state.activeTopic?.chapterTitle.orEmpty()
+                .ifBlank { if (isAr) "AI Study Companion" else "AI Study Companion" }
+            com.example.domain.voice.ProfessorPlaybackStateBus.updateState(
+                com.example.domain.voice.ProfessorMediaPlaybackSnapshot(
+                    isSessionActive = true,
+                    isPlaying = playbackState == AudioPlaybackState.PLAYING,
+                    isPaused = playbackState == AudioPlaybackState.PAUSED,
+                    isLoading = playbackState == AudioPlaybackState.LOADING,
+                    subjectId = state.activeTopic?.subjectId.orEmpty(),
+                    sessionTitle = sessionTitle,
+                    lessonTitle = lessonTitle,
+                    segmentIndex = activeSegmentIndex.coerceAtLeast(0),
+                    totalSegments = state.segments.size
+                )
+            )
+            com.example.domain.voice.ProfessorMediaPlaybackService.syncWithPlaybackState(
+                context = context,
+                enabled = true,
+                language = language
+            )
+        } else {
+            com.example.domain.voice.ProfessorPlaybackStateBus.clear()
+            com.example.domain.voice.ProfessorMediaPlaybackService.stopService(context)
+        }
+    }
 
     // High-frequency 20Hz audio telemetry flows stay uncollected at pane root to eliminate full-screen recomposition
     val liveAudioFlows = remember(audioEngine, speechController) {

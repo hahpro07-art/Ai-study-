@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -72,6 +73,7 @@ import com.example.ui.components.settings.SettingsAppearanceAndLanguageCard
 import com.example.ui.components.settings.SettingsCategory
 import com.example.ui.components.settings.SettingsCategoryRailRow
 import com.example.ui.components.settings.SettingsDataAndBackupContent
+import com.example.ui.components.settings.SettingsEcosystemAndReaderContent
 import com.example.ui.components.settings.SettingsUpdatesAndAboutContent
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSizes
@@ -118,6 +120,13 @@ fun SettingsScreen(
     totalActiveDocsCount: Int = 0,
     trashedDocsCount: Int = 0,
     totalStorageBytes: Long = 0L,
+    notificationPrefs: com.example.domain.ecosystem.NotificationPreferences =
+        com.example.domain.ecosystem.NotificationPreferences(),
+    readerPrefs: com.example.domain.ecosystem.ReaderPreferences =
+        com.example.domain.ecosystem.ReaderPreferences(),
+    onUpdateNotificationPrefs: (com.example.domain.ecosystem.NotificationPreferences) -> Unit = {},
+    onUpdateReaderPrefs: (com.example.domain.ecosystem.ReaderPreferences) -> Unit = {},
+    onRequestNotificationPermission: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -196,6 +205,15 @@ fun SettingsScreen(
                         )
 
                         SettingsCategoryRailRow(
+                            icon = Icons.Rounded.NotificationsActive,
+                            title = if (isAr) "الإشعارات والقارئ والأدوات" else "Notifications & Reader",
+                            valueSummary = if (isAr) "التنبيهات، PDF، الودجات والبلاطات" else "Alerts, PDF/Office, Widgets",
+                            selected = selectedTabletCategory == SettingsCategory.ECOSYSTEM_AND_READER,
+                            onClick = { selectedTabletCategory = SettingsCategory.ECOSYSTEM_AND_READER },
+                            testTag = "settings_nav_ecosystem_reader"
+                        )
+
+                        SettingsCategoryRailRow(
                             icon = Icons.Rounded.AutoAwesome,
                             title = if (isAr) "الذكاء والقلم" else "AI Engine & Stylus",
                             valueSummary = selectedModel.shortLabel,
@@ -268,6 +286,14 @@ fun SettingsScreen(
                                 onToggleLanguage = onToggleLanguage,
                                 onToggleKeepScreenOn = onToggleKeepScreenOn
                             )
+                            SettingsCategory.ECOSYSTEM_AND_READER -> SettingsEcosystemAndReaderContent(
+                                language = language,
+                                notificationPrefs = notificationPrefs,
+                                readerPrefs = readerPrefs,
+                                onUpdateNotificationPrefs = onUpdateNotificationPrefs,
+                                onUpdateReaderPrefs = onUpdateReaderPrefs,
+                                onRequestNotificationPermission = onRequestNotificationPermission
+                            )
                             SettingsCategory.AI_AND_TOOLS -> SettingsAiAndStudyToolsContent(
                                 strings = strings,
                                 language = language,
@@ -316,6 +342,7 @@ fun SettingsScreen(
         } else if (activePhoneSubpage != null) {
             val currentPage = activePhoneSubpage!!
             val subpageTitle = when (currentPage) {
+                SettingsCategory.ECOSYSTEM_AND_READER -> if (isAr) "الإشعارات والقارئ والأدوات" else "Notifications & Reader"
                 SettingsCategory.AI_AND_TOOLS -> if (isAr) "الذكاء الاصطناعي والقلم" else "AI Engine & Stylus"
                 SettingsCategory.DATA_AND_BACKUP -> if (isAr) "البيانات والنسخ الاحتياطي" else "Data & Cloud Backup"
                 SettingsCategory.UPDATES_AND_ABOUT -> if (isAr) "التحديثات وحول التطبيق" else "Updates & About"
@@ -373,6 +400,14 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(ScholarSpacing.md)
                 ) {
                     when (currentPage) {
+                        SettingsCategory.ECOSYSTEM_AND_READER -> SettingsEcosystemAndReaderContent(
+                            language = language,
+                            notificationPrefs = notificationPrefs,
+                            readerPrefs = readerPrefs,
+                            onUpdateNotificationPrefs = onUpdateNotificationPrefs,
+                            onUpdateReaderPrefs = onUpdateReaderPrefs,
+                            onRequestNotificationPermission = onRequestNotificationPermission
+                        )
                         SettingsCategory.AI_AND_TOOLS -> SettingsAiAndStudyToolsContent(
                             strings = strings,
                             language = language,
@@ -556,6 +591,19 @@ fun SettingsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     ScholarSectionHeader(
                         title = if (isAr) "الأدوات والبيانات والتحديثات" else "Tools, Data & System"
+                    )
+
+                    SettingsCategoryRailRow(
+                        icon = Icons.Rounded.NotificationsActive,
+                        title = if (isAr) "الإشعارات والقارئ والأدوات" else "Notifications, Reader & Widgets",
+                        valueSummary = if (isAr) {
+                            "التنبيهات وساعات الهدوء وإعدادات PDF/Word والودجات"
+                        } else {
+                            "Reminders, quiet hours, PDF/Word defaults & widgets"
+                        },
+                        selected = false,
+                        onClick = { activePhoneSubpage = SettingsCategory.ECOSYSTEM_AND_READER },
+                        testTag = "settings_category_ecosystem_reader"
                     )
 
                     SettingsCategoryRailRow(

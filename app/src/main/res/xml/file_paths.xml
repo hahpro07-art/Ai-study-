@@ -12,6 +12,9 @@
     <files-path
         name="internal_apk_updates"
         path="apk_updates/" />
+    <cache-path
+        name="incoming_docs"
+        path="incoming_docs/" />
     <external-cache-path
         name="external_apk_updates"
         path="apk_updates/" />

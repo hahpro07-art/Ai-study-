@@ -180,6 +180,9 @@ interface StudyLocalDao {
     @Query("SELECT * FROM pdf_reading_positions WHERE subjectId = :subjectId ORDER BY lastOpenedAtMillis DESC")
     suspend fun getPdfReadingPositionsForSubject(subjectId: String): List<PdfReadingPositionEntity>
 
+    @Query("SELECT * FROM pdf_reading_positions ORDER BY lastOpenedAtMillis DESC LIMIT :limit")
+    suspend fun getRecentReadingPositions(limit: Int = 10): List<PdfReadingPositionEntity>
+
     @Upsert
     suspend fun upsertPdfReadingPosition(position: PdfReadingPositionEntity)
 
