@@ -54,6 +54,7 @@ import com.example.domain.assistant.StructuredQaItem
 import com.example.domain.rag.PdfSourceAnchor
 import com.example.ui.components.AiActionableErrorCard
 import com.example.ui.components.AiTutorPane
+import com.example.ui.components.AutoHidingOfflineIndicator
 import com.example.ui.components.isInfoBannerMessage
 import com.example.ui.components.BatchedInteractiveExamDialog
 import com.example.ui.components.DocumentPipelineStatusStrip
@@ -804,46 +805,23 @@ fun SubjectWorkspaceScreen(
                 }
             )
         }
-        // Floating compact warning/error/offline pills overlay (zero layout shift!)
+        // Auto-hiding offline indicator pinned cleanly to the top-end corner edge
+        AutoHidingOfflineIndicator(
+            isOnline = data.isOnline,
+            message = strings.offlineBanner,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 6.dp, end = 8.dp)
+        )
+
+        // Floating compact warning/error pills overlay (zero layout shift!)
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 8.dp, start = 16.dp, end = 16.dp),
+                .padding(top = 8.dp, start = 16.dp, end = 48.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            AnimatedVisibility(
-                visible = !data.isOnline,
-                enter = fadeIn() + slideInVertically { -it / 2 },
-                exit = fadeOut() + slideOutVertically { -it / 2 }
-            ) {
-                Surface(
-                    color = MaterialTheme.scholarColors.warningContainer.copy(alpha = 0.95f),
-                    shape = RoundedCornerShape(ScholarRadius.pill),
-                    shadowElevation = 4.dp,
-                    border = BorderStroke(0.75.dp, MaterialTheme.scholarColors.warning.copy(alpha = 0.35f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.CloudOff,
-                            contentDescription = null,
-                            tint = MaterialTheme.scholarColors.onWarningContainer,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            strings.offlineBanner,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.scholarColors.onWarningContainer,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-
             AnimatedVisibility(
                 visible = !workspace.statusBannerMessage.isNullOrBlank(),
                 enter = fadeIn() + slideInVertically { -it / 2 },

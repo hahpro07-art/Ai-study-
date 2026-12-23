@@ -86,9 +86,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.RecordVoiceOver
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.platform.LocalContext
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.ai.Explanation3DScene
@@ -96,6 +107,8 @@ import com.example.data.ai.FidelityLevel
 import com.example.data.ai.Layer3D
 import com.example.data.ai.ModalityRecommendation
 import com.example.data.ai.Node3D
+import com.example.ui.theme.ScholarRadius
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.roundToInt
@@ -118,6 +131,12 @@ class ThreeDInteractionController(
     var panOffset by mutableStateOf(Offset.Zero)
     var isPanMode by mutableStateOf(false)
     var crossSectionRatio by mutableFloatStateOf(scene.guidedSteps.firstOrNull()?.crossSectionTarget ?: 0f)
+    var explodeRatio by mutableFloatStateOf(0f)
+    var xrayMode by mutableStateOf(false)
+    var autoOrbit by mutableStateOf(false)
+    var useWebGlEngine by mutableStateOf(true)
+    var cameraCommandVersion by mutableIntStateOf(0)
+    var resetCommandVersion by mutableIntStateOf(0)
     var animateMotion by mutableStateOf(true)
     var showLabels by mutableStateOf(true)
     var visibleLayers by mutableStateOf(Layer3D.entries.toSet())
@@ -165,6 +184,7 @@ class ThreeDInteractionController(
             crossSectionRatio = crossSectionRatio.coerceAtLeast(0.45f)
         }
         zoom = zoom.coerceAtLeast(1.15f)
+        cameraCommandVersion++
     }
 
     fun toggleLayer(layer: Layer3D) {
@@ -185,7 +205,13 @@ class ThreeDInteractionController(
             if (step.focusNodeId.isNotBlank() && scene.nodes.any { it.id == step.focusNodeId }) {
                 selectedNodeId = step.focusNodeId
             }
+            cameraCommandVersion++
         }
+    }
+
+    fun adjustZoom(delta: Float) {
+        zoom = (zoom + delta).coerceIn(0.55f, 2.35f)
+        cameraCommandVersion++
     }
 
     fun resetView() {
@@ -194,8 +220,12 @@ class ThreeDInteractionController(
         zoom = 1.0f
         panOffset = Offset.Zero
         crossSectionRatio = 0f
+        explodeRatio = 0f
+        xrayMode = false
+        autoOrbit = false
         hiddenNodeIds = emptySet()
         visibleLayers = Layer3D.entries.toSet()
+        resetCommandVersion++
     }
 }
 
@@ -216,9 +246,11 @@ fun Explanation3DSceneCard(
     strings: StudyStrings,
     onJumpToCitation: (String, Int) -> Unit,
     language: AppLanguage = AppLanguage.AR,
+    onAskTutorAboutPart: ((prompt: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
+    val context = LocalContext.current
 
     // Pedagogical modality: default to 2D if AI recommended DIAGRAM_2D and provided strokes
     var prefer2DView by remember(scene) {
@@ -230,11 +262,57 @@ fun Explanation3DSceneCard(
 
     val controller = remember(scene) { ThreeDInteractionController(scene) }
 
+    // Offline Android TTS for 3D guided step voice narration
+    var ttsEngine by remember { mutableStateOf<TextToSpeech?>(null) }
+    var ttsReady by remember { mutableStateOf(false) }
+    var isNarratingStep by remember { mutableStateOf(false) }
+
+    DisposableEffect(context) {
+        var localTts: TextToSpeech? = null
+        localTts = TextToSpeech(context.applicationContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                ttsReady = true
+            }
+        }
+        localTts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) { isNarratingStep = false }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) { isNarratingStep = false }
+        })
+        ttsEngine = localTts
+        onDispose {
+            isNarratingStep = false
+            runCatching { localTts.stop() }
+            runCatching { localTts.shutdown() }
+            ttsEngine = null
+        }
+    }
+
+    fun stopStepNarration() {
+        runCatching { ttsEngine?.stop() }
+        isNarratingStep = false
+    }
+
+    fun toggleStepNarration(text: String) {
+        val tts = ttsEngine ?: return
+        if (isNarratingStep) {
+            stopStepNarration()
+            return
+        }
+        if (!ttsReady || text.isBlank()) return
+        runCatching {
+            tts.language = if (isAr) Locale.forLanguageTag("ar") else Locale.US
+            isNarratingStep = true
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "step3d_${controller.activeStepIdx}")
+        }.onFailure { isNarratingStep = false }
+    }
+
     val smoothYaw by animateFloatAsState(targetValue = controller.targetYaw, animationSpec = tween(420), label = "yaw3d")
     val smoothPitch by animateFloatAsState(targetValue = controller.targetPitch, animationSpec = tween(420), label = "pitch3d")
     val smoothCutaway by animateFloatAsState(targetValue = controller.crossSectionRatio, animationSpec = tween(360), label = "cutaway3d")
 
-    val animPhase = if (!prefer2DView && controller.animateMotion) {
+    val animPhase = if (!prefer2DView && !controller.useWebGlEngine && controller.animateMotion) {
         val infiniteTransition = rememberInfiniteTransition(label = "adaptive3dMotion")
         infiniteTransition.animateFloat(
             initialValue = 0f,
@@ -250,11 +328,15 @@ fun Explanation3DSceneCard(
     val selectedNode = scene.nodes.firstOrNull { it.id == controller.selectedNodeId } ?: scene.nodes.firstOrNull()
     val hasOuterShell = remember(scene) { scene.nodes.any { it.layer == Layer3D.OUTER_SHELL } }
 
-    // Sync initial step on new scene
+    // Sync initial step on new scene & stop narration when switching steps
     LaunchedEffect(scene) {
+        stopStepNarration()
         if (scene.guidedSteps.isNotEmpty()) {
             controller.applyGuidedStep(0)
         }
+    }
+    LaunchedEffect(controller.activeStepIdx) {
+        stopStepNarration()
     }
 
     Card(
@@ -354,6 +436,31 @@ fun Explanation3DSceneCard(
                             )
                         },
                         modifier = Modifier.testTag("toggle_2d_3d_modality_button")
+                    )
+                }
+
+                if (!prefer2DView) {
+                    FilterChip(
+                        selected = controller.useWebGlEngine,
+                        onClick = { controller.useWebGlEngine = !controller.useWebGlEngine },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Memory,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = if (controller.useWebGlEngine) {
+                                    if (isAr) "محرك WebGL 3D" else "WebGL 3D Engine"
+                                } else {
+                                    if (isAr) "رسم متجهي (Canvas)" else "Vector Canvas"
+                                },
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        modifier = Modifier.testTag("toggle_webgl_canvas_engine_chip")
                     )
                 }
             }
@@ -463,147 +570,170 @@ fun Explanation3DSceneCard(
                     val density = LocalDensity.current
                     val widthPx = with(density) { maxWidth.toPx() }
                     val heightPx = with(density) { maxHeight.toPx() }
-                    val cx = widthPx / 2f
-                    val cy = heightPx / 2f
-                    val baseScale = minOf(widthPx, heightPx) * 0.34f * controller.zoom
-                    val yawRad = smoothYaw * PI / 180.0
-                    val pitchRad = smoothPitch * PI / 180.0
 
-                    val activeNodes = remember(scene.nodes, controller.visibleLayers, controller.hiddenNodeIds) {
-                        scene.nodes.filter { it.layer in controller.visibleLayers && it.id !in controller.hiddenNodeIds }
-                    }
-
-                    val projectedNodes = activeNodes.map { node ->
-                        val (mx, my, mz) = resolveNodeMotionOffset(node, animPhase, controller.animateMotion)
-                        val (sx, sy, depth) = projectPoint3D(
-                            x = node.x + mx,
-                            y = node.y + my,
-                            z = node.z + mz,
-                            yawRad = yawRad,
-                            pitchRad = pitchRad,
-                            centerX = cx,
-                            centerY = cy,
-                            baseScale = baseScale,
-                            panOffset = controller.panOffset
+                    if (controller.useWebGlEngine) {
+                        WebGL3DViewport(
+                            scene = scene,
+                            controller = controller,
+                            onWebGlUnavailable = { controller.useWebGlEngine = false },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("webgl_3d_viewport")
                         )
-                        val cameraDist = 3.55f
-                        val persp = cameraDist / (cameraDist - depth).coerceAtLeast(0.85f)
-                        Projected3DNode(
-                            node = node,
-                            screenX = sx,
-                            screenY = sy,
-                            depth = depth,
-                            screenRadius = (node.radius * baseScale * persp).coerceIn(14f, 108f),
-                            perspectiveScale = persp
-                        )
-                    }.sortedBy { it.depth }
+                    } else {
+                        val cx = widthPx / 2f
+                        val cy = heightPx / 2f
+                        val baseScale = minOf(widthPx, heightPx) * 0.34f * controller.zoom
+                        val yawRad = smoothYaw * PI / 180.0
+                        val pitchRad = smoothPitch * PI / 180.0
 
-                    val latestProjectedNodes by rememberUpdatedState(projectedNodes)
-                    val projectedMap = projectedNodes.associateBy { it.node.id }
+                        val activeNodes = remember(scene.nodes, controller.visibleLayers, controller.hiddenNodeIds) {
+                            scene.nodes.filter { it.layer in controller.visibleLayers && it.id !in controller.hiddenNodeIds }
+                        }
 
-                    Canvas(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(controller) {
-                                detectTapGestures(
-                                    onTap = { tapOffset ->
-                                        val tappedId = findTappedNodeId(tapOffset, latestProjectedNodes)
-                                        if (tappedId != null) {
-                                            controller.selectNode(tappedId, focusCamera = false)
-                                        }
-                                    },
-                                    onDoubleTap = { tapOffset ->
-                                        val tappedId = findTappedNodeId(tapOffset, latestProjectedNodes)
-                                        if (tappedId != null) {
-                                            controller.selectNode(tappedId, focusCamera = true)
-                                        } else {
-                                            controller.resetView()
-                                        }
-                                    }
-                                )
+                        val projectedNodes = activeNodes.map { node ->
+                            val (mx, my, mz) = resolveNodeMotionOffset(node, animPhase, controller.animateMotion)
+                            val explodeFactor = controller.explodeRatio * when (node.layer) {
+                                Layer3D.OUTER_SHELL -> 0.55f
+                                Layer3D.PATHWAY_FIELD -> 0.35f
+                                Layer3D.INTERNAL -> 0.18f
+                                Layer3D.ANNOTATION -> 0.45f
                             }
-                            .pointerInput(controller) {
-                                detectTransformGestures { _, pan, zoomChange, _ ->
-                                    controller.onTransformGesture(pan, zoomChange)
-                                }
-                            }
-                    ) {
-                        draw3DReferenceGrid(yawRad, pitchRad, cx, cy, baseScale, controller.panOffset)
-
-                        // Ground-plane spatial drop shadows beneath 3D nodes for clear depth perception
-                        projectedNodes.forEach { proj ->
-                            drawNodeGroundShadow(
-                                proj = proj,
+                            val (sx, sy, depth) = projectPoint3D(
+                                x = node.x * (1f + explodeFactor) + mx,
+                                y = node.y * (1f + explodeFactor) + my,
+                                z = node.z * (1f + explodeFactor) + mz,
                                 yawRad = yawRad,
                                 pitchRad = pitchRad,
-                                cx = cx,
-                                cy = cy,
+                                centerX = cx,
+                                centerY = cy,
                                 baseScale = baseScale,
-                                panOffset = controller.panOffset,
-                                isFocused = proj.node.id == controller.selectedNodeId
+                                panOffset = controller.panOffset
                             )
-                        }
+                            val cameraDist = 3.55f
+                            val persp = cameraDist / (cameraDist - depth).coerceAtLeast(0.85f)
+                            Projected3DNode(
+                                node = node,
+                                screenX = sx,
+                                screenY = sy,
+                                depth = depth,
+                                screenRadius = (node.radius * baseScale * persp).coerceIn(14f, 108f),
+                                perspectiveScale = persp
+                            )
+                        }.sortedBy { it.depth }
 
-                        // Draw Connections (chemical bonds, vectors, flows)
-                        if (Layer3D.PATHWAY_FIELD in controller.visibleLayers) {
-                            scene.connections.forEach { conn ->
-                                val from = projectedMap[conn.fromId] ?: return@forEach
-                                val to = projectedMap[conn.toId] ?: return@forEach
-                                draw3DConnection(
-                                    conn = conn,
-                                    from = from,
-                                    to = to,
+                        val latestProjectedNodes by rememberUpdatedState(projectedNodes)
+                        val projectedMap = projectedNodes.associateBy { it.node.id }
+
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(controller) {
+                                    detectTapGestures(
+                                        onTap = { tapOffset ->
+                                            val tappedId = findTappedNodeId(tapOffset, latestProjectedNodes)
+                                            if (tappedId != null) {
+                                                controller.selectNode(tappedId, focusCamera = false)
+                                            }
+                                        },
+                                        onDoubleTap = { tapOffset ->
+                                            val tappedId = findTappedNodeId(tapOffset, latestProjectedNodes)
+                                            if (tappedId != null) {
+                                                controller.selectNode(tappedId, focusCamera = true)
+                                            } else {
+                                                controller.resetView()
+                                            }
+                                        }
+                                    )
+                                }
+                                .pointerInput(controller) {
+                                    detectTransformGestures { _, pan, zoomChange, _ ->
+                                        controller.onTransformGesture(pan, zoomChange)
+                                    }
+                                }
+                        ) {
+                            draw3DReferenceGrid(yawRad, pitchRad, cx, cy, baseScale, controller.panOffset)
+
+                            // Ground-plane spatial drop shadows beneath 3D nodes for clear depth perception
+                            projectedNodes.forEach { proj ->
+                                drawNodeGroundShadow(
+                                    proj = proj,
+                                    yawRad = yawRad,
+                                    pitchRad = pitchRad,
+                                    cx = cx,
+                                    cy = cy,
+                                    baseScale = baseScale,
+                                    panOffset = controller.panOffset,
+                                    isFocused = proj.node.id == controller.selectedNodeId
+                                )
+                            }
+
+                            // Draw Connections (chemical bonds, vectors, flows)
+                            if (Layer3D.PATHWAY_FIELD in controller.visibleLayers) {
+                                scene.connections.forEach { conn ->
+                                    val from = projectedMap[conn.fromId] ?: return@forEach
+                                    val to = projectedMap[conn.toId] ?: return@forEach
+                                    draw3DConnection(
+                                        conn = conn,
+                                        from = from,
+                                        to = to,
+                                        animPhase = animPhase,
+                                        animateMotion = controller.animateMotion,
+                                        isHighlighted = conn.fromId == controller.selectedNodeId || conn.toId == controller.selectedNodeId
+                                    )
+                                }
+                            }
+
+                            // Draw Depth-Sorted Volumetric Domain Shapes
+                            projectedNodes.forEach { proj ->
+                                val effectiveCutaway = if (controller.xrayMode && proj.node.layer == Layer3D.OUTER_SHELL) {
+                                    smoothCutaway.coerceAtLeast(0.55f)
+                                } else {
+                                    smoothCutaway
+                                }
+                                drawDomain3DNode(
+                                    proj = proj,
+                                    isFocused = proj.node.id == controller.selectedNodeId,
+                                    crossSectionRatio = effectiveCutaway,
                                     animPhase = animPhase,
                                     animateMotion = controller.animateMotion,
-                                    isHighlighted = conn.fromId == controller.selectedNodeId || conn.toId == controller.selectedNodeId
+                                    yawRad = yawRad
                                 )
                             }
                         }
 
-                        // Draw Depth-Sorted Volumetric Domain Shapes
-                        projectedNodes.forEach { proj ->
-                            drawDomain3DNode(
-                                proj = proj,
-                                isFocused = proj.node.id == controller.selectedNodeId,
-                                crossSectionRatio = smoothCutaway,
-                                animPhase = animPhase,
-                                animateMotion = controller.animateMotion,
-                                yawRad = yawRad
-                            )
-                        }
-                    }
-
-                    // Interactive Node Labels (clickable, toggleable)
-                    if (controller.showLabels) {
-                        projectedNodes.forEach { proj ->
-                            val isSelected = proj.node.id == controller.selectedNodeId
-                            Surface(
-                                color = if (isSelected) Color(0xFFFBBF24) else Color(0xCC0F172A),
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isSelected) Color.White else Color.White.copy(alpha = 0.25f)
-                                ),
-                                modifier = Modifier
-                                    .offset {
-                                        IntOffset(
-                                            x = (proj.screenX - 50f).roundToInt().coerceIn(4, (widthPx - 122f).roundToInt().coerceAtLeast(6)),
-                                            y = (proj.screenY + proj.screenRadius * 0.65f).roundToInt().coerceIn(4, (heightPx - 32f).roundToInt().coerceAtLeast(6))
-                                        )
-                                    }
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { controller.selectNode(proj.node.id) }
-                                    .testTag("node_3d_${proj.node.id}")
-                            ) {
-                                Text(
-                                    text = proj.node.label,
-                                    color = if (isSelected) Color(0xFF0F172A) else Color.White,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
+                        // Interactive Node Labels (clickable, toggleable)
+                        if (controller.showLabels) {
+                            projectedNodes.forEach { proj ->
+                                val isSelected = proj.node.id == controller.selectedNodeId
+                                Surface(
+                                    color = if (isSelected) Color(0xFFFBBF24) else Color(0xCC0F172A),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSelected) Color.White else Color.White.copy(alpha = 0.25f)
+                                    ),
+                                    modifier = Modifier
+                                        .offset {
+                                            IntOffset(
+                                                x = (proj.screenX - 50f).roundToInt().coerceIn(4, (widthPx - 122f).roundToInt().coerceAtLeast(6)),
+                                                y = (proj.screenY + proj.screenRadius * 0.65f).roundToInt().coerceIn(4, (heightPx - 32f).roundToInt().coerceAtLeast(6))
+                                            )
+                                        }
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { controller.selectNode(proj.node.id) }
+                                        .testTag("node_3d_${proj.node.id}")
+                                ) {
+                                    Text(
+                                        text = proj.node.label,
+                                        color = if (isSelected) Color(0xFF0F172A) else Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -611,7 +741,7 @@ fun Explanation3DSceneCard(
                     // Top-Left Mode Hint Pill
                     Surface(
                         color = Color(0xAA0F172A),
-                        shape = RoundedCornerShape(com.example.ui.theme.ScholarRadius.pill),
+                        shape = RoundedCornerShape(ScholarRadius.pill),
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(10.dp)
@@ -631,20 +761,22 @@ fun Explanation3DSceneCard(
                                 text = if (controller.isPanMode) {
                                     if (isAr) "وضع التحريك — اسحب لنقل المشهد" else "Pan Mode — Drag to move"
                                 } else {
-                                    if (isAr) "اسحب للتدوير • قرّب بإصبعين • انقر على أي جزء 3D" else "Drag to rotate • Pinch to zoom • Tap any 3D part"
+                                    if (isAr) "اسحب للتدوير • قرّب بإصبعين • انقر على أي جزء" else "Drag to rotate • Pinch to zoom • Tap any part"
                                 },
                                 color = Color.White,
-                                style = MaterialTheme.typography.labelSmall
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
-                    // Top-Right Camera Control Toolbar (Rotate/Pan, Motion, Zoom+, Zoom-, Reset)
+                    // Top-Right Camera Control Toolbar (Rotate/Pan, Auto-Orbit, Motion, Zoom+, Zoom-, Reset)
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(8.dp)
+                            .padding(6.dp)
                     ) {
                         Small3DIconButton(
                             icon = if (controller.isPanMode) Icons.Rounded.OpenWith else Icons.Rounded.Rotate90DegreesCcw,
@@ -652,6 +784,13 @@ fun Explanation3DSceneCard(
                             active = controller.isPanMode,
                             testTag = "toggle_pan_3d_button",
                             onClick = { controller.isPanMode = !controller.isPanMode }
+                        )
+                        Small3DIconButton(
+                            icon = Icons.Rounded.AutoMode,
+                            description = if (isAr) "تدوير تلقائي" else "Auto-Orbit",
+                            active = controller.autoOrbit,
+                            testTag = "toggle_auto_orbit_3d_button",
+                            onClick = { controller.autoOrbit = !controller.autoOrbit }
                         )
                         Small3DIconButton(
                             icon = if (controller.animateMotion) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
@@ -664,13 +803,13 @@ fun Explanation3DSceneCard(
                             icon = Icons.Rounded.ZoomIn,
                             description = if (isAr) "تكبير" else "Zoom In",
                             testTag = "zoom_in_3d_button",
-                            onClick = { controller.zoom = (controller.zoom + 0.18f).coerceAtMost(2.35f) }
+                            onClick = { controller.adjustZoom(0.18f) }
                         )
                         Small3DIconButton(
                             icon = Icons.Rounded.ZoomOut,
                             description = if (isAr) "تصغير" else "Zoom Out",
                             testTag = "zoom_out_3d_button",
-                            onClick = { controller.zoom = (controller.zoom - 0.18f).coerceAtLeast(0.55f) }
+                            onClick = { controller.adjustZoom(-0.18f) }
                         )
                         Small3DIconButton(
                             icon = Icons.Rounded.Refresh,
@@ -721,7 +860,38 @@ fun Explanation3DSceneCard(
                             )
                         }
 
-                        // Layer & Labels Visibility Filter Chips
+                        // Exploded View Slider (فك الطبقات)
+                        if (scene.nodes.size > 1) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    Icons.Rounded.OpenInFull,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (isAr) "فك الطبقات (Explode): ${(controller.explodeRatio * 100).roundToInt()}%"
+                                    else "Exploded View: ${(controller.explodeRatio * 100).roundToInt()}%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Slider(
+                                value = controller.explodeRatio,
+                                onValueChange = { controller.explodeRatio = it },
+                                valueRange = 0f..1f,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("explode_3d_slider")
+                            )
+                        }
+
+                        // Layer, X-Ray & Labels Visibility Filter Chips
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -734,6 +904,24 @@ fun Explanation3DSceneCard(
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
+                            )
+                            FilterChip(
+                                selected = controller.xrayMode,
+                                onClick = { controller.xrayMode = !controller.xrayMode },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GraphicEq,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = if (isAr) "أشعة سينية" else "X-Ray",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                modifier = Modifier.testTag("toggle_3d_xray_chip")
                             )
                             listOf(Layer3D.OUTER_SHELL, Layer3D.INTERNAL, Layer3D.PATHWAY_FIELD).forEach { layer ->
                                 val isShown = layer in controller.visibleLayers
@@ -832,10 +1020,38 @@ fun Explanation3DSceneCard(
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val speakText = buildString {
+                                            append(activeStep.stepTitle)
+                                            append(". ")
+                                            append(activeStep.narration)
+                                        }
+                                        toggleStepNarration(speakText)
+                                    },
+                                    enabled = ttsReady || isNarratingStep,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("narrate_3d_step_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isNarratingStep) Icons.Rounded.Stop else Icons.Rounded.RecordVoiceOver,
+                                        contentDescription = if (isAr) {
+                                            if (isNarratingStep) "إيقاف القراءة الصوتية" else "استمع لشرح الخطوة"
+                                        } else {
+                                            if (isNarratingStep) "Stop step narration" else "Listen to step"
+                                        }
+                                    )
+                                }
                                 OutlinedButton(
                                     onClick = { if (controller.activeStepIdx > 0) controller.applyGuidedStep(controller.activeStepIdx - 1) },
                                     enabled = controller.activeStepIdx > 0,
+                                    shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier
                                         .height(48.dp)
                                         .testTag("step_3d_prev")
@@ -849,6 +1065,7 @@ fun Explanation3DSceneCard(
                                         }
                                     },
                                     enabled = controller.activeStepIdx < scene.guidedSteps.lastIndex,
+                                    shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier
                                         .height(48.dp)
                                         .testTag("step_3d_next")
@@ -937,9 +1154,9 @@ fun Explanation3DSceneCard(
                                 color = MaterialTheme.colorScheme.secondary
                             )
                         }
-                        Row(
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             AssistChip(
                                 onClick = { controller.focusCameraOnNode(selectedNode) },
@@ -960,6 +1177,35 @@ fun Explanation3DSceneCard(
                                     onClick = { onJumpToCitation(selectedNode.fileName, selectedNode.pageNumber) },
                                     leadingIcon = { Icon(Icons.Rounded.Bookmark, contentDescription = null, modifier = Modifier.size(14.dp)) },
                                     label = { Text(strings.jumpToPage(selectedNode.fileName, selectedNode.pageNumber)) }
+                                )
+                            }
+                        }
+                        if (onAskTutorAboutPart != null) {
+                            FilledTonalButton(
+                                onClick = {
+                                    val prompt = if (isAr) {
+                                        "اشرح لي الجزء \"${selectedNode.label}\" من نموذج \"${scene.sceneTitle}\" بأسلوب مبسّط مع مثال عملي وربطه بالتركيب الداخلي: ${selectedNode.explanation.take(240)}"
+                                    } else {
+                                        "Explain the component \"${selectedNode.label}\" from the 3D model \"${scene.sceneTitle}\" clearly with a real-world analogy and functional role: ${selectedNode.explanation.take(240)}"
+                                    }
+                                    onAskTutorAboutPart(prompt)
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("ask_tutor_about_3d_part_button")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (isAr) "اسأل المدرس الذكي عن هذا الجزء" else "Ask Smart Tutor about this part",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }

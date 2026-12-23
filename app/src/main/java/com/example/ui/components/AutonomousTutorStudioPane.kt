@@ -103,6 +103,9 @@ import com.example.core.AppLanguage
 import com.example.data.ai.AutonomousTeachingState
 import com.example.data.ai.AutonomousTeachingStyle
 import com.example.data.ai.SpokenBoardSegment
+import com.example.ui.components.tutor.BloomTutorDepth
+import com.example.ui.components.tutor.TutorPedagogyControlStrip
+import com.example.ui.components.tutor.buildPedagogyPrompt
 import com.example.data.ai.TopicCoverageStatus
 import com.example.data.ai.TutorExpression
 import com.example.data.ai.TutorStageFocus
@@ -210,6 +213,9 @@ fun AutonomousTutorStudioPane(
         )
     }
     val speechController = remember(context) { StudentSpeechInputController(context) }
+
+    var selectedBloomDepth by rememberSaveable { mutableStateOf(BloomTutorDepth.UNDERSTAND) }
+    var socraticModeEnabled by rememberSaveable { mutableStateOf(false) }
 
     // Lifecycle-aware pause/resume so audio never breaks on screen switch or backgrounding
     DisposableEffect(lifecycleOwner, audioEngine, speechController) {
@@ -590,7 +596,21 @@ fun AutonomousTutorStudioPane(
                         }
                     } else {
                         Button(
-                            onClick = { onRequestNextTurn(null, false) },
+                            onClick = {
+                                if (socraticModeEnabled || selectedBloomDepth != BloomTutorDepth.UNDERSTAND) {
+                                    val base = if (isAr) {
+                                        if (state.segments.isEmpty()) "ابدأ شرح هذا الموضوع بأسلوب تفاعلي." else "واصل الشرح للخطوة التالية."
+                                    } else {
+                                        if (state.segments.isEmpty()) "Start teaching this topic interactively." else "Continue to the next step."
+                                    }
+                                    onRequestNextTurn(
+                                        buildPedagogyPrompt(base, selectedBloomDepth, socraticModeEnabled, language),
+                                        false
+                                    )
+                                } else {
+                                    onRequestNextTurn(null, false)
+                                }
+                            },
                             enabled = !state.isGeneratingTurn && !state.isBuildingSyllabus,
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
@@ -629,6 +649,21 @@ fun AutonomousTutorStudioPane(
                             Icon(Icons.Rounded.Replay, contentDescription = if (isAr) "إعادة بناء المنهج" else "Rebuild map", modifier = Modifier.size(18.dp))
                         }
                     }
+                }
+
+                // Adaptive Pedagogy Control Strip (Bloom's Taxonomy + Socratic Mode + Mastery Pulse Checks)
+                if (state.syllabusTopics.isNotEmpty()) {
+                    TutorPedagogyControlStrip(
+                        language = language,
+                        selectedDepth = selectedBloomDepth,
+                        socraticMode = socraticModeEnabled,
+                        enabled = !state.isGeneratingTurn && !state.isBuildingSyllabus,
+                        onSelectDepth = { selectedBloomDepth = it },
+                        onToggleSocratic = { socraticModeEnabled = !socraticModeEnabled },
+                        onTriggerPulseCheck = { prompt ->
+                            onRequestNextTurn(prompt, true)
+                        }
+                    )
                 }
 
                 // Live Autonomous Professor Lifecycle Status & Autopilot / Pause / Auto-Listen Controls

@@ -418,6 +418,7 @@ class AiNetworkingAndStreamingRecoveryTest {
 
     @Test
     fun scenario05_midStreamDisconnect_preservesValidPartialText() = runBlocking {
+        val chunksCollected = java.util.concurrent.CountDownLatch(2)
         handler = { ex, _ ->
             ex.responseHeaders.add("Content-Type", "text/event-stream; charset=UTF-8")
             ex.sendResponseHeaders(200, 0)
@@ -426,6 +427,9 @@ class AiNetworkingAndStreamingRecoveryTest {
                 out.flush()
                 out.write("data: {\"choices\":[{\"delta\":{\"content\":\"مهم جداً.\"}}]}\n\n".toByteArray(Charsets.UTF_8))
                 out.flush()
+                // Wait until the downstream collector drains both chunks across flowOn(Dispatchers.IO)
+                // before sending the in-stream error, avoiding channel close/abort racing with chunk 2.
+                chunksCollected.await(2, java.util.concurrent.TimeUnit.SECONDS)
                 // Provider emits an in-stream server error mid-generation!
                 out.write("data: {\"error\":{\"message\":\"Upstream stream reset\",\"code\":500}}\n\n".toByteArray(Charsets.UTF_8))
                 out.flush()
@@ -441,7 +445,10 @@ class AiNetworkingAndStreamingRecoveryTest {
                 modelCandidates = listOf("openrouter/free"),
                 inlineParts = emptyList(),
                 textPrompt = "Explain photosynthesis"
-            ) { _, _ -> }.collect { receivedChunks.add(it) }
+            ) { _, _ -> }.collect {
+                receivedChunks.add(it)
+                chunksCollected.countDown()
+            }
         } catch (e: AiStreamingInterruptedException) {
             caughtInterrupted = e
         }

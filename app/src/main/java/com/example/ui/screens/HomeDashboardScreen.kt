@@ -59,6 +59,7 @@ import com.example.domain.pdf.IngestionProgress
 import com.example.domain.rag.UnifiedKnowledgeSearchItem
 import com.example.domain.rag.UnifiedKnowledgeSearchResult
 import com.example.ui.components.AiActionableErrorCard
+import com.example.ui.components.AutoHidingOfflineIndicator
 import com.example.ui.components.IngestionProgressCard
 import com.example.ui.components.ScholarBadgeTone
 import com.example.ui.components.ScholarHairlineDivider
@@ -152,30 +153,6 @@ fun HomeDashboardScreen(
         }
 
         Column(modifier = Modifier.fillMaxSize()) {
-            AnimatedVisibility(visible = !isOnline) {
-                Surface(
-                    color = MaterialTheme.scholarColors.warningContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = ScholarSpacing.md, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
-                    ) {
-                        Icon(
-                            Icons.Rounded.CloudOff,
-                            contentDescription = null,
-                            tint = MaterialTheme.scholarColors.onWarningContainer,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = strings.offlineBanner,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.scholarColors.onWarningContainer
-                        )
-                    }
-                }
-            }
 
             if (!statusBanner.isNullOrBlank()) {
                 AiActionableErrorCard(
@@ -673,6 +650,15 @@ fun HomeDashboardScreen(
                 }
             }
         }
+
+        // Auto-hiding offline indicator pinned cleanly to the top-end edge (never covers content)
+        AutoHidingOfflineIndicator(
+            isOnline = isOnline,
+            message = strings.offlineBanner,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 6.dp, end = 10.dp)
+        )
     }
 
     subjectToDelete?.let { subj ->

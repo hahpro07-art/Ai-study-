@@ -376,7 +376,13 @@ fun StudyModesPane(
                                     scene = scene,
                                     strings = strings,
                                     language = language,
-                                    onJumpToCitation = onJumpToCitation
+                                    onJumpToCitation = onJumpToCitation,
+                                    onAskTutorAboutPart = { prompt ->
+                                        onSelectMode(StudyMode.WHITEBOARD)
+                                        if (autonomousTutorState.syllabusTopics.isNotEmpty()) {
+                                            onRequestNextAutonomousTurn(prompt, true)
+                                        }
+                                    }
                                 )
                             }
                         } else if (!isGenerating) {
