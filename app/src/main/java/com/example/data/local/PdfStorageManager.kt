@@ -36,7 +36,7 @@ class PdfStorageManager(private val context: Context) {
         val fileId = sanitizeFileId(existingFileId)
             ?: "doc_${UUID.randomUUID().toString().replace("-", "").take(16)}"
         val ext = when {
-            rawName.substringAfterLast('.', "").lowercase() in setOf("pdf", "docx", "pptx", "epub", "txt", "md", "jpg", "jpeg", "png", "webp") ->
+            rawName.substringAfterLast('.', "").lowercase() in setOf("pdf", "docx", "pptx", "xlsx", "epub", "txt", "md", "jpg", "jpeg", "png", "webp") ->
                 rawName.substringAfterLast('.').lowercase()
             else -> format.extension
         }

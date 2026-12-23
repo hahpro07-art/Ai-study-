@@ -19,6 +19,7 @@ enum class DocumentFormat(val badge: String, val extension: String) {
     PDF("PDF", "pdf"),
     DOCX("DOCX", "docx"),
     PPTX("PPTX", "pptx"),
+    XLSX("XLSX", "xlsx"),
     EPUB("EPUB", "epub"),
     TXT("TXT", "txt"),
     IMAGE("IMG", "jpg");
@@ -31,6 +32,7 @@ enum class DocumentFormat(val badge: String, val extension: String) {
                 lower.endsWith(".pdf") || mime.contains("pdf") -> PDF
                 lower.endsWith(".docx") || mime.contains("wordprocessingml") -> DOCX
                 lower.endsWith(".pptx") || mime.contains("presentationml") -> PPTX
+                lower.endsWith(".xlsx") || mime.contains("spreadsheetml") -> XLSX
                 lower.endsWith(".epub") || mime.contains("epub") -> EPUB
                 lower.endsWith(".txt") || lower.endsWith(".md") || mime.startsWith("text/") -> TXT
                 lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
@@ -105,6 +107,31 @@ object MultiFormatDocumentExtractor {
                 text = lines.joinToString("\n").trim(),
                 headings = heading,
                 hasDiagramOrImage = xml.contains("blip", ignoreCase = true) || xml.contains("graphicData", ignoreCase = true)
+            )
+        }
+    }
+
+    suspend fun extractXlsxPages(file: File): List<ExtractedDocumentPage> = withContext(Dispatchers.IO) {
+        val workbook = com.example.domain.office.XlsxVisualParser.parse(file)
+        if (workbook.sheets.isEmpty()) {
+            return@withContext listOf(ExtractedDocumentPage(1, "", headings = "Sheet 1"))
+        }
+        workbook.sheets.mapIndexed { idx, sheet ->
+            val sb = StringBuilder()
+            sb.append(sheet.name).append('\n')
+            val maxIndexedRows = sheet.rowCount.coerceAtMost(120)
+            for (r in 0 until maxIndexedRows) {
+                val rowVals = (0 until sheet.colCount.coerceAtMost(24))
+                    .mapNotNull { c -> sheet.cellAt(r, c)?.displayText?.takeIf { it.isNotBlank() } }
+                if (rowVals.isNotEmpty()) {
+                    sb.append(rowVals.joinToString(" | ")).append('\n')
+                }
+            }
+            ExtractedDocumentPage(
+                pageNumber = idx + 1,
+                text = sb.toString().trim(),
+                headings = sheet.name.take(110),
+                hasDiagramOrImage = false
             )
         }
     }

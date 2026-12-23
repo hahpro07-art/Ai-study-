@@ -1,0 +1,869 @@
+package com.example.domain.office
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color as AndroidColor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
+import java.io.File
+import java.io.StringReader
+import java.util.zip.ZipFile
+import kotlin.math.abs
+
+/**
+ * Pure-Kotlin offline PowerPoint (.pptx) visual parser.
+ * Extracts exact slide dimensions, theme palette, backgrounds, shapes, positioned text boxes,
+ * tables, embedded images (ppt/media/), and speaker notes using JDK ZipFile + XmlPullParser.
+ */
+object PptxVisualParser {
+
+    private const val MAX_IMAGE_DIM_PX = 1024
+    private const val MAX_MEDIA_BYTES = 12 * 1024 * 1024
+    private const val MAX_SLIDES = 250
+
+    suspend fun parse(file: File): PptxPresentation = withContext(Dispatchers.IO) {
+        if (!file.exists() || file.length() < 20L) {
+            return@withContext PptxPresentation(warningMessage = "Presentation file is missing or empty.")
+        }
+        try {
+            ZipFile(file).use { zip ->
+                val (slideW, slideH) = parseSlideSize(zip)
+                val theme = parseThemePalette(zip)
+                val orderedSlidePaths = resolveOrderedSlidePaths(zip).take(MAX_SLIDES)
+                val bitmapCache = HashMap<String, Bitmap>()
+
+                val slides = orderedSlidePaths.mapIndexed { idx, slidePath ->
+                    val relsPath = slidePath.replace(
+                        Regex("^ppt/slides/([^/]+)$"),
+                        "ppt/slides/_rels/$1.rels"
+                    )
+                    val rels = parseRelationships(zip, relsPath)
+                    val slideXml = readEntryText(zip, slidePath) ?: ""
+                    val notesPath = rels.values.firstOrNull { it.contains("notesSlides/") }
+                        ?.let { normalizeZipPath("ppt/slides", it) }
+                    val notesText = notesPath?.let { parseNotesText(readEntryText(zip, it)) }.orEmpty()
+
+                    // Inherit background from slideLayout if slide doesn't declare its own
+                    val layoutPath = rels.values.firstOrNull { it.contains("slideLayouts/") }
+                        ?.let { normalizeZipPath("ppt/slides", it) }
+                    val layoutBg = layoutPath?.let { lp ->
+                        val lpXml = readEntryText(zip, lp) ?: ""
+                        val lpRelsPath = lp.replace(Regex("^ppt/slideLayouts/([^/]+)$"), "ppt/slideLayouts/_rels/$1.rels")
+                        val lpRels = parseRelationships(zip, lpRelsPath)
+                        extractBackground(lpXml, theme, zip, "ppt/slideLayouts", lpRels, bitmapCache)
+                    }
+
+                    val slideBg = extractBackground(slideXml, theme, zip, "ppt/slides", rels, bitmapCache)
+                        ?: layoutBg
+                        ?: PptxBackground(solidColor = theme.resolve("bg1") ?: AndroidColor.WHITE)
+
+                    val elements = parseSlideElements(
+                        xml = slideXml,
+                        slideW = slideW.toFloat().coerceAtLeast(1f),
+                        slideH = slideH.toFloat().coerceAtLeast(1f),
+                        theme = theme,
+                        rels = rels,
+                        zip = zip,
+                        bitmapCache = bitmapCache
+                    )
+
+                    PptxSlide(
+                        slideNumber = idx + 1,
+                        background = slideBg,
+                        elements = elements,
+                        speakerNotes = notesText
+                    )
+                }
+
+                PptxPresentation(
+                    slideWidthEmu = slideW,
+                    slideHeightEmu = slideH,
+                    slides = slides
+                )
+            }
+        } catch (e: Exception) {
+            PptxPresentation(warningMessage = e.message ?: "Unable to parse PPTX file.")
+        }
+    }
+
+    private fun parseSlideSize(zip: ZipFile): Pair<Long, Long> {
+        val defaultW = 12_192_000L
+        val defaultH = 6_858_000L
+        val xml = readEntryText(zip, "ppt/presentation.xml") ?: return defaultW to defaultH
+        runCatching {
+            val parser = newParser(xml)
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT) {
+                if (event == XmlPullParser.START_TAG && localName(parser.name) == "sldSz") {
+                    val cx = parser.getAttributeValue(null, "cx")?.toLongOrNull() ?: defaultW
+                    val cy = parser.getAttributeValue(null, "cy")?.toLongOrNull() ?: defaultH
+                    if (cx > 0 && cy > 0) return cx to cy
+                }
+                event = parser.next()
+            }
+        }
+        return defaultW to defaultH
+    }
+
+    private fun resolveOrderedSlidePaths(zip: ZipFile): List<String> {
+        val presRels = parseRelationships(zip, "ppt/_rels/presentation.xml.rels")
+        val presXml = readEntryText(zip, "ppt/presentation.xml")
+        val ordered = mutableListOf<String>()
+        if (presXml != null && presRels.isNotEmpty()) {
+            runCatching {
+                val parser = newParser(presXml)
+                var event = parser.eventType
+                while (event != XmlPullParser.END_DOCUMENT) {
+                    if (event == XmlPullParser.START_TAG && localName(parser.name) == "sldId") {
+                        val rId = parser.getAttributeValue(null, "r:id")
+                            ?: (0 until parser.attributeCount)
+                                .firstOrNull { localName(parser.getAttributeName(it)) == "id" && parser.getAttributeName(it).contains(':') }
+                                ?.let { parser.getAttributeValue(it) }
+                        val target = rId?.let { presRels[it] }
+                        if (target != null) {
+                            val normalized = normalizeZipPath("ppt", target)
+                            if (zip.getEntry(normalized) != null) ordered.add(normalized)
+                        }
+                    }
+                    event = parser.next()
+                }
+            }
+        }
+        if (ordered.isNotEmpty()) return ordered
+
+        val slideRegex = Regex("^ppt/slides/slide(\\d+)\\.xml$", RegexOption.IGNORE_CASE)
+        return zip.entries().asSequence()
+            .map { it.name }
+            .mapNotNull { name ->
+                val num = slideRegex.matchEntire(name)?.groupValues?.get(1)?.toIntOrNull()
+                if (num != null) num to name else null
+            }
+            .sortedBy { it.first }
+            .map { it.second }
+            .toList()
+    }
+
+    private fun parseThemePalette(zip: ZipFile): PptxThemePalette {
+        val themeEntry = zip.entries().asSequence()
+            .map { it.name }
+            .firstOrNull { it.matches(Regex("^ppt/theme/theme\\d+\\.xml$", RegexOption.IGNORE_CASE)) }
+            ?: return PptxThemePalette()
+        val xml = readEntryText(zip, themeEntry) ?: return PptxThemePalette()
+        val colors = PptxThemePalette.defaultColors().toMutableMap()
+        runCatching {
+            val parser = newParser(xml)
+            var event = parser.eventType
+            var insideClrScheme = false
+            var currentKey: String? = null
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> {
+                        val tag = localName(parser.name)
+                        when {
+                            tag == "clrScheme" -> insideClrScheme = true
+                            insideClrScheme && currentKey == null && tag in colors.keys -> currentKey = tag
+                            insideClrScheme && currentKey != null && tag == "srgbClr" -> {
+                                OfficeColorUtil.parseHexColor(parser.getAttributeValue(null, "val"))
+                                    ?.let { colors[currentKey] = it }
+                            }
+                            insideClrScheme && currentKey != null && tag == "sysClr" -> {
+                                val lastClr = parser.getAttributeValue(null, "lastClr")
+                                OfficeColorUtil.parseHexColor(lastClr)?.let { colors[currentKey] = it }
+                            }
+                        }
+                    }
+                    XmlPullParser.END_TAG -> {
+                        val tag = localName(parser.name)
+                        if (tag == "clrScheme") insideClrScheme = false
+                        else if (tag == currentKey) currentKey = null
+                    }
+                }
+                event = parser.next()
+            }
+        }
+        return PptxThemePalette(colors)
+    }
+
+    private fun extractBackground(
+        xml: String,
+        theme: PptxThemePalette,
+        zip: ZipFile,
+        baseDir: String,
+        rels: Map<String, String>,
+        bitmapCache: MutableMap<String, Bitmap>
+    ): PptxBackground? {
+        val bgStart = xml.indexOf("<p:bg")
+        if (bgStart == -1) return null
+        val bgEnd = xml.indexOf("</p:bg>", bgStart)
+        if (bgEnd == -1) return null
+        val bgXml = xml.substring(bgStart, bgEnd + 7)
+
+        var solid: Int? = null
+        var gradFirst: Int? = null
+        var gradLast: Int? = null
+        var bgImg: Bitmap? = null
+
+        runCatching {
+            val parser = newParser(bgXml)
+            var event = parser.eventType
+            var insideGrad = false
+            var insideSolid = false
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> {
+                        when (localName(parser.name)) {
+                            "solidFill" -> insideSolid = true
+                            "gradFill" -> insideGrad = true
+                            "srgbClr", "schemeClr" -> {
+                                val c = resolveColorFromTag(parser, theme)
+                                if (c != null) {
+                                    if (insideGrad) {
+                                        if (gradFirst == null) gradFirst = c else gradLast = c
+                                    } else if (insideSolid && solid == null) {
+                                        solid = c
+                                    }
+                                }
+                            }
+                            "blip" -> {
+                                val rId = getEmbedAttr(parser)
+                                val target = rId?.let { rels[it] }
+                                if (target != null) {
+                                    bgImg = decodeZipBitmap(zip, normalizeZipPath(baseDir, target), bitmapCache)
+                                }
+                            }
+                        }
+                    }
+                    XmlPullParser.END_TAG -> {
+                        when (localName(parser.name)) {
+                            "solidFill" -> insideSolid = false
+                            "gradFill" -> insideGrad = false
+                        }
+                    }
+                }
+                event = parser.next()
+            }
+        }
+        if (solid == null && gradFirst == null && bgImg == null) return null
+        return PptxBackground(
+            solidColor = gradFirst ?: solid ?: theme.resolve("bg1") ?: AndroidColor.WHITE,
+            gradientEndColor = gradLast,
+            imageBitmap = bgImg
+        )
+    }
+
+    private fun parseSlideElements(
+        xml: String,
+        slideW: Float,
+        slideH: Float,
+        theme: PptxThemePalette,
+        rels: Map<String, String>,
+        zip: ZipFile,
+        bitmapCache: MutableMap<String, Bitmap>
+    ): List<PptxSlideElement> {
+        val elements = mutableListOf<PptxSlideElement>()
+        runCatching {
+            val parser = newParser(xml)
+            var event = parser.eventType
+            // Transform stack for group shapes (grpSp)
+            data class GroupTransform(
+                val x: Float, val y: Float, val w: Float, val h: Float,
+                val chX: Float, val chY: Float, val chW: Float, val chH: Float
+            )
+            val groupStack = ArrayDeque<GroupTransform>()
+
+            fun mapRect(x: Float, y: Float, w: Float, h: Float): PptxRectNorm {
+                var mx = x
+                var my = y
+                var mw = w
+                var mh = h
+                for (g in groupStack.reversed()) {
+                    val sx = if (g.chW > 0f) g.w / g.chW else 1f
+                    val sy = if (g.chH > 0f) g.h / g.chH else 1f
+                    mx = g.x + (mx - g.chX) * sx
+                    my = g.y + (my - g.chY) * sy
+                    mw *= sx
+                    mh *= sy
+                }
+                return PptxRectNorm(
+                    x = (mx / slideW).coerceIn(-0.2f, 1.2f),
+                    y = (my / slideH).coerceIn(-0.2f, 1.2f),
+                    w = (mw / slideW).coerceIn(0f, 1.5f),
+                    h = (mh / slideH).coerceIn(0f, 1.5f)
+                )
+            }
+
+            while (event != XmlPullParser.END_DOCUMENT) {
+                if (event == XmlPullParser.START_TAG) {
+                    when (localName(parser.name)) {
+                        "grpSp" -> {
+                            // Push placeholder transform; filled by grpSpPr -> xfrm
+                            groupStack.addLast(GroupTransform(0f, 0f, slideW, slideH, 0f, 0f, slideW, slideH))
+                        }
+                        "xfrm" -> {
+                            if (groupStack.isNotEmpty()) {
+                                val parsed = parseXfrm(parser)
+                                // Replace top only if it belongs to grpSpPr (detected via chExt presence)
+                                if (parsed.hasChildTransform) {
+                                    groupStack.removeLast()
+                                    groupStack.addLast(
+                                        GroupTransform(
+                                            x = parsed.x, y = parsed.y, w = parsed.w, h = parsed.h,
+                                            chX = parsed.chX, chY = parsed.chY, chW = parsed.chW, chH = parsed.chH
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        "sp" -> {
+                            parseShapeElement(parser, theme, ::mapRect)?.let { elements.add(it) }
+                        }
+                        "pic" -> {
+                            parseImageElement(parser, rels, zip, bitmapCache, ::mapRect)?.let { elements.add(it) }
+                        }
+                        "graphicFrame" -> {
+                            parseTableGraphicFrame(parser, theme, ::mapRect)?.let { elements.add(it) }
+                        }
+                    }
+                } else if (event == XmlPullParser.END_TAG && localName(parser.name) == "grpSp") {
+                    if (groupStack.isNotEmpty()) groupStack.removeLast()
+                }
+                event = parser.next()
+            }
+        }
+        return elements
+    }
+
+    private data class XfrmData(
+        val x: Float = 0f, val y: Float = 0f, val w: Float = 0f, val h: Float = 0f,
+        val chX: Float = 0f, val chY: Float = 0f, val chW: Float = 0f, val chH: Float = 0f,
+        val rotDeg: Float = 0f,
+        val hasChildTransform: Boolean = false
+    )
+
+    private fun parseXfrm(parser: XmlPullParser): XfrmData {
+        val startDepth = parser.depth
+        var x = 0f
+        var y = 0f
+        var w = 0f
+        var h = 0f
+        var chX = 0f
+        var chY = 0f
+        var chW = 0f
+        var chH = 0f
+        var hasChild = false
+        val rotRaw = parser.getAttributeValue(null, "rot")?.toFloatOrNull() ?: 0f
+        val rotDeg = rotRaw / 60_000f
+
+        var event = parser.next()
+        while (!(event == XmlPullParser.END_TAG && parser.depth == startDepth) && event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.START_TAG) {
+                when (localName(parser.name)) {
+                    "off" -> {
+                        x = parser.getAttributeValue(null, "x")?.toFloatOrNull() ?: 0f
+                        y = parser.getAttributeValue(null, "y")?.toFloatOrNull() ?: 0f
+                    }
+                    "ext" -> {
+                        w = parser.getAttributeValue(null, "cx")?.toFloatOrNull() ?: 0f
+                        h = parser.getAttributeValue(null, "cy")?.toFloatOrNull() ?: 0f
+                    }
+                    "chOff" -> {
+                        hasChild = true
+                        chX = parser.getAttributeValue(null, "x")?.toFloatOrNull() ?: 0f
+                        chY = parser.getAttributeValue(null, "y")?.toFloatOrNull() ?: 0f
+                    }
+                    "chExt" -> {
+                        hasChild = true
+                        chW = parser.getAttributeValue(null, "cx")?.toFloatOrNull() ?: 0f
+                        chH = parser.getAttributeValue(null, "cy")?.toFloatOrNull() ?: 0f
+                    }
+                }
+            }
+            event = parser.next()
+        }
+        return XfrmData(x, y, w, h, chX, chY, chW, chH, rotDeg, hasChild)
+    }
+
+    private fun parseShapeElement(
+        parser: XmlPullParser,
+        theme: PptxThemePalette,
+        mapRect: (Float, Float, Float, Float) -> PptxRectNorm
+    ): PptxSlideElement.Shape? {
+        val startDepth = parser.depth
+        var xfrm: XfrmData? = null
+        var shapeKind = PptxShapeKind.RECT
+        var fillColor: Int? = null
+        var noFill = false
+        var strokeColor: Int? = null
+        var strokeWidthPt = 0f
+        var noLine = false
+        var verticalCenter = false
+        val paragraphs = mutableListOf<PptxParagraph>()
+
+        var inSpPr = false
+        var inLn = false
+        var inSolidFill = false
+        var inTxBody = false
+        var inLstStyle = false
+        var defaultFontPt = 16f
+
+        var event = parser.next()
+        while (!(event == XmlPullParser.END_TAG && parser.depth == startDepth) && event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    val tag = localName(parser.name)
+                    when {
+                        tag == "spPr" -> inSpPr = true
+                        tag == "txBody" -> inTxBody = true
+                        inTxBody && tag == "lstStyle" -> inLstStyle = true
+                        inTxBody && tag == "bodyPr" -> {
+                            val anchor = parser.getAttributeValue(null, "anchor")
+                            if (anchor == "ctr" || anchor == "mid") verticalCenter = true
+                        }
+                        inTxBody && inLstStyle && tag == "defRPr" -> {
+                            parser.getAttributeValue(null, "sz")?.toFloatOrNull()?.let {
+                                defaultFontPt = (it / 100f).coerceIn(8f, 64f)
+                            }
+                        }
+                        inTxBody && !inLstStyle && tag == "p" -> {
+                            parseParagraph(parser, theme, defaultFontPt)?.let { paragraphs.add(it) }
+                        }
+                        inSpPr && tag == "xfrm" -> xfrm = parseXfrm(parser)
+                        inSpPr && tag == "prstGeom" -> {
+                            shapeKind = when (parser.getAttributeValue(null, "prst")) {
+                                "roundRect", "snipRoundRect" -> PptxShapeKind.ROUND_RECT
+                                "ellipse" -> PptxShapeKind.ELLIPSE
+                                "line", "straightConnector1" -> PptxShapeKind.LINE
+                                "rect", null -> PptxShapeKind.RECT
+                                else -> PptxShapeKind.OTHER
+                            }
+                        }
+                        inSpPr && tag == "ln" -> {
+                            inLn = true
+                            val wEmu = parser.getAttributeValue(null, "w")?.toFloatOrNull()
+                            strokeWidthPt = if (wEmu != null) (wEmu / 12_700f).coerceIn(0.5f, 8f) else 1f
+                        }
+                        inSpPr && tag == "noFill" -> {
+                            if (inLn) noLine = true else noFill = true
+                        }
+                        inSpPr && tag == "solidFill" -> inSolidFill = true
+                        inSpPr && inSolidFill && (tag == "srgbClr" || tag == "schemeClr") -> {
+                            val c = resolveColorFromTag(parser, theme)
+                            if (c != null) {
+                                if (inLn) strokeColor = c else fillColor = c
+                            }
+                        }
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    when (localName(parser.name)) {
+                        "spPr" -> { inSpPr = false; inLn = false; inSolidFill = false }
+                        "ln" -> inLn = false
+                        "solidFill" -> inSolidFill = false
+                        "lstStyle" -> inLstStyle = false
+                        "txBody" -> inTxBody = false
+                    }
+                }
+            }
+            event = parser.next()
+        }
+
+        val xf = xfrm ?: return null
+        if (xf.w <= 0f || xf.h <= 0f) return null
+        val finalFill = if (noFill) null else fillColor
+        val finalStroke = if (noLine) null else strokeColor
+        if (finalFill == null && finalStroke == null && paragraphs.isEmpty()) return null
+
+        return PptxSlideElement.Shape(
+            bounds = mapRect(xf.x, xf.y, xf.w, xf.h),
+            kind = shapeKind,
+            fillColorArgb = finalFill,
+            strokeColorArgb = finalStroke,
+            strokeWidthPt = if (finalStroke != null) strokeWidthPt.coerceAtLeast(0.75f) else 0f,
+            paragraphs = paragraphs,
+            verticalCenter = verticalCenter,
+            rotationDeg = if (abs(xf.rotDeg) > 0.5f) xf.rotDeg else 0f
+        )
+    }
+
+    private fun parseImageElement(
+        parser: XmlPullParser,
+        rels: Map<String, String>,
+        zip: ZipFile,
+        bitmapCache: MutableMap<String, Bitmap>,
+        mapRect: (Float, Float, Float, Float) -> PptxRectNorm
+    ): PptxSlideElement.Image? {
+        val startDepth = parser.depth
+        var xfrm: XfrmData? = null
+        var embedId: String? = null
+
+        var event = parser.next()
+        while (!(event == XmlPullParser.END_TAG && parser.depth == startDepth) && event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.START_TAG) {
+                when (localName(parser.name)) {
+                    "xfrm" -> xfrm = parseXfrm(parser)
+                    "blip" -> if (embedId == null) embedId = getEmbedAttr(parser)
+                }
+            }
+            event = parser.next()
+        }
+
+        val xf = xfrm ?: return null
+        if (xf.w <= 0f || xf.h <= 0f) return null
+        val target = embedId?.let { rels[it] } ?: return null
+        val bitmap = decodeZipBitmap(zip, normalizeZipPath("ppt/slides", target), bitmapCache) ?: return null
+        return PptxSlideElement.Image(
+            bounds = mapRect(xf.x, xf.y, xf.w, xf.h),
+            bitmap = bitmap,
+            rotationDeg = if (abs(xf.rotDeg) > 0.5f) xf.rotDeg else 0f
+        )
+    }
+
+    private fun parseTableGraphicFrame(
+        parser: XmlPullParser,
+        theme: PptxThemePalette,
+        mapRect: (Float, Float, Float, Float) -> PptxRectNorm
+    ): PptxSlideElement.Table? {
+        val startDepth = parser.depth
+        var xfrm: XfrmData? = null
+        val colWidths = mutableListOf<Float>()
+        val rows = mutableListOf<List<PptxTableCell>>()
+        var currentRow: MutableList<PptxTableCell>? = null
+
+        var event = parser.next()
+        while (!(event == XmlPullParser.END_TAG && parser.depth == startDepth) && event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    when (localName(parser.name)) {
+                        "xfrm" -> if (xfrm == null) xfrm = parseXfrm(parser)
+                        "gridCol" -> {
+                            colWidths.add(parser.getAttributeValue(null, "w")?.toFloatOrNull()?.coerceAtLeast(1f) ?: 1f)
+                        }
+                        "tr" -> currentRow = mutableListOf()
+                        "tc" -> {
+                            currentRow?.add(parseTableCell(parser, theme))
+                        }
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    if (localName(parser.name) == "tr") {
+                        currentRow?.let { if (it.isNotEmpty()) rows.add(it) }
+                        currentRow = null
+                    }
+                }
+            }
+            event = parser.next()
+        }
+
+        val xf = xfrm ?: return null
+        if (xf.w <= 0f || xf.h <= 0f || rows.isEmpty()) return null
+        val totalCol = colWidths.sum().takeIf { it > 0f } ?: 1f
+        val weights = if (colWidths.isNotEmpty()) colWidths.map { it / totalCol } else emptyList()
+        return PptxSlideElement.Table(
+            bounds = mapRect(xf.x, xf.y, xf.w, xf.h),
+            rows = rows,
+            columnWeights = weights
+        )
+    }
+
+    private fun parseTableCell(parser: XmlPullParser, theme: PptxThemePalette): PptxTableCell {
+        val startDepth = parser.depth
+        val gridSpan = parser.getAttributeValue(null, "gridSpan")?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val rowSpan = parser.getAttributeValue(null, "rowSpan")?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val paragraphs = mutableListOf<PptxParagraph>()
+        var fillColor: Int? = null
+        var inTcPr = false
+        var inSolid = false
+
+        var event = parser.next()
+        while (!(event == XmlPullParser.END_TAG && parser.depth == startDepth) && event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    when (localName(parser.name)) {
+                        "p" -> parseParagraph(parser, theme, 12f)?.let { paragraphs.add(it) }
+                        "tcPr" -> inTcPr = true
+                        "solidFill" -> if (inTcPr) inSolid = true
+                        "srgbClr", "schemeClr" -> if (inTcPr && inSolid && fillColor == null) {
+                            fillColor = resolveColorFromTag(parser, theme)
+                        }
+                    }
+                }
+                XmlPullParser.END_TAG -> {
+                    when (localName(parser.name)) {
+                        "solidFill" -> inSolid = false
+                        "tcPr" -> { inTcPr = false; inSolid = false }
+                    }
+                }
+            }
+            event = parser.next()
+        }
+        return PptxTableCell(
+            paragraphs = paragraphs,
+            fillColorArgb = fillColor,
+            borderColorArgb = AndroidColor.parseColor("#CBD5E1"),
+            colSpan = gridSpan,
+            rowSpan = rowSpan
+        )
+    }
+
+    private fun parseParagraph(
+        parser: XmlPullParser,
+        theme: PptxThemePalette,
+        defaultFontPt: Float
+    ): PptxParagraph? {
+        val startDepth = parser.depth
+        val runs = mutableListOf<PptxTextRun>()
+        var align = OfficeTextAlign.START
+        var isRtl = false
+        var bullet: String? = null
+        var indentLevel = 0
+
+        var inRun = false
+        var inRPr = false
+        var inSolidFill = false
+        var inText = false
+        var runText = StringBuilder()
+        var runBold = false
+        var runItalic = false
+        var runUnderline = false
+        var runSizePt = defaultFontPt
+        var runColor = theme.resolve("tx1") ?: AndroidColor.parseColor("#111827")
+
+        var event = parser.next()
+        while (!(event == XmlPullParser.END_TAG && parser.depth == startDepth) && event != XmlPullParser.END_DOCUMENT) {
+            when (event) {
+                XmlPullParser.START_TAG -> {
+                    val tag = localName(parser.name)
+                    when {
+                        tag == "pPr" -> {
+                            align = when (parser.getAttributeValue(null, "algn")) {
+                                "ctr" -> OfficeTextAlign.CENTER
+                                "r" -> OfficeTextAlign.END
+                                "just" -> OfficeTextAlign.JUSTIFY
+                                else -> OfficeTextAlign.START
+                            }
+                            isRtl = parser.getAttributeValue(null, "rtl") == "1" ||
+                                parser.getAttributeValue(null, "rtl") == "true"
+                            indentLevel = parser.getAttributeValue(null, "lvl")?.toIntOrNull()?.coerceIn(0, 5) ?: 0
+                        }
+                        tag == "buChar" -> bullet = parser.getAttributeValue(null, "char") ?: "•"
+                        tag == "buAutoNum" -> bullet = "•"
+                        tag == "buNone" -> bullet = null
+                        tag == "r" -> {
+                            inRun = true
+                            runText = StringBuilder()
+                            runBold = false
+                            runItalic = false
+                            runUnderline = false
+                            runSizePt = defaultFontPt
+                            runColor = theme.resolve("tx1") ?: AndroidColor.parseColor("#111827")
+                        }
+                        tag == "rPr" && inRun -> {
+                            inRPr = true
+                            val b = parser.getAttributeValue(null, "b")
+                            runBold = b == "1" || b == "true"
+                            val it = parser.getAttributeValue(null, "i")
+                            runItalic = it == "1" || it == "true"
+                            val u = parser.getAttributeValue(null, "u")
+                            runUnderline = u != null && u != "none"
+                            parser.getAttributeValue(null, "sz")?.toFloatOrNull()?.let {
+                                runSizePt = (it / 100f).coerceIn(7f, 72f)
+                            }
+                        }
+                        tag == "solidFill" && inRPr -> inSolidFill = true
+                        (tag == "srgbClr" || tag == "schemeClr") && inRPr && inSolidFill -> {
+                            resolveColorFromTag(parser, theme)?.let { runColor = it }
+                        }
+                        tag == "t" && inRun -> inText = true
+                        tag == "br" -> runs.add(PptxTextRun("\n", fontSizeSp = runSizePt, colorArgb = runColor))
+                    }
+                }
+                XmlPullParser.TEXT -> {
+                    if (inText) runText.append(parser.text.orEmpty())
+                }
+                XmlPullParser.END_TAG -> {
+                    when (localName(parser.name)) {
+                        "t" -> inText = false
+                        "solidFill" -> inSolidFill = false
+                        "rPr" -> { inRPr = false; inSolidFill = false }
+                        "r" -> {
+                            if (runText.isNotEmpty()) {
+                                val str = runText.toString()
+                                if (!isRtl && str.any { it in '\u0600'..'\u06FF' }) {
+                                    isRtl = true
+                                }
+                                runs.add(
+                                    PptxTextRun(
+                                        text = str,
+                                        bold = runBold,
+                                        italic = runItalic,
+                                        underline = runUnderline,
+                                        fontSizeSp = runSizePt,
+                                        colorArgb = runColor
+                                    )
+                                )
+                            }
+                            inRun = false
+                        }
+                    }
+                }
+            }
+            event = parser.next()
+        }
+
+        if (runs.isEmpty()) return null
+        return PptxParagraph(
+            runs = runs,
+            align = align,
+            isRtl = isRtl,
+            bullet = bullet,
+            indentLevel = indentLevel
+        )
+    }
+
+    private fun resolveColorFromTag(parser: XmlPullParser, theme: PptxThemePalette): Int? {
+        val tag = localName(parser.name)
+        val value = parser.getAttributeValue(null, "val")
+        var base = when (tag) {
+            "srgbClr" -> OfficeColorUtil.parseHexColor(value)
+            "schemeClr" -> theme.resolve(value)
+            else -> null
+        } ?: return null
+
+        val startDepth = parser.depth
+        var lumMod: Float? = null
+        var lumOff: Float? = null
+        var tint: Float? = null
+        var shade: Float? = null
+
+        var event = parser.next()
+        while (!(event == XmlPullParser.END_TAG && parser.depth == startDepth) && event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.START_TAG) {
+                val modVal = parser.getAttributeValue(null, "val")?.toFloatOrNull()?.div(100_000f)
+                when (localName(parser.name)) {
+                    "lumMod" -> lumMod = modVal
+                    "lumOff" -> lumOff = modVal
+                    "tint" -> tint = modVal
+                    "shade" -> shade = modVal
+                }
+            }
+            event = parser.next()
+        }
+        if (lumMod != null || lumOff != null || tint != null || shade != null) {
+            base = OfficeColorUtil.applyTintOrShade(base, lumMod, lumOff, tint, shade)
+        }
+        return base
+    }
+
+    private fun parseNotesText(xml: String?): String {
+        if (xml.isNullOrBlank()) return ""
+        val lines = mutableListOf<String>()
+        runCatching {
+            val parser = newParser(xml)
+            var event = parser.eventType
+            var insideT = false
+            val buf = StringBuilder()
+            while (event != XmlPullParser.END_DOCUMENT) {
+                when (event) {
+                    XmlPullParser.START_TAG -> if (localName(parser.name) == "t") insideT = true
+                    XmlPullParser.TEXT -> if (insideT) buf.append(parser.text.orEmpty())
+                    XmlPullParser.END_TAG -> {
+                        val tag = localName(parser.name)
+                        if (tag == "t") insideT = false
+                        else if (tag == "p") {
+                            val line = buf.toString().trim()
+                            if (line.isNotEmpty() && !line.all { it.isDigit() }) lines.add(line)
+                            buf.setLength(0)
+                        }
+                    }
+                }
+                event = parser.next()
+            }
+        }
+        return lines.joinToString("\n")
+    }
+
+    private fun parseRelationships(zip: ZipFile, relsPath: String): Map<String, String> {
+        val xml = readEntryText(zip, relsPath) ?: return emptyMap()
+        val map = mutableMapOf<String, String>()
+        runCatching {
+            val parser = newParser(xml)
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT) {
+                if (event == XmlPullParser.START_TAG && localName(parser.name) == "Relationship") {
+                    val id = parser.getAttributeValue(null, "Id")
+                    val target = parser.getAttributeValue(null, "Target")
+                    if (!id.isNullOrBlank() && !target.isNullOrBlank()) {
+                        map[id] = target
+                    }
+                }
+                event = parser.next()
+            }
+        }
+        return map
+    }
+
+    private fun decodeZipBitmap(
+        zip: ZipFile,
+        entryPath: String,
+        cache: MutableMap<String, Bitmap>
+    ): Bitmap? {
+        cache[entryPath]?.takeIf { !it.isRecycled }?.let { return it }
+        val entry = zip.getEntry(entryPath) ?: return null
+        if (entry.size > MAX_MEDIA_BYTES) return null
+        return runCatching {
+            val bytes = zip.getInputStream(entry).use { it.readBytes() }
+            if (bytes.isEmpty() || bytes.size > MAX_MEDIA_BYTES) return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (bounds.outWidth / sample > MAX_IMAGE_DIM_PX || bounds.outHeight / sample > MAX_IMAGE_DIM_PX) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            if (bmp != null) cache[entryPath] = bmp
+            bmp
+        }.getOrNull()
+    }
+
+    private fun normalizeZipPath(baseDir: String, target: String): String {
+        val cleanTarget = target.replace('\\', '/')
+        if (cleanTarget.startsWith("/")) return cleanTarget.removePrefix("/")
+        val parts = (baseDir.split('/') + cleanTarget.split('/')).filter { it.isNotEmpty() }
+        val resolved = ArrayDeque<String>()
+        for (part in parts) {
+            when (part) {
+                "." -> Unit
+                ".." -> if (resolved.isNotEmpty()) resolved.removeLast()
+                else -> resolved.addLast(part)
+            }
+        }
+        return resolved.joinToString("/")
+    }
+
+    private fun readEntryText(zip: ZipFile, path: String): String? {
+        val entry = zip.getEntry(path) ?: return null
+        return runCatching {
+            zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.getOrNull()
+    }
+
+    private fun getEmbedAttr(parser: XmlPullParser): String? {
+        for (i in 0 until parser.attributeCount) {
+            if (localName(parser.getAttributeName(i)) == "embed") {
+                return parser.getAttributeValue(i)
+            }
+        }
+        return null
+    }
+
+    private fun newParser(xml: String): XmlPullParser =
+        XmlPullParserFactory.newInstance().apply { isNamespaceAware = false }.newPullParser().apply {
+            setInput(StringReader(xml))
+        }
+
+    private fun localName(raw: String): String = raw.substringAfter(':')
+}

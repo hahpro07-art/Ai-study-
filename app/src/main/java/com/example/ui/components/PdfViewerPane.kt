@@ -104,6 +104,7 @@ import com.example.domain.pdf.StylusShortcutAction
 import com.example.domain.pdf.TemporaryLaserStroke
 import com.example.domain.pdf.VisiblePageSnapshot
 import com.example.domain.rag.NormalizedPdfRect
+import com.example.ui.components.office.OfficeDocumentViewer
 import com.example.ui.components.pdf.PdfContinuousPageSurface
 import com.example.ui.components.pdf.PdfEmptyStateView
 import com.example.ui.components.pdf.PdfExtractedTextView
@@ -941,6 +942,7 @@ fun PdfViewerPane(
                 )
             }
 
+            val isOfficeVisualFormat = selectedFile?.docFormat?.uppercase() in setOf("PPTX", "DOCX", "XLSX")
             // 3. Main Academic Reading Viewport
             BoxWithConstraints(
                 modifier = Modifier
@@ -948,20 +950,26 @@ fun PdfViewerPane(
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surfaceContainer)
                     .clipToBounds()
-                    .pdfViewportZoomPanRouter(
-                        gestureState = gestureState,
-                        palmRejectionStylusOnly = handwritingSettings.palmRejectionStylusOnly,
-                        itemSpacingPx = pageSpacingPx,
-                        getVisiblePages = {
-                            listState.layoutInfo.visibleItemsInfo.map { item ->
-                                VisiblePageSnapshot(item.index, item.offset, item.size)
-                            }
-                        },
-                        onApplyAnchoredScroll = { targetIdx, targetOffsetPx ->
-                            listState.requestScrollToItem(
-                                index = targetIdx.coerceIn(0, (safeTotalPages - 1).coerceAtLeast(0)),
-                                scrollOffset = targetOffsetPx.coerceAtLeast(0)
+                    .then(
+                        if (!isOfficeVisualFormat) {
+                            Modifier.pdfViewportZoomPanRouter(
+                                gestureState = gestureState,
+                                palmRejectionStylusOnly = handwritingSettings.palmRejectionStylusOnly,
+                                itemSpacingPx = pageSpacingPx,
+                                getVisiblePages = {
+                                    listState.layoutInfo.visibleItemsInfo.map { item ->
+                                        VisiblePageSnapshot(item.index, item.offset, item.size)
+                                    }
+                                },
+                                onApplyAnchoredScroll = { targetIdx, targetOffsetPx ->
+                                    listState.requestScrollToItem(
+                                        index = targetIdx.coerceIn(0, (safeTotalPages - 1).coerceAtLeast(0)),
+                                        scrollOffset = targetOffsetPx.coerceAtLeast(0)
+                                    )
+                                }
                             )
+                        } else {
+                            Modifier
                         }
                     ),
                 contentAlignment = Alignment.Center
@@ -1001,6 +1009,18 @@ fun PdfViewerPane(
                             isAr = isAr,
                             onOpenSnippetDialog = { showSnippetDialog = true },
                             onCloseTextView = { showTextOverlay = false }
+                        )
+                    }
+
+                    isOfficeVisualFormat -> {
+                        val officeFile = pdfLocalFile ?: selectedFile?.localPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+                        OfficeDocumentViewer(
+                            file = officeFile,
+                            docFormat = selectedFile?.docFormat.orEmpty(),
+                            currentPageNumber = currentPageNumber,
+                            isAr = isAr,
+                            onSelectPage = onSelectPage,
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
 
@@ -1649,6 +1669,7 @@ fun PdfViewerPane(
                 val showReadingCapsule = selectedFile != null &&
                     !isFullscreen &&
                     !showTextOverlay &&
+                    !isOfficeVisualFormat &&
                     gestureState.interactionMode == PdfInteractionMode.READ &&
                     gestureState.zoomScale <= 1.05f &&
                     activeSelection == null &&

@@ -26,6 +26,8 @@ import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.NoteAlt
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Quiz
+import androidx.compose.material.icons.rounded.Slideshow
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -108,6 +110,8 @@ fun HomeRecentDocumentsShelf(
                     "QUICK_NOTE", "NOTEBOOK" -> Icons.Rounded.NoteAlt
                     else -> when (doc.docFormat.uppercase()) {
                         "PDF" -> Icons.Rounded.PictureAsPdf
+                        "PPTX" -> Icons.Rounded.Slideshow
+                        "XLSX" -> Icons.Rounded.TableChart
                         "EPUB" -> Icons.Rounded.MenuBook
                         else -> Icons.Rounded.Description
                     }

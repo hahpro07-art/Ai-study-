@@ -177,6 +177,7 @@ class PdfIngestionEngine(
                     when (copied.format) {
                         DocumentFormat.DOCX -> extractedPages.addAll(MultiFormatDocumentExtractor.extractDocxPages(copied.localFile))
                         DocumentFormat.PPTX -> extractedPages.addAll(MultiFormatDocumentExtractor.extractPptxSlides(copied.localFile))
+                        DocumentFormat.XLSX -> extractedPages.addAll(MultiFormatDocumentExtractor.extractXlsxPages(copied.localFile))
                         DocumentFormat.EPUB -> extractedPages.addAll(MultiFormatDocumentExtractor.extractEpubPages(copied.localFile))
                         DocumentFormat.TXT -> extractedPages.addAll(MultiFormatDocumentExtractor.extractTxtPages(copied.localFile))
                         DocumentFormat.IMAGE -> {
@@ -322,7 +323,7 @@ class PdfIngestionEngine(
                         documentKind = when (copied.format) {
                             DocumentFormat.IMAGE -> "IMAGE"
                             DocumentFormat.EPUB -> "EPUB"
-                            DocumentFormat.DOCX, DocumentFormat.PPTX, DocumentFormat.TXT -> "OFFICE"
+                            DocumentFormat.DOCX, DocumentFormat.PPTX, DocumentFormat.XLSX, DocumentFormat.TXT -> "OFFICE"
                             DocumentFormat.PDF -> "PDF"
                         }
                     )

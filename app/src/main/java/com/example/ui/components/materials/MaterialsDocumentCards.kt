@@ -35,6 +35,8 @@ import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.Slideshow
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -128,13 +130,26 @@ fun rememberDocumentKindMeta(doc: PdfFileEntity): DocumentKindMeta {
             icon = Icons.AutoMirrored.Rounded.MenuBook,
             accent = primary
         )
-        "OFFICE" -> DocumentKindMeta(
-            labelAr = doc.docFormat.uppercase().ifBlank { "DOC" },
-            labelEn = doc.docFormat.uppercase().ifBlank { "Office" },
-            badgeText = doc.docFormat.uppercase().ifBlank { "DOC" },
-            icon = Icons.Rounded.Description,
-            accent = secondary
-        )
+        "OFFICE" -> {
+            val fmt = doc.docFormat.uppercase().ifBlank { "DOC" }
+            val officeIcon = when (fmt) {
+                "PPTX" -> Icons.Rounded.Slideshow
+                "XLSX" -> Icons.Rounded.TableChart
+                else -> Icons.Rounded.Description
+            }
+            val officeAccent = when (fmt) {
+                "PPTX" -> error
+                "XLSX" -> semantic.success
+                else -> primary
+            }
+            DocumentKindMeta(
+                labelAr = fmt,
+                labelEn = fmt,
+                badgeText = fmt,
+                icon = officeIcon,
+                accent = officeAccent
+            )
+        }
         else -> DocumentKindMeta(
             labelAr = "ملف PDF",
             labelEn = "PDF",

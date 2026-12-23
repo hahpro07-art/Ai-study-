@@ -7,6 +7,9 @@
         name="apk_updates"
         path="apk_updates/" />
     <files-path
+        name="study_pdfs"
+        path="study_pdfs/" />
+    <files-path
         name="internal_apk_updates"
         path="apk_updates/" />
     <external-cache-path
