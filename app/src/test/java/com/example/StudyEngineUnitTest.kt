@@ -1933,9 +1933,9 @@ class StudyEngineUnitTest {
     @Test
     fun pdfRenderCacheQuantizesZoomBucketsStably() {
         assertEquals(720, com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(680, 1.0f))
-        assertEquals(960, com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(900, 1.0f))
-        assertEquals(1320, com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(1000, 1.30f))
-        assertEquals(1760, com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(1000, 3.0f))
+        assertEquals(1080, com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(1080, 1.0f))
+        assertEquals(1440, com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(1000, 1.30f))
+        assertEquals(2880, com.example.domain.pdf.PdfRenderCache.quantizeTargetWidthPx(1000, 3.0f))
     }
 
     @Test

@@ -239,17 +239,17 @@ class ScholarAiPerformanceAndGeminiOptimizationUnitTest {
     @Test
     fun pdfRenderCache_defaultBudgetIsBoundedAndZoomQuantizesToDiscreteBuckets() {
         val budget = PdfRenderCache.defaultCacheBudgetBytes()
-        val minBudget = 16L * 1024L * 1024L
-        val maxBudget = 56L * 1024L * 1024L
-        assertTrue("Expected budget >= 16MB but got $budget", budget >= minBudget)
-        assertTrue("Expected budget <= 56MB but got $budget", budget <= maxBudget)
+        val minBudget = 24L * 1024L * 1024L
+        val maxBudget = 96L * 1024L * 1024L
+        assertTrue("Expected budget >= 24MB but got $budget", budget >= minBudget)
+        assertTrue("Expected budget <= 96MB but got $budget", budget <= maxBudget)
 
-        val allowedBuckets = setOf(720, 960, 1320, 1760)
+        val allowedBuckets = setOf(720, 1080, 1440, 2048, 2880, 3600)
         assertTrue(PdfRenderCache.quantizeTargetWidthPx(700, 1.0f) in allowedBuckets)
         assertTrue(PdfRenderCache.quantizeTargetWidthPx(1080, 1.0f) in allowedBuckets)
         assertTrue(PdfRenderCache.quantizeTargetWidthPx(1080, 1.5f) in allowedBuckets)
         assertTrue(PdfRenderCache.quantizeTargetWidthPx(1080, 2.5f) in allowedBuckets)
-        assertEquals(1760, PdfRenderCache.quantizeTargetWidthPx(1440, 3.0f))
+        assertEquals(3600, PdfRenderCache.quantizeTargetWidthPx(1440, 3.0f))
 
         val cache = PdfRenderCache(maxMemoryBytes = 24L * 1024L * 1024L)
         assertEquals(24L * 1024L * 1024L, cache.budgetBytes)
