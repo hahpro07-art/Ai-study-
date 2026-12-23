@@ -1080,21 +1080,21 @@ class StudyAppViewModel(
     // --- CREATION TOOLS: QUICKNOTE, WHITEBOARD, NOTEBOOK, MULTI-IMAGE PDF ---
 
     private suspend fun ensureTargetSubjectId(preferredSubjectId: String?): String {
+        if (preferredSubjectId == com.example.data.local.UNFILED_SUBJECT_ID) {
+            return com.example.data.local.UNFILED_SUBJECT_ID
+        }
         val existingSubjects = currentSubjectsList()
         if (!preferredSubjectId.isNullOrBlank() && existingSubjects.any { it.id == preferredSubjectId }) {
             return preferredSubjectId
         }
         val active = _workspace.value.activeSubjectId
+        if (active == com.example.data.local.UNFILED_SUBJECT_ID) {
+            return com.example.data.local.UNFILED_SUBJECT_ID
+        }
         if (!active.isNullOrBlank() && existingSubjects.any { it.id == active }) {
             return active
         }
-        existingSubjects.firstOrNull()?.let { return it.id }
-
-        val lang = preferences.value.language
-        val title = if (lang == AppLanguage.AR) "ملاحظاتي وملفاتي" else "My Notes & Files"
-        val desc = if (lang == AppLanguage.AR) "مجلد افتراضي للملاحظات السريعة والدفاتر" else "Default folder for quick notes and notebooks"
-        val created = cloudRepo.createSubject(title, desc, 0, "book").getOrNull()
-        return created ?: "default_notes_folder"
+        return com.example.data.local.UNFILED_SUBJECT_ID
     }
 
     private suspend fun registerGeneratedPdfDocument(
@@ -1145,16 +1145,18 @@ class StudyAppViewModel(
         localDao.insertPages(pages)
 
         val updatedFiles = localDao.getPdfFiles(subjectId)
-        cloudRepo.updateSubjectProgress(
-            subjectId = subjectId,
-            fileCount = updatedFiles.size,
-            totalPages = updatedFiles.sumOf { it.pageCount }
-        )
-        val subjectObj = currentSubjectsList().firstOrNull { it.id == subjectId }
-        if (subjectObj != null) {
-            val lang = preferences.value.language
-            val detail = if (lang == AppLanguage.AR) "إنشاء مستند جديد: $displayName" else "Created new document: $displayName"
-            cloudRepo.recordActivity(subjectId, subjectObj.title, "UPLOAD", detail)
+        if (subjectId != com.example.data.local.UNFILED_SUBJECT_ID) {
+            cloudRepo.updateSubjectProgress(
+                subjectId = subjectId,
+                fileCount = updatedFiles.size,
+                totalPages = updatedFiles.sumOf { it.pageCount }
+            )
+            val subjectObj = currentSubjectsList().firstOrNull { it.id == subjectId }
+            if (subjectObj != null) {
+                val lang = preferences.value.language
+                val detail = if (lang == AppLanguage.AR) "إنشاء مستند جديد: $displayName" else "Created new document: $displayName"
+                cloudRepo.recordActivity(subjectId, subjectObj.title, "UPLOAD", detail)
+            }
         }
 
         if (openImmediately) {
@@ -1386,23 +1388,25 @@ class StudyAppViewModel(
 
                 val totalPages = allFiles.sumOf { it.pageCount }
                 val currentSubject = currentSubjectsList().firstOrNull { it.id == subjectId }
-                val progressPct = computeSubjectProgress(
-                    files = allFiles,
-                    existingPct = currentSubject?.progressPercent ?: 0
-                )
-                cloudRepo.updateSubjectProgress(
-                    subjectId = subjectId,
-                    fileCount = allFiles.size,
-                    totalPages = totalPages,
-                    progressPercent = progressPct
-                )
-                if (summary.succeededCount > 0 && currentSubject != null) {
-                    val detail = if (lang == AppLanguage.AR) {
-                        "تم رفع ومعالجة ${summary.succeededCount} ملف دراسي (${summary.totalPagesAdded} صفحة)"
-                    } else {
-                        "Uploaded & indexed ${summary.succeededCount} study file(s) (${summary.totalPagesAdded} pages)"
+                if (subjectId != com.example.data.local.UNFILED_SUBJECT_ID) {
+                    val progressPct = computeSubjectProgress(
+                        files = allFiles,
+                        existingPct = currentSubject?.progressPercent ?: 0
+                    )
+                    cloudRepo.updateSubjectProgress(
+                        subjectId = subjectId,
+                        fileCount = allFiles.size,
+                        totalPages = totalPages,
+                        progressPercent = progressPct
+                    )
+                    if (summary.succeededCount > 0 && currentSubject != null) {
+                        val detail = if (lang == AppLanguage.AR) {
+                            "تم رفع ومعالجة ${summary.succeededCount} ملف دراسي (${summary.totalPagesAdded} صفحة)"
+                        } else {
+                            "Uploaded & indexed ${summary.succeededCount} study file(s) (${summary.totalPagesAdded} pages)"
+                        }
+                        cloudRepo.recordActivity(subjectId, currentSubject.title, "UPLOAD", detail)
                     }
-                    cloudRepo.recordActivity(subjectId, currentSubject.title, "UPLOAD", detail)
                 }
                 if (summary.succeededCount > 0) {
                     onLocalDataMutated()
@@ -1544,6 +1548,59 @@ class StudyAppViewModel(
         }
     }
 
+    fun movePdfToSubject(pdfFile: PdfFileEntity, targetSubjectId: String) {
+        if (pdfFile.subjectId == targetSubjectId) return
+        viewModelScope.launch {
+            val sourceSubjectId = pdfFile.subjectId
+            val targetFiles = localDao.getPdfFiles(targetSubjectId)
+            val nextOrder = (targetFiles.maxOfOrNull { it.sortOrder } ?: -1) + 1
+            localDao.movePdfFileToSubject(pdfFile.id, targetSubjectId, nextOrder)
+            localDao.movePdfPagesToSubject(pdfFile.id, targetSubjectId)
+            localDao.movePdfChunksToSubject(pdfFile.id, targetSubjectId)
+            localDao.movePdfAnnotationsToSubject(pdfFile.id, targetSubjectId)
+            localDao.movePdfReadingPositionToSubject(pdfFile.id, targetSubjectId)
+            if (sourceSubjectId != com.example.data.local.UNFILED_SUBJECT_ID && sourceSubjectId.isNotBlank()) {
+                runCatching { cloudRepo.invalidateSubjectAnalysisCache(sourceSubjectId) }
+                val remaining = localDao.getPdfFiles(sourceSubjectId)
+                runCatching {
+                    cloudRepo.updateSubjectProgress(
+                        subjectId = sourceSubjectId,
+                        fileCount = remaining.size,
+                        totalPages = remaining.sumOf { it.pageCount }
+                    )
+                }
+            }
+            if (targetSubjectId != com.example.data.local.UNFILED_SUBJECT_ID && targetSubjectId.isNotBlank()) {
+                runCatching { cloudRepo.invalidateSubjectAnalysisCache(targetSubjectId) }
+                val updatedTarget = localDao.getPdfFiles(targetSubjectId)
+                runCatching {
+                    cloudRepo.updateSubjectProgress(
+                        subjectId = targetSubjectId,
+                        fileCount = updatedTarget.size,
+                        totalPages = updatedTarget.sumOf { it.pageCount }
+                    )
+                }
+            }
+            onLocalDataMutated()
+            val lang = preferences.value.language
+            val destLabel = if (targetSubjectId == com.example.data.local.UNFILED_SUBJECT_ID) {
+                if (lang == AppLanguage.AR) "غير موزع" else "Unfiled"
+            } else {
+                currentSubjectsList().firstOrNull { it.id == targetSubjectId }?.title
+                    ?: if (lang == AppLanguage.AR) "المادة" else "Subject"
+            }
+            _workspace.update {
+                it.copy(
+                    statusBannerMessage = if (lang == AppLanguage.AR) {
+                        "تم نقل «${pdfFile.displayName}» إلى «$destLabel»."
+                    } else {
+                        "Moved \"${pdfFile.displayName}\" to \"$destLabel\"."
+                    }
+                )
+            }
+        }
+    }
+
     fun reorderPdfFile(subjectId: String, pdfFileId: String, moveUp: Boolean) {
         viewModelScope.launch {
             val list = localDao.getPdfFiles(subjectId).toMutableList()
@@ -1567,13 +1624,15 @@ class StudyAppViewModel(
         viewModelScope.launch {
             pageRenderer.closeSession(File(pdfFile.localPath))
             localDao.setPdfTrashed(pdfFile.id, isTrashed = true, trashedAtMillis = System.currentTimeMillis())
-            cloudRepo.invalidateSubjectAnalysisCache(subjectId)
             val remaining = localDao.getPdfFiles(subjectId)
-            cloudRepo.updateSubjectProgress(
-                subjectId = subjectId,
-                fileCount = remaining.size,
-                totalPages = remaining.sumOf { it.pageCount }
-            )
+            if (subjectId != com.example.data.local.UNFILED_SUBJECT_ID) {
+                cloudRepo.invalidateSubjectAnalysisCache(subjectId)
+                cloudRepo.updateSubjectProgress(
+                    subjectId = subjectId,
+                    fileCount = remaining.size,
+                    totalPages = remaining.sumOf { it.pageCount }
+                )
+            }
             if (_workspace.value.selectedPdfFileId == pdfFile.id) {
                 val next = remaining.firstOrNull()
                 if (next != null) {
@@ -1607,13 +1666,15 @@ class StudyAppViewModel(
     fun restorePdfFromTrash(pdfFile: PdfFileEntity) {
         viewModelScope.launch {
             localDao.setPdfTrashed(pdfFile.id, isTrashed = false, trashedAtMillis = 0L)
-            cloudRepo.invalidateSubjectAnalysisCache(pdfFile.subjectId)
-            val updated = localDao.getPdfFiles(pdfFile.subjectId)
-            cloudRepo.updateSubjectProgress(
-                subjectId = pdfFile.subjectId,
-                fileCount = updated.size,
-                totalPages = updated.sumOf { it.pageCount }
-            )
+            if (pdfFile.subjectId != com.example.data.local.UNFILED_SUBJECT_ID) {
+                cloudRepo.invalidateSubjectAnalysisCache(pdfFile.subjectId)
+                val updated = localDao.getPdfFiles(pdfFile.subjectId)
+                cloudRepo.updateSubjectProgress(
+                    subjectId = pdfFile.subjectId,
+                    fileCount = updated.size,
+                    totalPages = updated.sumOf { it.pageCount }
+                )
+            }
             val lang = preferences.value.language
             _workspace.update {
                 it.copy(

@@ -71,6 +71,7 @@ import com.example.ui.theme.ScholarSizes
 import com.example.ui.theme.ScholarSpacing
 
 enum class LibraryFilterMode {
+    UNFILED,
     ALL_DOCUMENTS,
     FOLDER,
     TRASH

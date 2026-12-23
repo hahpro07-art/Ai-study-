@@ -553,7 +553,8 @@ fun SubjectWorkspaceScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
+                .background(MaterialTheme.colorScheme.background)
+                .padding(top = 2.dp, bottom = 2.dp)
         ) {
 
             if (!data.isOnline) {
@@ -605,8 +606,7 @@ fun SubjectWorkspaceScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 4.dp, vertical = 4.dp)
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
                     ) {
                         documentPanel(Modifier.fillMaxSize())
                     }
@@ -617,8 +617,7 @@ fun SubjectWorkspaceScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         PdfSplitWorkspace(
                             splitDisplayMode = splitDisplayMode,

@@ -7,6 +7,8 @@ import androidx.room.Query
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
+const val UNFILED_SUBJECT_ID = "__unfiled__"
+
 @Dao
 interface StudyLocalDao {
     @Query("SELECT * FROM pdf_files WHERE subjectId = :subjectId AND isTrashed = 0 ORDER BY sortOrder ASC, addedAtMillis ASC")
@@ -47,6 +49,21 @@ interface StudyLocalDao {
 
     @Query("UPDATE pdf_chunks SET fileName = :newName WHERE pdfFileId = :pdfFileId")
     suspend fun updateChunksFileName(pdfFileId: String, newName: String)
+
+    @Query("UPDATE pdf_files SET subjectId = :targetSubjectId, sortOrder = :sortOrder WHERE id = :pdfFileId")
+    suspend fun movePdfFileToSubject(pdfFileId: String, targetSubjectId: String, sortOrder: Int)
+
+    @Query("UPDATE pdf_pages SET subjectId = :targetSubjectId WHERE pdfFileId = :pdfFileId")
+    suspend fun movePdfPagesToSubject(pdfFileId: String, targetSubjectId: String)
+
+    @Query("UPDATE pdf_chunks SET subjectId = :targetSubjectId WHERE pdfFileId = :pdfFileId")
+    suspend fun movePdfChunksToSubject(pdfFileId: String, targetSubjectId: String)
+
+    @Query("UPDATE pdf_annotations SET subjectId = :targetSubjectId WHERE pdfFileId = :pdfFileId")
+    suspend fun movePdfAnnotationsToSubject(pdfFileId: String, targetSubjectId: String)
+
+    @Query("UPDATE pdf_reading_positions SET subjectId = :targetSubjectId WHERE documentId = :pdfFileId")
+    suspend fun movePdfReadingPositionToSubject(pdfFileId: String, targetSubjectId: String)
 
     @Query("UPDATE pdf_files SET sortOrder = :order WHERE id = :pdfFileId")
     suspend fun updatePdfSortOrder(pdfFileId: String, order: Int)

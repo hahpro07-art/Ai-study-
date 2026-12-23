@@ -24,15 +24,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.ViewSidebar
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -235,43 +241,108 @@ fun MaterialsFolderSidebar(
     language: AppLanguage,
     subjects: List<StudySubject>,
     allActiveCount: Int,
+    unfiledCount: Int,
     trashedCount: Int,
     docsPerSubject: Map<String, Int>,
     filterMode: LibraryFilterMode,
     selectedFolderId: String?,
+    onSelectUnfiled: () -> Unit,
     onSelectAll: () -> Unit,
     onSelectTrash: () -> Unit,
     onSelectFolder: (String) -> Unit,
     onCreateFolder: () -> Unit,
     onOpenSubjectWorkspace: (StudySubject) -> Unit,
+    onOpenSubjectTools: ((StudySubject) -> Unit)? = null,
     onEditFolder: (StudySubject) -> Unit,
     onRequestDeleteFolder: (StudySubject) -> Unit,
+    onCollapseSidebar: (() -> Unit)? = null,
+    onOpenSolver: (() -> Unit)? = null,
+    onOpenSettings: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
 
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = studioHairlineBorder(0.72f),
+        border = studioHairlineBorder(0.6f),
         modifier = modifier
-            .width(268.dp)
+            .width(260.dp)
             .fillMaxHeight()
+            .testTag("materials_folder_sidebar")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            // Top bar: Collapse toggle button matching reference layout
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                if (onCollapseSidebar != null) {
+                    IconButton(
+                        onClick = onCollapseSidebar,
+                        modifier = Modifier
+                            .size(ScholarSizes.minTouchTarget)
+                            .testTag("sidebar_collapse_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ViewSidebar,
+                            contentDescription = if (isAr) "إخفاء القائمة" else "Hide sidebar",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                } else {
+                    Text(
+                        text = strings.subjects,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+            }
+
+            // Unfiled bucket (PDFs not assigned to a subject yet)
+            SidebarFilterRow(
+                icon = Icons.Rounded.BookmarkBorder,
+                label = if (isAr) "غير موزع" else "Unfiled",
+                count = unfiledCount,
+                selected = filterMode == LibraryFilterMode.UNFILED,
+                accentColor = MaterialTheme.colorScheme.primary,
+                onClick = onSelectUnfiled,
+                testTag = "sidebar_unfiled"
+            )
+
+            // Trash bucket
+            SidebarFilterRow(
+                icon = Icons.Rounded.DeleteOutline,
+                label = if (isAr) "سلة المحذوفات" else "Trash",
+                count = trashedCount,
+                selected = filterMode == LibraryFilterMode.TRASH,
+                accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                onClick = onSelectTrash,
+                testTag = "sidebar_trash"
+            )
+
+            // Trailing Add-Folder icon row right above subjects list
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, bottom = 2.dp, start = 8.dp, end = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = if (isAr) "المجلدات الدراسية" else "Folders",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    text = strings.subjects,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 IconButton(
                     onClick = onCreateFolder,
@@ -282,38 +353,13 @@ fun MaterialsFolderSidebar(
                     Icon(
                         Icons.Rounded.CreateNewFolder,
                         contentDescription = strings.addSubject,
-                        tint = MaterialTheme.colorScheme.primary
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
             }
 
-            SidebarFilterRow(
-                icon = Icons.Rounded.FolderOpen,
-                label = if (isAr) "كل المستندات" else "All Documents",
-                count = allActiveCount,
-                selected = filterMode == LibraryFilterMode.ALL_DOCUMENTS,
-                onClick = onSelectAll,
-                testTag = "sidebar_all_docs"
-            )
-
-            SidebarFilterRow(
-                icon = Icons.Rounded.DeleteOutline,
-                label = if (isAr) "سلة المحذوفات" else "Trash",
-                count = trashedCount,
-                selected = filterMode == LibraryFilterMode.TRASH,
-                accentColor = MaterialTheme.colorScheme.error,
-                onClick = onSelectTrash,
-                testTag = "sidebar_trash"
-            )
-
-            Text(
-                text = strings.subjects,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 6.dp, start = 6.dp)
-            )
-
+            // Scrollable Subjects list with vivid active pill highlight
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -326,8 +372,7 @@ fun MaterialsFolderSidebar(
 
                     Surface(
                         shape = RoundedCornerShape(ScholarRadius.md),
-                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                        else Color.Transparent,
+                        color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = ScholarSizes.minTouchTarget)
@@ -338,31 +383,46 @@ fun MaterialsFolderSidebar(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                                .padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Folder,
+                                imageVector = if (isSelected) Icons.Rounded.FolderOpen else Icons.Rounded.Folder,
                                 contentDescription = null,
-                                tint = folderColor,
+                                tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else folderColor,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
                                 text = subject.title,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary
                                 else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            Text(
-                                text = "$count",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            if (isSelected) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                ) {
+                                    Text(
+                                        text = "$count",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = "$count",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             Box {
                                 IconButton(
                                     onClick = { showMenu = true },
@@ -370,7 +430,9 @@ fun MaterialsFolderSidebar(
                                 ) {
                                     Icon(
                                         Icons.Rounded.MoreVert,
-                                        contentDescription = if (isAr) "خيارات المجلد" else "Folder options",
+                                        contentDescription = if (isAr) "خيارات المادة" else "Subject options",
+                                        tint = if (isSelected) MaterialTheme.colorScheme.onPrimary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -388,6 +450,18 @@ fun MaterialsFolderSidebar(
                                             onOpenSubjectWorkspace(subject)
                                         }
                                     )
+                                    if (onOpenSubjectTools != null) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(if (isAr) "الاختبارات والمراجعة" else "Exams & Review")
+                                            },
+                                            leadingIcon = { Icon(Icons.Rounded.School, contentDescription = null) },
+                                            onClick = {
+                                                showMenu = false
+                                                onOpenSubjectTools(subject)
+                                            }
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         text = { Text(strings.editSubjectTitle) },
                                         leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
@@ -421,6 +495,69 @@ fun MaterialsFolderSidebar(
                     }
                 }
             }
+
+            // Bottom dock: Strictly 2 compact buttons — Settings & Problem Solver
+            if (onOpenSettings != null || onOpenSolver != null) {
+                HorizontalDivider(
+                    color = MaterialTheme.scholarColors.hairlineBorder.copy(alpha = 0.6f),
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onOpenSettings != null) {
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier
+                                .size(ScholarSizes.minTouchTarget)
+                                .clip(RoundedCornerShape(ScholarRadius.md))
+                                .testTag("sidebar_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = strings.navSettings,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    if (onOpenSolver != null) {
+                        Surface(
+                            onClick = onOpenSolver,
+                            shape = RoundedCornerShape(ScholarRadius.md),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = ScholarSizes.minTouchTarget)
+                                .testTag("sidebar_solver_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DocumentScanner,
+                                    contentDescription = strings.navSolver,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = strings.navSolver,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -437,7 +574,7 @@ private fun SidebarFilterRow(
 ) {
     Surface(
         shape = RoundedCornerShape(ScholarRadius.md),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = ScholarSizes.minTouchTarget)
@@ -455,23 +592,37 @@ private fun SidebarFilterRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else accentColor,
+                tint = if (selected) MaterialTheme.colorScheme.onPrimary else accentColor,
                 modifier = Modifier.size(20.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                color = if (selected) MaterialTheme.colorScheme.onPrimary
                 else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f)
             )
-            Text(
-                text = "$count",
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                else MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            if (selected) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.onPrimary
+                ) {
+                    Text(
+                        text = "$count",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+            } else {
+                Text(
+                    text = "$count",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
@@ -482,10 +633,12 @@ fun MaterialsPhoneScopeAndFoldersBar(
     language: AppLanguage,
     subjects: List<StudySubject>,
     allActiveCount: Int,
+    unfiledCount: Int,
     trashedCount: Int,
     docsPerSubject: Map<String, Int>,
     filterMode: LibraryFilterMode,
     selectedFolderId: String?,
+    onSelectUnfiled: () -> Unit,
     onSelectAll: () -> Unit,
     onSelectFoldersTab: () -> Unit,
     onSelectTrash: () -> Unit,
@@ -505,13 +658,13 @@ fun MaterialsPhoneScopeAndFoldersBar(
                 .testTag("library_phone_scope_segmented")
         ) {
             SegmentedButton(
-                selected = filterMode == LibraryFilterMode.ALL_DOCUMENTS,
-                onClick = onSelectAll,
+                selected = filterMode == LibraryFilterMode.UNFILED,
+                onClick = onSelectUnfiled,
                 shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
                 modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
             ) {
                 Text(
-                    text = if (isAr) "الكل ($allActiveCount)" else "All ($allActiveCount)",
+                    text = if (isAr) "غير موزع ($unfiledCount)" else "Unfiled ($unfiledCount)",
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -593,6 +746,7 @@ fun ActiveFolderActionBanner(
     strings: StudyStrings,
     language: AppLanguage,
     onOpenWorkspace: () -> Unit,
+    onOpenSubjectTools: (() -> Unit)? = null,
     onEditFolder: () -> Unit,
     onRequestDeleteFolder: () -> Unit,
     onAddDocument: () -> Unit,
@@ -604,101 +758,100 @@ fun ActiveFolderActionBanner(
     Surface(
         shape = RoundedCornerShape(ScholarRadius.lg),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
         modifier = modifier
             .fillMaxWidth()
             .testTag("library_active_folder_banner")
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(ScholarRadius.sm))
+                    .background(accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
+                Icon(
+                    imageVector = Icons.Rounded.Folder,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = subject.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (isAr) "$docCount ملف" else "$docCount file(s)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            FilledTonalButton(
+                onClick = onOpenWorkspace,
+                shape = RoundedCornerShape(ScholarRadius.md),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .heightIn(min = ScholarSizes.minTouchTarget)
+                    .testTag("library_open_folder_workspace")
+            ) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = if (isAr) "دراسة" else "Study",
+                    maxLines = 1,
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+            if (onOpenSubjectTools != null) {
+                OutlinedButton(
+                    onClick = onOpenSubjectTools,
+                    shape = RoundedCornerShape(ScholarRadius.md),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(ScholarRadius.sm))
-                        .background(accent.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center
+                        .heightIn(min = ScholarSizes.minTouchTarget)
+                        .testTag("library_open_subject_tools_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Folder,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
                     Text(
-                        text = subject.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        text = if (isAr) "الاختبارات" else "Exams",
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = if (isAr) "$docCount مستند في هذه المادة" else "$docCount document(s) in this subject",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(
-                    onClick = onEditFolder,
-                    modifier = Modifier
-                        .size(ScholarSizes.minTouchTarget)
-                        .testTag("library_active_folder_edit")
-                ) {
-                    Icon(Icons.Rounded.Edit, contentDescription = strings.editSubjectTitle)
-                }
-                IconButton(
-                    onClick = onRequestDeleteFolder,
-                    modifier = Modifier
-                        .size(ScholarSizes.minTouchTarget)
-                        .testTag("library_active_folder_delete")
-                ) {
-                    Icon(
-                        Icons.Rounded.DeleteOutline,
-                        contentDescription = strings.delete,
-                        tint = MaterialTheme.colorScheme.error
+                        style = MaterialTheme.typography.labelMedium
                     )
                 }
             }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            IconButton(
+                onClick = onEditFolder,
+                modifier = Modifier
+                    .size(ScholarSizes.minTouchTarget)
+                    .testTag("library_active_folder_edit")
             ) {
-                FilledTonalButton(
-                    onClick = onOpenWorkspace,
-                    shape = RoundedCornerShape(ScholarRadius.md),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = ScholarSizes.minTouchTarget)
-                        .testTag("library_open_folder_workspace")
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (isAr) "فتح مساحة الدراسة" else "Open Study Workspace",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                OutlinedButton(
-                    onClick = onAddDocument,
-                    shape = RoundedCornerShape(ScholarRadius.md),
-                    modifier = Modifier
-                        .heightIn(min = ScholarSizes.minTouchTarget)
-                        .testTag("library_active_folder_add_doc")
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (isAr) "إضافة" else "Add", maxLines = 1)
-                }
+                Icon(Icons.Rounded.Edit, contentDescription = strings.editSubjectTitle, modifier = Modifier.size(19.dp))
+            }
+            IconButton(
+                onClick = onRequestDeleteFolder,
+                modifier = Modifier
+                    .size(ScholarSizes.minTouchTarget)
+                    .testTag("library_active_folder_delete")
+            ) {
+                Icon(
+                    Icons.Rounded.DeleteOutline,
+                    contentDescription = strings.delete,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(19.dp)
+                )
             }
         }
     }

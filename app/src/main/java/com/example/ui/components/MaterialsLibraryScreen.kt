@@ -2,9 +2,20 @@ package com.example.ui.components
 
 import android.graphics.Bitmap
 import android.util.LruCache
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,18 +38,26 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material.icons.rounded.ViewSidebar
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -49,6 +68,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,7 +89,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
+import com.example.data.ai.AiUsageStats
+import com.example.data.ai.GeminiModelOption
+import com.example.data.local.BackgroundTaskEntity
 import com.example.data.local.PdfFileEntity
+import com.example.data.local.UNFILED_SUBJECT_ID
 import com.example.data.remote.StudySubject
 import com.example.domain.background.DocumentPipelineSnapshot
 import com.example.domain.core.ProcessingLifecycleStatus
@@ -78,6 +102,8 @@ import com.example.domain.pdf.IngestionStage
 import com.example.domain.pdf.NotebookPaperColor
 import com.example.domain.pdf.NotebookPaperTemplate
 import com.example.domain.pdf.PdfPageRenderer
+import com.example.domain.rag.UnifiedKnowledgeSearchItem
+import com.example.domain.rag.UnifiedKnowledgeSearchResult
 import com.example.ui.components.materials.ActiveFolderActionBanner
 import com.example.ui.components.materials.ConfirmDeleteFolderDialog
 import com.example.ui.components.materials.ConfirmEmptyTrashDialog
@@ -193,11 +219,32 @@ fun MaterialsLibraryScreen(
     onDeletePermanently: (PdfFileEntity) -> Unit,
     onEmptyTrash: () -> Unit,
     onRenameDocument: (PdfFileEntity, String) -> Unit = { _, _ -> },
+    onMoveDocumentToSubject: (PdfFileEntity, String) -> Unit = { _, _ -> },
+    onOpenSubjectTools: ((StudySubject) -> Unit)? = null,
+    onOpenSolver: (() -> Unit)? = null,
+    onOpenSettings: (() -> Unit)? = null,
+    backgroundTasks: List<BackgroundTaskEntity> = emptyList(),
+    selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
+    aiUsageStats: AiUsageStats = AiUsageStats(),
+    isSignedIn: Boolean = false,
+    onOpenTaskCenter: (() -> Unit)? = null,
+    onOpenAiEngine: (() -> Unit)? = null,
+    onOpenAccount: (() -> Unit)? = null,
+    globalSearchResults: UnifiedKnowledgeSearchResult? = null,
+    isGlobalSearching: Boolean = false,
+    onGlobalSearchQueryChanged: (String) -> Unit = {},
+    onOpenGlobalSearchResult: (UnifiedKnowledgeSearchItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
-    var filterMode by rememberSaveable { mutableStateOf(LibraryFilterMode.ALL_DOCUMENTS) }
-    var selectedFolderId by rememberSaveable { mutableStateOf<String?>(null) }
+    var filterMode by rememberSaveable {
+        mutableStateOf(
+            if (subjects.isNotEmpty()) LibraryFilterMode.FOLDER else LibraryFilterMode.UNFILED
+        )
+    }
+    var selectedFolderId by rememberSaveable { mutableStateOf(subjects.firstOrNull()?.id) }
+    var isSidebarExpanded by rememberSaveable { mutableStateOf(true) }
+    var hasInitializedInitialFolder by rememberSaveable { mutableStateOf(subjects.isNotEmpty()) }
     var layoutMode by rememberSaveable { mutableStateOf(LibraryLayoutMode.GRID) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var docTypeFilter by rememberSaveable { mutableStateOf(LibraryDocTypeFilter.ALL) }
@@ -209,14 +256,25 @@ fun MaterialsLibraryScreen(
     var showNewWhiteboardDialog by remember { mutableStateOf(false) }
     var showNewNotebookDialog by remember { mutableStateOf(false) }
     var docToRename by remember { mutableStateOf<PdfFileEntity?>(null) }
+    var docToMove by remember { mutableStateOf<PdfFileEntity?>(null) }
     var docToConfirmDelete by remember { mutableStateOf<PdfFileEntity?>(null) }
     var folderToConfirmDelete by remember { mutableStateOf<StudySubject?>(null) }
     var showEmptyTrashConfirm by remember { mutableStateOf(false) }
 
     LaunchedEffect(subjects, filterMode, selectedFolderId) {
+        if (!hasInitializedInitialFolder && subjects.isNotEmpty()) {
+            hasInitializedInitialFolder = true
+            if (filterMode == LibraryFilterMode.UNFILED && allActivePdfFiles.none {
+                    it.subjectId == UNFILED_SUBJECT_ID || it.subjectId.isBlank()
+                }
+            ) {
+                filterMode = LibraryFilterMode.FOLDER
+                selectedFolderId = subjects.first().id
+            }
+        }
         if (filterMode == LibraryFilterMode.FOLDER) {
             if (subjects.isEmpty()) {
-                filterMode = LibraryFilterMode.ALL_DOCUMENTS
+                filterMode = LibraryFilterMode.UNFILED
                 selectedFolderId = null
             } else if (selectedFolderId == null || subjects.none { it.id == selectedFolderId }) {
                 selectedFolderId = subjects.first().id
@@ -225,8 +283,18 @@ fun MaterialsLibraryScreen(
     }
 
     val subjectsById = remember(subjects) { subjects.associateBy { it.id } }
-    val docsPerSubject = remember(allActivePdfFiles) {
-        allActivePdfFiles.groupingBy { it.subjectId }.eachCount()
+    val unfiledDocs = remember(allActivePdfFiles, subjectsById) {
+        allActivePdfFiles.filter { doc ->
+            doc.subjectId == UNFILED_SUBJECT_ID ||
+                doc.subjectId.isBlank() ||
+                doc.subjectId !in subjectsById
+        }
+    }
+    val docsPerSubject = remember(allActivePdfFiles, subjectsById) {
+        allActivePdfFiles
+            .filter { it.subjectId in subjectsById }
+            .groupingBy { it.subjectId }
+            .eachCount()
     }
     val libraryStats = remember(subjects, allActivePdfFiles, trashedPdfFiles) {
         computeLibraryStatsSummary(subjects, allActivePdfFiles, trashedPdfFiles)
@@ -234,10 +302,15 @@ fun MaterialsLibraryScreen(
     val activeSubjectFolder = remember(filterMode, selectedFolderId, subjectsById) {
         if (filterMode == LibraryFilterMode.FOLDER) selectedFolderId?.let { subjectsById[it] } else null
     }
-    val targetSubjectIdForNew = activeSubjectFolder?.id
+    val targetSubjectIdForNew = when (filterMode) {
+        LibraryFilterMode.FOLDER -> activeSubjectFolder?.id
+        LibraryFilterMode.UNFILED -> UNFILED_SUBJECT_ID
+        else -> activeSubjectFolder?.id ?: UNFILED_SUBJECT_ID
+    }
 
-    val scopeDocs = remember(filterMode, selectedFolderId, allActivePdfFiles, trashedPdfFiles) {
+    val scopeDocs = remember(filterMode, selectedFolderId, allActivePdfFiles, unfiledDocs, trashedPdfFiles) {
         when (filterMode) {
+            LibraryFilterMode.UNFILED -> unfiledDocs
             LibraryFilterMode.ALL_DOCUMENTS -> allActivePdfFiles
             LibraryFilterMode.FOLDER -> {
                 val sid = selectedFolderId
@@ -316,6 +389,7 @@ fun MaterialsLibraryScreen(
         visibleDocs.isNotEmpty() -> null
         filterMode == LibraryFilterMode.TRASH && !hasActiveNarrowingFilters -> LibraryEmptyReason.EMPTY_TRASH
         scopeDocs.isNotEmpty() && hasActiveNarrowingFilters -> LibraryEmptyReason.NO_SEARCH_OR_FILTER_MATCH
+        filterMode == LibraryFilterMode.UNFILED -> LibraryEmptyReason.EMPTY_UNFILED
         filterMode == LibraryFilterMode.FOLDER -> LibraryEmptyReason.EMPTY_FOLDER
         else -> LibraryEmptyReason.EMPTY_LIBRARY
     }
@@ -329,32 +403,51 @@ fun MaterialsLibraryScreen(
 
         Row(modifier = Modifier.fillMaxSize()) {
             if (isWideTablet) {
-                MaterialsFolderSidebar(
-                    strings = strings,
-                    language = language,
-                    subjects = subjects,
-                    allActiveCount = allActivePdfFiles.size,
-                    trashedCount = trashedPdfFiles.size,
-                    docsPerSubject = docsPerSubject,
-                    filterMode = filterMode,
-                    selectedFolderId = selectedFolderId,
-                    onSelectAll = {
-                        filterMode = LibraryFilterMode.ALL_DOCUMENTS
-                        selectedFolderId = null
-                    },
-                    onSelectTrash = {
-                        filterMode = LibraryFilterMode.TRASH
-                        selectedFolderId = null
-                    },
-                    onSelectFolder = { sid ->
-                        filterMode = LibraryFilterMode.FOLDER
-                        selectedFolderId = sid
-                    },
-                    onCreateFolder = onCreateFolder,
-                    onOpenSubjectWorkspace = onOpenSubjectWorkspace,
-                    onEditFolder = onEditFolder,
-                    onRequestDeleteFolder = { folderToConfirmDelete = it }
-                )
+                AnimatedVisibility(
+                    visible = isSidebarExpanded,
+                    enter = expandHorizontally(
+                        animationSpec = tween(260, easing = FastOutSlowInEasing)
+                    ) + fadeIn(tween(200)),
+                    exit = shrinkHorizontally(
+                        animationSpec = tween(220, easing = FastOutSlowInEasing)
+                    ) + fadeOut(tween(150))
+                ) {
+                    MaterialsFolderSidebar(
+                        strings = strings,
+                        language = language,
+                        subjects = subjects,
+                        allActiveCount = allActivePdfFiles.size,
+                        unfiledCount = unfiledDocs.size,
+                        trashedCount = trashedPdfFiles.size,
+                        docsPerSubject = docsPerSubject,
+                        filterMode = filterMode,
+                        selectedFolderId = selectedFolderId,
+                        onSelectUnfiled = {
+                            filterMode = LibraryFilterMode.UNFILED
+                            selectedFolderId = null
+                        },
+                        onSelectAll = {
+                            filterMode = LibraryFilterMode.ALL_DOCUMENTS
+                            selectedFolderId = null
+                        },
+                        onSelectTrash = {
+                            filterMode = LibraryFilterMode.TRASH
+                            selectedFolderId = null
+                        },
+                        onSelectFolder = { sid ->
+                            filterMode = LibraryFilterMode.FOLDER
+                            selectedFolderId = sid
+                        },
+                        onCreateFolder = onCreateFolder,
+                        onOpenSubjectWorkspace = onOpenSubjectWorkspace,
+                        onOpenSubjectTools = onOpenSubjectTools,
+                        onEditFolder = onEditFolder,
+                        onRequestDeleteFolder = { folderToConfirmDelete = it },
+                        onCollapseSidebar = { isSidebarExpanded = false },
+                        onOpenSolver = onOpenSolver,
+                        onOpenSettings = onOpenSettings
+                    )
+                }
             }
 
             Column(
@@ -366,7 +459,7 @@ fun MaterialsLibraryScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = ScholarSpacing.md, vertical = ScholarSpacing.sm),
+                        .padding(horizontal = ScholarSpacing.md, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
@@ -374,8 +467,23 @@ fun MaterialsLibraryScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        if (isWideTablet && !isSidebarExpanded) {
+                            IconButton(
+                                onClick = { isSidebarExpanded = true },
+                                modifier = Modifier
+                                    .size(ScholarSizes.minTouchTarget)
+                                    .testTag("sidebar_expand_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ViewSidebar,
+                                    contentDescription = if (isAr) "إظهار القائمة" else "Show sidebar",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             val headerTitle = when (filterMode) {
+                                LibraryFilterMode.UNFILED -> if (isAr) "غير موزع" else "Unfiled"
                                 LibraryFilterMode.ALL_DOCUMENTS -> strings.navMaterials
                                 LibraryFilterMode.TRASH -> if (isAr) "سلة المحذوفات" else "Trash"
                                 LibraryFilterMode.FOLDER -> activeSubjectFolder?.title ?: strings.navMaterials
@@ -387,17 +495,52 @@ fun MaterialsLibraryScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Text(
-                                text = if (isAr) {
-                                    "تصفح مستنداتك ومجلداتك وملفاتك المستوردة من مكان واحد"
-                                } else {
-                                    "Browse, search, and organize all imported study materials"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        }
+
+                        if (onOpenTaskCenter != null && backgroundTasks.isNotEmpty()) {
+                            ActiveBackgroundTasksPill(
+                                tasks = backgroundTasks,
+                                language = language,
+                                onClick = onOpenTaskCenter,
+                                compact = true
                             )
+                        }
+
+                        if (onOpenAiEngine != null && isWideTablet) {
+                            GeminiModelUsageChip(
+                                selectedModel = selectedModel,
+                                usageStats = aiUsageStats,
+                                onClick = onOpenAiEngine
+                            )
+                        }
+
+                        if (onOpenAccount != null) {
+                            IconButton(
+                                onClick = onOpenAccount,
+                                modifier = Modifier
+                                    .size(ScholarSizes.minTouchTarget)
+                                    .testTag("library_account_button")
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isSignedIn) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainer
+                                    },
+                                    border = studioHairlineBorder(if (isSignedIn) 0.9f else 0.7f),
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (isSignedIn) Icons.Rounded.CloudDone else Icons.Rounded.AccountCircle,
+                                            contentDescription = if (isSignedIn) strings.signOut else strings.signInWithGoogle,
+                                            tint = if (isSignedIn) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
 
                         if (filterMode == LibraryFilterMode.TRASH && trashedPdfFiles.isNotEmpty()) {
@@ -477,11 +620,13 @@ fun MaterialsLibraryScreen(
                         }
                     }
 
-                    // Library Real Overview Metrics Strip
-                    LibraryOverviewStrip(
-                        stats = libraryStats,
-                        language = language
-                    )
+                    // Library Real Overview Metrics Strip (shown only in All Documents mode to keep folder views focused)
+                    if (filterMode == LibraryFilterMode.ALL_DOCUMENTS) {
+                        LibraryOverviewStrip(
+                            stats = libraryStats,
+                            language = language
+                        )
+                    }
 
                     // Phone-only clean Scope & Subjects bar
                     if (!isWideTablet) {
@@ -490,10 +635,15 @@ fun MaterialsLibraryScreen(
                             language = language,
                             subjects = subjects,
                             allActiveCount = allActivePdfFiles.size,
+                            unfiledCount = unfiledDocs.size,
                             trashedCount = trashedPdfFiles.size,
                             docsPerSubject = docsPerSubject,
                             filterMode = filterMode,
                             selectedFolderId = selectedFolderId,
+                            onSelectUnfiled = {
+                                filterMode = LibraryFilterMode.UNFILED
+                                selectedFolderId = null
+                            },
                             onSelectAll = {
                                 filterMode = LibraryFilterMode.ALL_DOCUMENTS
                                 selectedFolderId = null
@@ -528,6 +678,9 @@ fun MaterialsLibraryScreen(
                             strings = strings,
                             language = language,
                             onOpenWorkspace = { onOpenSubjectWorkspace(activeSubjectFolder) },
+                            onOpenSubjectTools = onOpenSubjectTools?.let { cb ->
+                                { cb(activeSubjectFolder) }
+                            },
                             onEditFolder = { onEditFolder(activeSubjectFolder) },
                             onRequestDeleteFolder = { folderToConfirmDelete = activeSubjectFolder },
                             onAddDocument = { showCreateMenu = true }
@@ -542,8 +695,11 @@ fun MaterialsLibraryScreen(
                     ) {
                         ScholarSearchBar(
                             value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = if (isAr) "ابحث في المستندات والملفات..." else "Search materials & files...",
+                            onValueChange = { next ->
+                                searchQuery = next
+                                onGlobalSearchQueryChanged(next)
+                            },
+                            placeholder = if (isAr) "ابحث في الملفات ومحتوى الصفحات..." else "Search files & page contents...",
                             clearContentDescription = strings.cancel,
                             testTag = "library_search_input",
                             modifier = Modifier.weight(1f)
@@ -570,6 +726,79 @@ fun MaterialsLibraryScreen(
                                 },
                                 maxLines = 1
                             )
+                        }
+                    }
+
+                    // Cross-subject full-text PDF content search results
+                    if (searchQuery.trim().length >= 2 && (isGlobalSearching || !globalSearchResults?.items.isNullOrEmpty())) {
+                        Surface(
+                            shape = RoundedCornerShape(ScholarRadius.md),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = studioHairlineBorder(0.65f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("library_global_search_results")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (isAr) "نتائج البحث داخل الصفحات" else "Matches Inside Pages",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    if (isGlobalSearching) {
+                                        Text(
+                                            text = if (isAr) "جارٍ البحث..." else "Searching...",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "${globalSearchResults?.items?.size ?: 0}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                globalSearchResults?.items?.take(4)?.forEach { hit ->
+                                    Surface(
+                                        onClick = { onOpenGlobalSearchResult(hit) },
+                                        shape = RoundedCornerShape(ScholarRadius.sm),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = studioHairlineBorder(0.45f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = hit.citationLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = hit.snippet,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -723,105 +952,130 @@ fun MaterialsLibraryScreen(
 
                 ScholarHairlineDivider()
 
-                // Main Content Area
-                if (emptyReason != null) {
-                    MaterialsEmptyState(
-                        reason = emptyReason,
-                        folderTitle = activeSubjectFolder?.title,
-                        language = language,
-                        onCreateOrImport = { showCreateMenu = true },
-                        onImportPdf = { onImportPdf(targetSubjectIdForNew) },
-                        onClearFilters = {
-                            searchQuery = ""
-                            docTypeFilter = LibraryDocTypeFilter.ALL
-                            healthFilter = LibraryDocHealthFilter.ALL
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                } else if (layoutMode == LibraryLayoutMode.GRID) {
-                    LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 168.dp),
-                        contentPadding = PaddingValues(ScholarSpacing.md),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .testTag("library_documents_grid")
-                    ) {
-                        items(visibleDocs, key = { it.id }) { doc ->
-                            val folder = subjectsById[doc.subjectId]
-                            val folderName = folder?.title ?: if (isAr) "غير مصنّف" else "Unassigned"
-                            val folderAccent = subjectFolderColor(folder?.colorIndex ?: 0)
-                            val snapshot = pipelineSnapshotsByDocId[doc.id]
-
-                            LibraryDocumentGridCard(
-                                doc = doc,
-                                folderName = folderName,
-                                folderAccent = folderAccent,
-                                isTrashMode = filterMode == LibraryFilterMode.TRASH,
-                                language = language,
-                                strings = strings,
-                                onOpen = { onOpenDocument(doc.subjectId, doc.id) },
-                                onRename = { docToRename = doc },
-                                onMoveToTrash = { onMoveToTrash(doc) },
-                                onRestore = { onRestoreFromTrash(doc) },
-                                onDeletePermanently = { docToConfirmDelete = doc },
-                                thumbnailContent = { thumbModifier ->
-                                    DocumentThumbnailPreview(
-                                        doc = doc,
-                                        pdfPageRenderer = pdfPageRenderer,
-                                        modifier = thumbModifier
-                                    )
-                                },
-                                healthBadgeContent = {
-                                    if (filterMode != LibraryFilterMode.TRASH && snapshot != null) {
-                                        DocumentHealthStatusBadge(snapshot = snapshot, isArabic = isAr)
-                                    }
+                // Main Content Area with smooth folder / layout transition
+                AnimatedContent(
+                    targetState = Triple(filterMode, selectedFolderId, layoutMode),
+                    transitionSpec = {
+                        (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                            slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 28 }) togetherWith
+                            (fadeOut(tween(140)) +
+                                slideOutVertically(tween(140)) { -it / 40 })
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    label = "library_folder_content_transition"
+                ) { (currentFilter, _, currentLayout) ->
+                    val currentFolder = if (currentFilter == LibraryFilterMode.FOLDER) activeSubjectFolder else null
+                    if (emptyReason != null) {
+                        MaterialsEmptyState(
+                            reason = emptyReason,
+                            folderTitle = currentFolder?.title,
+                            language = language,
+                            onCreateOrImport = { showCreateMenu = true },
+                            onImportPdf = { onImportPdf(targetSubjectIdForNew) },
+                            onClearFilters = {
+                                searchQuery = ""
+                                docTypeFilter = LibraryDocTypeFilter.ALL
+                                healthFilter = LibraryDocHealthFilter.ALL
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (currentLayout == LibraryLayoutMode.GRID) {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 168.dp),
+                            contentPadding = PaddingValues(ScholarSpacing.md),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("library_documents_grid")
+                        ) {
+                            items(visibleDocs, key = { it.id }) { doc ->
+                                val folder = subjectsById[doc.subjectId]
+                                val folderName = folder?.title ?: if (isAr) "غير موزع" else "Unfiled"
+                                val folderAccent = if (folder != null) {
+                                    subjectFolderColor(folder.colorIndex)
+                                } else {
+                                    MaterialTheme.colorScheme.outline
                                 }
-                            )
+                                val targetSid = folder?.id ?: UNFILED_SUBJECT_ID
+                                val snapshot = pipelineSnapshotsByDocId[doc.id]
+
+                                LibraryDocumentGridCard(
+                                    doc = doc,
+                                    folderName = folderName,
+                                    folderAccent = folderAccent,
+                                    isTrashMode = currentFilter == LibraryFilterMode.TRASH,
+                                    language = language,
+                                    strings = strings,
+                                    onOpen = { onOpenDocument(targetSid, doc.id) },
+                                    onRename = { docToRename = doc },
+                                    onMoveToSubject = { docToMove = doc },
+                                    onMoveToTrash = { onMoveToTrash(doc) },
+                                    onRestore = { onRestoreFromTrash(doc) },
+                                    onDeletePermanently = { docToConfirmDelete = doc },
+                                    thumbnailContent = { thumbModifier ->
+                                        DocumentThumbnailPreview(
+                                            doc = doc,
+                                            pdfPageRenderer = pdfPageRenderer,
+                                            modifier = thumbModifier
+                                        )
+                                    },
+                                    healthBadgeContent = {
+                                        if (currentFilter != LibraryFilterMode.TRASH && snapshot != null) {
+                                            DocumentHealthStatusBadge(snapshot = snapshot, isArabic = isAr)
+                                        }
+                                    }
+                                )
+                            }
                         }
-                    }
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(ScholarSpacing.md),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .testTag("library_documents_list")
-                    ) {
-                        items(visibleDocs, key = { it.id }) { doc ->
-                            val folder = subjectsById[doc.subjectId]
-                            val folderName = folder?.title ?: if (isAr) "غير مصنّف" else "Unassigned"
-                            val folderAccent = subjectFolderColor(folder?.colorIndex ?: 0)
-                            val snapshot = pipelineSnapshotsByDocId[doc.id]
-
-                            LibraryDocumentListRow(
-                                doc = doc,
-                                folderName = folderName,
-                                folderAccent = folderAccent,
-                                isTrashMode = filterMode == LibraryFilterMode.TRASH,
-                                language = language,
-                                strings = strings,
-                                onOpen = { onOpenDocument(doc.subjectId, doc.id) },
-                                onRename = { docToRename = doc },
-                                onMoveToTrash = { onMoveToTrash(doc) },
-                                onRestore = { onRestoreFromTrash(doc) },
-                                onDeletePermanently = { docToConfirmDelete = doc },
-                                thumbnailContent = { thumbModifier ->
-                                    DocumentThumbnailPreview(
-                                        doc = doc,
-                                        pdfPageRenderer = pdfPageRenderer,
-                                        modifier = thumbModifier
-                                    )
-                                },
-                                healthBadgeContent = {
-                                    if (filterMode != LibraryFilterMode.TRASH && snapshot != null) {
-                                        DocumentHealthStatusBadge(snapshot = snapshot, isArabic = isAr)
-                                    }
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(ScholarSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("library_documents_list")
+                        ) {
+                            items(visibleDocs, key = { it.id }) { doc ->
+                                val folder = subjectsById[doc.subjectId]
+                                val folderName = folder?.title ?: if (isAr) "غير موزع" else "Unfiled"
+                                val folderAccent = if (folder != null) {
+                                    subjectFolderColor(folder.colorIndex)
+                                } else {
+                                    MaterialTheme.colorScheme.outline
                                 }
-                            )
+                                val targetSid = folder?.id ?: UNFILED_SUBJECT_ID
+                                val snapshot = pipelineSnapshotsByDocId[doc.id]
+
+                                LibraryDocumentListRow(
+                                    doc = doc,
+                                    folderName = folderName,
+                                    folderAccent = folderAccent,
+                                    isTrashMode = currentFilter == LibraryFilterMode.TRASH,
+                                    language = language,
+                                    strings = strings,
+                                    onOpen = { onOpenDocument(targetSid, doc.id) },
+                                    onRename = { docToRename = doc },
+                                    onMoveToSubject = { docToMove = doc },
+                                    onMoveToTrash = { onMoveToTrash(doc) },
+                                    onRestore = { onRestoreFromTrash(doc) },
+                                    onDeletePermanently = { docToConfirmDelete = doc },
+                                    thumbnailContent = { thumbModifier ->
+                                        DocumentThumbnailPreview(
+                                            doc = doc,
+                                            pdfPageRenderer = pdfPageRenderer,
+                                            modifier = thumbModifier
+                                        )
+                                    },
+                                    healthBadgeContent = {
+                                        if (currentFilter != LibraryFilterMode.TRASH && snapshot != null) {
+                                            DocumentHealthStatusBadge(snapshot = snapshot, isArabic = isAr)
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -890,9 +1144,24 @@ fun MaterialsLibraryScreen(
                 onDeleteFolder(folder)
                 if (selectedFolderId == folder.id) {
                     selectedFolderId = null
-                    filterMode = LibraryFilterMode.ALL_DOCUMENTS
+                    filterMode = LibraryFilterMode.UNFILED
                 }
                 folderToConfirmDelete = null
+            }
+        )
+    }
+
+    docToMove?.let { movingDoc ->
+        MoveDocumentToSubjectDialog(
+            documentTitle = movingDoc.displayName,
+            currentSubjectId = if (movingDoc.subjectId in subjectsById) movingDoc.subjectId else UNFILED_SUBJECT_ID,
+            subjects = subjects,
+            language = language,
+            strings = strings,
+            onDismiss = { docToMove = null },
+            onSelectTarget = { targetSubjectId ->
+                onMoveDocumentToSubject(movingDoc, targetSubjectId)
+                docToMove = null
             }
         )
     }
@@ -909,6 +1178,152 @@ fun MaterialsLibraryScreen(
             }
         )
     }
+}
+
+@Composable
+private fun MoveDocumentToSubjectDialog(
+    documentTitle: String,
+    currentSubjectId: String,
+    subjects: List<StudySubject>,
+    language: AppLanguage,
+    strings: StudyStrings,
+    onDismiss: () -> Unit,
+    onSelectTarget: (String) -> Unit
+) {
+    val isAr = language == AppLanguage.AR
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (isAr) "نقل الملف إلى مادة" else "Move Document to Subject",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = documentTitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    item(key = UNFILED_SUBJECT_ID) {
+                        val isCurrent = currentSubjectId == UNFILED_SUBJECT_ID
+                        Surface(
+                            shape = RoundedCornerShape(ScholarRadius.md),
+                            color = if (isCurrent) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            border = studioHairlineBorder(0.6f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = ScholarSizes.minTouchTarget)
+                                .clip(RoundedCornerShape(ScholarRadius.md))
+                                .clickable { onSelectTarget(UNFILED_SUBJECT_ID) }
+                                .testTag("move_target_unfiled")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.BookmarkBorder,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = if (isAr) "غير موزع" else "Unfiled",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (isCurrent) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    items(subjects, key = { it.id }) { subject ->
+                        val isCurrent = currentSubjectId == subject.id
+                        val accent = subjectFolderColor(subject.colorIndex)
+                        Surface(
+                            shape = RoundedCornerShape(ScholarRadius.md),
+                            color = if (isCurrent) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            border = studioHairlineBorder(0.6f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = ScholarSizes.minTouchTarget)
+                                .clip(RoundedCornerShape(ScholarRadius.md))
+                                .clickable { onSelectTarget(subject.id) }
+                                .testTag("move_target_${subject.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Folder,
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = subject.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (isCurrent) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
+            ) {
+                Text(strings.cancel)
+            }
+        }
+    )
 }
 
 @Composable

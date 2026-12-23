@@ -21,7 +21,16 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -32,17 +41,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccountCircle
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.FolderCopy
-import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -153,12 +161,14 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-private enum class AppNavTab { HOME, SOLVER, MATERIALS, TOOLS, SETTINGS }
+private enum class AppNavTab { LIBRARY, SOLVER, SETTINGS }
 
 private val MULTI_FORMAT_MIME_TYPES = arrayOf(
     "application/pdf",
@@ -209,10 +219,25 @@ class MainActivity : ComponentActivity() {
         )
 
         enableEdgeToEdge()
+        applyImmersiveSystemBars()
 
         setContent {
             StudyCompanionRoot()
         }
+    }
+
+    internal fun applyImmersiveSystemBars() {
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior =
+            androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -263,6 +288,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        applyImmersiveSystemBars()
         registerOemStylusBroadcastReceiver(forceRebind = false)
         scanConnectedStylusDevices()
         val updateMgr = com.example.data.update.AppUpdateManager.getInstance(this)
@@ -294,6 +320,7 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
+            applyImmersiveSystemBars()
             // Huawei Pencil Engine SDK requirement: HwStylusService routes BUTTON_DOUBLE_PRESSED to the
             // most recently registered focused window. Re-bind whenever window focus returns after a
             // Compose Dialog or DropdownMenu popup closes!
@@ -989,12 +1016,13 @@ private fun StudyAppShell(
     val workspace by viewModel.workspace.collectAsStateWithLifecycle()
     val backgroundTasks by viewModel.backgroundTasks.collectAsStateWithLifecycle()
 
-    var activeNavTab by rememberSaveable { mutableStateOf(AppNavTab.HOME) }
+    var activeNavTab by rememberSaveable { mutableStateOf(AppNavTab.LIBRARY) }
     var showCreateSubjectDialog by remember { mutableStateOf(false) }
     var subjectToEdit by remember { mutableStateOf<StudySubject?>(null) }
     var showPickSubjectForPdf by remember { mutableStateOf(false) }
     var showAiEngineDialog by remember { mutableStateOf(false) }
     var showTaskCenterDialog by remember { mutableStateOf(false) }
+    var subjectToolsTarget by remember { mutableStateOf<StudySubject?>(null) }
     var toolsBatchedExamSubjectId by remember { mutableStateOf<String?>(null) }
     var hasPromptedNotifications by rememberSaveable { mutableStateOf(false) }
     var pendingUploadSubjectId by remember { mutableStateOf<String?>(null) }
@@ -1098,22 +1126,26 @@ private fun StudyAppShell(
     }
 
     val subjects = (subjectsState as? DataUiState.Success)?.data.orEmpty()
-    val activeSubject = remember(subjects, workspace.activeSubjectId) {
-        subjects.firstOrNull { it.id == workspace.activeSubjectId }
+    val activeSubject = remember(subjects, workspace.activeSubjectId, prefs.language) {
+        if (workspace.activeSubjectId == com.example.data.local.UNFILED_SUBJECT_ID) {
+            StudySubject(
+                id = com.example.data.local.UNFILED_SUBJECT_ID,
+                title = if (prefs.language == com.example.core.AppLanguage.AR) "غير موزع" else "Unfiled"
+            )
+        } else {
+            subjects.firstOrNull { it.id == workspace.activeSubjectId }
+        }
     }
 
     // Zero-permission SAF Multi-Format Document Picker (PDF, DOCX, PPTX, EPUB, TXT, Images)
     val multiPdfPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
-        val sid = pendingUploadSubjectId ?: workspace.activeSubjectId ?: subjects.firstOrNull()?.id
-        if (!sid.isNullOrBlank() && uris.isNotEmpty()) {
+        if (uris.isNotEmpty()) {
+            val sid = pendingUploadSubjectId
+                ?: workspace.activeSubjectId
+                ?: com.example.data.local.UNFILED_SUBJECT_ID
             viewModel.ingestPdfsForSubject(sid, uris)
-        } else if (uris.isNotEmpty()) {
-            val defaultTitle = if (prefs.language == com.example.core.AppLanguage.AR) "ملفاتي الدراسية" else "My Study Files"
-            viewModel.createSubject(defaultTitle, "", 0, "book") { newId ->
-                viewModel.ingestPdfsForSubject(newId, uris)
-            }
         }
         pendingUploadSubjectId = null
     }
@@ -1143,15 +1175,34 @@ private fun StudyAppShell(
         }
         pendingReplaceTarget = null
     }
-    if (activeSubject != null) {
+    AnimatedContent(
+        targetState = activeSubject != null,
+        transitionSpec = {
+            if (targetState) {
+                (fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                    scaleIn(initialScale = 0.96f, animationSpec = tween(260, easing = FastOutSlowInEasing))) togetherWith
+                    (fadeOut(tween(170)) +
+                        scaleOut(targetScale = 1.02f, animationSpec = tween(170)))
+            } else {
+                (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                    scaleIn(initialScale = 0.98f, animationSpec = tween(220, easing = FastOutSlowInEasing))) togetherWith
+                    (fadeOut(tween(180)) +
+                        scaleOut(targetScale = 0.95f, animationSpec = tween(180)))
+            }
+        },
+        modifier = Modifier.fillMaxSize(),
+        label = "workspace_entry_transition"
+    ) { isInWorkspace ->
+        val currentActiveSubject = activeSubject
+        if (isInWorkspace && currentActiveSubject != null) {
         // Scoped workspace collections — unsubscribed automatically when outside SubjectWorkspaceScreen!
         val subjectPdfFiles by viewModel.subjectPdfFiles.collectAsStateWithLifecycle()
         val subjectPdfPages by viewModel.subjectPdfPages.collectAsStateWithLifecycle()
         val activeFileAnnotations by viewModel.activeFileAnnotations.collectAsStateWithLifecycle()
         val activeDocumentAiMemory by viewModel.activeDocumentAiMemory.collectAsStateWithLifecycle()
         val documentIntelligenceState by viewModel.documentIntelligenceState.collectAsStateWithLifecycle()
-        val pipelineSnapshots by remember(activeSubject.id) {
-            viewModel.observeDocumentPipelineSnapshots(activeSubject.id)
+        val pipelineSnapshots by remember(currentActiveSubject.id) {
+            viewModel.observeDocumentPipelineSnapshots(currentActiveSubject.id)
         }.collectAsStateWithLifecycle(initialValue = emptyList())
         val penToolSettingsMap by viewModel.penToolSettingsMap.collectAsStateWithLifecycle()
         val annotationHistoryByFile by viewModel.annotationHistoryByFile.collectAsStateWithLifecycle()
@@ -1249,7 +1300,7 @@ private fun StudyAppShell(
         }
         ActiveSubjectWorkspaceHost(
             viewModel = viewModel,
-            activeSubject = activeSubject,
+            activeSubject = currentActiveSubject,
             strings = strings,
             prefs = prefs,
             workspace = workspace,
@@ -1278,11 +1329,11 @@ private fun StudyAppShell(
             onOpenAiEngineClick = { showAiEngineDialog = true },
             onOpenTaskCenterClick = { showTaskCenterDialog = true },
             onUploadPdfs = {
-                pendingUploadSubjectId = activeSubject.id
+                pendingUploadSubjectId = currentActiveSubject.id
                 multiPdfPicker.launch(MULTI_FORMAT_MIME_TYPES)
             },
             onImportImages = {
-                pendingImageSubjectId = activeSubject.id
+                pendingImageSubjectId = currentActiveSubject.id
                 multiImagePicker.launch(
                     androidx.activity.result.PickVisualMediaRequest(
                         ActivityResultContracts.PickVisualMedia.ImageOnly
@@ -1290,11 +1341,11 @@ private fun StudyAppShell(
                 )
             },
             onImportPdfOnly = {
-                pendingUploadSubjectId = activeSubject.id
+                pendingUploadSubjectId = currentActiveSubject.id
                 multiPdfPicker.launch(PDF_ONLY_MIME_TYPES)
             },
             onImportOfficeOrEpub = {
-                pendingUploadSubjectId = activeSubject.id
+                pendingUploadSubjectId = currentActiveSubject.id
                 multiPdfPicker.launch(OFFICE_AND_EPUB_MIME_TYPES)
             },
             onReplacePdf = { file ->
@@ -1314,323 +1365,194 @@ private fun StudyAppShell(
                 }
             }
         )
-    } else {
-        BackHandler(enabled = activeNavTab != AppNavTab.HOME) {
-            activeNavTab = AppNavTab.HOME
-        }
+        } else {
+            BackHandler(enabled = activeNavTab != AppNavTab.LIBRARY) {
+                activeNavTab = AppNavTab.LIBRARY
+            }
 
-        val navItems: List<Triple<AppNavTab, String, ImageVector>> = listOf(
-            Triple(AppNavTab.HOME, strings.navHome, Icons.Rounded.Home),
-            Triple(AppNavTab.SOLVER, strings.navSolver, Icons.Rounded.DocumentScanner),
-            Triple(AppNavTab.MATERIALS, strings.navMaterials, Icons.Rounded.FolderCopy),
-            Triple(AppNavTab.TOOLS, strings.navTools, Icons.Rounded.AutoAwesome),
-            Triple(AppNavTab.SETTINGS, strings.navSettings, Icons.Rounded.Settings)
-        )
+            val navItems: List<Triple<AppNavTab, String, ImageVector>> = listOf(
+                Triple(AppNavTab.LIBRARY, strings.navMaterials, Icons.Rounded.FolderCopy),
+                Triple(AppNavTab.SOLVER, strings.navSolver, Icons.Rounded.DocumentScanner),
+                Triple(AppNavTab.SETTINGS, strings.navSettings, Icons.Rounded.Settings)
+            )
 
-        val contextualTopBarSubtitle = when (activeNavTab) {
-            AppNavTab.HOME -> strings.appSubtitle
-            AppNavTab.SOLVER -> strings.navSolver
-            AppNavTab.MATERIALS -> strings.navMaterials
-            AppNavTab.TOOLS -> strings.navTools
-            AppNavTab.SETTINGS -> strings.navSettings
-        }
+            val allActivePdfFiles by viewModel.allActivePdfFiles.collectAsStateWithLifecycle()
+            val trashedPdfFiles by viewModel.trashedPdfFiles.collectAsStateWithLifecycle()
+            val allPipelineSnapshots by remember {
+                viewModel.observeAllDocumentPipelineSnapshots()
+            }.collectAsStateWithLifecycle(initialValue = emptyMap())
 
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val useNavRail = maxWidth >= 840.dp
-            val semantic = MaterialTheme.scholarColors
-            val isArShell = prefs.language == com.example.core.AppLanguage.AR
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
+                val isWideTablet = maxWidth >= 840.dp
+                val isArShell = prefs.language == com.example.core.AppLanguage.AR
 
-            Scaffold(
-                containerColor = MaterialTheme.colorScheme.background,
-                topBar = {
-                    Column {
-                        TopAppBar(
-                            title = {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    ScholarAtelierMonogram(size = 34.dp)
-                                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Scaffold(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    topBar = {
+                        // On the main Library page, render full-bleed with zero wasted outer top bar!
+                        if (activeNavTab != AppNavTab.LIBRARY) {
+                            Column {
+                                TopAppBar(
+                                    navigationIcon = {
+                                        IconButton(
+                                            onClick = { activeNavTab = AppNavTab.LIBRARY },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("shell_back_to_library_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                                contentDescription = if (isArShell) "العودة للمواد" else "Back to Library"
+                                            )
+                                        }
+                                    },
+                                    title = {
                                         Text(
-                                            text = strings.appTitle,
+                                            text = when (activeNavTab) {
+                                                AppNavTab.SOLVER -> strings.navSolver
+                                                AppNavTab.SETTINGS -> strings.navSettings
+                                                AppNavTab.LIBRARY -> strings.navMaterials
+                                            },
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    },
+                                    actions = {
+                                        if (backgroundTasks.isNotEmpty()) {
+                                            com.example.ui.components.ActiveBackgroundTasksPill(
+                                                tasks = backgroundTasks,
+                                                language = prefs.language,
+                                                onClick = { showTaskCenterDialog = true },
+                                                compact = true,
+                                                modifier = Modifier.padding(end = 4.dp)
+                                            )
+                                        }
+                                        if (activeNavTab != AppNavTab.SETTINGS) {
+                                            GeminiModelUsageChip(
+                                                selectedModel = prefs.selectedModel,
+                                                usageStats = aiUsageStats,
+                                                onClick = { showAiEngineDialog = true },
+                                                modifier = Modifier.padding(end = 4.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onSetShowAccountDialog(true) },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("shell_account_button")
                                         ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(6.dp)
-                                                    .clip(CircleShape)
-                                                    .background(
-                                                        if (isOnline) semantic.success
-                                                        else MaterialTheme.colorScheme.outline
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = if (currentUser != null) {
+                                                    MaterialTheme.colorScheme.secondaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceContainer
+                                                },
+                                                border = studioHairlineBorder(if (currentUser != null) 0.9f else 0.7f),
+                                                modifier = Modifier.size(34.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = if (currentUser != null) Icons.Rounded.CloudDone else Icons.Rounded.AccountCircle,
+                                                        contentDescription = if (currentUser != null) strings.signOut else strings.signInWithGoogle,
+                                                        tint = if (currentUser != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(19.dp)
                                                     )
-                                            )
-                                            Text(
-                                                text = contextualTopBarSubtitle,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            },
-                            actions = {
-                                com.example.ui.components.ActiveBackgroundTasksPill(
-                                    tasks = backgroundTasks,
-                                    language = prefs.language,
-                                    onClick = { showTaskCenterDialog = true },
-                                    modifier = Modifier.padding(end = 4.dp)
-                                )
-                                if (activeNavTab != AppNavTab.SETTINGS) {
-                                    GeminiModelUsageChip(
-                                        selectedModel = prefs.selectedModel,
-                                        usageStats = aiUsageStats,
-                                        onClick = { showAiEngineDialog = true },
-                                        modifier = Modifier.padding(end = 2.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onSetShowAccountDialog(true) },
-                                    modifier = Modifier.testTag("shell_account_button")
-                                ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = if (currentUser != null) {
-                                            MaterialTheme.colorScheme.secondaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceContainer
-                                        },
-                                        border = studioHairlineBorder(if (currentUser != null) 0.9f else 0.7f),
-                                        modifier = Modifier.size(34.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = if (currentUser != null) Icons.Rounded.CloudDone else Icons.Rounded.AccountCircle,
-                                                contentDescription = if (currentUser != null) strings.signOut else strings.signInWithGoogle,
-                                                tint = if (currentUser != null) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(19.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            },
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = MaterialTheme.colorScheme.surface
-                            )
-                        )
-                        HorizontalDivider(
-                            thickness = 0.75.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant
-                        )
-                    }
-                },
-                bottomBar = {
-                    if (!useNavRail) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            HorizontalDivider(
-                                thickness = 0.75.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant
-                            )
-                            NavigationBar(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                tonalElevation = 0.dp,
-                                windowInsets = WindowInsets.navigationBars
-                            ) {
-                                val navColors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.secondary,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                navItems.forEach { (tab, label, icon) ->
-                                    val isSelected = activeNavTab == tab
-                                    NavigationBarItem(
-                                        selected = isSelected,
-                                        onClick = { activeNavTab = tab },
-                                        colors = navColors,
-                                        icon = {
-                                            Icon(
-                                                imageVector = icon,
-                                                contentDescription = label,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        },
-                                        label = {
-                                            Text(
-                                                text = label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        },
-                                        modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            ) { innerPadding ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    if (useNavRail) {
-                        val railColors = NavigationRailItemDefaults.colors(
-                            selectedIconColor = MaterialTheme.colorScheme.secondary,
-                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                            indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
-                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier
-                                .widthIn(min = 92.dp)
-                                .fillMaxHeight()
-                        ) {
-                            Spacer(Modifier.height(14.dp))
-                            ScholarAtelierMonogram(
-                                size = 34.dp,
-                                modifier = Modifier.align(Alignment.CenterHorizontally)
-                            )
-                            Spacer(Modifier.height(14.dp))
-                            navItems.forEach { (tab, label, icon) ->
-                                val isSelected = activeNavTab == tab
-                                NavigationRailItem(
-                                    selected = isSelected,
-                                    onClick = { activeNavTab = tab },
-                                    colors = railColors,
-                                    icon = {
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = label,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    },
-                                    label = {
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                            textAlign = TextAlign.Center,
-                                            softWrap = true,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 4.dp)
-                                        )
-                                    },
-                                    modifier = Modifier.testTag("nav_rail_${tab.name.lowercase()}")
-                                )
-                            }
-                        }
-                        VerticalDivider(
-                            thickness = 0.75.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.48f)
-                        )
-                    }
-
-                    val allActivePdfFiles by viewModel.allActivePdfFiles.collectAsStateWithLifecycle()
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                    ) {
-                        Crossfade(targetState = activeNavTab, label = "main_nav_tab") { currentTab ->
-                            when (currentTab) {
-                                AppNavTab.HOME -> {
-                                    val activitiesState by viewModel.activitiesState.collectAsStateWithLifecycle()
-                                    val allLocalFlashcards by viewModel.allLocalFlashcards.collectAsStateWithLifecycle()
-                                    val allTopicMastery by viewModel.allTopicMastery.collectAsStateWithLifecycle()
-                                    val dueFlashcardsCount = remember(allLocalFlashcards) {
-                                        allLocalFlashcards.count { Sm2Scheduler.isDue(it.nextReviewAtMillis) }
-                                    }
-                                    val weakTopicsCount = remember(allTopicMastery) {
-                                        allTopicMastery.count { it.accuracyPercent < 70 }
-                                    }
-                                    val globalSearchResults by viewModel.globalSearchResults.collectAsStateWithLifecycle()
-                                    val isGlobalSearching by viewModel.isGlobalSearching.collectAsStateWithLifecycle()
-                                    HomeDashboardScreen(
-                                        strings = strings,
-                                        language = prefs.language,
-                                        subjectsState = subjectsState,
-                                        activitiesState = activitiesState,
-                                        isOnline = isOnline,
-                                        ingestionProgress = workspace.ingestionProgress,
-                                        statusBanner = workspace.statusBannerMessage,
-                                        onDismissBanner = { viewModel.dismissBanner() },
-                                        onOpenAiEngineClick = { showAiEngineDialog = true },
-                                        onOpenSubject = { viewModel.openSubject(it.id) },
-                                        onAddSubjectClick = { showCreateSubjectDialog = true },
-                                        onAddPdfsToExistingClick = { showPickSubjectForPdf = true },
-                                        onEditSubject = { subjectToEdit = it },
-                                        onDeleteSubject = { viewModel.deleteSubject(it.id) },
-                                        dueFlashcardsCount = dueFlashcardsCount,
-                                        weakTopicsCount = weakTopicsCount,
-                                        onQuickSnapSolve = { activeNavTab = AppNavTab.SOLVER },
-                                        onQuickSmartboard = {
-                                            val first = subjects.firstOrNull()
-                                            if (first != null) {
-                                                viewModel.openSubject(first.id)
-                                                viewModel.selectStudyMode(StudyMode.WHITEBOARD)
-                                            } else {
-                                                showCreateSubjectDialog = true
+                                                }
                                             }
-                                        },
-                                        onQuickExamLab = { activeNavTab = AppNavTab.TOOLS },
-                                        recentDocuments = allActivePdfFiles,
-                                        onOpenDocument = { sid, fileId ->
-                                            viewModel.openSubject(sid, initialPdfFileId = fileId)
-                                        },
-                                        onOpenMaterialsTab = { activeNavTab = AppNavTab.MATERIALS },
-                                        globalSearchResults = globalSearchResults,
-                                        isGlobalSearching = isGlobalSearching,
-                                        onGlobalSearchQueryChanged = { viewModel.runGlobalUnifiedSearch(it) },
-                                        onOpenGlobalSearchResult = { hit ->
-                                            viewModel.clearGlobalUnifiedSearch()
-                                            viewModel.openSubjectAtCitation(hit.subjectId, hit.fileId, hit.pageNumber)
                                         }
+                                    },
+                                    colors = TopAppBarDefaults.topAppBarColors(
+                                        containerColor = MaterialTheme.colorScheme.surface
+                                    ),
+                                    windowInsets = WindowInsets(0, 0, 0, 0)
+                                )
+                                HorizontalDivider(
+                                    thickness = 0.75.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant
+                                )
+                            }
+                        }
+                    },
+                    bottomBar = {
+                        // On phones (< 840dp), show a clean 3-tab bottom bar (Library / Solver / Settings)
+                        if (!isWideTablet) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                HorizontalDivider(
+                                    thickness = 0.75.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant
+                                )
+                                NavigationBar(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    tonalElevation = 0.dp,
+                                    windowInsets = WindowInsets(0, 0, 0, 0)
+                                ) {
+                                    val navColors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.secondary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    navItems.forEach { (tab, label, icon) ->
+                                        val isSelected = activeNavTab == tab
+                                        NavigationBarItem(
+                                            selected = isSelected,
+                                            onClick = { activeNavTab = tab },
+                                            colors = navColors,
+                                            icon = {
+                                                Icon(
+                                                    imageVector = icon,
+                                                    contentDescription = label,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                                        )
+                                    }
                                 }
-
-                                AppNavTab.SOLVER -> {
-                                    val solverState by viewModel.solverState.collectAsStateWithLifecycle()
-                                    val homeworkHistory by viewModel.homeworkHistory.collectAsStateWithLifecycle()
-                                    HomeworkSolverScreen(
-                                        strings = strings,
-                                        language = prefs.language,
-                                        solverState = solverState,
-                                        history = homeworkHistory,
-                                        onSolveProblem = { text, uri, subjectTag ->
-                                            viewModel.solveHomework(text, uri, subjectTag, context)
-                                        },
-                                        onAskFollowUp = { viewModel.askHomeworkFollowUp(it) },
-                                        onLoadHistoryItem = { viewModel.loadHomeworkFromHistory(it) },
-                                        onDeleteHistoryItem = { viewModel.deleteHomeworkSolution(it) },
-                                        onClearSolution = { viewModel.clearActiveHomework() },
-                                        onOpenAiEngineClick = { showAiEngineDialog = true }
-                                    )
-                                }
-
-                                AppNavTab.MATERIALS -> {
-                                    val trashedPdfFiles by viewModel.trashedPdfFiles.collectAsStateWithLifecycle()
-                                    val allPipelineSnapshots by remember {
-                                        viewModel.observeAllDocumentPipelineSnapshots()
-                                    }.collectAsStateWithLifecycle(initialValue = emptyMap())
+                            }
+                        }
+                    }
+                ) { innerPadding ->
+                    AnimatedContent(
+                        targetState = activeNavTab,
+                        transitionSpec = {
+                            val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                            (slideInHorizontally(
+                                animationSpec = tween(260, easing = FastOutSlowInEasing),
+                                initialOffsetX = { fullWidth -> dir * (fullWidth / 5) }
+                            ) + fadeIn(tween(220))) togetherWith
+                                (slideOutHorizontally(
+                                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                    targetOffsetX = { fullWidth -> -dir * (fullWidth / 6) }
+                                ) + fadeOut(tween(150)))
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                        label = "main_nav_tab_transition"
+                    ) { currentTab ->
+                        when (currentTab) {
+                            AppNavTab.LIBRARY -> {
+                                val globalSearchResults by viewModel.globalSearchResults.collectAsStateWithLifecycle()
+                                val isGlobalSearching by viewModel.isGlobalSearching.collectAsStateWithLifecycle()
                                 com.example.ui.components.MaterialsLibraryScreen(
                                     strings = strings,
                                     language = prefs.language,
@@ -1646,6 +1568,7 @@ private fun StudyAppShell(
                                         viewModel.openSubject(sid, initialPdfFileId = fileId)
                                     },
                                     onOpenSubjectWorkspace = { viewModel.openSubject(it.id) },
+                                    onOpenSubjectTools = { subjectToolsTarget = it },
                                     onCreateFolder = { showCreateSubjectDialog = true },
                                     onEditFolder = { subjectToEdit = it },
                                     onDeleteFolder = { viewModel.deleteSubject(it.id) },
@@ -1699,57 +1622,57 @@ private fun StudyAppShell(
                                     onEmptyTrash = { viewModel.emptyPdfTrash() },
                                     onRenameDocument = { doc, newName ->
                                         viewModel.renamePdfFile(doc.id, newName)
+                                    },
+                                    onMoveDocumentToSubject = { doc, targetSubjectId ->
+                                        viewModel.movePdfToSubject(doc, targetSubjectId)
+                                    },
+                                    onOpenSolver = { activeNavTab = AppNavTab.SOLVER },
+                                    onOpenSettings = { activeNavTab = AppNavTab.SETTINGS },
+                                    backgroundTasks = backgroundTasks,
+                                    selectedModel = prefs.selectedModel,
+                                    aiUsageStats = aiUsageStats,
+                                    isSignedIn = currentUser != null,
+                                    onOpenTaskCenter = { showTaskCenterDialog = true },
+                                    onOpenAiEngine = { showAiEngineDialog = true },
+                                    onOpenAccount = { onSetShowAccountDialog(true) },
+                                    globalSearchResults = globalSearchResults,
+                                    isGlobalSearching = isGlobalSearching,
+                                    onGlobalSearchQueryChanged = { viewModel.runGlobalUnifiedSearch(it) },
+                                    onOpenGlobalSearchResult = { hit ->
+                                        viewModel.clearGlobalUnifiedSearch()
+                                        viewModel.openSubjectAtCitation(hit.subjectId, hit.fileId, hit.pageNumber)
                                     }
                                 )
                             }
 
-                            AppNavTab.TOOLS -> {
-                                val examLabState by viewModel.examLabState.collectAsStateWithLifecycle()
-                                val allLocalFlashcards by viewModel.allLocalFlashcards.collectAsStateWithLifecycle()
-                                val allTopicMastery by viewModel.allTopicMastery.collectAsStateWithLifecycle()
-                                LaunchedEffect(Unit) { viewModel.refreshSavedBatchedExams() }
-                                StudyToolsScreen(
+                            AppNavTab.SOLVER -> {
+                                val solverState by viewModel.solverState.collectAsStateWithLifecycle()
+                                val homeworkHistory by viewModel.homeworkHistory.collectAsStateWithLifecycle()
+                                HomeworkSolverScreen(
                                     strings = strings,
                                     language = prefs.language,
-                                    subjects = subjects,
-                                    examState = examLabState,
-                                    allFlashcards = allLocalFlashcards,
-                                    topicMastery = allTopicMastery,
-                                    savedBatchedExamsCount = workspace.savedBatchedExams.size,
-                                    onStartTimedExam = { subjectId, count, diff, timerMin, feedbackMode, weakOnly ->
-                                        viewModel.generateTimedExam(
-                                            subjectId = subjectId,
-                                            questionCount = count,
-                                            difficulty = diff,
-                                            timerMinutes = timerMin,
-                                            feedbackMode = feedbackMode,
-                                            weakTopicsOnly = weakOnly
-                                        )
+                                    solverState = solverState,
+                                    history = homeworkHistory,
+                                    onSolveProblem = { text, uri, subjectTag ->
+                                        viewModel.solveHomework(text, uri, subjectTag, context)
                                     },
-                                    onSelectExamAnswer = { qid, ans -> viewModel.setExamLabAnswer(qid, ans) },
-                                    onSubmitTimedExam = { viewModel.submitTimedExam() },
-                                    onResetTimedExam = { viewModel.resetTimedExam() },
-                                    onGenerateRevisionPlan = { viewModel.generateWeakTopicsRevisionPlan(it) },
-                                    onRateFlashcardSm2 = { cardId, quality -> viewModel.rateFlashcardSm2(cardId, quality) },
-                                    onOpenSubject = { viewModel.openSubject(it.id) },
-                                    onOpenAiEngineClick = { showAiEngineDialog = true },
-                                    onOpenBatchedExam = { subjectId ->
-                                        toolsBatchedExamSubjectId = subjectId
-                                        viewModel.openBatchedExamSheet()
-                                    }
+                                    onAskFollowUp = { viewModel.askHomeworkFollowUp(it) },
+                                    onLoadHistoryItem = { viewModel.loadHomeworkFromHistory(it) },
+                                    onDeleteHistoryItem = { viewModel.deleteHomeworkSolution(it) },
+                                    onClearSolution = { viewModel.clearActiveHomework() },
+                                    onOpenAiEngineClick = { showAiEngineDialog = true }
                                 )
                             }
 
                             AppNavTab.SETTINGS -> {
                                 val allLocalFlashcards by viewModel.allLocalFlashcards.collectAsStateWithLifecycle()
                                 val homeworkHistory by viewModel.homeworkHistory.collectAsStateWithLifecycle()
-                                val trashedPdfFilesForSettings by viewModel.trashedPdfFiles.collectAsStateWithLifecycle()
                                 val dueFlashcardsCount = remember(allLocalFlashcards) {
                                     allLocalFlashcards.count { Sm2Scheduler.isDue(it.nextReviewAtMillis) }
                                 }
-                                val totalLocalStorageBytes = remember(allActivePdfFiles, trashedPdfFilesForSettings) {
+                                val totalLocalStorageBytes = remember(allActivePdfFiles, trashedPdfFiles) {
                                     allActivePdfFiles.sumOf { it.fileSizeBytes.coerceAtLeast(0L) } +
-                                        trashedPdfFilesForSettings.sumOf { it.fileSizeBytes.coerceAtLeast(0L) }
+                                        trashedPdfFiles.sumOf { it.fileSizeBytes.coerceAtLeast(0L) }
                                 }
                                 SettingsScreen(
                                     strings = strings,
@@ -1766,7 +1689,7 @@ private fun StudyAppShell(
                                     dueFlashcardsCount = dueFlashcardsCount,
                                     solvedHomeworkCount = homeworkHistory.size,
                                     totalActiveDocsCount = allActivePdfFiles.size,
-                                    trashedDocsCount = trashedPdfFilesForSettings.size,
+                                    trashedDocsCount = trashedPdfFiles.size,
                                     totalStorageBytes = totalLocalStorageBytes,
                                     onOpenAccountClick = { onSetShowAccountDialog(true) },
                                     onOpenAiEngineClick = { showAiEngineDialog = true },
@@ -1820,7 +1743,100 @@ private fun StudyAppShell(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(activeSubject?.id) {
+        if (activeSubject != null) {
+            subjectToolsTarget = null
+        }
+    }
+
+    // Subject-scoped Exams, SM-2 Flashcards & Weak Topic Analytics modal (merged inside Subjects)
+    subjectToolsTarget?.let { targetSubject ->
+        val examLabState by viewModel.examLabState.collectAsStateWithLifecycle()
+        val allLocalFlashcards by viewModel.allLocalFlashcards.collectAsStateWithLifecycle()
+        val allTopicMastery by viewModel.allTopicMastery.collectAsStateWithLifecycle()
+        val isArTools = prefs.language == com.example.core.AppLanguage.AR
+        LaunchedEffect(targetSubject.id) { viewModel.refreshSavedBatchedExams() }
+
+        Dialog(
+            onDismissRequest = { subjectToolsTarget = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.background,
+                shape = RoundedCornerShape(0.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        IconButton(
+                            onClick = { subjectToolsTarget = null },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("subject_tools_close_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = strings.cancel
+                            )
+                        }
+                        Text(
+                            text = if (isArTools) "الاختبارات والمراجعة — ${targetSubject.title}" else "Exams & Review — ${targetSubject.title}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
+                    HorizontalDivider(
+                        thickness = 0.75.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+                    StudyToolsScreen(
+                        strings = strings,
+                        language = prefs.language,
+                        subjects = listOf(targetSubject),
+                        examState = examLabState,
+                        allFlashcards = allLocalFlashcards.filter { it.subjectId == targetSubject.id },
+                        topicMastery = allTopicMastery.filter { it.subjectId == targetSubject.id },
+                        savedBatchedExamsCount = workspace.savedBatchedExams.size,
+                        onStartTimedExam = { subjectId, count, diff, timerMin, feedbackMode, weakOnly ->
+                            viewModel.generateTimedExam(
+                                subjectId = subjectId,
+                                questionCount = count,
+                                difficulty = diff,
+                                timerMinutes = timerMin,
+                                feedbackMode = feedbackMode,
+                                weakTopicsOnly = weakOnly
+                            )
+                        },
+                        onSelectExamAnswer = { qid, ans -> viewModel.setExamLabAnswer(qid, ans) },
+                        onSubmitTimedExam = { viewModel.submitTimedExam() },
+                        onResetTimedExam = { viewModel.resetTimedExam() },
+                        onGenerateRevisionPlan = { viewModel.generateWeakTopicsRevisionPlan(it) },
+                        onRateFlashcardSm2 = { cardId, quality -> viewModel.rateFlashcardSm2(cardId, quality) },
+                        onOpenSubject = {
+                            subjectToolsTarget = null
+                            viewModel.openSubject(it.id)
+                        },
+                        onOpenAiEngineClick = { showAiEngineDialog = true },
+                        onOpenBatchedExam = { subjectId ->
+                            toolsBatchedExamSubjectId = subjectId
+                            viewModel.openBatchedExamSheet()
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }

@@ -23,10 +23,12 @@ import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Draw
+import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.DriveFileRenameOutline
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.FilterAltOff
 import androidx.compose.material.icons.rounded.FolderOff
+import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.NoteAdd
@@ -160,6 +162,7 @@ fun LibraryDocumentGridCard(
     strings: StudyStrings,
     onOpen: () -> Unit,
     onRename: () -> Unit,
+    onMoveToSubject: (() -> Unit)? = null,
     onMoveToTrash: () -> Unit,
     onRestore: () -> Unit,
     onDeletePermanently: () -> Unit,
@@ -295,6 +298,16 @@ fun LibraryDocumentGridCard(
                                     onRename()
                                 }
                             )
+                            if (onMoveToSubject != null) {
+                                DropdownMenuItem(
+                                    text = { Text(if (isAr) "نقل إلى مادة..." else "Move to Subject...") },
+                                    leadingIcon = { Icon(Icons.Rounded.DriveFileMove, contentDescription = null) },
+                                    onClick = {
+                                        showOverflow = false
+                                        onMoveToSubject()
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = {
                                     Text(
@@ -413,6 +426,7 @@ fun LibraryDocumentListRow(
     strings: StudyStrings,
     onOpen: () -> Unit,
     onRename: () -> Unit,
+    onMoveToSubject: (() -> Unit)? = null,
     onMoveToTrash: () -> Unit,
     onRestore: () -> Unit,
     onDeletePermanently: () -> Unit,
@@ -565,6 +579,16 @@ fun LibraryDocumentListRow(
                                 onRename()
                             }
                         )
+                        if (onMoveToSubject != null) {
+                            DropdownMenuItem(
+                                text = { Text(if (isAr) "نقل إلى مادة..." else "Move to Subject...") },
+                                leadingIcon = { Icon(Icons.Rounded.DriveFileMove, contentDescription = null) },
+                                onClick = {
+                                    showOverflow = false
+                                    onMoveToSubject()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = {
                                 Text(
@@ -592,6 +616,7 @@ fun LibraryDocumentListRow(
 }
 
 enum class LibraryEmptyReason {
+    EMPTY_UNFILED,
     EMPTY_LIBRARY,
     EMPTY_FOLDER,
     NO_SEARCH_OR_FILTER_MATCH,
@@ -614,6 +639,15 @@ fun MaterialsEmptyState(
     val subtitle: String
 
     when (reason) {
+        LibraryEmptyReason.EMPTY_UNFILED -> {
+            icon = Icons.Rounded.Inbox
+            title = if (isAr) "لا توجد ملفات غير موزعة" else "No unfiled documents"
+            subtitle = if (isAr) {
+                "استورد أي ملف PDF سريع هنا ثم وزّعه لاحقاً على المادة الدراسية المناسبة."
+            } else {
+                "Import standalone PDFs here anytime, then move them into a subject whenever you're ready."
+            }
+        }
         LibraryEmptyReason.EMPTY_TRASH -> {
             icon = Icons.Rounded.DeleteOutline
             title = if (isAr) "سلة المحذوفات فارغة" else "Trash is empty"
@@ -712,6 +746,7 @@ fun MaterialsEmptyState(
                             Text(if (isAr) "مسح الفلاتر والبحث" else "Clear Search & Filters")
                         }
                     }
+                    LibraryEmptyReason.EMPTY_UNFILED,
                     LibraryEmptyReason.EMPTY_FOLDER,
                     LibraryEmptyReason.EMPTY_LIBRARY -> {
                         Row(
