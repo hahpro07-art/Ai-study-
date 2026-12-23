@@ -16,16 +16,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.VerticalSplit
-import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -51,7 +50,6 @@ import com.example.data.ai.AiUsageStats
 import com.example.data.ai.GeminiModelOption
 import com.example.data.local.BackgroundTaskEntity
 import com.example.data.local.PdfFileEntity
-import com.example.ui.components.ActiveBackgroundTasksPill
 import com.example.ui.components.CreationPlusDropdownMenu
 import com.example.ui.components.WorkspaceSplitDisplayMode
 import com.example.ui.theme.ScholarRadius
@@ -82,6 +80,8 @@ fun WorkspacePhoneAssistantHeader(
     onImportImages: () -> Unit,
     onImportPdfOnly: () -> Unit,
     onImportOfficeOrEpub: () -> Unit,
+    isExportingAnnotatedPdf: Boolean = false,
+    onExportAnnotatedPdf: (() -> Unit)? = null,
     onToggleKeepScreenOn: () -> Unit,
     onOpenBatchedExam: () -> Unit,
     onOpenAiMemory: () -> Unit,
@@ -158,14 +158,7 @@ fun WorkspacePhoneAssistantHeader(
                 }
             }
 
-            if (backgroundTasks.isNotEmpty()) {
-                ActiveBackgroundTasksPill(
-                    tasks = backgroundTasks,
-                    language = language,
-                    compact = true,
-                    onClick = onOpenTaskCenter
-                )
-            }
+            val hasTaskBadge = backgroundTasks.any { it.isActive || !it.isDismissedFromBanner }
 
             Box {
                 IconButton(
@@ -213,13 +206,16 @@ fun WorkspacePhoneAssistantHeader(
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp)
                         )
-                        if (hasActiveAiMemory || keepScreenOn) {
+                        if (hasTaskBadge || hasActiveAiMemory) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.secondary)
+                                    .background(
+                                        if (hasTaskBadge) MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.secondary
+                                    )
                             )
                         }
                     }
@@ -236,12 +232,14 @@ fun WorkspacePhoneAssistantHeader(
                     splitDisplayMode = WorkspaceSplitDisplayMode.SPLIT,
                     splitRatio = 0.56f,
                     backgroundTasksCount = backgroundTasks.size,
+                    isExportingAnnotatedPdf = isExportingAnnotatedPdf,
                     onDismiss = { showOverflowMenu = false },
                     onToggleFilesDrawer = onToggleFilesDrawer,
                     onOpenTaskCenter = onOpenTaskCenter,
                     onToggleKeepScreenOn = onToggleKeepScreenOn,
                     onSelectSplitMode = { _, _ -> },
                     onOpenBatchedExam = onOpenBatchedExam,
+                    onExportAnnotatedPdf = onExportAnnotatedPdf,
                     onOpenAiMemory = onOpenAiMemory,
                     onOpenAiEngine = onOpenAiEngine
                 )
@@ -263,12 +261,14 @@ fun WorkspaceActionMenu(
     splitDisplayMode: WorkspaceSplitDisplayMode,
     splitRatio: Float,
     backgroundTasksCount: Int = 0,
+    isExportingAnnotatedPdf: Boolean = false,
     onDismiss: () -> Unit,
     onToggleFilesDrawer: (() -> Unit)? = null,
     onOpenTaskCenter: (() -> Unit)? = null,
     onToggleKeepScreenOn: () -> Unit,
     onSelectSplitMode: (WorkspaceSplitDisplayMode, Float?) -> Unit,
     onOpenBatchedExam: () -> Unit,
+    onExportAnnotatedPdf: (() -> Unit)? = null,
     onOpenAiMemory: () -> Unit,
     onOpenAiEngine: () -> Unit
 ) {
@@ -364,42 +364,32 @@ fun WorkspaceActionMenu(
             )
         }
 
-        DropdownMenuItem(
-            text = {
-                Text(
-                    if (keepScreenOn) {
-                        if (isArabic) "✓ إبقاء الشاشة مضاءة" else "✓ Keep Screen Awake"
-                    } else {
-                        if (isArabic) "إبقاء الشاشة مضاءة" else "Keep Screen Awake"
-                    }
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = if (keepScreenOn) Icons.Rounded.WbSunny else Icons.Rounded.Bedtime,
-                    contentDescription = null,
-                    tint = if (keepScreenOn) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp)
-                )
-            },
-            onClick = {
-                onDismiss()
-                onToggleKeepScreenOn()
-            },
-            modifier = Modifier.testTag("keep_screen_on_toggle_button")
-        )
-
-        DropdownMenuItem(
-            text = {
-                Text(if (isArabic) "امتحان تفاعلي بالدفعات" else "Batched Interactive Exam")
-            },
-            leadingIcon = { Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(18.dp)) },
-            onClick = {
-                onDismiss()
-                onOpenBatchedExam()
-            },
-            modifier = Modifier.testTag("workspace_menu_batched_exam_button")
-        )
+        if (onExportAnnotatedPdf != null) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        if (isExportingAnnotatedPdf) {
+                            if (isArabic) "جارٍ تصدير المستند..." else "Exporting PDF..."
+                        } else {
+                            if (isArabic) "تصدير PDF مع الشروح" else "Export Annotated PDF"
+                        }
+                    )
+                },
+                enabled = !isExportingAnnotatedPdf,
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.IosShare,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                onClick = {
+                    onDismiss()
+                    onExportAnnotatedPdf()
+                },
+                modifier = Modifier.testTag("pdf_export_annotated_button")
+            )
+        }
 
         DropdownMenuItem(
             text = {

@@ -1,52 +1,47 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.AppLanguage
 import com.example.ui.theme.ScholarRadius
 import com.example.ui.theme.ScholarSizes
-import com.example.ui.theme.ScholarSpacing
 
 /**
- * Quiet Intelligence Diagnostic Error Card:
- * Calm, hairline-bordered error panel offering a 1-tap shortcut straight to
- * AI Engine / API Key settings and optional Retry without visual clutter.
+ * Compact floating/inline diagnostic pill for warnings, errors, and brief confirmations.
+ * Keeps screen real estate clean while letting users expand details or jump straight to AI Engine / Retry.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AiActionableErrorCard(
     message: String,
@@ -58,67 +53,120 @@ fun AiActionableErrorCard(
 ) {
     val isAr = language == AppLanguage.AR
     val lower = message.lowercase()
-    val looksLikeTokenOrKeyIssue = lower.contains("app check") ||
-        lower.contains("firebase") ||
-        lower.contains("token") ||
-        lower.contains("api key") ||
-        lower.contains("مفتاح") ||
-        lower.contains("الحصة") ||
-        lower.contains("quota")
+    val looksLikeInfo = remember(lower) {
+        isInfoBannerMessage(lower)
+    }
+    val looksLikeTokenOrKeyIssue = !looksLikeInfo && (
+        lower.contains("app check") ||
+            lower.contains("firebase") ||
+            lower.contains("token") ||
+            lower.contains("api key") ||
+            lower.contains("مفتاح") ||
+            lower.contains("الحصة") ||
+            lower.contains("quota")
+        )
 
-    val lines = message.lines().map { it.trim() }.filter { it.isNotBlank() }
-    val headline = lines.firstOrNull().orEmpty()
-    val body = lines.drop(1).joinToString("\n")
+    val lines = remember(message) {
+        message.lines().map { it.trim() }.filter { it.isNotBlank() }
+    }
+    val headline = lines.firstOrNull().orEmpty().ifBlank {
+        if (isAr) "تعذّر إتمام طلب الذكاء الاصطناعي" else "Could not complete AI request"
+    }
+    val body = remember(lines) { lines.drop(1).joinToString("\n") }
+    var expanded by remember(message) { mutableStateOf(false) }
+
+    val containerColor = if (looksLikeInfo) {
+        MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.94f)
+    } else {
+        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.95f)
+    }
+    val contentColor = if (looksLikeInfo) {
+        MaterialTheme.colorScheme.inverseOnSurface
+    } else {
+        MaterialTheme.colorScheme.onErrorContainer
+    }
+    val accentColor = if (looksLikeInfo) {
+        MaterialTheme.colorScheme.inversePrimary
+    } else {
+        MaterialTheme.colorScheme.error
+    }
+    val borderColor = if (looksLikeInfo) {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+    } else {
+        MaterialTheme.colorScheme.error.copy(alpha = 0.32f)
+    }
 
     Surface(
-        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
-        shape = RoundedCornerShape(ScholarRadius.md),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f)),
+        color = containerColor,
+        shape = RoundedCornerShape(if (expanded) ScholarRadius.md else ScholarRadius.pill),
+        shadowElevation = if (looksLikeInfo) 4.dp else 5.dp,
+        border = BorderStroke(0.75.dp, borderColor),
         modifier = modifier
+            .widthIn(max = 560.dp)
             .fillMaxWidth()
             .testTag("ai_actionable_error_card")
     ) {
         Column(
-            modifier = Modifier.padding(ScholarSpacing.md),
-            verticalArrangement = Arrangement.spacedBy(ScholarSpacing.sm)
+            modifier = Modifier
+                .clickable(enabled = body.isNotBlank() || headline.length > 48) {
+                    expanded = !expanded
+                }
+                .padding(start = 12.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
         ) {
             Row(
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(ScholarRadius.sm))
-                        .background(MaterialTheme.colorScheme.error.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (looksLikeTokenOrKeyIssue) Icons.Rounded.Key else Icons.Rounded.ErrorOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(18.dp)
-                    )
+                Icon(
+                    imageVector = when {
+                        looksLikeInfo -> Icons.Rounded.CheckCircleOutline
+                        looksLikeTokenOrKeyIssue -> Icons.Rounded.Key
+                        else -> Icons.Rounded.ErrorOutline
+                    },
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(16.dp)
+                )
+
+                Text(
+                    text = headline,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = contentColor,
+                    maxLines = if (expanded) 4 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                if (!looksLikeInfo && onOpenAiEngineClick != null) {
+                    IconButton(
+                        onClick = onOpenAiEngineClick,
+                        modifier = Modifier
+                            .size(ScholarSizes.minTouchTarget)
+                            .testTag("error_open_ai_engine_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = if (isAr) "محرك الذكاء الاصطناعي / API" else "AI Engine / API Key",
+                            tint = accentColor,
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
                 }
 
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Text(
-                        text = headline.ifBlank {
-                            if (isAr) "تعذّر إتمام طلب الذكاء الاصطناعي" else "Could not complete AI request"
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onErrorContainer
-                    )
-                    if (body.isNotBlank()) {
-                        Text(
-                            text = body,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.88f)
+                if (!looksLikeInfo && onRetry != null) {
+                    IconButton(
+                        onClick = onRetry,
+                        modifier = Modifier
+                            .size(ScholarSizes.minTouchTarget)
+                            .testTag("error_retry_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = if (isAr) "إعادة المحاولة" else "Retry",
+                            tint = contentColor,
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
@@ -131,66 +179,31 @@ fun AiActionableErrorCard(
                             .testTag("dismiss_error_banner_button")
                     ) {
                         Icon(
-                            Icons.Rounded.Close,
+                            imageVector = Icons.Rounded.Close,
                             contentDescription = if (isAr) "إغلاق التنبيه" else "Dismiss notice",
-                            tint = MaterialTheme.colorScheme.onErrorContainer
+                            tint = contentColor,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
             }
 
-            if (onOpenAiEngineClick != null || onRetry != null) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(ScholarSpacing.xs),
-                    verticalArrangement = Arrangement.spacedBy(ScholarSpacing.xs),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (onOpenAiEngineClick != null) {
-                        Button(
-                            onClick = onOpenAiEngineClick,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error,
-                                contentColor = MaterialTheme.colorScheme.onError
-                            ),
-                            shape = RoundedCornerShape(ScholarRadius.sm),
-                            modifier = Modifier
-                                .heightIn(min = ScholarSizes.buttonHeight)
-                                .testTag("error_open_ai_engine_button")
-                        ) {
-                            Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (isAr) "محرك الذكاء الاصطناعي / API" else "AI Engine / API Key",
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                    }
-
-                    if (onRetry != null) {
-                        OutlinedButton(
-                            onClick = onRetry,
-                            shape = RoundedCornerShape(ScholarRadius.sm),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
-                            modifier = Modifier
-                                .heightIn(min = ScholarSizes.buttonHeight)
-                                .testTag("error_retry_button")
-                        ) {
-                            Icon(
-                                Icons.Rounded.Refresh,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (isAr) "إعادة المحاولة" else "Retry",
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        }
-                    }
-                }
+            AnimatedVisibility(visible = expanded && body.isNotBlank()) {
+                Text(
+                    text = body,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = contentColor.copy(alpha = 0.88f),
+                    modifier = Modifier.padding(start = 22.dp, end = 12.dp, bottom = 10.dp)
+                )
             }
         }
     }
 }
+
+internal fun isInfoBannerMessage(lowerMessage: String): Boolean {
+    val errorMarkers = listOf("فشل", "خطأ", "تعذّر", "تعذر", "error", "failed", "unable", "quota", "api key", "token", "مفتاح")
+    if (errorMarkers.any { lowerMessage.contains(it) }) return false
+    val infoMarkers = listOf("تم ", "تمت ", "بنجاح", "moved", "restored", "saved", "deleted", "exported", "copied")
+    return infoMarkers.any { lowerMessage.contains(it) }
+}
+

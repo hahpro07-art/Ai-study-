@@ -914,6 +914,12 @@ private fun StudyAppShell(
                     if (savedExhausted.isNotEmpty()) {
                         com.example.core.AiFallbackPolicy.restoreExhaustedModels(savedExhausted)
                     }
+                    runCatching {
+                        val deletedIds = prefsRepo.getDeletedSubjectIdsNow()
+                        if (deletedIds.isNotEmpty()) {
+                            hybridRepo.seedDeletedSubjectIds(deletedIds)
+                        }
+                    }
                     runCatching { com.tom_roush.pdfbox.android.PDFBoxResourceLoader.init(app) }
                 }
                 val aiService = StudyAiService(
@@ -1006,6 +1012,18 @@ private fun StudyAppShell(
                 viewModel.claimLocalOwnershipAndSync(uid)
             }
         )
+    }
+
+    // Automatically enqueue expedited cloud backup when leaving/closing the app with unsynced changes
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, backupManager) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                backupManager.onAppBackgrounded()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
@@ -2165,6 +2183,7 @@ private fun ActiveSubjectWorkspaceHost(
         onReplacePdf = onReplacePdf,
         onRenamePdf = { id, newName -> viewModel.renamePdfFile(id, newName) },
         onReorderPdf = { id, up -> viewModel.reorderPdfFile(activeSubject.id, id, up) },
+        onReorderPdfList = { orderedIds -> viewModel.setPdfOrder(activeSubject.id, orderedIds) },
         onDeletePdf = { file -> viewModel.deletePdfFile(activeSubject.id, file) },
         onSelectPdf = { id, page -> viewModel.selectPdfFile(id, page) },
         onPageChange = { page -> viewModel.goToPage(page) },

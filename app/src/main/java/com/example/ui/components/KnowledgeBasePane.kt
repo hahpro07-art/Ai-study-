@@ -737,7 +737,7 @@ fun KnowledgeBasePane(
                                 Button(
                                     onClick = { onBuildClick(knowledgeBase != null) },
                                     enabled = !isBuilding && hasFiles,
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                     modifier = Modifier
                                         .height(36.dp)
@@ -1240,7 +1240,7 @@ private fun CrossFileConnectedIdeasSection(
                         Button(
                             onClick = onAnalyzeCrossFileIdeas,
                             enabled = !isBuilding,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.testTag("analyze_cross_file_ideas_button")
                         ) {
                             if (isBuilding) {
@@ -1508,7 +1508,7 @@ private fun CrossFileConnectedIdeasSection(
 
                         OutlinedButton(
                             onClick = { onTeachSharedTopic(link.conceptTitle) },
-                            shape = RoundedCornerShape(10.dp)
+                            shape = RoundedCornerShape(16.dp)
                         ) {
                             Icon(Icons.Rounded.School, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))

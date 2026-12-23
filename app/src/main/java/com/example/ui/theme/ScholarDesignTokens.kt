@@ -24,14 +24,14 @@ object ScholarSpacing {
 }
 
 /**
- * Soft, modern rounded corner geometry inspired by calm note-taking workspaces.
+ * Soft, modern rounded-rectangle geometry across buttons, chips, and containers.
  */
 object ScholarRadius {
-    val xs = 8.dp
-    val sm = 10.dp
-    val md = 12.dp
-    val lg = 16.dp
-    val xl = 20.dp
+    val xs = 12.dp
+    val sm = 16.dp
+    val md = 18.dp
+    val lg = 22.dp
+    val xl = 26.dp
     val pill = 999.dp
 }
 

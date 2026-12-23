@@ -190,6 +190,7 @@ data class WorkspaceDocumentActions(
     val onReplacePdf: (PdfFileEntity) -> Unit,
     val onRenamePdf: (String, String) -> Unit,
     val onReorderPdf: (String, Boolean) -> Unit,
+    val onReorderPdfList: ((List<String>) -> Unit)? = null,
     val onDeletePdf: (PdfFileEntity) -> Unit,
     val onSelectPdf: (String, Int?) -> Unit,
     val onPageChange: (Int) -> Unit,

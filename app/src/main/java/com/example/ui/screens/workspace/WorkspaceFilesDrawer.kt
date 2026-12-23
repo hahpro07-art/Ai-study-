@@ -1,6 +1,9 @@
 package com.example.ui.screens.workspace
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +23,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FindReplace
 import androidx.compose.material.icons.rounded.MoreVert
@@ -38,16 +42,26 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.ai.KnowledgeBaseData
@@ -73,6 +87,7 @@ fun WorkspaceFilesSidebar(
     onReorderPdf: (String, Boolean) -> Unit,
     onDeletePdf: (PdfFileEntity) -> Unit,
     onJumpToUnit: (String, Int) -> Unit,
+    onReorderPdfList: ((List<String>) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -92,6 +107,7 @@ fun WorkspaceFilesSidebar(
             onRenamePdf = onRenamePdf,
             onReplacePdf = onReplacePdf,
             onReorderPdf = onReorderPdf,
+            onReorderPdfList = onReorderPdfList,
             onDeletePdf = onDeletePdf,
             onJumpToUnit = onJumpToUnit
         )
@@ -117,7 +133,8 @@ fun WorkspaceFilesBottomSheet(
     onReplacePdf: (PdfFileEntity) -> Unit,
     onReorderPdf: (String, Boolean) -> Unit,
     onDeletePdf: (PdfFileEntity) -> Unit,
-    onJumpToUnit: (String, Int) -> Unit
+    onJumpToUnit: (String, Int) -> Unit,
+    onReorderPdfList: ((List<String>) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -142,6 +159,7 @@ fun WorkspaceFilesBottomSheet(
             onRenamePdf = onRenamePdf,
             onReplacePdf = onReplacePdf,
             onReorderPdf = onReorderPdf,
+            onReorderPdfList = onReorderPdfList,
             onDeletePdf = onDeletePdf,
             onJumpToUnit = { file, page ->
                 onJumpToUnit(file, page)
@@ -167,15 +185,98 @@ private fun WorkspaceFilesListContent(
     onRenamePdf: (PdfFileEntity) -> Unit,
     onReplacePdf: (PdfFileEntity) -> Unit,
     onReorderPdf: (String, Boolean) -> Unit,
+    onReorderPdfList: ((List<String>) -> Unit)?,
     onDeletePdf: (PdfFileEntity) -> Unit,
     onJumpToUnit: (String, Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
+    val haptic = LocalHapticFeedback.current
+
+    var orderedFiles by remember { mutableStateOf(pdfFiles) }
+    var draggingFileId by remember { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var dragStartOrderIds by remember { mutableStateOf<List<String>>(emptyList()) }
+    val rowHeightsPx = remember { mutableStateMapOf<String, Float>() }
+
+    LaunchedEffect(pdfFiles, draggingFileId) {
+        if (draggingFileId == null) {
+            orderedFiles = pdfFiles
+        }
+    }
+
+    val startDrag: (String) -> Unit = { fileId ->
+        if (orderedFiles.size > 1) {
+            draggingFileId = fileId
+            dragOffsetY = 0f
+            dragStartOrderIds = orderedFiles.map { it.id }
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+    }
+
+    val onDragDelta: (Float) -> Unit = { deltaY ->
+        val activeId = draggingFileId
+        if (activeId != null) {
+            dragOffsetY += deltaY
+            val currentIdx = orderedFiles.indexOfFirst { it.id == activeId }
+            if (currentIdx >= 0) {
+                val activeHeight = rowHeightsPx[activeId] ?: 112f
+                // Moving downward across next row midpoint
+                if (currentIdx < orderedFiles.lastIndex) {
+                    val nextItem = orderedFiles[currentIdx + 1]
+                    val nextHeight = rowHeightsPx[nextItem.id] ?: activeHeight
+                    val threshold = nextHeight * 0.55f + 12f
+                    if (dragOffsetY > threshold) {
+                        val updated = orderedFiles.toMutableList()
+                        val moved = updated.removeAt(currentIdx)
+                        updated.add(currentIdx + 1, moved)
+                        orderedFiles = updated
+                        dragOffsetY -= nextHeight
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                }
+                // Moving upward across previous row midpoint
+                if (currentIdx > 0) {
+                    val prevItem = orderedFiles[currentIdx - 1]
+                    val prevHeight = rowHeightsPx[prevItem.id] ?: activeHeight
+                    val threshold = prevHeight * 0.55f + 12f
+                    if (dragOffsetY < -threshold) {
+                        val updated = orderedFiles.toMutableList()
+                        val moved = updated.removeAt(currentIdx)
+                        updated.add(currentIdx - 1, moved)
+                        orderedFiles = updated
+                        dragOffsetY += prevHeight
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                }
+            }
+        }
+    }
+
+    val finishDrag: () -> Unit = {
+        val activeId = draggingFileId
+        val newOrderIds = orderedFiles.map { it.id }
+        val changed = activeId != null && dragStartOrderIds.isNotEmpty() && newOrderIds != dragStartOrderIds
+        if (changed && activeId != null) {
+            if (onReorderPdfList != null) {
+                onReorderPdfList(newOrderIds)
+            } else {
+                val oldIdx = dragStartOrderIds.indexOf(activeId)
+                val newIdx = newOrderIds.indexOf(activeId)
+                if (oldIdx >= 0 && newIdx >= 0 && oldIdx != newIdx) {
+                    onReorderPdf(activeId, newIdx < oldIdx)
+                }
+            }
+        }
+        draggingFileId = null
+        dragOffsetY = 0f
+        dragStartOrderIds = emptyList()
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
+        userScrollEnabled = draggingFileId == null,
         modifier = modifier
     ) {
         item {
@@ -184,12 +285,21 @@ private fun WorkspaceFilesListContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = "${strings.filesAndChapters} (${pdfFiles.size})",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${strings.filesAndChapters} (${orderedFiles.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (orderedFiles.size > 1) {
+                        Text(
+                            text = if (isAr) "اسحب المقبض لإعادة الترتيب" else "Drag handle to reorder",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 FilledTonalButton(
                     onClick = onImportClick,
                     shape = RoundedCornerShape(ScholarRadius.sm),
@@ -205,7 +315,7 @@ private fun WorkspaceFilesListContent(
             }
         }
 
-        if (pdfFiles.isEmpty()) {
+        if (orderedFiles.isEmpty()) {
             item {
                 Surface(
                     shape = RoundedCornerShape(ScholarRadius.md),
@@ -221,14 +331,24 @@ private fun WorkspaceFilesListContent(
                 }
             }
         } else {
-            itemsIndexed(pdfFiles, key = { _, f -> f.id }) { idx, file ->
+            itemsIndexed(orderedFiles, key = { _, f -> f.id }) { idx, file ->
+                val isDragging = draggingFileId == file.id
                 WorkspaceFileRowItem(
                     file = file,
                     isSelected = file.id == selectedFileId,
+                    isDragging = isDragging,
+                    dragOffsetY = if (isDragging) dragOffsetY else 0f,
+                    showDragHandle = orderedFiles.size > 1,
                     canMoveUp = idx > 0,
-                    canMoveDown = idx < pdfFiles.lastIndex,
+                    canMoveDown = idx < orderedFiles.lastIndex,
                     strings = strings,
                     isArabic = isAr,
+                    onSizeChanged = { heightPx ->
+                        rowHeightsPx[file.id] = heightPx.coerceAtLeast(48f)
+                    },
+                    onStartDrag = { startDrag(file.id) },
+                    onDragDelta = onDragDelta,
+                    onEndDrag = finishDrag,
                     onClick = { onSelectPdf(file) },
                     onRename = { onRenamePdf(file) },
                     onReplace = { onReplacePdf(file) },
@@ -305,10 +425,17 @@ private fun WorkspaceFilesListContent(
 private fun WorkspaceFileRowItem(
     file: PdfFileEntity,
     isSelected: Boolean,
+    isDragging: Boolean,
+    dragOffsetY: Float,
+    showDragHandle: Boolean,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
     strings: StudyStrings,
     isArabic: Boolean,
+    onSizeChanged: (Float) -> Unit,
+    onStartDrag: () -> Unit,
+    onDragDelta: (Float) -> Unit,
+    onEndDrag: () -> Unit,
     onClick: () -> Unit,
     onRename: () -> Unit,
     onReplace: () -> Unit,
@@ -317,23 +444,82 @@ private fun WorkspaceFileRowItem(
     onDelete: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    val currentOnStartDrag by rememberUpdatedState(onStartDrag)
+    val currentOnDragDelta by rememberUpdatedState(onDragDelta)
+    val currentOnEndDrag by rememberUpdatedState(onEndDrag)
 
     Surface(
         shape = RoundedCornerShape(ScholarRadius.md),
-        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceContainerLow,
+        color = when {
+            isDragging -> MaterialTheme.colorScheme.surfaceContainerHighest
+            isSelected -> MaterialTheme.colorScheme.primaryContainer
+            else -> MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = if (isDragging) BorderStroke(1.25.dp, MaterialTheme.colorScheme.primary) else null,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .zIndex(if (isDragging) 2f else 0f)
+            .graphicsLayer {
+                translationY = if (isDragging) dragOffsetY else 0f
+                shadowElevation = if (isDragging) 16f else 0f
+                scaleX = if (isDragging) 1.02f else 1f
+                scaleY = if (isDragging) 1.02f else 1f
+            }
+            .onSizeChanged { onSizeChanged(it.height.toFloat()) }
+            .pointerInput(file.id, showDragHandle) {
+                if (showDragHandle) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { currentOnStartDrag() },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            currentOnDragDelta(dragAmount.y)
+                        },
+                        onDragEnd = { currentOnEndDrag() },
+                        onDragCancel = { currentOnEndDrag() }
+                    )
+                }
+            }
+            .clickable(enabled = !isDragging, onClick = onClick)
+            .testTag("workspace_file_row_${file.id}")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(start = 2.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (showDragHandle) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .pointerInput(file.id) {
+                            detectVerticalDragGestures(
+                                onDragStart = { currentOnStartDrag() },
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    currentOnDragDelta(dragAmount)
+                                },
+                                onDragEnd = { currentOnEndDrag() },
+                                onDragCancel = { currentOnEndDrag() }
+                            )
+                        }
+                        .testTag("workspace_file_drag_handle_${file.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DragHandle,
+                        contentDescription = if (isArabic) "اسحب لإعادة الترتيب" else "Drag to reorder",
+                        tint = if (isDragging) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            } else {
+                Spacer(Modifier.width(8.dp))
+            }
+
             Icon(
                 imageVector = Icons.Rounded.PictureAsPdf,
                 contentDescription = null,
-                tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                tint = if (isSelected && !isDragging) MaterialTheme.colorScheme.onPrimaryContainer
                 else MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(20.dp)
             )
@@ -343,7 +529,7 @@ private fun WorkspaceFileRowItem(
                     text = file.displayName,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                    color = if (isSelected && !isDragging) MaterialTheme.colorScheme.onPrimaryContainer
                     else MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -400,3 +586,4 @@ private fun WorkspaceFileRowItem(
         }
     }
 }
+

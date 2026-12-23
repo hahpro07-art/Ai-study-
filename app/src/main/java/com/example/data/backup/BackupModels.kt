@@ -89,7 +89,9 @@ data class BackupManifest(
     val latestSnapshot: BackupSnapshotEntry? = null,
     val previousSnapshot: BackupSnapshotEntry? = null,
     val history: List<BackupSnapshotEntry> = emptyList(),
-    val assetIndex: Map<String, BackupFileAsset> = emptyMap()
+    val assetIndex: Map<String, BackupFileAsset> = emptyMap(),
+    val deletedSubjectIds: Set<String> = emptySet(),
+    val deletedPdfIds: Set<String> = emptySet()
 ) {
     fun allAvailableSnapshots(): List<BackupSnapshotEntry> {
         val seen = LinkedHashMap<String, BackupSnapshotEntry>()
@@ -268,7 +270,17 @@ object BackupJsonCodec {
             firstAsset = false
             sb.append('"').append(escapeJson(k)).append("\":").append(encodeAsset(asset))
         }
-        sb.append("}}")
+        sb.append("},\"deletedSubjectIds\":[")
+        manifest.deletedSubjectIds.forEachIndexed { idx, id ->
+            if (idx > 0) sb.append(',')
+            sb.append('"').append(escapeJson(id)).append('"')
+        }
+        sb.append("],\"deletedPdfIds\":[")
+        manifest.deletedPdfIds.forEachIndexed { idx, id ->
+            if (idx > 0) sb.append(',')
+            sb.append('"').append(escapeJson(id)).append('"')
+        }
+        sb.append("]}")
         return sb.toString()
     }
 
@@ -287,6 +299,14 @@ object BackupJsonCodec {
                 val assetMap = v as? Map<*, *> ?: continue
                 decodeAsset(assetMap)?.let { assets[key] = it }
             }
+            val deletedSubjects = (obj["deletedSubjectIds"] as? List<*>)
+                ?.mapNotNull { (it as? String)?.takeIf(String::isNotBlank) }
+                ?.toSet()
+                .orEmpty()
+            val deletedPdfs = (obj["deletedPdfIds"] as? List<*>)
+                ?.mapNotNull { (it as? String)?.takeIf(String::isNotBlank) }
+                ?.toSet()
+                .orEmpty()
             BackupManifest(
                 manifestVersion = obj.intVal("manifestVersion", BackupManifest.CURRENT_MANIFEST_VERSION),
                 backupFormatVersion = obj.intVal("backupFormatVersion", BackupManifest.CURRENT_BACKUP_FORMAT_VERSION),
@@ -296,7 +316,9 @@ object BackupJsonCodec {
                 latestSnapshot = latest,
                 previousSnapshot = previous,
                 history = history,
-                assetIndex = assets
+                assetIndex = assets,
+                deletedSubjectIds = deletedSubjects,
+                deletedPdfIds = deletedPdfs
             )
         }.getOrNull()
     }

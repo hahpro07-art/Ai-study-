@@ -197,7 +197,7 @@ fun AccountSignInDialog(
                             onSignOut()
                             onDismiss()
                         },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -353,7 +353,7 @@ fun AccountSignInDialog(
                     Button(
                         onClick = onStartGoogleSignIn,
                         enabled = !isLoading,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                         modifier = Modifier
                             .fillMaxWidth()

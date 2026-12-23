@@ -117,7 +117,9 @@ class BackupRestorer(
         snapshot: BackupSnapshotEntry,
         strategy: ConflictResolutionStrategy,
         onProgress: (BackupProgress) -> Unit,
-        folderIds: RemoteFolderIds = RemoteFolderIds()
+        folderIds: RemoteFolderIds = RemoteFolderIds(),
+        localDeletedSubjectIds: Set<String> = emptySet(),
+        localDeletedPdfIds: Set<String> = emptySet()
     ): RestoreResult = withContext(Dispatchers.IO) {
         val stagingDir = File(context.cacheDir, "backup_restore_${UUID.randomUUID().toString().take(8)}")
         val rollbackFilesDir = File(stagingDir, "rollback_files")
@@ -173,10 +175,28 @@ class BackupRestorer(
                 emptyMap()
             }
 
-            // Step 4: Download & verify required binary assets (PDFs, smartboard images, attachments)
+            // Combined tombstones: deleted items stay deleted across devices & restores!
+            val combinedDeletedSubjects = localDeletedSubjectIds + manifest.deletedSubjectIds
+            val combinedDeletedPdfs = localDeletedPdfIds + manifest.deletedPdfIds
+            val activeRemotePdfRelativePaths = remoteDbSnapshot.pdfFiles
+                .filter { it.id !in combinedDeletedPdfs && it.subjectId !in combinedDeletedSubjects }
+                .mapNotNull { it.localPath.takeIf(String::isNotBlank) }
+                .toSet()
+
+            // Step 4: Download & verify required binary assets (skip orphaned/deleted documents)
             val filesRoot = context.applicationContext.filesDir
             val stagedAssetsDir = File(stagingDir, "staged_assets").apply { mkdirs() }
-            val assetsToRestore = manifest.assetIndex.values.filter { it.remoteFileId.isNotBlank() }
+            val assetsToRestore = manifest.assetIndex.values.filter { asset ->
+                if (asset.remoteFileId.isBlank()) return@filter false
+                if (asset.category.equals("documents", ignoreCase = true) && activeRemotePdfRelativePaths.isNotEmpty()) {
+                    val fileName = asset.fileName
+                    activeRemotePdfRelativePaths.any { rel ->
+                        rel == asset.relativePath || rel.endsWith("/$fileName", ignoreCase = true)
+                    }
+                } else {
+                    true
+                }
+            }
             val downloadedAssetPairs = mutableListOf<Pair<BackupFileAsset, File>>()
 
             assetsToRestore.forEachIndexed { idx, asset ->
@@ -214,10 +234,19 @@ class BackupRestorer(
                     .collectAll(remoteDbSnapshot.firebaseUid)
                     .databaseSnapshot
             }
-            val mergedSnapshot = RestoreMergeEngine.mergeDatabaseSnapshots(
+            val rawMergedSnapshot = RestoreMergeEngine.mergeDatabaseSnapshots(
                 local = currentLocalSnapshot,
                 remote = remoteDbSnapshot,
                 strategy = strategy
+            )
+            // Enforce deletion tombstones so deleted subjects/PDFs never resurrect from older snapshots
+            val filteredSubjects = rawMergedSnapshot.subjects.filter { it.id !in combinedDeletedSubjects }
+            val filteredPdfFiles = rawMergedSnapshot.pdfFiles.filter {
+                it.id !in combinedDeletedPdfs && it.subjectId !in combinedDeletedSubjects
+            }
+            val mergedSnapshot = rawMergedSnapshot.copy(
+                subjects = filteredSubjects,
+                pdfFiles = filteredPdfFiles
             )
 
             // Remap portable relative paths to current device's filesDir
@@ -401,9 +430,12 @@ class BackupRestorer(
                 if (mergedSnapshot.teachingDuplicateFindings.isNotEmpty()) docIntelDao.upsertDuplicateFindings(mergedSnapshot.teachingDuplicateFindings)
             }
 
-            // Step 8: Restore safe user preferences (never overwriting API keys or auth tokens)
+            // Step 8: Restore safe user preferences & persist merged deletion tombstones
             if (safePrefsMap.isNotEmpty()) {
                 preferencesRepository.applyRestoredSafePreferences(safePrefsMap)
+            }
+            if (combinedDeletedSubjects.isNotEmpty() || combinedDeletedPdfs.isNotEmpty()) {
+                preferencesRepository.mergeDeletedTombstones(combinedDeletedSubjects, combinedDeletedPdfs)
             }
 
             onProgress(

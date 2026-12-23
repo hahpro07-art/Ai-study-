@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.ai.AiUsageEvent
 import com.example.data.ai.AiUsageStats
@@ -74,7 +75,8 @@ data class CloudBackupPreferences(
     val lastBackupSnapshotId: String = "",
     val oneDriveConnected: Boolean = false,
     val oneDriveEmail: String = "",
-    val oneDriveRootFolderId: String = ""
+    val oneDriveRootFolderId: String = "",
+    val initialRestoreDoneForUid: String = ""
 )
 
 data class AppPreferences(
@@ -241,6 +243,9 @@ class PreferencesRepository(private val context: Context) {
         val BACKUP_ONEDRIVE_CONNECTED = booleanPreferencesKey("backup_onedrive_connected")
         val BACKUP_ONEDRIVE_EMAIL = stringPreferencesKey("backup_onedrive_email")
         val BACKUP_ONEDRIVE_ROOT_ID = stringPreferencesKey("backup_onedrive_root_id")
+        val BACKUP_INITIAL_RESTORE_UID = stringPreferencesKey("backup_initial_restore_uid")
+        val DELETED_SUBJECT_IDS = stringSetPreferencesKey("sync_deleted_subject_ids")
+        val DELETED_PDF_IDS = stringSetPreferencesKey("sync_deleted_pdf_ids")
     }
 
     /**
@@ -439,7 +444,8 @@ class PreferencesRepository(private val context: Context) {
             lastBackupSnapshotId = prefs[Keys.BACKUP_LAST_SNAPSHOT_ID].orEmpty(),
             oneDriveConnected = prefs[Keys.BACKUP_ONEDRIVE_CONNECTED] ?: false,
             oneDriveEmail = prefs[Keys.BACKUP_ONEDRIVE_EMAIL].orEmpty(),
-            oneDriveRootFolderId = prefs[Keys.BACKUP_ONEDRIVE_ROOT_ID].orEmpty()
+            oneDriveRootFolderId = prefs[Keys.BACKUP_ONEDRIVE_ROOT_ID].orEmpty(),
+            initialRestoreDoneForUid = prefs[Keys.BACKUP_INITIAL_RESTORE_UID].orEmpty()
         )
         AppPreferences(
             language = lang,
@@ -940,6 +946,57 @@ class PreferencesRepository(private val context: Context) {
                 prefs[Keys.BACKUP_ONEDRIVE_ROOT_ID] = rootFolderId
             } else if (!connected) {
                 prefs.remove(Keys.BACKUP_ONEDRIVE_ROOT_ID)
+            }
+        }
+    }
+
+    suspend fun markInitialRestoreDoneForUid(uid: String) {
+        if (uid.isBlank()) return
+        context.studyPrefsDataStore.edit { prefs ->
+            prefs[Keys.BACKUP_INITIAL_RESTORE_UID] = uid
+        }
+    }
+
+    suspend fun getDeletedSubjectIdsNow(): Set<String> =
+        context.studyPrefsDataStore.data.first()[Keys.DELETED_SUBJECT_IDS].orEmpty()
+
+    suspend fun getDeletedPdfIdsNow(): Set<String> =
+        context.studyPrefsDataStore.data.first()[Keys.DELETED_PDF_IDS].orEmpty()
+
+    suspend fun addDeletedSubjectTombstone(subjectId: String, pdfIds: Collection<String> = emptyList()) {
+        if (subjectId.isBlank() && pdfIds.isEmpty()) return
+        context.studyPrefsDataStore.edit { prefs ->
+            if (subjectId.isNotBlank()) {
+                val updatedSubjects = prefs[Keys.DELETED_SUBJECT_IDS].orEmpty().toMutableSet()
+                updatedSubjects.add(subjectId)
+                prefs[Keys.DELETED_SUBJECT_IDS] = updatedSubjects
+            }
+            if (pdfIds.isNotEmpty()) {
+                val updatedPdfs = prefs[Keys.DELETED_PDF_IDS].orEmpty().toMutableSet()
+                updatedPdfs.addAll(pdfIds.filter { it.isNotBlank() })
+                prefs[Keys.DELETED_PDF_IDS] = updatedPdfs
+            }
+        }
+    }
+
+    suspend fun addDeletedPdfTombstones(pdfIds: Collection<String>) {
+        val clean = pdfIds.filter { it.isNotBlank() }
+        if (clean.isEmpty()) return
+        context.studyPrefsDataStore.edit { prefs ->
+            val updated = prefs[Keys.DELETED_PDF_IDS].orEmpty().toMutableSet()
+            updated.addAll(clean)
+            prefs[Keys.DELETED_PDF_IDS] = updated
+        }
+    }
+
+    suspend fun mergeDeletedTombstones(subjectIds: Set<String>, pdfIds: Set<String>) {
+        if (subjectIds.isEmpty() && pdfIds.isEmpty()) return
+        context.studyPrefsDataStore.edit { prefs ->
+            if (subjectIds.isNotEmpty()) {
+                prefs[Keys.DELETED_SUBJECT_IDS] = prefs[Keys.DELETED_SUBJECT_IDS].orEmpty() + subjectIds
+            }
+            if (pdfIds.isNotEmpty()) {
+                prefs[Keys.DELETED_PDF_IDS] = prefs[Keys.DELETED_PDF_IDS].orEmpty() + pdfIds
             }
         }
     }

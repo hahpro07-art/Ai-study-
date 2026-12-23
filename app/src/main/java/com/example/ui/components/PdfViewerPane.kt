@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -240,6 +242,9 @@ fun PdfViewerPane(
     splitDisplayMode: WorkspaceSplitDisplayMode = WorkspaceSplitDisplayMode.SPLIT,
     splitRatio: Float = 0.56f,
     onSelectSplitMode: ((WorkspaceSplitDisplayMode, Float?) -> Unit)? = null,
+    keepScreenOn: Boolean = false,
+    onToggleKeepScreenOn: (() -> Unit)? = null,
+    onOpenBatchedExam: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -267,6 +272,10 @@ fun PdfViewerPane(
     LaunchedEffect(penFloatingCorner) { localPenCorner = penFloatingCorner }
     LaunchedEffect(undoRedoFloatingCorner) { localUndoRedoCorner = undoRedoFloatingCorner }
     var stylusToastMessage by remember { mutableStateOf<String?>(null) }
+    var isReadingBarVisible by remember { mutableStateOf(false) }
+    var manualReadingBarOverride by remember { mutableStateOf<Boolean?>(null) }
+    var lastObservedPageForBar by remember(selectedFile?.id) { mutableIntStateOf(currentPageNumber) }
+    val penTapTimes = remember { ArrayDeque<Long>() }
 
     // Per-document interactive text selection & note editing state
     val loadedPageLayouts = remember(selectedFile?.id) { mutableStateMapOf<Int, PdfPageTextLayout>() }
@@ -777,6 +786,28 @@ fun PdfViewerPane(
         programmaticScrollTarget = -1
     }
 
+    // Smart bottom page-navigation capsule: show only when actively switching pages while un-zoomed
+    LaunchedEffect(currentPageNumber, gestureState.zoomScale, selectedFile?.id) {
+        if (selectedFile == null || gestureState.zoomScale > 1.05f) {
+            isReadingBarVisible = false
+            if (manualReadingBarOverride == true) {
+                manualReadingBarOverride = null
+            }
+            lastObservedPageForBar = currentPageNumber
+        } else if (currentPageNumber != lastObservedPageForBar) {
+            lastObservedPageForBar = currentPageNumber
+            manualReadingBarOverride = null
+            isReadingBarVisible = true
+        }
+    }
+
+    LaunchedEffect(isReadingBarVisible, manualReadingBarOverride, currentPageNumber) {
+        if (isReadingBarVisible && manualReadingBarOverride != true) {
+            delay(2800L)
+            isReadingBarVisible = false
+        }
+    }
+
     val annotationCountOnCurrentPage = remember(fileAnnotations, currentPageNumber) {
         fileAnnotations.count { it.pageNumber == currentPageNumber }
     }
@@ -814,6 +845,13 @@ fun PdfViewerPane(
                     onSetShowToolsMenu = { showToolsOverflowMenu = it },
                     onOpenPageNavigator = { showPageNavigatorSheet = true },
                     onTogglePenMode = {
+                        val now = System.currentTimeMillis()
+                        while (penTapTimes.isNotEmpty() && now - penTapTimes.first() > 550L) {
+                            penTapTimes.removeFirst()
+                        }
+                        penTapTimes.addLast(now)
+                        val isTripleTap = penTapTimes.size >= 3
+
                         if (gestureState.interactionMode == PdfInteractionMode.READ) {
                             gestureState.interactionMode = PdfInteractionMode.PEN
                             showPenStripExpanded = true
@@ -823,6 +861,23 @@ fun PdfViewerPane(
                             gestureState.interactionMode = PdfInteractionMode.READ
                             lassoSelection = null
                             liveDrawingState.cancelAllActive()
+                        }
+
+                        if (isTripleTap) {
+                            penTapTimes.clear()
+                            gestureState.interactionMode = PdfInteractionMode.READ
+                            lassoSelection = null
+                            liveDrawingState.cancelAllActive()
+                            val currentlyShown = isReadingBarVisible || manualReadingBarOverride == true
+                            if (currentlyShown) {
+                                isReadingBarVisible = false
+                                manualReadingBarOverride = false
+                                stylusToastMessage = if (isAr) "تم إخفاء شريط الصفحات" else "Page bar hidden"
+                            } else {
+                                manualReadingBarOverride = true
+                                isReadingBarVisible = true
+                                stylusToastMessage = if (isAr) "تم إظهار شريط الصفحات" else "Page bar shown"
+                            }
                         }
                     },
                     onToggleMarkupMode = {
@@ -868,7 +923,10 @@ fun PdfViewerPane(
                     showWorkspaceSplitControls = showWorkspaceSplitControls,
                     splitDisplayMode = splitDisplayMode,
                     splitRatio = splitRatio,
-                    onSelectSplitMode = onSelectSplitMode
+                    onSelectSplitMode = onSelectSplitMode,
+                    keepScreenOn = keepScreenOn,
+                    onToggleKeepScreenOn = onToggleKeepScreenOn,
+                    onOpenBatchedExam = onOpenBatchedExam
                 )
             }
 
@@ -1586,17 +1644,20 @@ fun PdfViewerPane(
                     )
                 }
 
-                // 8. Calm Bottom Floating Reading Controls Capsule (READ mode, not fullscreen, no active selection)
+                // 8. Smart Bottom Floating Reading Controls Capsule
+                // Shows when actively switching pages un-zoomed (auto-hides) or toggled via triple-tapping Pen
                 val showReadingCapsule = selectedFile != null &&
                     !isFullscreen &&
                     !showTextOverlay &&
                     gestureState.interactionMode == PdfInteractionMode.READ &&
-                    activeSelection == null
+                    gestureState.zoomScale <= 1.05f &&
+                    activeSelection == null &&
+                    (isReadingBarVisible || manualReadingBarOverride == true)
 
                 androidx.compose.animation.AnimatedVisibility(
                     visible = showReadingCapsule,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
+                    enter = fadeIn() + slideInVertically { it / 2 },
+                    exit = fadeOut() + slideOutVertically { it / 2 },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()

@@ -51,7 +51,6 @@ import com.example.core.StudyStrings
 import com.example.data.ai.AiUsageStats
 import com.example.data.ai.GeminiModelOption
 import com.example.data.local.BackgroundTaskEntity
-import com.example.ui.components.ActiveBackgroundTasksPill
 import com.example.ui.components.CreationPlusDropdownMenu
 import com.example.ui.components.WorkspaceSplitDisplayMode
 import com.example.ui.theme.ScholarRadius
@@ -128,6 +127,7 @@ fun WorkspaceAssistantTabs(
     aiUsageStats: AiUsageStats = AiUsageStats(),
     splitDisplayMode: WorkspaceSplitDisplayMode = WorkspaceSplitDisplayMode.SPLIT,
     splitRatio: Float = 0.56f,
+    isExportingAnnotatedPdf: Boolean = false,
     onBack: (() -> Unit)? = null,
     onToggleFilesDrawer: (() -> Unit)? = null,
     onOpenTaskCenter: (() -> Unit)? = null,
@@ -140,6 +140,7 @@ fun WorkspaceAssistantTabs(
     onToggleKeepScreenOn: (() -> Unit)? = null,
     onSelectSplitMode: ((WorkspaceSplitDisplayMode, Float?) -> Unit)? = null,
     onOpenBatchedExam: (() -> Unit)? = null,
+    onExportAnnotatedPdf: (() -> Unit)? = null,
     onOpenAiMemory: (() -> Unit)? = null,
     onOpenAiEngine: (() -> Unit)? = null
 ) {
@@ -152,12 +153,14 @@ fun WorkspaceAssistantTabs(
         Triple(WorkspaceDestination.KNOWLEDGE, strings.knowledgeBase, "tablet_tab_kb")
     )
 
+    val hasTaskBadge = backgroundTasks.any { it.isActive || !it.isDismissedFromBanner }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .padding(horizontal = 6.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         if (showBackAndFilesControls && onBack != null) {
             IconButton(
@@ -167,7 +170,7 @@ fun WorkspaceAssistantTabs(
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = if (isAr) "رجوع" else "Back",
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
         }
@@ -180,7 +183,7 @@ fun WorkspaceAssistantTabs(
                     imageVector = Icons.Rounded.FolderOpen,
                     contentDescription = strings.filesAndChapters,
                     tint = MaterialTheme.colorScheme.secondary,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
         }
@@ -193,8 +196,8 @@ fun WorkspaceAssistantTabs(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    .padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 tabs.forEach { (tab, label, tag) ->
@@ -204,42 +207,32 @@ fun WorkspaceAssistantTabs(
                         color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 32.dp)
                             .clip(RoundedCornerShape(ScholarRadius.xs))
                             .clickable { onSelectDestination(tab) }
                             .testTag(tag)
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 5.dp)
                         ) {
                             Text(
                                 text = label,
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    fontSize = 11.5.sp,
-                                    lineHeight = 14.sp
+                                    fontSize = 11.sp,
+                                    lineHeight = 13.sp
                                 ),
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                                 color = if (selected) MaterialTheme.colorScheme.onPrimary
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
-                                softWrap = true,
-                                maxLines = 2,
-                                overflow = TextOverflow.Clip,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center
                             )
                         }
                     }
                 }
             }
-        }
-
-        if (backgroundTasks.isNotEmpty() && onOpenTaskCenter != null) {
-            ActiveBackgroundTasksPill(
-                tasks = backgroundTasks,
-                language = language,
-                compact = true,
-                onClick = onOpenTaskCenter
-            )
         }
 
         if (showBackAndFilesControls && onImportPdfOnly != null) {
@@ -269,7 +262,7 @@ fun WorkspaceAssistantTabs(
             }
         }
 
-        if (onOpenAiEngine != null && onOpenBatchedExam != null && onOpenAiMemory != null && onToggleKeepScreenOn != null) {
+        if (onOpenAiEngine != null && onOpenAiMemory != null) {
             Box {
                 IconButton(
                     onClick = { showOverflowMenu = true },
@@ -282,13 +275,16 @@ fun WorkspaceAssistantTabs(
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp)
                         )
-                        if (hasActiveAiMemory || keepScreenOn) {
+                        if (hasTaskBadge || hasActiveAiMemory) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.secondary)
+                                    .background(
+                                        if (hasTaskBadge) MaterialTheme.colorScheme.error
+                                        else MaterialTheme.colorScheme.secondary
+                                    )
                             )
                         }
                     }
@@ -304,12 +300,14 @@ fun WorkspaceAssistantTabs(
                     splitDisplayMode = splitDisplayMode,
                     splitRatio = splitRatio,
                     backgroundTasksCount = backgroundTasks.size,
+                    isExportingAnnotatedPdf = isExportingAnnotatedPdf,
                     onDismiss = { showOverflowMenu = false },
                     onToggleFilesDrawer = onToggleFilesDrawer,
                     onOpenTaskCenter = onOpenTaskCenter,
-                    onToggleKeepScreenOn = onToggleKeepScreenOn,
+                    onToggleKeepScreenOn = onToggleKeepScreenOn ?: {},
                     onSelectSplitMode = onSelectSplitMode ?: { _, _ -> },
-                    onOpenBatchedExam = onOpenBatchedExam,
+                    onOpenBatchedExam = onOpenBatchedExam ?: {},
+                    onExportAnnotatedPdf = onExportAnnotatedPdf,
                     onOpenAiMemory = onOpenAiMemory,
                     onOpenAiEngine = onOpenAiEngine
                 )

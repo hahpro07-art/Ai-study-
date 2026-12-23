@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -52,6 +54,7 @@ import com.example.domain.assistant.StructuredQaItem
 import com.example.domain.rag.PdfSourceAnchor
 import com.example.ui.components.AiActionableErrorCard
 import com.example.ui.components.AiTutorPane
+import com.example.ui.components.isInfoBannerMessage
 import com.example.ui.components.BatchedInteractiveExamDialog
 import com.example.ui.components.DocumentPipelineStatusStrip
 import com.example.ui.components.IngestionProgressCard
@@ -328,6 +331,9 @@ fun SubjectWorkspaceScreen(
             splitDisplayMode = splitDisplayMode,
             splitRatio = splitRatio,
             onSelectSplitMode = updateSplitMode,
+            keepScreenOn = data.keepScreenOn,
+            onToggleKeepScreenOn = chromeActions.onToggleKeepScreenOn,
+            onOpenBatchedExam = chromeActions.onOpenBatchedExamSheet,
             modifier = panelModifier
         )
     }
@@ -547,6 +553,15 @@ fun SubjectWorkspaceScreen(
         }
     }
 
+    // Auto-dismiss harmless info confirmations so they don't linger on screen
+    LaunchedEffect(workspace.statusBannerMessage) {
+        val msg = workspace.statusBannerMessage
+        if (!msg.isNullOrBlank() && isInfoBannerMessage(msg.lowercase())) {
+            kotlinx.coroutines.delay(3500L)
+            chromeActions.onDismissBanner()
+        }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWideWorkspace = maxWidth >= 720.dp || maxWidth > maxHeight
 
@@ -556,47 +571,11 @@ fun SubjectWorkspaceScreen(
                 .background(MaterialTheme.colorScheme.background)
                 .padding(top = 2.dp, bottom = 2.dp)
         ) {
-
-            if (!data.isOnline) {
-                Surface(
-                    color = MaterialTheme.scholarColors.warningContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.CloudOff,
-                            contentDescription = null,
-                            tint = MaterialTheme.scholarColors.onWarningContainer,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            strings.offlineBanner,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.scholarColors.onWarningContainer
-                        )
-                    }
-                }
-            }
-
-            if (!workspace.statusBannerMessage.isNullOrBlank()) {
-                AiActionableErrorCard(
-                    message = workspace.statusBannerMessage,
-                    language = language,
-                    onOpenAiEngineClick = chromeActions.onOpenAiEngineClick,
-                    onDismiss = chromeActions.onDismissBanner,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                )
-            }
-
             if (workspace.ingestionProgress != null) {
                 IngestionProgressCard(
                     strings = strings,
                     progress = workspace.ingestionProgress,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                 )
             }
 
@@ -660,7 +639,9 @@ fun SubjectWorkspaceScreen(
                                             onSelectSplitMode = updateSplitMode,
                                             onOpenBatchedExam = chromeActions.onOpenBatchedExamSheet,
                                             onOpenAiMemory = { showAiMemoryDialog = true },
-                                            onOpenAiEngine = chromeActions.onOpenAiEngineClick
+                                            onOpenAiEngine = chromeActions.onOpenAiEngineClick,
+                                            isExportingAnnotatedPdf = workspace.isExportingAnnotatedPdf,
+                                            onExportAnnotatedPdf = documentActions.onExportAnnotatedPdf
                                         )
                                         Box(modifier = Modifier.weight(1f)) {
                                             assistantContent(assistantTab, Modifier.fillMaxSize())
@@ -717,6 +698,7 @@ fun SubjectWorkspaceScreen(
                                         onRenamePdf = { pdfToRename = it },
                                         onReplacePdf = documentActions.onReplacePdf,
                                         onReorderPdf = documentActions.onReorderPdf,
+                                        onReorderPdfList = documentActions.onReorderPdfList,
                                         onDeletePdf = documentActions.onDeletePdf,
                                         onJumpToUnit = { fileName, page ->
                                             showFilesDrawer = false
@@ -774,7 +756,9 @@ fun SubjectWorkspaceScreen(
                                         onToggleKeepScreenOn = chromeActions.onToggleKeepScreenOn,
                                         onOpenBatchedExam = chromeActions.onOpenBatchedExamSheet,
                                         onOpenAiMemory = { showAiMemoryDialog = true },
-                                        onOpenAiEngine = chromeActions.onOpenAiEngineClick
+                                        onOpenAiEngine = chromeActions.onOpenAiEngineClick,
+                                        isExportingAnnotatedPdf = workspace.isExportingAnnotatedPdf,
+                                        onExportAnnotatedPdf = documentActions.onExportAnnotatedPdf
                                     )
                                     Box(modifier = Modifier.weight(1f)) {
                                         assistantContent(phoneDestination, Modifier.fillMaxSize())
@@ -811,6 +795,7 @@ fun SubjectWorkspaceScreen(
                 onRenamePdf = { pdfToRename = it },
                 onReplacePdf = documentActions.onReplacePdf,
                 onReorderPdf = documentActions.onReorderPdf,
+                onReorderPdfList = documentActions.onReorderPdfList,
                 onDeletePdf = documentActions.onDeletePdf,
                 onJumpToUnit = { fileName, page ->
                     navigateToSourceAnchor(
@@ -818,6 +803,61 @@ fun SubjectWorkspaceScreen(
                     )
                 }
             )
+        }
+        // Floating compact warning/error/offline pills overlay (zero layout shift!)
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 8.dp, start = 16.dp, end = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            AnimatedVisibility(
+                visible = !data.isOnline,
+                enter = fadeIn() + slideInVertically { -it / 2 },
+                exit = fadeOut() + slideOutVertically { -it / 2 }
+            ) {
+                Surface(
+                    color = MaterialTheme.scholarColors.warningContainer.copy(alpha = 0.95f),
+                    shape = RoundedCornerShape(ScholarRadius.pill),
+                    shadowElevation = 4.dp,
+                    border = BorderStroke(0.75.dp, MaterialTheme.scholarColors.warning.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.CloudOff,
+                            contentDescription = null,
+                            tint = MaterialTheme.scholarColors.onWarningContainer,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            strings.offlineBanner,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.scholarColors.onWarningContainer,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = !workspace.statusBannerMessage.isNullOrBlank(),
+                enter = fadeIn() + slideInVertically { -it / 2 },
+                exit = fadeOut() + slideOutVertically { -it / 2 }
+            ) {
+                workspace.statusBannerMessage?.takeIf { it.isNotBlank() }?.let { bannerText ->
+                    AiActionableErrorCard(
+                        message = bannerText,
+                        language = language,
+                        onOpenAiEngineClick = chromeActions.onOpenAiEngineClick,
+                        onDismiss = chromeActions.onDismissBanner
+                    )
+                }
+            }
         }
     }
 

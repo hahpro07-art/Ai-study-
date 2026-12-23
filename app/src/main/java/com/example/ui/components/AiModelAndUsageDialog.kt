@@ -579,7 +579,7 @@ fun AiModelAndUsageDialog(
 
                     Button(
                         onClick = onDismiss,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.testTag("done_ai_usage_button")
                     ) {
                         Text(strings.done, fontWeight = FontWeight.SemiBold)

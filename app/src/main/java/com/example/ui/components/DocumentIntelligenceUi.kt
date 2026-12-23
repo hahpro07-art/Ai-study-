@@ -545,7 +545,7 @@ fun InteractiveKnowledgeMapSection(
                             )
                             OutlinedButton(
                                 onClick = onCancelTeaching,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier.testTag("cancel_deep_teaching_button")
                             ) {
@@ -625,7 +625,7 @@ fun InteractiveKnowledgeMapSection(
                                     onTeachTopic(searchQuery.trim(), null, activeFile?.id, false)
                                 },
                                 enabled = !state.isTeachingTopic,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier.testTag("teach_searched_topic_button")
                             ) {
@@ -645,7 +645,7 @@ fun InteractiveKnowledgeMapSection(
                                 FilledTonalButton(
                                     onClick = { onTeachAllFileTopics(activeFile.id, false) },
                                     enabled = !state.isTeachingTopic && !state.isIndexing,
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                     modifier = Modifier.testTag("teach_all_file_topics_button")
                                 ) {
@@ -666,7 +666,7 @@ fun InteractiveKnowledgeMapSection(
                                 OutlinedButton(
                                     onClick = { onTeachAllFileTopics(activeFile.id, true) },
                                     enabled = !state.isTeachingTopic && !state.isIndexing,
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                     modifier = Modifier.testTag("reexplain_all_file_topics_button")
                                 ) {
@@ -683,7 +683,7 @@ fun InteractiveKnowledgeMapSection(
                             FilledTonalButton(
                                 onClick = { onExplainCurrentPage(currentPageNumber, activeFile.id) },
                                 enabled = !state.isTeachingTopic,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier.testTag("explain_current_page_workflow_a_button")
                             ) {
@@ -947,7 +947,7 @@ fun InteractiveKnowledgeMapSection(
                             }
                             FilledTonalButton(
                                 onClick = { onOpenCachedExplanation(activeDocumentSummary.explanationId) },
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier.testTag("open_document_summary_button")
                             ) {
@@ -961,7 +961,7 @@ fun InteractiveKnowledgeMapSection(
                             FilledTonalButton(
                                 onClick = { onGenerateOrOpenDocumentSummary(activeFile.id, false, "") },
                                 enabled = !state.isTeachingTopic && !state.isIndexing,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier.testTag("generate_document_summary_button")
                             ) {
@@ -1169,7 +1169,7 @@ private fun KnowledgeMapHeaderCard(
                     )
                     OutlinedButton(
                         onClick = onCancelIndexing,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.testTag("cancel_knowledge_map_indexing_button")
                     ) {
                         Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1185,7 +1185,7 @@ private fun KnowledgeMapHeaderCard(
                     Button(
                         onClick = { onBuildOrResumeMap(activeFile?.id, false) },
                         enabled = hasFiles,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.testTag("build_full_knowledge_map_button")
                     ) {
                         Icon(
@@ -1209,7 +1209,7 @@ private fun KnowledgeMapHeaderCard(
                         OutlinedButton(
                             onClick = { onBuildOrResumeMap(activeFile?.id, true) },
                             enabled = hasFiles,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier.testTag("rebuild_full_knowledge_map_button")
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1293,7 +1293,7 @@ private fun KnowledgeTopicNodeCard(
                     val versionSuffix = if (savedExplanation.totalVersions > 1) " • v${savedExplanation.versionNumber}" else ""
                     Button(
                         onClick = { onOpenSavedExplanation(savedExplanation.explanationId) },
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
@@ -1313,7 +1313,7 @@ private fun KnowledgeTopicNodeCard(
                     FilledTonalButton(
                         onClick = { onTeachTopic(topic) },
                         enabled = !isTeaching,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(16.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         modifier = Modifier.testTag("teach_topic_button_${topic.topicId}")
                     ) {
@@ -1506,7 +1506,7 @@ private fun KnowledgeTopicNodeCard(
                                             if (subSaved != null) {
                                                 Button(
                                                     onClick = { onOpenSavedExplanation(subSaved.explanationId) },
-                                                    shape = RoundedCornerShape(8.dp),
+                                                    shape = RoundedCornerShape(16.dp),
                                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                                     modifier = Modifier.testTag("explained_subtopic_button_${sub.topicId}")
                                                 ) {
@@ -1522,7 +1522,7 @@ private fun KnowledgeTopicNodeCard(
                                                 OutlinedButton(
                                                     onClick = { onTeachTopic(sub) },
                                                     enabled = !isTeaching,
-                                                    shape = RoundedCornerShape(8.dp),
+                                                    shape = RoundedCornerShape(16.dp),
                                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                                     modifier = Modifier.testTag("teach_subtopic_button_${sub.topicId}")
                                                 ) {
@@ -1808,7 +1808,7 @@ fun DocumentCoverageDashboardSection(
                                 Button(
                                     onClick = onRunRemainingOcr,
                                     enabled = !isRunningOcr,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier.testTag("coverage_run_ocr_button")
                                 ) {
                                     Icon(Icons.Rounded.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1828,7 +1828,7 @@ fun DocumentCoverageDashboardSection(
                                 FilledTonalButton(
                                     onClick = { onAddMissingPagesIncrementally(cov.documentId, missingPages) },
                                     enabled = !isIndexing,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier.testTag("coverage_add_missing_pages_button_${cov.documentId}")
                                 ) {
                                     Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -1845,7 +1845,7 @@ fun DocumentCoverageDashboardSection(
                                 FilledTonalButton(
                                     onClick = { onResumeIndexing(cov.documentId) },
                                     enabled = !isIndexing,
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = RoundedCornerShape(16.dp),
                                     modifier = Modifier.testTag("coverage_resume_indexing_button_${cov.documentId}")
                                 ) {
                                     Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -2319,7 +2319,7 @@ fun DeepTopicExplanationReaderView(
                 ) {
                     FilledTonalButton(
                         onClick = onDismiss,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         modifier = Modifier.testTag("close_deep_explanation_button")
                     ) {
@@ -2869,7 +2869,7 @@ fun DeepTopicExplanationReaderView(
                         Button(
                             onClick = onOpenNextTopic,
                             enabled = !isRegenerating,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(16.dp),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2913,7 +2913,7 @@ fun DeepTopicExplanationReaderView(
                     }
                     OutlinedButton(
                         onClick = onDismiss,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("footer_back_to_kb_button")

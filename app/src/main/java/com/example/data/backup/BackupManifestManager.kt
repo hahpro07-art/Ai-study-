@@ -60,7 +60,9 @@ object BackupManifestManager {
         userEmail: String,
         newLatestSnapshot: BackupSnapshotEntry,
         finalAssetIndex: Map<String, BackupFileAsset>,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        deletedSubjectIds: Set<String> = emptySet(),
+        deletedPdfIds: Set<String> = emptySet()
     ): BackupManifest {
         val promotedLatest = newLatestSnapshot.copy(slot = "latest")
         val demotedPrevious = existingManifest?.latestSnapshot
@@ -79,15 +81,16 @@ object BackupManifestManager {
             }
         }
 
-        val mergedAssetIndex = LinkedHashMap<String, BackupFileAsset>()
-        existingManifest?.assetIndex?.forEach { (k, v) ->
+        // Only keep assets that currently exist on the device (deleted assets are purged from manifest)
+        val activeAssetIndex = LinkedHashMap<String, BackupFileAsset>()
+        finalAssetIndex.forEach { (k, v) ->
             if (v.remoteFileId.isNotBlank()) {
-                mergedAssetIndex[k] = v
+                activeAssetIndex[k] = v
             }
         }
-        finalAssetIndex.forEach { (k, v) ->
-            mergedAssetIndex[k] = v
-        }
+
+        val mergedDeletedSubjects = existingManifest?.deletedSubjectIds.orEmpty() + deletedSubjectIds
+        val mergedDeletedPdfs = existingManifest?.deletedPdfIds.orEmpty() + deletedPdfIds
 
         return BackupManifest(
             manifestVersion = BackupManifest.CURRENT_MANIFEST_VERSION,
@@ -100,7 +103,9 @@ object BackupManifestManager {
             history = combinedHistory.values
                 .sortedByDescending { it.createdAtMillis }
                 .take(MAX_HISTORY_ENTRIES),
-            assetIndex = mergedAssetIndex
+            assetIndex = activeAssetIndex,
+            deletedSubjectIds = mergedDeletedSubjects,
+            deletedPdfIds = mergedDeletedPdfs
         )
     }
 }

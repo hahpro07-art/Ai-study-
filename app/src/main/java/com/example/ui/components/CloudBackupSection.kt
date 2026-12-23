@@ -457,7 +457,7 @@ fun CloudBackupSection(
                             }
                         },
                         enabled = !isBusy,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -574,7 +574,7 @@ fun CloudBackupSection(
                         Button(
                             onClick = onBackupNow,
                             enabled = !isBusy,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -594,7 +594,7 @@ fun CloudBackupSection(
                                 showRestoreDialog = true
                             },
                             enabled = !isBusy,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -621,7 +621,7 @@ fun CloudBackupSection(
                                 showHistoryDialog = true
                             },
                             enabled = !isBusy,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -638,7 +638,7 @@ fun CloudBackupSection(
                         OutlinedButton(
                             onClick = { showDisconnectDriveConfirm = true },
                             enabled = !isBusy,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -709,7 +709,7 @@ fun CloudBackupSection(
                 if (backupUiState.oneDriveConnected) {
                     OutlinedButton(
                         onClick = onDisconnectOneDrive,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -720,7 +720,7 @@ fun CloudBackupSection(
                 } else {
                     OutlinedButton(
                         onClick = { showOneDriveInfoDialog = true },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)

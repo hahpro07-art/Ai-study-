@@ -560,7 +560,7 @@ private fun ClassroomBoardCore(
                     ) {
                         Button(
                             onClick = { actions.onSetBoardFullscreen(true) },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 46.dp)
@@ -577,7 +577,7 @@ private fun ClassroomBoardCore(
                         }
                         FilledTonalButton(
                             onClick = { actions.onSetOutlineVisible(true) },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .heightIn(min = 46.dp)
                                 .testTag("open_lesson_outline_button")

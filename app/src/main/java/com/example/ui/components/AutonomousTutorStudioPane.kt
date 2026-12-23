@@ -562,7 +562,7 @@ fun AutonomousTutorStudioPane(
                         Button(
                             onClick = onBuildSyllabus,
                             enabled = hasFiles && !state.isBuildingSyllabus,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -592,7 +592,7 @@ fun AutonomousTutorStudioPane(
                         Button(
                             onClick = { onRequestNextTurn(null, false) },
                             enabled = !state.isGeneratingTurn && !state.isBuildingSyllabus,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)

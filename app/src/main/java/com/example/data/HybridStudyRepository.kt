@@ -60,6 +60,16 @@ class HybridStudyRepository(
     private val auth: FirebaseAuth = Firebase.auth,
     private val docIntelligenceDao: DocumentIntelligenceDao? = null
 ) {
+    private val deletedSubjectIds = ConcurrentHashMap.newKeySet<String>()
+
+    fun seedDeletedSubjectIds(ids: Collection<String>) {
+        ids.filter { it.isNotBlank() }.forEach { deletedSubjectIds.add(it) }
+    }
+
+    fun markSubjectDeleted(subjectId: String) {
+        if (subjectId.isNotBlank()) deletedSubjectIds.add(subjectId)
+    }
+
     private fun activeCloudUid(expectedUserId: String? = null): String? {
         val current = auth.currentUser?.uid?.takeIf { it.isNotBlank() } ?: return null
         if (expectedUserId != null && expectedUserId != current) return null
@@ -75,13 +85,14 @@ class HybridStudyRepository(
 
         return if (uid != null) {
             val safeCloudFlow = cloudRepo.observeSubjects(uid)
+                .map { list -> list.filter { it.id !in deletedSubjectIds } }
                 .distinctUntilChanged()
                 .onEach { cloudSubjects ->
                     // Diff-checked single-transaction batch mirror into Room (0 writes when unchanged!)
                     runCatching {
                         val existingById = localWorkspaceDao.getAllSubjectsSnapshot().associateBy { it.id }
                         val changed = cloudSubjects.mapNotNull { s ->
-                            if (s.id.isBlank()) return@mapNotNull null
+                            if (s.id.isBlank() || s.id in deletedSubjectIds) return@mapNotNull null
                             val existing = existingById[s.id]
                             val createdMs = s.createdAt?.toDate()?.time
                                 ?: existing?.createdAtMillis
@@ -118,12 +129,14 @@ class HybridStudyRepository(
                 }
 
             combine(safeCloudFlow, localFlow) { cloudSubjects, localSubjects ->
-                if (cloudSubjects.isEmpty()) {
-                    localSubjects
+                val activeLocal = localSubjects.filter { it.id !in deletedSubjectIds }
+                val activeCloud = cloudSubjects.filter { it.id !in deletedSubjectIds }
+                if (activeCloud.isEmpty()) {
+                    activeLocal
                 } else {
                     val mergedById = LinkedHashMap<String, StudySubject>()
-                    val localById = localSubjects.associateBy { it.id }
-                    for (cloud in cloudSubjects) {
+                    val localById = activeLocal.associateBy { it.id }
+                    for (cloud in activeCloud) {
                         val local = localById[cloud.id]
                         mergedById[cloud.id] = if (local != null) {
                             cloud.copy(
@@ -138,7 +151,7 @@ class HybridStudyRepository(
                             cloud
                         }
                     }
-                    for (local in localSubjects) {
+                    for (local in activeLocal) {
                         if (!mergedById.containsKey(local.id)) {
                             mergedById[local.id] = local
                         }
@@ -282,6 +295,7 @@ class HybridStudyRepository(
 
     suspend fun deleteSubject(subjectId: String): Result<Unit> {
         if (subjectId.isBlank()) return Result.success(Unit)
+        deletedSubjectIds.add(subjectId)
         return try {
             docIntelligenceDao?.deleteSubjectIntelligenceAtomically(subjectId)
             localWorkspaceDao.deleteSubjectWorkspaceAtomically(subjectId)

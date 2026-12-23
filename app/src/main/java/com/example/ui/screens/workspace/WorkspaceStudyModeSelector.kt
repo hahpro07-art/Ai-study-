@@ -97,13 +97,13 @@ fun WorkspaceStudyModeSelector(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        // Row 1: 3 clear academic groups + Catalog sheet trigger
+        // Row 1: 3 compact academic groups + Catalog sheet trigger
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
@@ -114,8 +114,8 @@ fun WorkspaceStudyModeSelector(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        .padding(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     StudyModeGroup.entries.forEach { group ->
                         val isGroupSelected = selectedGroup == group
@@ -125,8 +125,7 @@ fun WorkspaceStudyModeSelector(
                             color = if (isGroupSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                             modifier = Modifier
                                 .weight(1f)
-                                .minimumInteractiveComponentSize()
-                                .heightIn(min = 36.dp)
+                                .heightIn(min = 30.dp)
                                 .clip(RoundedCornerShape(ScholarRadius.xs))
                                 .clickable {
                                     selectedGroup = group
@@ -139,11 +138,11 @@ fun WorkspaceStudyModeSelector(
                             Row(
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
                             ) {
                                 Text(
                                     text = group.title(isAr),
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelSmall,
                                     fontWeight = if (isGroupSelected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (isGroupSelected) MaterialTheme.colorScheme.onPrimary
                                     else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -152,11 +151,11 @@ fun WorkspaceStudyModeSelector(
                                     textAlign = TextAlign.Center
                                 )
                                 if (hasGroupSavedWork && !isGroupSelected) {
-                                    Spacer(Modifier.width(4.dp))
+                                    Spacer(Modifier.width(3.dp))
                                     Surface(
                                         shape = RoundedCornerShape(ScholarRadius.pill),
                                         color = MaterialTheme.scholarColors.success,
-                                        modifier = Modifier.size(6.dp)
+                                        modifier = Modifier.size(5.dp)
                                     ) {}
                                 }
                             }
@@ -170,16 +169,15 @@ fun WorkspaceStudyModeSelector(
                 shape = RoundedCornerShape(ScholarRadius.sm),
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .heightIn(min = 36.dp)
+                    .heightIn(min = 30.dp)
                     .clip(RoundedCornerShape(ScholarRadius.sm))
                     .clickable { showCatalogSheet = true }
                     .testTag("study_mode_grouped_picker_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
                         text = if (isAr) "الكل (11)" else "All (11)",
@@ -192,18 +190,18 @@ fun WorkspaceStudyModeSelector(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
                         contentDescription = if (isAr) "عرض جميع أوضاع الدراسة" else "Show all study modes",
                         tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
         }
 
-        // Row 2: Focused modes within the active group only (2–6 sleek pills with saved indicator)
+        // Row 2: Focused modes within the active group only (sleek compact pills)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             selectedGroup.modes.forEach { mode ->
@@ -214,28 +212,27 @@ fun WorkspaceStudyModeSelector(
                     color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer
                     else MaterialTheme.colorScheme.surfaceContainerLow,
                     border = BorderStroke(
-                        width = if (isSelected) 1.25.dp else 0.75.dp,
+                        width = if (isSelected) 1.dp else 0.75.dp,
                         color = if (isSelected) MaterialTheme.colorScheme.secondary
                         else MaterialTheme.scholarColors.hairlineBorder
                     ),
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .heightIn(min = 34.dp)
+                        .heightIn(min = 28.dp)
                         .clip(RoundedCornerShape(ScholarRadius.pill))
                         .clickable { onSelectMode(mode) }
                         .testTag("study_mode_pill_${mode.key.lowercase()}")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
                             imageVector = mode.modeIcon(),
                             contentDescription = null,
                             tint = if (isSelected) MaterialTheme.colorScheme.secondary
                             else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = mode.localizedLabel(strings),
@@ -249,7 +246,7 @@ fun WorkspaceStudyModeSelector(
                             Surface(
                                 shape = RoundedCornerShape(ScholarRadius.pill),
                                 color = MaterialTheme.scholarColors.success,
-                                modifier = Modifier.size(6.dp)
+                                modifier = Modifier.size(5.dp)
                             ) {}
                         }
                     }

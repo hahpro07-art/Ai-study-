@@ -8,6 +8,7 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
@@ -34,17 +35,26 @@ object BackupScheduler {
     fun enqueueImmediateBackup(
         context: Context,
         wifiOnly: Boolean = false,
-        reason: String = "immediate"
+        reason: String = "immediate",
+        replaceExisting: Boolean = false,
+        expedited: Boolean = false
     ) {
         runCatching {
-            val request = OneTimeWorkRequestBuilder<ScholarAIBackupWorker>()
+            val builder = OneTimeWorkRequestBuilder<ScholarAIBackupWorker>()
                 .setConstraints(buildConstraints(wifiOnly))
                 .setInputData(workDataOf(KEY_TRIGGER_REASON to reason))
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
-                .build()
+            if (expedited) {
+                builder.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            }
+            val request = builder.build()
             WorkManager.getInstance(context.applicationContext)
-                .enqueueUniqueWork(WORK_IMMEDIATE, ExistingWorkPolicy.KEEP, request)
-            Log.i(TAG, "Enqueued immediate cloud backup (reason=$reason, wifiOnly=$wifiOnly)")
+                .enqueueUniqueWork(
+                    WORK_IMMEDIATE,
+                    if (replaceExisting) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
+                    request
+                )
+            Log.i(TAG, "Enqueued immediate cloud backup (reason=$reason, wifiOnly=$wifiOnly, expedited=$expedited)")
         }.onFailure { e ->
             Log.w(TAG, "Unable to enqueue immediate backup: ${e.javaClass.simpleName}")
         }

@@ -38,7 +38,9 @@ class BackupUploader(
         userEmail: String,
         collected: CollectedBackupData,
         onFolderIdsResolved: suspend (RemoteFolderIds) -> Unit,
-        onProgress: (BackupProgress) -> Unit
+        onProgress: (BackupProgress) -> Unit,
+        deletedSubjectIds: Set<String> = emptySet(),
+        deletedPdfIds: Set<String> = emptySet()
     ): BackupRunResult = withContext(Dispatchers.IO) {
         val stagingDir = File(context.cacheDir, "backup_staging_${UUID.randomUUID().toString().take(8)}")
         stagingDir.mkdirs()
@@ -186,11 +188,31 @@ class BackupUploader(
                 userEmail = userEmail,
                 newLatestSnapshot = newSnapshot,
                 finalAssetIndex = finalAssetMap,
-                nowMillis = nowMs
+                nowMillis = nowMs,
+                deletedSubjectIds = deletedSubjectIds,
+                deletedPdfIds = deletedPdfIds
             )
 
             val manifestRemoteId = provider.writeManifest(folderIds, updatedManifest).getOrThrow()
             onFolderIdsResolved(folderIds.copy(manifestFileId = manifestRemoteId))
+
+            // Best-effort purge of deleted assets from remote storage ONLY after the new manifest commits safely
+            val activeRemoteIds = finalAssetMap.values.map { it.remoteFileId }.filter { it.isNotBlank() }.toSet()
+            var deletedRemoteCount = 0
+            for (removedAssetId in incrementalPlan.removedAssetIds) {
+                val oldRemoteId = existingManifest?.assetIndex?.get(removedAssetId)?.remoteFileId.orEmpty()
+                if (oldRemoteId.isNotBlank() && oldRemoteId !in activeRemoteIds) {
+                    runCatching {
+                        provider.deleteFile(oldRemoteId)
+                        deletedRemoteCount++
+                    }.onFailure {
+                        Log.w(TAG, "Non-fatal remote asset delete warning ($removedAssetId): ${it.javaClass.simpleName}")
+                    }
+                }
+            }
+            if (deletedRemoteCount > 0) {
+                Log.i(TAG, "Removed $deletedRemoteCount deleted asset(s) from remote backup storage.")
+            }
 
             Log.i(
                 TAG,

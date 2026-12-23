@@ -172,6 +172,8 @@ class ScholarAIBackupManager private constructor(
                     frequency = BackupFrequency.fromKey(prefs.cloudBackup.frequencyKey),
                     wifiOnly = prefs.cloudBackup.wifiOnly
                 )
+                // Restore automatically ONLY once on first launch/fresh install when local DB is empty
+                scope.launch { maybeAutoRestoreOnFirstLaunch(user) }
             }
         } else {
             // Different Google account signed in on a device that already holds another account's local study data!
@@ -288,11 +290,94 @@ class ScholarAIBackupManager private constructor(
         }.getOrDefault(false)
 
         if (discoveredSnapshots.isEmpty() && localDbHasData && liveAccountSwitchNotice.value == null) {
+            prefsRepo.markInitialRestoreDoneForUid(user.uid)
             // Safe to trigger immediate first backup
             BackupScheduler.enqueueImmediateBackup(
                 context = appContext,
                 wifiOnly = false,
                 reason = "initial_connect"
+            )
+        } else if (discoveredSnapshots.isNotEmpty() && !localDbHasData && prefs.cloudBackup.initialRestoreDoneForUid != user.uid) {
+            // Fresh install with existing cloud backup: restore once automatically!
+            maybeAutoRestoreOnFirstLaunch(user)
+        } else if (localDbHasData) {
+            prefsRepo.markInitialRestoreDoneForUid(user.uid)
+        }
+    }
+
+    /**
+     * Runs automatic cloud restore STRICTLY ONCE on first install/empty device for this account.
+     * On every subsequent launch, local Room DB & device storage serve all data directly without re-restoring.
+     */
+    private suspend fun maybeAutoRestoreOnFirstLaunch(user: FirebaseUser) {
+        val prefs = prefsRepo.getPreferencesNow()
+        val cb = prefs.cloudBackup
+        if (!cb.googleDriveConnected) return
+        if (cb.initialRestoreDoneForUid == user.uid) return
+        if (liveAccountSwitchNotice.value != null) return
+
+        val localDbHasData = runCatching {
+            database.workspaceLocalDao().getAllSubjectsForBackup().isNotEmpty() ||
+                database.studyLocalDao().getAllPdfFilesForBackup().isNotEmpty()
+        }.getOrDefault(false)
+
+        if (localDbHasData) {
+            // Device already holds local study data; do NOT overwrite or re-restore on open!
+            prefsRepo.markInitialRestoreDoneForUid(user.uid)
+            return
+        }
+
+        val snapshots = refreshBackupHistoryInternal()
+        val latest = snapshots.firstOrNull()
+        if (latest == null) {
+            prefsRepo.markInitialRestoreDoneForUid(user.uid)
+            return
+        }
+
+        Log.i(TAG, "First launch on empty device: performing one-time restore from ${latest.snapshotId}")
+        operationMutex.withLock {
+            val freshPrefs = prefsRepo.getPreferencesNow()
+            val folderIds = googleDriveProvider.ensureBackupFolderStructure(freshPrefs.cloudBackup.toRemoteFolderIds())
+                .getOrNull() ?: return@withLock
+            val manifest = googleDriveProvider.readManifest(folderIds).getOrNull() ?: return@withLock
+            val outcome = restorer.restoreSnapshot(
+                provider = googleDriveProvider,
+                manifest = manifest,
+                snapshot = latest,
+                strategy = ConflictResolutionStrategy.REPLACE_LOCAL,
+                onProgress = { prog -> liveProgress.value = prog },
+                folderIds = folderIds,
+                localDeletedSubjectIds = prefsRepo.getDeletedSubjectIdsNow(),
+                localDeletedPdfIds = prefsRepo.getDeletedPdfIdsNow()
+            )
+            if (outcome.success) {
+                prefsRepo.setLocalDataOwnerUid(user.uid)
+                prefsRepo.markInitialRestoreDoneForUid(user.uid)
+            }
+        }
+    }
+
+    /**
+     * Triggers an expedited background backup whenever the user leaves/closes the app
+     * and there are unsynced local mutations (including deletions).
+     */
+    fun onAppBackgrounded() {
+        val user = liveAuthUser.value ?: runCatching { Firebase.auth.currentUser }.getOrNull() ?: return
+        if (liveAccountSwitchNotice.value != null) return
+        if (!livePendingLocalChanges.value) return
+        scope.launch {
+            val prefs = prefsRepo.getPreferencesNow()
+            val owner = prefs.accountIdentity.localDataOwnerUid
+            if (owner.isNotBlank() && owner != user.uid) return@launch
+            val cb = prefs.cloudBackup
+            if (!cb.googleDriveConnected || !cb.autoBackupEnabled) return@launch
+            if (BackupFrequency.fromKey(cb.frequencyKey) == BackupFrequency.MANUAL_ONLY) return@launch
+            BackupScheduler.enqueueImmediateBackup(
+                context = appContext,
+                wifiOnly = cb.wifiOnly,
+                reason = "app_exit",
+                replaceExisting = true,
+                expedited = true
             )
         }
     }
@@ -479,6 +564,8 @@ class ScholarAIBackupManager private constructor(
                 messageEn = "Collecting your subjects, PDFs, notes, and conversations..."
             )
             val collected = collector.collectAll(firebaseUid = user.uid)
+            val deletedSubjectIds = prefsRepo.getDeletedSubjectIdsNow()
+            val deletedPdfIds = prefsRepo.getDeletedPdfIdsNow()
 
             val runResult = uploader.performIncrementalBackup(
                 provider = googleDriveProvider,
@@ -487,7 +574,9 @@ class ScholarAIBackupManager private constructor(
                 userEmail = user.email.orEmpty(),
                 collected = collected,
                 onFolderIdsResolved = { resolved -> persistFolderIds(resolved) },
-                onProgress = { prog -> liveProgress.value = prog }
+                onProgress = { prog -> liveProgress.value = prog },
+                deletedSubjectIds = deletedSubjectIds,
+                deletedPdfIds = deletedPdfIds
             )
 
             if (runResult.success && runResult.snapshot != null) {
@@ -597,11 +686,14 @@ class ScholarAIBackupManager private constructor(
                     snapshot = snapshot,
                     strategy = strategy,
                     onProgress = { prog -> liveProgress.value = prog },
-                    folderIds = folderIds
+                    folderIds = folderIds,
+                    localDeletedSubjectIds = prefsRepo.getDeletedSubjectIdsNow(),
+                    localDeletedPdfIds = prefsRepo.getDeletedPdfIdsNow()
                 )
 
                 if (restoreOutcome.success) {
                     prefsRepo.setLocalDataOwnerUid(user.uid)
+                    prefsRepo.markInitialRestoreDoneForUid(user.uid)
                     liveAccountSwitchNotice.value = null
                 } else {
                     liveProgress.value = BackupProgress(

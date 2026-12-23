@@ -184,7 +184,7 @@ fun DeepTopicResumeBanner(
                 }
                 Button(
                     onClick = onResumeClick,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(16.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
                         .defaultMinSize(minHeight = 48.dp)

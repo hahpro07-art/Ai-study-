@@ -1069,6 +1069,7 @@ class StudyAppViewModel(
                 lifecycle.purgeSubjectDerivedKnowledge(subjectId)
                 lifecycle.purgeUnreferencedOcrCache(contentHashes)
             }
+            prefsRepo.addDeletedSubjectTombstone(subjectId, localFiles.map { it.id })
             cloudRepo.deleteSubject(subjectId)
             onLocalDataMutated()
             if (_workspace.value.activeSubjectId == subjectId) {
@@ -1616,6 +1617,23 @@ class StudyAppViewModel(
         }
     }
 
+    fun setPdfOrder(subjectId: String, orderedIds: List<String>) {
+        if (orderedIds.isEmpty()) return
+        viewModelScope.launch {
+            val existing = localDao.getPdfFiles(subjectId)
+            if (existing.isEmpty()) return@launch
+            val existingById = existing.associateBy { it.id }
+            val reordered = buildList {
+                orderedIds.forEach { id -> existingById[id]?.let(::add) }
+                val seen = orderedIds.toSet()
+                existing.forEach { entity -> if (entity.id !in seen) add(entity) }
+            }
+            reordered.forEachIndexed { order, entity ->
+                localDao.updatePdfSortOrder(entity.id, order)
+            }
+        }
+    }
+
     fun deletePdfFile(subjectId: String, pdfFile: PdfFileEntity) {
         movePdfToTrash(subjectId, pdfFile)
     }
@@ -1712,6 +1730,7 @@ class StudyAppViewModel(
                 localDao.deletePdfFile(pdfFile.id)
                 cloudRepo.deleteDocumentAiMemory(pdfFile.id)
             }
+            prefsRepo.addDeletedPdfTombstones(listOf(pdfFile.id))
             onLocalDataMutated()
         }
     }
@@ -1744,6 +1763,7 @@ class StudyAppViewModel(
                 }
             }
             if (trashed.isNotEmpty()) {
+                prefsRepo.addDeletedPdfTombstones(trashed.map { it.id })
                 onLocalDataMutated()
             }
         }
