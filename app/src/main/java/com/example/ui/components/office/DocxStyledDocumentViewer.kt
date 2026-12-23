@@ -34,9 +34,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Remove
@@ -55,6 +57,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -90,20 +93,24 @@ import com.example.domain.ecosystem.DocxPaperTheme
 import com.example.domain.office.DocxBlock
 import com.example.domain.office.DocxDocument
 import com.example.domain.office.OfficeTextAlign
+import com.example.domain.office.OfficeWpsHtmlEngine
 import com.example.ui.theme.ScholarRadius
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 /**
- * Professional offline Word (.docx) document viewer displaying headings, rich formatting,
- * numbered & bullet lists, clickable hyperlinks, superscript/subscript, monospace code runs,
- * colors, highlights, blockquotes, RTL/LTR paragraphs, headers/footers, page breaks,
- * inline images, and bordered tables across virtualized A4-style paper pages.
+ * Professional offline Word (.docx) document viewer offering WPS-Office paginated WebView layout
+ * by default with an instant Mobile Reflow toggle, Light/Sepia/Dark paper themes, outline drawer,
+ * in-document search, and external opener.
  */
 @Composable
 internal fun DocxStyledDocumentViewer(
     document: DocxDocument,
     isAr: Boolean,
     initialPaperTheme: DocxPaperTheme = DocxPaperTheme.AUTO,
+    onOpenExternally: (() -> Unit)? = null,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (document.blocks.isEmpty()) {
@@ -120,17 +127,27 @@ internal fun DocxStyledDocumentViewer(
     val isSystemDark = MaterialTheme.colorScheme.surface.let {
         (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.45f
     }
+    var useWpsWebView by remember { mutableStateOf(!isRobolectricRuntime()) }
     var paperTheme by remember(initialPaperTheme) { mutableStateOf(initialPaperTheme) }
     var showSearch by remember { mutableStateOf(false) }
     var showOutline by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var activeMatchCursor by remember { mutableIntStateOf(0) }
+    var webSearchTotal by remember { mutableIntStateOf(0) }
+    var webSearchCursor by remember { mutableIntStateOf(0) }
+    var jsCommand by remember { mutableStateOf<String?>(null) }
+    var jsCommandNonce by remember { mutableLongStateOf(0L) }
     var textScale by remember { mutableFloatStateOf(1f) }
     val transformState = rememberTransformableState { zoomChange, _, _ ->
         textScale = (textScale * zoomChange).coerceIn(0.8f, 1.9f)
     }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+
+    fun dispatchJs(cmd: String) {
+        jsCommand = cmd
+        jsCommandNonce++
+    }
 
     val effectiveDark = paperTheme == DocxPaperTheme.DARK || (paperTheme == DocxPaperTheme.AUTO && isSystemDark)
     val paperBg = when (paperTheme) {
@@ -166,11 +183,19 @@ internal fun DocxStyledDocumentViewer(
         }
     }
 
-    LaunchedEffect(searchQuery) {
+    LaunchedEffect(searchQuery, useWpsWebView) {
         activeMatchCursor = 0
+        if (useWpsWebView) {
+            val q = searchQuery.trim()
+            dispatchJs("if(window.wpsSearch) wpsSearch(${JSONObject.quote(q)});")
+        }
     }
 
     fun scrollToBlockIndex(blockIndex: Int) {
+        if (useWpsWebView) {
+            dispatchJs("if(window.wpsScrollToBlock) wpsScrollToBlock($blockIndex);")
+            return
+        }
         val targetListIndex = (headerSlotCount + blockIndex).coerceIn(0, (headerSlotCount + document.blocks.lastIndex).coerceAtLeast(0))
         scope.launch {
             listState.animateScrollToItem(targetListIndex)
@@ -188,8 +213,8 @@ internal fun DocxStyledDocumentViewer(
             .testTag("docx_visual_viewer")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Word Reader Toolbar: Search, Outline, Font Size, Paper Theme
-            Surface(
+            // Word Reader Toolbar: Search, Outline, Font Size, Paper Theme, WPS Mode, External & Fullscreen
+            if (!isFullscreen) Surface(
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -197,6 +222,7 @@ internal fun DocxStyledDocumentViewer(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
                             .padding(horizontal = 4.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -212,7 +238,7 @@ internal fun DocxStyledDocumentViewer(
                                 onClick = { showOutline = !showOutline },
                                 modifier = Modifier.testTag("docx_outline_toggle_button")
                             ) {
-                                Icon(Icons.Rounded.FormatListBulleted, contentDescription = if (isAr) "فهرس العناوين" else "Outline")
+                                Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, contentDescription = if (isAr) "فهرس العناوين" else "Outline")
                             }
                         }
                         IconButton(
@@ -235,7 +261,6 @@ internal fun DocxStyledDocumentViewer(
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = if (isAr) "تكبير النص" else "Increase text size")
                         }
-                        Spacer(modifier = Modifier.weight(1f))
                         listOf(
                             DocxPaperTheme.LIGHT to (if (isAr) "فاتح" else "Light"),
                             DocxPaperTheme.SEPIA to (if (isAr) "سيبيا" else "Sepia"),
@@ -254,6 +279,49 @@ internal fun DocxStyledDocumentViewer(
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = { useWpsWebView = !useWpsWebView },
+                            shape = RoundedCornerShape(ScholarRadius.pill),
+                            color = if (useWpsWebView) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .padding(start = 4.dp)
+                                .minimumInteractiveComponentSize()
+                                .testTag("docx_wps_mode_toggle_button")
+                        ) {
+                            Text(
+                                text = if (useWpsWebView) "WPS" else if (isAr) "انسيابي" else "Reflow",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (useWpsWebView) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                        if (onOpenExternally != null) {
+                            IconButton(
+                                onClick = onOpenExternally,
+                                modifier = Modifier.testTag("office_open_external_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    contentDescription = if (isAr) "فتح بتطبيق خارجي" else "Open in external app",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                        if (onToggleFullscreen != null) {
+                            IconButton(
+                                onClick = onToggleFullscreen,
+                                modifier = Modifier.testTag("docx_fullscreen_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Fullscreen,
+                                    contentDescription = if (isAr) "ملء الشاشة" else "Fullscreen",
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -283,8 +351,12 @@ internal fun DocxStyledDocumentViewer(
                                     .testTag("docx_search_input")
                             )
                             if (searchQuery.isNotBlank()) {
-                                val count = matchingBlockIndices.size
-                                val displayCursor = if (count == 0) 0 else (activeMatchCursor.coerceIn(0, count - 1) + 1)
+                                val count = if (useWpsWebView) webSearchTotal else matchingBlockIndices.size
+                                val displayCursor = when {
+                                    count == 0 -> 0
+                                    useWpsWebView -> webSearchCursor.coerceIn(1, count)
+                                    else -> activeMatchCursor.coerceIn(0, count - 1) + 1
+                                }
                                 Text(
                                     text = "$displayCursor/$count",
                                     style = MaterialTheme.typography.labelSmall,
@@ -293,23 +365,33 @@ internal fun DocxStyledDocumentViewer(
                                 )
                                 IconButton(
                                     onClick = {
-                                        if (matchingBlockIndices.isNotEmpty()) {
+                                        if (useWpsWebView) {
+                                            if (webSearchTotal > 0) {
+                                                val prevZeroBased = (webSearchCursor - 2 + webSearchTotal) % webSearchTotal
+                                                dispatchJs("if(window.wpsJumpMatch) wpsJumpMatch($prevZeroBased);")
+                                            }
+                                        } else if (matchingBlockIndices.isNotEmpty()) {
                                             activeMatchCursor = (activeMatchCursor - 1 + matchingBlockIndices.size) % matchingBlockIndices.size
                                             scrollToBlockIndex(matchingBlockIndices[activeMatchCursor])
                                         }
                                     },
-                                    enabled = matchingBlockIndices.isNotEmpty()
+                                    enabled = count > 0
                                 ) {
                                     Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = if (isAr) "النتيجة السابقة" else "Previous match")
                                 }
                                 IconButton(
                                     onClick = {
-                                        if (matchingBlockIndices.isNotEmpty()) {
+                                        if (useWpsWebView) {
+                                            if (webSearchTotal > 0) {
+                                                val nextZeroBased = webSearchCursor % webSearchTotal
+                                                dispatchJs("if(window.wpsJumpMatch) wpsJumpMatch($nextZeroBased);")
+                                            }
+                                        } else if (matchingBlockIndices.isNotEmpty()) {
                                             activeMatchCursor = (activeMatchCursor + 1) % matchingBlockIndices.size
                                             scrollToBlockIndex(matchingBlockIndices[activeMatchCursor])
                                         }
                                     },
-                                    enabled = matchingBlockIndices.isNotEmpty()
+                                    enabled = count > 0
                                 ) {
                                     Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = if (isAr) "النتيجة التالية" else "Next match")
                                 }
@@ -348,7 +430,32 @@ internal fun DocxStyledDocumentViewer(
                 }
             }
 
-            SelectionContainer(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            if (useWpsWebView) {
+                val docxHtml = remember(document, paperTheme, isSystemDark, isAr, textScale) {
+                    OfficeWpsHtmlEngine.buildDocxHtml(
+                        document = document,
+                        paperTheme = paperTheme,
+                        isSystemDark = isSystemDark,
+                        isAr = isAr,
+                        fontScale = textScale
+                    )
+                }
+                val htmlKey = "docx_${document.hashCode()}_${paperTheme.name}_${isSystemDark}_${isAr}_${(textScale * 100).toInt()}"
+                OfficeWpsWebView(
+                    htmlContent = docxHtml,
+                    htmlKey = htmlKey,
+                    jsCommand = jsCommand,
+                    jsCommandNonce = jsCommandNonce,
+                    onSearchResults = { total, cur ->
+                        webSearchTotal = total
+                        webSearchCursor = cur
+                    },
+                    testTagName = "docx_wps_webview",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+            } else SelectionContainer(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 72.dp),
@@ -498,7 +605,7 @@ internal fun DocxStyledDocumentViewer(
             }
         }
 
-        if (textScale > 1.05f || textScale < 0.95f) {
+        if (!useWpsWebView && (textScale > 1.05f || textScale < 0.95f)) {
             Surface(
                 onClick = { textScale = 1f },
                 shape = RoundedCornerShape(ScholarRadius.pill),

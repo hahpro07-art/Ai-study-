@@ -41,11 +41,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.SpeakerNotes
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SpeakerNotes
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,6 +62,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -97,6 +99,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.domain.office.OfficeTextAlign
+import com.example.domain.office.OfficeWpsHtmlEngine
 import com.example.domain.office.PptxParagraph
 import com.example.domain.office.PptxPresentation
 import com.example.domain.office.PptxShapeKind
@@ -105,12 +108,12 @@ import com.example.domain.office.PptxSlideElement
 import com.example.ui.theme.ScholarRadius
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import kotlin.math.min
 
 /**
- * Offline visual PowerPoint (.pptx) slide deck viewer with proportional 16:9 / 4:3 scaling,
- * inherited backgrounds, gradient & rounded vector shapes, flipped images, tables, charts,
- * speaker notes, slide grid navigator, in-deck search, pinch-to-zoom from 1.0x, and fullscreen pager.
+ * Offline visual PowerPoint (.pptx) slide deck viewer using proportional HTML5+SVG WPS deck layout
+ * by default with a 1-tap Compose Card Deck toggle, speaker notes, slide grid navigator, search, and presentation mode.
  */
 @Composable
 internal fun PptxSlideDeckViewer(
@@ -118,6 +121,9 @@ internal fun PptxSlideDeckViewer(
     currentPageNumber: Int,
     isAr: Boolean,
     onSelectPage: (Int) -> Unit,
+    onOpenExternally: (() -> Unit)? = null,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val slides = presentation.slides
@@ -136,6 +142,12 @@ internal fun PptxSlideDeckViewer(
         (presentation.slideWidthEmu / 12_700f).coerceIn(480f, 1400f)
     }
 
+    val isSystemDark = MaterialTheme.colorScheme.surface.let {
+        (0.299f * it.red + 0.587f * it.green + 0.114f * it.blue) < 0.45f
+    }
+    var useWpsWebView by remember { mutableStateOf(!isRobolectricRuntime()) }
+    var jsCommand by remember { mutableStateOf<String?>(null) }
+    var jsCommandNonce by remember { mutableLongStateOf(0L) }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var zoomScale by remember { mutableFloatStateOf(1f) }
@@ -146,6 +158,26 @@ internal fun PptxSlideDeckViewer(
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showPresentationMode by remember { mutableStateOf(false) }
+
+    fun dispatchJs(cmd: String) {
+        jsCommand = cmd
+        jsCommandNonce++
+    }
+
+    fun jumpToSlide(slideNum: Int) {
+        onSelectPage(slideNum)
+        if (useWpsWebView) {
+            dispatchJs("if(window.wpsScrollToSlide) wpsScrollToSlide($slideNum);")
+        } else {
+            scope.launch { listState.animateScrollToItem((slideNum - 1).coerceIn(0, slides.lastIndex)) }
+        }
+    }
+
+    LaunchedEffect(searchQuery, useWpsWebView) {
+        if (useWpsWebView) {
+            dispatchJs("if(window.wpsSearch) wpsSearch(${JSONObject.quote(searchQuery.trim())});")
+        }
+    }
 
     val matchingSlides = remember(slides, searchQuery) {
         val q = searchQuery.trim()
@@ -255,10 +287,7 @@ internal fun PptxSlideDeckViewer(
                                 ) {
                                     itemsIndexed(matchingSlides, key = { _, s -> "hit_${s.slideNumber}" }) { _, s ->
                                         Surface(
-                                            onClick = {
-                                                onSelectPage(s.slideNumber)
-                                                scope.launch { listState.animateScrollToItem(s.slideNumber - 1) }
-                                            },
+                                            onClick = { jumpToSlide(s.slideNumber) },
                                             shape = RoundedCornerShape(ScholarRadius.sm),
                                             color = MaterialTheme.colorScheme.secondaryContainer,
                                             modifier = Modifier.minimumInteractiveComponentSize()
@@ -279,7 +308,25 @@ internal fun PptxSlideDeckViewer(
                 }
             }
 
-            LazyColumn(
+            if (useWpsWebView) {
+                val pptxHtml = remember(presentation, isSystemDark, isAr) {
+                    OfficeWpsHtmlEngine.buildPptxHtml(
+                        presentation = presentation,
+                        isSystemDark = isSystemDark,
+                        isAr = isAr
+                    )
+                }
+                OfficeWpsWebView(
+                    htmlContent = pptxHtml,
+                    htmlKey = "pptx_${presentation.hashCode()}_${isSystemDark}_$isAr",
+                    jsCommand = jsCommand,
+                    jsCommandNonce = jsCommandNonce,
+                    testTagName = "pptx_wps_webview",
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+            } else LazyColumn(
                 state = listState,
                 userScrollEnabled = zoomScale <= 1.05f,
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 96.dp),
@@ -349,7 +396,7 @@ internal fun PptxSlideDeckViewer(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.SpeakerNotes,
+                                            imageVector = Icons.AutoMirrored.Rounded.SpeakerNotes,
                                             contentDescription = null,
                                             modifier = Modifier.size(14.dp),
                                             tint = MaterialTheme.colorScheme.primary
@@ -397,7 +444,7 @@ internal fun PptxSlideDeckViewer(
         }
 
         // Floating slide navigation & tools capsule
-        Surface(
+        if (!isFullscreen) Surface(
             shape = RoundedCornerShape(ScholarRadius.pill),
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
             tonalElevation = 4.dp,
@@ -414,11 +461,7 @@ internal fun PptxSlideDeckViewer(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
             ) {
                 IconButton(
-                    onClick = {
-                        val prev = (safeCurrent - 1).coerceAtLeast(1)
-                        onSelectPage(prev)
-                        scope.launch { listState.animateScrollToItem(prev - 1) }
-                    },
+                    onClick = { jumpToSlide((safeCurrent - 1).coerceAtLeast(1)) },
                     enabled = safeCurrent > 1
                 ) {
                     Icon(
@@ -443,11 +486,7 @@ internal fun PptxSlideDeckViewer(
                 }
 
                 IconButton(
-                    onClick = {
-                        val next = (safeCurrent + 1).coerceAtMost(slides.size)
-                        onSelectPage(next)
-                        scope.launch { listState.animateScrollToItem(next - 1) }
-                    },
+                    onClick = { jumpToSlide((safeCurrent + 1).coerceAtMost(slides.size)) },
                     enabled = safeCurrent < slides.size
                 ) {
                     Icon(
@@ -513,8 +552,38 @@ internal fun PptxSlideDeckViewer(
                     )
                 }
 
+                Surface(
+                    onClick = { useWpsWebView = !useWpsWebView },
+                    shape = RoundedCornerShape(ScholarRadius.pill),
+                    color = if (useWpsWebView) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("pptx_wps_mode_toggle_button")
+                ) {
+                    Text(
+                        text = if (useWpsWebView) "WPS" else if (isAr) "بطاقات" else "Cards",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (useWpsWebView) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    )
+                }
+
+                if (onOpenExternally != null) {
+                    IconButton(
+                        onClick = onOpenExternally,
+                        modifier = Modifier.testTag("office_open_external_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = if (isAr) "فتح بتطبيق خارجي" else "Open in external app",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+
                 IconButton(
-                    onClick = { showPresentationMode = true },
+                    onClick = { onToggleFullscreen?.invoke() ?: run { showPresentationMode = true } },
                     modifier = Modifier.testTag("pptx_fullscreen_present_button")
                 ) {
                     Icon(
@@ -567,8 +636,7 @@ internal fun PptxSlideDeckViewer(
                                 Surface(
                                     onClick = {
                                         showSlideGrid = false
-                                        onSelectPage(s.slideNumber)
-                                        scope.launch { listState.animateScrollToItem(idx) }
+                                        jumpToSlide(s.slideNumber)
                                     },
                                     shape = RoundedCornerShape(ScholarRadius.sm),
                                     color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
@@ -595,7 +663,7 @@ internal fun PptxSlideDeckViewer(
                                             )
                                             if (s.speakerNotes.isNotBlank()) {
                                                 Icon(
-                                                    imageVector = Icons.Rounded.SpeakerNotes,
+                                                    imageVector = Icons.AutoMirrored.Rounded.SpeakerNotes,
                                                     contentDescription = null,
                                                     modifier = Modifier.size(14.dp),
                                                     tint = MaterialTheme.colorScheme.secondary

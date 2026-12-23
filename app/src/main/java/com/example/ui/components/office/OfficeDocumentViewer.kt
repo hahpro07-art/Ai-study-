@@ -14,17 +14,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Article
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
-import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -34,7 +32,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.domain.office.DocxDocument
@@ -63,8 +60,7 @@ private sealed interface OfficeLoadState {
 
 /**
  * Unified offline visual viewer for PPTX, DOCX, XLSX, TXT/MD/CSV, and standalone IMAGE documents.
- * Renders real slides, styled Word pages, interactive spreadsheets, rich plain-text reader,
- * and adaptive high-res image/scan viewer with a one-tap "Open externally" button.
+ * Maximizes viewport area with a single integrated reader toolbar per format and one-tap external app opening.
  */
 @Composable
 fun OfficeDocumentViewer(
@@ -74,6 +70,8 @@ fun OfficeDocumentViewer(
     isAr: Boolean,
     onSelectPage: (Int) -> Unit,
     initialDocxPaperTheme: com.example.domain.ecosystem.DocxPaperTheme = com.example.domain.ecosystem.DocxPaperTheme.AUTO,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -124,87 +122,24 @@ fun OfficeDocumentViewer(
     }.value
 
     val semantic = MaterialTheme.scholarColors
-    val (formatIcon, formatLabel, formatTint) = when (upperFormat) {
-        "PPTX" -> Triple(Icons.Rounded.Slideshow, if (isAr) "عرض PowerPoint" else "PowerPoint Deck", MaterialTheme.colorScheme.error)
-        "XLSX" -> Triple(Icons.Rounded.TableChart, if (isAr) "جدول Excel" else "Excel Workbook", semantic.success)
-        "TXT" -> Triple(Icons.Rounded.Article, if (isAr) "مستند نصي" else "Text Document", MaterialTheme.colorScheme.secondary)
-        "IMAGE", "IMG" -> Triple(Icons.Rounded.Image, if (isAr) "صورة / مستند ممسوح" else "Image / Scan", MaterialTheme.colorScheme.tertiary)
-        else -> Triple(Icons.Rounded.Description, if (isAr) "مستند Word" else "Word Document", MaterialTheme.colorScheme.primary)
+    val (formatIcon, formatTint) = when (upperFormat) {
+        "PPTX" -> Icons.Rounded.Slideshow to MaterialTheme.colorScheme.error
+        "XLSX" -> Icons.Rounded.TableChart to semantic.success
+        "TXT" -> Icons.AutoMirrored.Rounded.Article to MaterialTheme.colorScheme.secondary
+        "IMAGE", "IMG" -> Icons.Rounded.Image to MaterialTheme.colorScheme.tertiary
+        else -> Icons.Rounded.Description to MaterialTheme.colorScheme.primary
     }
 
-    val summaryText = when (state) {
-        is OfficeLoadState.PptxReady -> if (isAr) "${state.presentation.slides.size} شريحة" else "${state.presentation.slides.size} slides"
-        is OfficeLoadState.DocxReady -> if (isAr) "${state.document.blocks.size} عنصر منسّق" else "${state.document.blocks.size} styled blocks"
-        is OfficeLoadState.XlsxReady -> if (isAr) "${state.workbook.sheets.size} ورقة" else "${state.workbook.sheets.size} sheets"
-        is OfficeLoadState.TxtReady -> if (isAr) "${state.lineCount} سطر" else "${state.lineCount} lines"
-        is OfficeLoadState.ImageReady -> if (isAr) "دقة أصلية كاملة" else "Original lossless quality"
-        else -> if (isAr) "عرض دون إنترنت" else "Offline viewer"
+    val openExternallyAction: (() -> Unit)? = file?.takeIf { it.exists() }?.let { localFile ->
+        { OfficeExternalOpener.openExternally(context, localFile, docFormat, isAr) }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .testTag("office_document_viewer_$upperFormat")
     ) {
-        // Slim visual viewer status bar with external app fallback
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(ScholarRadius.xs),
-                    color = formatTint.copy(alpha = 0.12f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = formatIcon,
-                            contentDescription = null,
-                            tint = formatTint,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = formatLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = formatTint
-                        )
-                    }
-                }
-                Text(
-                    text = summaryText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f)
-                )
-                if (file != null && file.exists()) {
-                    IconButton(
-                        onClick = { OfficeExternalOpener.openExternally(context, file, docFormat, isAr) },
-                        modifier = Modifier.testTag("office_open_external_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = if (isAr) "فتح بتطبيق خارجي" else "Open in external app",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-        }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-
         when (state) {
             OfficeLoadState.Loading -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -251,10 +186,10 @@ fun OfficeDocumentViewer(
                                 textAlign = TextAlign.Center,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            if (file != null && file.exists()) {
+                            if (openExternallyAction != null) {
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Button(
-                                    onClick = { OfficeExternalOpener.openExternally(context, file, docFormat, isAr) },
+                                    onClick = openExternallyAction,
                                     shape = RoundedCornerShape(ScholarRadius.sm)
                                 ) {
                                     Icon(
@@ -277,7 +212,10 @@ fun OfficeDocumentViewer(
                     currentPageNumber = currentPageNumber,
                     isAr = isAr,
                     onSelectPage = onSelectPage,
-                    modifier = Modifier.weight(1f)
+                    onOpenExternally = openExternallyAction,
+                    isFullscreen = isFullscreen,
+                    onToggleFullscreen = onToggleFullscreen,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
@@ -286,7 +224,10 @@ fun OfficeDocumentViewer(
                     document = state.document,
                     isAr = isAr,
                     initialPaperTheme = initialDocxPaperTheme,
-                    modifier = Modifier.weight(1f)
+                    onOpenExternally = openExternallyAction,
+                    isFullscreen = isFullscreen,
+                    onToggleFullscreen = onToggleFullscreen,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
@@ -296,7 +237,10 @@ fun OfficeDocumentViewer(
                     currentPageNumber = currentPageNumber,
                     isAr = isAr,
                     onSelectPage = onSelectPage,
-                    modifier = Modifier.weight(1f)
+                    onOpenExternally = openExternallyAction,
+                    isFullscreen = isFullscreen,
+                    onToggleFullscreen = onToggleFullscreen,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
@@ -306,7 +250,10 @@ fun OfficeDocumentViewer(
                     fileName = file?.name.orEmpty(),
                     isAr = isAr,
                     initialPaperTheme = initialDocxPaperTheme,
-                    modifier = Modifier.weight(1f)
+                    onOpenExternally = openExternallyAction,
+                    isFullscreen = isFullscreen,
+                    onToggleFullscreen = onToggleFullscreen,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
 
@@ -314,7 +261,10 @@ fun OfficeDocumentViewer(
                 ImageAndScanViewer(
                     file = state.file,
                     isAr = isAr,
-                    modifier = Modifier.weight(1f)
+                    onOpenExternally = openExternallyAction,
+                    isFullscreen = isFullscreen,
+                    onToggleFullscreen = onToggleFullscreen,
+                    modifier = Modifier.fillMaxSize()
                 )
             }
         }

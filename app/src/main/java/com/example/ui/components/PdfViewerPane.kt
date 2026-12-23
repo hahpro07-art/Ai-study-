@@ -643,6 +643,8 @@ fun PdfViewerPane(
                             currentPageNumber = currentPageNumber,
                             isAr = isAr,
                             onSelectPage = onSelectPage,
+                            isFullscreen = isFullscreen,
+                            onToggleFullscreen = onToggleFullscreen,
                             modifier = Modifier.fillMaxSize()
                         )
                     }

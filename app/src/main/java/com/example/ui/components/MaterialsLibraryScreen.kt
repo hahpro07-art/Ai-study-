@@ -83,6 +83,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -108,6 +110,8 @@ import com.example.ui.components.materials.ActiveFolderActionBanner
 import com.example.ui.components.materials.ConfirmDeleteFolderDialog
 import com.example.ui.components.materials.ConfirmEmptyTrashDialog
 import com.example.ui.components.materials.ConfirmPermanentDeleteDialog
+import com.example.ui.components.materials.DragDropFloatingGhostCard
+import com.example.ui.components.materials.DragDropFloatingSubjectDock
 import com.example.ui.components.materials.LibraryDocHealthFilter
 import com.example.ui.components.materials.LibraryDocSortOrder
 import com.example.ui.components.materials.LibraryDocTypeFilter
@@ -117,9 +121,11 @@ import com.example.ui.components.materials.LibraryEmptyReason
 import com.example.ui.components.materials.LibraryFilterMode
 import com.example.ui.components.materials.LibraryLayoutMode
 import com.example.ui.components.materials.LibraryOverviewStrip
+import com.example.ui.components.materials.MaterialsDragDropState
 import com.example.ui.components.materials.MaterialsEmptyState
 import com.example.ui.components.materials.MaterialsFolderSidebar
 import com.example.ui.components.materials.MaterialsPhoneScopeAndFoldersBar
+import com.example.ui.components.materials.QuickNoteSubjectDestinationDialog
 import com.example.ui.components.materials.RenameDocumentDialog
 import com.example.ui.components.materials.computeLibraryStatsSummary
 import com.example.ui.components.materials.rememberDocumentKindMeta
@@ -180,12 +186,18 @@ fun CreationPlusDropdownMenu(
 fun NewNotebookCreatorDialog(
     isWhiteboard: Boolean,
     language: AppLanguage,
+    subjects: List<StudySubject> = emptyList(),
+    initialSubjectId: String? = null,
+    onSelectTargetSubject: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirm: (title: String, template: NotebookPaperTemplate, color: NotebookPaperColor, pageCount: Int) -> Unit
 ) {
     com.example.ui.components.materials.NewNotebookCreatorDialog(
         isWhiteboard = isWhiteboard,
         language = language,
+        subjects = subjects,
+        initialSubjectId = initialSubjectId,
+        onSelectTargetSubject = onSelectTargetSubject,
         onDismiss = onDismiss,
         onConfirm = onConfirm
     )
@@ -234,17 +246,28 @@ fun MaterialsLibraryScreen(
     isGlobalSearching: Boolean = false,
     onGlobalSearchQueryChanged: (String) -> Unit = {},
     onOpenGlobalSearchResult: (UnifiedKnowledgeSearchItem) -> Unit = {},
+    initialFilterMode: LibraryFilterMode? = null,
+    initialSelectedFolderId: String? = null,
+    hasExplicitNavigationSelection: Boolean = false,
+    onNavigationStateChanged: ((LibraryFilterMode, String?) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
     var filterMode by rememberSaveable {
         mutableStateOf(
-            if (subjects.isNotEmpty()) LibraryFilterMode.FOLDER else LibraryFilterMode.UNFILED
+            initialFilterMode
+                ?: if (subjects.isNotEmpty()) LibraryFilterMode.FOLDER else LibraryFilterMode.UNFILED
         )
     }
-    var selectedFolderId by rememberSaveable { mutableStateOf(subjects.firstOrNull()?.id) }
+    var selectedFolderId by rememberSaveable {
+        mutableStateOf(
+            if (hasExplicitNavigationSelection) initialSelectedFolderId
+            else initialSelectedFolderId ?: subjects.firstOrNull()?.id
+        )
+    }
+    var hasExplicitUserNav by rememberSaveable { mutableStateOf(hasExplicitNavigationSelection) }
     var isSidebarExpanded by rememberSaveable { mutableStateOf(true) }
-    var hasInitializedInitialFolder by rememberSaveable { mutableStateOf(subjects.isNotEmpty()) }
+    var hasInitializedInitialFolder by rememberSaveable { mutableStateOf(subjects.isNotEmpty() || hasExplicitNavigationSelection) }
     var layoutMode by rememberSaveable { mutableStateOf(LibraryLayoutMode.GRID) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var docTypeFilter by rememberSaveable { mutableStateOf(LibraryDocTypeFilter.ALL) }
@@ -253,6 +276,7 @@ fun MaterialsLibraryScreen(
     var showFilterSortBar by rememberSaveable { mutableStateOf(false) }
 
     var showCreateMenu by remember { mutableStateOf(false) }
+    var showQuickNoteSubjectDialog by remember { mutableStateOf(false) }
     var showNewWhiteboardDialog by remember { mutableStateOf(false) }
     var showNewNotebookDialog by remember { mutableStateOf(false) }
     var docToRename by remember { mutableStateOf<PdfFileEntity?>(null) }
@@ -260,9 +284,10 @@ fun MaterialsLibraryScreen(
     var docToConfirmDelete by remember { mutableStateOf<PdfFileEntity?>(null) }
     var folderToConfirmDelete by remember { mutableStateOf<StudySubject?>(null) }
     var showEmptyTrashConfirm by remember { mutableStateOf(false) }
+    val dragDropState = remember { MaterialsDragDropState() }
 
     LaunchedEffect(subjects, filterMode, selectedFolderId) {
-        if (!hasInitializedInitialFolder && subjects.isNotEmpty()) {
+        if (!hasExplicitUserNav && !hasInitializedInitialFolder && subjects.isNotEmpty()) {
             hasInitializedInitialFolder = true
             if (filterMode == LibraryFilterMode.UNFILED && allActivePdfFiles.none {
                     it.subjectId == UNFILED_SUBJECT_ID || it.subjectId.isBlank()
@@ -279,6 +304,9 @@ fun MaterialsLibraryScreen(
             } else if (selectedFolderId == null || subjects.none { it.id == selectedFolderId }) {
                 selectedFolderId = subjects.first().id
             }
+        }
+        if (hasExplicitUserNav) {
+            onNavigationStateChanged?.invoke(filterMode, selectedFolderId)
         }
     }
 
@@ -394,61 +422,83 @@ fun MaterialsLibraryScreen(
         else -> LibraryEmptyReason.EMPTY_LIBRARY
     }
 
-    BoxWithConstraints(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-    ) {
-        val isWideTablet = maxWidth >= 840.dp
-
-        Row(modifier = Modifier.fillMaxSize()) {
-            if (isWideTablet) {
-                AnimatedVisibility(
-                    visible = isSidebarExpanded,
-                    enter = expandHorizontally(
-                        animationSpec = tween(260, easing = FastOutSlowInEasing)
-                    ) + fadeIn(tween(200)),
-                    exit = shrinkHorizontally(
-                        animationSpec = tween(220, easing = FastOutSlowInEasing)
-                    ) + fadeOut(tween(150))
-                ) {
-                    MaterialsFolderSidebar(
-                        strings = strings,
-                        language = language,
-                        subjects = subjects,
-                        allActiveCount = allActivePdfFiles.size,
-                        unfiledCount = unfiledDocs.size,
-                        trashedCount = trashedPdfFiles.size,
-                        docsPerSubject = docsPerSubject,
-                        filterMode = filterMode,
-                        selectedFolderId = selectedFolderId,
-                        onSelectUnfiled = {
-                            filterMode = LibraryFilterMode.UNFILED
-                            selectedFolderId = null
-                        },
-                        onSelectAll = {
-                            filterMode = LibraryFilterMode.ALL_DOCUMENTS
-                            selectedFolderId = null
-                        },
-                        onSelectTrash = {
-                            filterMode = LibraryFilterMode.TRASH
-                            selectedFolderId = null
-                        },
-                        onSelectFolder = { sid ->
-                            filterMode = LibraryFilterMode.FOLDER
-                            selectedFolderId = sid
-                        },
-                        onCreateFolder = onCreateFolder,
-                        onOpenSubjectWorkspace = onOpenSubjectWorkspace,
-                        onOpenSubjectTools = onOpenSubjectTools,
-                        onEditFolder = onEditFolder,
-                        onRequestDeleteFolder = { folderToConfirmDelete = it },
-                        onCollapseSidebar = { isSidebarExpanded = false },
-                        onOpenSolver = onOpenSolver,
-                        onOpenSettings = onOpenSettings
-                    )
-                }
+            .onGloballyPositioned { coords ->
+                dragDropState.rootOriginInRoot = coords.positionInRoot()
             }
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize()
+        ) {
+            val isWideTablet = maxWidth >= 840.dp
+
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (isWideTablet) {
+                    AnimatedVisibility(
+                        visible = isSidebarExpanded,
+                        enter = expandHorizontally(
+                            animationSpec = tween(260, easing = FastOutSlowInEasing)
+                        ) + fadeIn(tween(200)),
+                        exit = shrinkHorizontally(
+                            animationSpec = tween(220, easing = FastOutSlowInEasing)
+                        ) + fadeOut(tween(150))
+                    ) {
+                        MaterialsFolderSidebar(
+                            strings = strings,
+                            language = language,
+                            subjects = subjects,
+                            allActiveCount = allActivePdfFiles.size,
+                            unfiledCount = unfiledDocs.size,
+                            trashedCount = trashedPdfFiles.size,
+                            docsPerSubject = docsPerSubject,
+                            filterMode = filterMode,
+                            selectedFolderId = selectedFolderId,
+                            onSelectUnfiled = {
+                                hasExplicitUserNav = true
+                                filterMode = LibraryFilterMode.UNFILED
+                                selectedFolderId = null
+                                onNavigationStateChanged?.invoke(LibraryFilterMode.UNFILED, null)
+                            },
+                            onSelectAll = {
+                                hasExplicitUserNav = true
+                                filterMode = LibraryFilterMode.ALL_DOCUMENTS
+                                selectedFolderId = null
+                                onNavigationStateChanged?.invoke(LibraryFilterMode.ALL_DOCUMENTS, null)
+                            },
+                            onSelectTrash = {
+                                hasExplicitUserNav = true
+                                filterMode = LibraryFilterMode.TRASH
+                                selectedFolderId = null
+                                onNavigationStateChanged?.invoke(LibraryFilterMode.TRASH, null)
+                            },
+                            onSelectFolder = { sid ->
+                                hasExplicitUserNav = true
+                                filterMode = LibraryFilterMode.FOLDER
+                                selectedFolderId = sid
+                                onNavigationStateChanged?.invoke(LibraryFilterMode.FOLDER, sid)
+                            },
+                            onCreateFolder = onCreateFolder,
+                            onOpenSubjectWorkspace = { subj ->
+                                hasExplicitUserNav = true
+                                onNavigationStateChanged?.invoke(filterMode, selectedFolderId)
+                                onOpenSubjectWorkspace(subj)
+                            },
+                            onOpenSubjectTools = onOpenSubjectTools,
+                            onEditFolder = onEditFolder,
+                            onRequestDeleteFolder = { folderToConfirmDelete = it },
+                            onCollapseSidebar = { isSidebarExpanded = false },
+                            onOpenSolver = onOpenSolver,
+                            onOpenSettings = onOpenSettings,
+                            hoveredDropTargetId = dragDropState.hoveredTargetId,
+                            onRegisterDropZone = { zoneKey, bounds ->
+                                dragDropState.registerDropZone(zoneKey, bounds)
+                            }
+                        )
+                    }
+                }
 
             Column(
                 modifier = Modifier
@@ -609,7 +659,7 @@ fun MaterialsLibraryScreen(
                                 expanded = showCreateMenu,
                                 language = language,
                                 onDismiss = { showCreateMenu = false },
-                                onCreateQuickNote = { onCreateQuickNote(targetSubjectIdForNew) },
+                                onCreateQuickNote = { showQuickNoteSubjectDialog = true },
                                 onCreateWhiteboard = { showNewWhiteboardDialog = true },
                                 onCreateNotebook = { showNewNotebookDialog = true },
                                 onCreateFolder = onCreateFolder,
@@ -641,32 +691,46 @@ fun MaterialsLibraryScreen(
                             filterMode = filterMode,
                             selectedFolderId = selectedFolderId,
                             onSelectUnfiled = {
+                                hasExplicitUserNav = true
                                 filterMode = LibraryFilterMode.UNFILED
                                 selectedFolderId = null
+                                onNavigationStateChanged?.invoke(LibraryFilterMode.UNFILED, null)
                             },
                             onSelectAll = {
+                                hasExplicitUserNav = true
                                 filterMode = LibraryFilterMode.ALL_DOCUMENTS
                                 selectedFolderId = null
+                                onNavigationStateChanged?.invoke(LibraryFilterMode.ALL_DOCUMENTS, null)
                             },
                             onSelectFoldersTab = {
                                 if (subjects.isNotEmpty()) {
+                                    hasExplicitUserNav = true
                                     filterMode = LibraryFilterMode.FOLDER
                                     if (selectedFolderId == null || subjects.none { it.id == selectedFolderId }) {
                                         selectedFolderId = subjects.first().id
                                     }
+                                    onNavigationStateChanged?.invoke(LibraryFilterMode.FOLDER, selectedFolderId)
                                 } else {
                                     onCreateFolder()
                                 }
                             },
                             onSelectTrash = {
+                                hasExplicitUserNav = true
                                 filterMode = LibraryFilterMode.TRASH
                                 selectedFolderId = null
+                                onNavigationStateChanged?.invoke(LibraryFilterMode.TRASH, null)
                             },
                             onSelectFolder = { sid ->
+                                hasExplicitUserNav = true
                                 filterMode = LibraryFilterMode.FOLDER
                                 selectedFolderId = sid
+                                onNavigationStateChanged?.invoke(LibraryFilterMode.FOLDER, sid)
                             },
-                            onCreateFolder = onCreateFolder
+                            onCreateFolder = onCreateFolder,
+                            hoveredDropTargetId = dragDropState.hoveredTargetId,
+                            onRegisterDropZone = { zoneKey, bounds ->
+                                dragDropState.registerDropZone(zoneKey, bounds)
+                            }
                         )
                     }
 
@@ -677,7 +741,11 @@ fun MaterialsLibraryScreen(
                             docCount = docsPerSubject[activeSubjectFolder.id] ?: 0,
                             strings = strings,
                             language = language,
-                            onOpenWorkspace = { onOpenSubjectWorkspace(activeSubjectFolder) },
+                            onOpenWorkspace = {
+                                hasExplicitUserNav = true
+                                onNavigationStateChanged?.invoke(filterMode, selectedFolderId)
+                                onOpenSubjectWorkspace(activeSubjectFolder)
+                            },
                             onOpenSubjectTools = onOpenSubjectTools?.let { cb ->
                                 { cb(activeSubjectFolder) }
                             },
@@ -1009,7 +1077,11 @@ fun MaterialsLibraryScreen(
                                     isTrashMode = currentFilter == LibraryFilterMode.TRASH,
                                     language = language,
                                     strings = strings,
-                                    onOpen = { onOpenDocument(targetSid, doc.id) },
+                                    onOpen = {
+                                        hasExplicitUserNav = true
+                                        onNavigationStateChanged?.invoke(filterMode, selectedFolderId)
+                                        onOpenDocument(targetSid, doc.id)
+                                    },
                                     onRename = { docToRename = doc },
                                     onMoveToSubject = { docToMove = doc },
                                     onMoveToTrash = { onMoveToTrash(doc) },
@@ -1026,6 +1098,21 @@ fun MaterialsLibraryScreen(
                                         if (currentFilter != LibraryFilterMode.TRASH && snapshot != null) {
                                             DocumentHealthStatusBadge(snapshot = snapshot, isArabic = isAr)
                                         }
+                                    },
+                                    isBeingDragged = dragDropState.draggingDoc?.id == doc.id,
+                                    onDragStart = { startedDoc, rootOffset ->
+                                        dragDropState.startDrag(startedDoc, rootOffset)
+                                    },
+                                    onDragMove = { delta ->
+                                        dragDropState.updateDragBy(delta)
+                                    },
+                                    onDragEnd = {
+                                        dragDropState.endDrag()?.let { (droppedDoc, dropTargetSid) ->
+                                            onMoveDocumentToSubject(droppedDoc, dropTargetSid)
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        dragDropState.cancelDrag()
                                     }
                                 )
                             }
@@ -1056,7 +1143,11 @@ fun MaterialsLibraryScreen(
                                     isTrashMode = currentFilter == LibraryFilterMode.TRASH,
                                     language = language,
                                     strings = strings,
-                                    onOpen = { onOpenDocument(targetSid, doc.id) },
+                                    onOpen = {
+                                        hasExplicitUserNav = true
+                                        onNavigationStateChanged?.invoke(filterMode, selectedFolderId)
+                                        onOpenDocument(targetSid, doc.id)
+                                    },
                                     onRename = { docToRename = doc },
                                     onMoveToSubject = { docToMove = doc },
                                     onMoveToTrash = { onMoveToTrash(doc) },
@@ -1073,6 +1164,21 @@ fun MaterialsLibraryScreen(
                                         if (currentFilter != LibraryFilterMode.TRASH && snapshot != null) {
                                             DocumentHealthStatusBadge(snapshot = snapshot, isArabic = isAr)
                                         }
+                                    },
+                                    isBeingDragged = dragDropState.draggingDoc?.id == doc.id,
+                                    onDragStart = { startedDoc, rootOffset ->
+                                        dragDropState.startDrag(startedDoc, rootOffset)
+                                    },
+                                    onDragMove = { delta ->
+                                        dragDropState.updateDragBy(delta)
+                                    },
+                                    onDragEnd = {
+                                        dragDropState.endDrag()?.let { (droppedDoc, dropTargetSid) ->
+                                            onMoveDocumentToSubject(droppedDoc, dropTargetSid)
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        dragDropState.cancelDrag()
                                     }
                                 )
                             }
@@ -1081,28 +1187,76 @@ fun MaterialsLibraryScreen(
                 }
             }
         }
+        }
+
+        DragDropFloatingSubjectDock(
+            dragState = dragDropState,
+            subjects = subjects,
+            language = language,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
+        DragDropFloatingGhostCard(
+            dragState = dragDropState,
+            subjectsById = subjectsById,
+            language = language
+        )
+    }
+
+    if (showQuickNoteSubjectDialog) {
+        QuickNoteSubjectDestinationDialog(
+            subjects = subjects,
+            initialSubjectId = targetSubjectIdForNew ?: UNFILED_SUBJECT_ID,
+            language = language,
+            onCreateSubjectClick = {
+                showQuickNoteSubjectDialog = false
+                onCreateFolder()
+            },
+            onDismiss = { showQuickNoteSubjectDialog = false },
+            onConfirm = { chosenSubjectId ->
+                showQuickNoteSubjectDialog = false
+                hasExplicitUserNav = true
+                onNavigationStateChanged?.invoke(filterMode, selectedFolderId)
+                onCreateQuickNote(chosenSubjectId)
+            }
+        )
     }
 
     if (showNewWhiteboardDialog) {
+        var whiteboardTargetSubjectId by remember(targetSubjectIdForNew) {
+            mutableStateOf(targetSubjectIdForNew ?: UNFILED_SUBJECT_ID)
+        }
         NewNotebookCreatorDialog(
             isWhiteboard = true,
             language = language,
+            subjects = subjects,
+            initialSubjectId = whiteboardTargetSubjectId,
+            onSelectTargetSubject = { whiteboardTargetSubjectId = it },
             onDismiss = { showNewWhiteboardDialog = false },
             onConfirm = { title, template, color, _ ->
                 showNewWhiteboardDialog = false
-                onCreateWhiteboard(targetSubjectIdForNew, title, template, color)
+                hasExplicitUserNav = true
+                onNavigationStateChanged?.invoke(filterMode, selectedFolderId)
+                onCreateWhiteboard(whiteboardTargetSubjectId, title, template, color)
             }
         )
     }
 
     if (showNewNotebookDialog) {
+        var notebookTargetSubjectId by remember(targetSubjectIdForNew) {
+            mutableStateOf(targetSubjectIdForNew ?: UNFILED_SUBJECT_ID)
+        }
         NewNotebookCreatorDialog(
             isWhiteboard = false,
             language = language,
+            subjects = subjects,
+            initialSubjectId = notebookTargetSubjectId,
+            onSelectTargetSubject = { notebookTargetSubjectId = it },
             onDismiss = { showNewNotebookDialog = false },
             onConfirm = { title, template, color, count ->
                 showNewNotebookDialog = false
-                onCreateNotebook(targetSubjectIdForNew, title, template, color, count)
+                hasExplicitUserNav = true
+                onNavigationStateChanged?.invoke(filterMode, selectedFolderId)
+                onCreateNotebook(notebookTargetSubjectId, title, template, color, count)
             }
         )
     }
@@ -1145,6 +1299,8 @@ fun MaterialsLibraryScreen(
                 if (selectedFolderId == folder.id) {
                     selectedFolderId = null
                     filterMode = LibraryFilterMode.UNFILED
+                    hasExplicitUserNav = true
+                    onNavigationStateChanged?.invoke(LibraryFilterMode.UNFILED, null)
                 }
                 folderToConfirmDelete = null
             }

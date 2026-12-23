@@ -24,9 +24,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Remove
@@ -44,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,17 +67,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.office.OfficeTextAlign
+import com.example.domain.office.OfficeWpsHtmlEngine
 import com.example.domain.office.XlsxMergedRange
 import com.example.domain.office.XlsxSheet
 import com.example.domain.office.XlsxWorkbook
 import com.example.ui.theme.ScholarRadius
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 /**
- * Interactive offline Excel (.xlsx) spreadsheet viewer with dark/light grid palette,
- * sticky column headers, custom row heights & text wrapping, horizontal + vertical merged spans,
- * hidden row/col filtering, explicit cell borders, formula bar (`fx`), in-sheet search,
- * copy action, zoom scaling, and bottom sheet tabs.
+ * Interactive offline Excel (.xlsx) spreadsheet viewer using sticky-pane WPS HTML table rendering
+ * by default with a 1-tap Compose Grid toggle, formula bar (`fx`), in-sheet search, and sheet tabs.
  */
 @Composable
 internal fun XlsxSpreadsheetViewer(
@@ -82,6 +85,9 @@ internal fun XlsxSpreadsheetViewer(
     currentPageNumber: Int,
     isAr: Boolean,
     onSelectPage: (Int) -> Unit,
+    onOpenExternally: (() -> Unit)? = null,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val sheets = workbook.sheets
@@ -107,6 +113,11 @@ internal fun XlsxSpreadsheetViewer(
     val cellBorderAccent = if (isSystemDark) Color(0xFF94A3B8) else Color(0xFF475569)
     val defaultInkColor = if (isSystemDark) Color(0xFFE2E8F0) else Color(0xFF0F172A)
 
+    var useWpsWebView by remember { mutableStateOf(!isRobolectricRuntime()) }
+    var jsCommand by remember { mutableStateOf<String?>(null) }
+    var jsCommandNonce by remember { mutableLongStateOf(0L) }
+    var webSearchTotal by remember { mutableIntStateOf(0) }
+    var webSearchCursor by remember { mutableIntStateOf(0) }
     val clipboard = LocalClipboardManager.current
     var activeSheetIdx by remember(sheets.size, currentPageNumber) {
         mutableIntStateOf((currentPageNumber - 1).coerceIn(0, sheets.lastIndex))
@@ -117,6 +128,11 @@ internal fun XlsxSpreadsheetViewer(
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember(activeSheetIdx) { mutableStateOf("") }
     var activeMatchIdx by remember(activeSheetIdx) { mutableIntStateOf(0) }
+
+    fun dispatchJs(cmd: String) {
+        jsCommand = cmd
+        jsCommandNonce++
+    }
 
     val selectedCell = selectedCellCoord?.let { (r, c) -> sheet.cellAt(r, c) }
     val selectedRef = selectedCellCoord?.let { (r, c) -> "${XlsxSheet.columnLabel(c)}${r + 1}" }
@@ -157,8 +173,11 @@ internal fun XlsxSpreadsheetViewer(
             .map { it.row to it.col }
     }
 
-    LaunchedEffect(searchQuery) {
+    LaunchedEffect(searchQuery, activeSheetIdx, useWpsWebView) {
         activeMatchIdx = 0
+        if (useWpsWebView) {
+            dispatchJs("if(window.wpsSearch) wpsSearch(${JSONObject.quote(searchQuery.trim())});")
+        }
     }
 
     fun jumpToMatch(index: Int) {
@@ -177,7 +196,7 @@ internal fun XlsxSpreadsheetViewer(
             .testTag("xlsx_spreadsheet_viewer")
     ) {
         // Formula / active cell inspector bar + Zoom & Search controls
-        Surface(
+        if (!isFullscreen) Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth()
@@ -189,7 +208,7 @@ internal fun XlsxSpreadsheetViewer(
                         .fillMaxWidth()
                         .height(48.dp)
                         .padding(horizontal = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Surface(
                         shape = RoundedCornerShape(ScholarRadius.xs),
@@ -204,7 +223,7 @@ internal fun XlsxSpreadsheetViewer(
                         )
                     }
                     val inspectorText = when {
-                        selectedCell == null -> if (isAr) "اضغط على أي خلية لعرض قيمتها" else "Tap any cell to inspect"
+                        selectedCell == null -> if (isAr) "اضغط على أي خلية" else "Tap any cell"
                         selectedCell.isFormula && selectedCell.formulaText.isNotBlank() -> {
                             val fx = if (selectedCell.formulaText.startsWith("=")) selectedCell.formulaText else "=${selectedCell.formulaText}"
                             "$fx  →  ${selectedCell.displayText}"
@@ -253,6 +272,46 @@ internal fun XlsxSpreadsheetViewer(
                     ) {
                         Icon(Icons.Rounded.Search, contentDescription = if (isAr) "بحث في الجدول" else "Search sheet", modifier = Modifier.size(18.dp))
                     }
+                    Surface(
+                        onClick = { useWpsWebView = !useWpsWebView },
+                        shape = RoundedCornerShape(ScholarRadius.pill),
+                        color = if (useWpsWebView) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.minimumInteractiveComponentSize().testTag("xlsx_wps_mode_toggle_button")
+                    ) {
+                        Text(
+                            text = if (useWpsWebView) "WPS" else if (isAr) "شبكة" else "Grid",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (useWpsWebView) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                        )
+                    }
+                    if (onOpenExternally != null) {
+                        IconButton(
+                            onClick = onOpenExternally,
+                            modifier = Modifier.testTag("office_open_external_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = if (isAr) "فتح بتطبيق خارجي" else "Open in external app",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    if (onToggleFullscreen != null) {
+                        IconButton(
+                            onClick = onToggleFullscreen,
+                            modifier = Modifier.testTag("xlsx_fullscreen_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Fullscreen,
+                                contentDescription = if (isAr) "ملء الشاشة" else "Fullscreen",
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
                 }
 
                 if (showSearch) {
@@ -280,8 +339,12 @@ internal fun XlsxSpreadsheetViewer(
                                 .testTag("xlsx_search_input")
                         )
                         if (searchQuery.isNotBlank()) {
-                            val total = searchMatches.size
-                            val cursor = if (total == 0) 0 else activeMatchIdx.coerceIn(0, total - 1) + 1
+                            val total = if (useWpsWebView) webSearchTotal else searchMatches.size
+                            val cursor = when {
+                                total == 0 -> 0
+                                useWpsWebView -> webSearchCursor.coerceIn(1, total)
+                                else -> activeMatchIdx.coerceIn(0, total - 1) + 1
+                            }
                             Text(
                                 text = "$cursor/$total",
                                 style = MaterialTheme.typography.labelSmall,
@@ -290,23 +353,33 @@ internal fun XlsxSpreadsheetViewer(
                             )
                             IconButton(
                                 onClick = {
-                                    if (searchMatches.isNotEmpty()) {
+                                    if (useWpsWebView) {
+                                        if (webSearchTotal > 0) {
+                                            val prevIdx = (webSearchCursor - 2 + webSearchTotal) % webSearchTotal
+                                            dispatchJs("if(window.wpsJumpMatch) wpsJumpMatch($prevIdx);")
+                                        }
+                                    } else if (searchMatches.isNotEmpty()) {
                                         activeMatchIdx = (activeMatchIdx - 1 + searchMatches.size) % searchMatches.size
                                         jumpToMatch(activeMatchIdx)
                                     }
                                 },
-                                enabled = searchMatches.isNotEmpty()
+                                enabled = total > 0
                             ) {
                                 Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = if (isAr) "السابق" else "Previous match")
                             }
                             IconButton(
                                 onClick = {
-                                    if (searchMatches.isNotEmpty()) {
+                                    if (useWpsWebView) {
+                                        if (webSearchTotal > 0) {
+                                            val nextIdx = webSearchCursor % webSearchTotal
+                                            dispatchJs("if(window.wpsJumpMatch) wpsJumpMatch($nextIdx);")
+                                        }
+                                    } else if (searchMatches.isNotEmpty()) {
                                         activeMatchIdx = (activeMatchIdx + 1) % searchMatches.size
                                         jumpToMatch(activeMatchIdx)
                                     }
                                 },
-                                enabled = searchMatches.isNotEmpty()
+                                enabled = total > 0
                             ) {
                                 Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = if (isAr) "التالي" else "Next match")
                             }
@@ -334,6 +407,31 @@ internal fun XlsxSpreadsheetViewer(
             }
         }
 
+        if (useWpsWebView) {
+            val xlsxHtml = remember(sheet, isSystemDark, isAr, zoomScale) {
+                OfficeWpsHtmlEngine.buildXlsxHtml(
+                    sheet = sheet,
+                    isSystemDark = isSystemDark,
+                    isAr = isAr,
+                    zoomScale = zoomScale
+                )
+            }
+            OfficeWpsWebView(
+                htmlContent = xlsxHtml,
+                htmlKey = "xlsx_${activeSheetIdx}_${sheet.name}_${isSystemDark}_${isAr}_${(zoomScale * 100).toInt()}",
+                jsCommand = jsCommand,
+                jsCommandNonce = jsCommandNonce,
+                onCellSelected = { r, c -> selectedCellCoord = r to c },
+                onSearchResults = { total, cur ->
+                    webSearchTotal = total
+                    webSearchCursor = cur
+                },
+                testTagName = "xlsx_wps_webview",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            )
+        } else {
         // Sticky column headers row
         Row(
             modifier = Modifier
@@ -439,7 +537,7 @@ internal fun XlsxSpreadsheetViewer(
                             if (totalW <= 1f) totalW = defaultColWidthDp
 
                             val originCell = if (isVerticalContinuation) {
-                                sheet.cellAt(merge!!.startRow, merge.startCol)
+                                sheet.cellAt(merge.startRow, merge.startCol)
                             } else {
                                 sheet.cellAt(r, c)
                             }
@@ -546,6 +644,7 @@ internal fun XlsxSpreadsheetViewer(
                     }
                 }
             }
+        }
         }
 
         // Bottom sheet tabs bar

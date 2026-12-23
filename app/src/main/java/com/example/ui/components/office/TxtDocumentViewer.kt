@@ -28,15 +28,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.FormatListNumbered
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.WrapText
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -91,6 +93,9 @@ internal fun TxtDocumentViewer(
     fileName: String,
     isAr: Boolean,
     initialPaperTheme: DocxPaperTheme = DocxPaperTheme.AUTO,
+    onOpenExternally: (() -> Unit)? = null,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (rawText.isEmpty()) {
@@ -177,8 +182,8 @@ internal fun TxtDocumentViewer(
             .testTag("txt_document_viewer")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top TXT controls bar
-            Surface(
+            // Top TXT controls bar (hidden when fullscreen to maximize reading area)
+            if (!isFullscreen) Surface(
                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -211,7 +216,7 @@ internal fun TxtDocumentViewer(
                             modifier = Modifier.testTag("txt_word_wrap_button")
                         ) {
                             Icon(
-                                Icons.Rounded.WrapText,
+                                Icons.AutoMirrored.Rounded.WrapText,
                                 contentDescription = if (isAr) "التفاف النص" else "Word wrap",
                                 tint = if (wordWrap) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -235,6 +240,31 @@ internal fun TxtDocumentViewer(
                             Icon(Icons.Rounded.Add, contentDescription = if (isAr) "تكبير" else "Larger", modifier = Modifier.size(18.dp))
                         }
                         Spacer(modifier = Modifier.weight(1f))
+                        if (onOpenExternally != null) {
+                            IconButton(
+                                onClick = onOpenExternally,
+                                modifier = Modifier.testTag("office_open_external_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                    contentDescription = if (isAr) "فتح بتطبيق خارجي" else "Open in external app",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                        if (onToggleFullscreen != null) {
+                            IconButton(
+                                onClick = onToggleFullscreen,
+                                modifier = Modifier.testTag("txt_fullscreen_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Fullscreen,
+                                    contentDescription = if (isAr) "ملء الشاشة" else "Fullscreen",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                     }
 
                     // Secondary compact row: font + paper theme chips

@@ -24,9 +24,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material3.CircularProgressIndicator
@@ -75,6 +77,9 @@ private enum class ScanEnhancementFilter { ORIGINAL, CLEAR_SCAN, BW_DOCUMENT }
 internal fun ImageAndScanViewer(
     file: File?,
     isAr: Boolean,
+    onOpenExternally: (() -> Unit)? = null,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (file == null || !file.exists()) {
@@ -182,7 +187,7 @@ internal fun ImageAndScanViewer(
             .testTag("image_and_scan_viewer")
     ) {
         // Non-destructive scan enhancement, rotation, and zoom toolbar
-        Surface(
+        if (!isFullscreen) Surface(
             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -276,6 +281,31 @@ internal fun ImageAndScanViewer(
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
                                 )
                             }
+                        }
+                    }
+                    if (onOpenExternally != null) {
+                        IconButton(
+                            onClick = onOpenExternally,
+                            modifier = Modifier.testTag("office_open_external_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = if (isAr) "فتح بتطبيق خارجي" else "Open in external app",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                    if (onToggleFullscreen != null) {
+                        IconButton(
+                            onClick = onToggleFullscreen,
+                            modifier = Modifier.testTag("image_fullscreen_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Fullscreen,
+                                contentDescription = if (isAr) "ملء الشاشة" else "Fullscreen",
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                 }

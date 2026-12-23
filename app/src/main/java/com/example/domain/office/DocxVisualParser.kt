@@ -57,8 +57,19 @@ object DocxVisualParser {
                 val numberingFormats = parseNumberingFormats(zip)
                 val headers = extractHeadersOrFooters(zip, "header")
                 val footers = extractHeadersOrFooters(zip, "footer")
+                val geometry = parsePageGeometry(xml)
                 val blocks = parseDocumentBlocks(xml, rels, zip, bitmapCache, numberingFormats, styles)
-                DocxDocument(blocks = blocks, headers = headers, footers = footers)
+                DocxDocument(
+                    blocks = blocks,
+                    headers = headers,
+                    footers = footers,
+                    pageWidthPt = geometry.widthPt,
+                    pageHeightPt = geometry.heightPt,
+                    marginTopPt = geometry.marginTopPt,
+                    marginRightPt = geometry.marginRightPt,
+                    marginBottomPt = geometry.marginBottomPt,
+                    marginLeftPt = geometry.marginLeftPt
+                )
             }
         } catch (e: Exception) {
             DocxDocument(warningMessage = e.message ?: "Unable to parse DOCX file.")
@@ -279,6 +290,58 @@ object DocxVisualParser {
             event = parser.next()
         }
         return blocks
+    }
+
+    private data class DocxPageGeometry(
+        val widthPt: Float = 595f,
+        val heightPt: Float = 842f,
+        val marginTopPt: Float = 54f,
+        val marginRightPt: Float = 54f,
+        val marginBottomPt: Float = 54f,
+        val marginLeftPt: Float = 54f
+    )
+
+    private fun parsePageGeometry(xml: String): DocxPageGeometry {
+        var widthPt = 595f
+        var heightPt = 842f
+        var marginTop = 54f
+        var marginRight = 54f
+        var marginBottom = 54f
+        var marginLeft = 54f
+        runCatching {
+            val parser = newParser(xml)
+            var event = parser.eventType
+            while (event != XmlPullParser.END_DOCUMENT) {
+                if (event == XmlPullParser.START_TAG) {
+                    when (localName(parser.name)) {
+                        "pgSz" -> {
+                            getAttrByLocalName(parser, "w")?.toFloatOrNull()?.let {
+                                widthPt = (it / 20f).coerceIn(360f, 1200f)
+                            }
+                            getAttrByLocalName(parser, "h")?.toFloatOrNull()?.let {
+                                heightPt = (it / 20f).coerceIn(420f, 1600f)
+                            }
+                        }
+                        "pgMar" -> {
+                            getAttrByLocalName(parser, "top")?.toFloatOrNull()?.let {
+                                marginTop = (it / 20f).coerceIn(18f, 144f)
+                            }
+                            getAttrByLocalName(parser, "right")?.toFloatOrNull()?.let {
+                                marginRight = (it / 20f).coerceIn(18f, 144f)
+                            }
+                            getAttrByLocalName(parser, "bottom")?.toFloatOrNull()?.let {
+                                marginBottom = (it / 20f).coerceIn(18f, 144f)
+                            }
+                            getAttrByLocalName(parser, "left")?.toFloatOrNull()?.let {
+                                marginLeft = (it / 20f).coerceIn(18f, 144f)
+                            }
+                        }
+                    }
+                }
+                event = parser.next()
+            }
+        }
+        return DocxPageGeometry(widthPt, heightPt, marginTop, marginRight, marginBottom, marginLeft)
     }
 
     private data class ParsedParaResult(
@@ -598,6 +661,7 @@ object DocxVisualParser {
     ): DocxBlock.Table? {
         val startDepth = parser.depth
         val rows = mutableListOf<List<DocxTableCell>>()
+        val gridCols = mutableListOf<Float>()
         var currentRow: MutableList<DocxTableCell>? = null
 
         var event = parser.next()
@@ -605,6 +669,10 @@ object DocxVisualParser {
             when (event) {
                 XmlPullParser.START_TAG -> {
                     when (localName(parser.name)) {
+                        "gridCol" -> {
+                            val wTwips = getAttrByLocalName(parser, "w")?.toFloatOrNull() ?: 1440f
+                            gridCols.add(wTwips.coerceAtLeast(120f))
+                        }
                         "tr" -> currentRow = mutableListOf()
                         "tc" -> {
                             val cell = parseTableCell(
@@ -626,7 +694,10 @@ object DocxVisualParser {
             }
             event = parser.next()
         }
-        return if (rows.isNotEmpty()) DocxBlock.Table(rows) else null
+        if (rows.isEmpty()) return null
+        val totalW = gridCols.sum().takeIf { it > 0f } ?: 1f
+        val weights = if (gridCols.isNotEmpty()) gridCols.map { it / totalW } else emptyList()
+        return DocxBlock.Table(rows = rows, columnWeights = weights)
     }
 
     private fun parseTableCell(

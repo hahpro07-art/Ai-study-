@@ -53,22 +53,41 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.FindReplace
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.mutableStateMapOf
 import com.example.core.AppLanguage
 import com.example.data.local.UNFILED_SUBJECT_ID
 import com.example.data.remote.StudySubject
 import com.example.domain.ecosystem.IncomingFileMetadata
 import com.example.domain.ecosystem.IncomingIntentPayload
+import com.example.domain.pdf.DuplicateFileDetector
+import com.example.domain.pdf.DuplicateResolutionChoice
 import com.example.ui.theme.ScholarRadius
+import com.example.ui.theme.ScholarSizes
 import com.example.ui.theme.studioHairlineBorder
 import java.util.Locale
 
+data class IncomingFileImportResolution(
+    val file: IncomingFileMetadata,
+    val choice: DuplicateResolutionChoice,
+    val numberedCopyName: String
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun IncomingImportPreviewDialog(
     payload: IncomingIntentPayload,
     subjects: List<StudySubject>,
     language: AppLanguage,
+    existingFileNames: Collection<String> = emptyList(),
     onDismiss: () -> Unit,
     onConfirmImportFiles: (subjectId: String, files: List<IncomingFileMetadata>, skipDuplicates: Boolean) -> Unit,
+    onResolveAndImportFiles: ((subjectId: String, resolutions: List<IncomingFileImportResolution>) -> Unit)? = null,
     onOpenPdfTemporarily: (IncomingFileMetadata) -> Unit,
     onOpenExistingDocument: (String) -> Unit,
     onSaveSharedTextAsMaterial: (subjectId: String, title: String, content: String) -> Unit,
@@ -79,7 +98,25 @@ fun IncomingImportPreviewDialog(
     var selectedSubjectId by remember(subjects) {
         mutableStateOf(UNFILED_SUBJECT_ID)
     }
-    var skipDuplicates by remember { mutableStateOf(true) }
+    val duplicateChoices = remember(payload) {
+        mutableStateMapOf<String, DuplicateResolutionChoice>()
+    }
+    val numberedNamesByKey = remember(payload, existingFileNames) {
+        val taken = existingFileNames.toMutableList()
+        val files = when (payload) {
+            is IncomingIntentPayload.OpenExternalPdf -> listOf(payload.file)
+            is IncomingIntentPayload.ImportFiles -> payload.files
+            else -> emptyList()
+        }
+        buildMap {
+            files.forEach { file ->
+                val key = file.uri.toString()
+                val numbered = DuplicateFileDetector.buildNumberedCopyName(file.displayName, taken)
+                put(key, numbered)
+                taken.add(if (file.isDuplicateOfFileId != null) numbered else file.displayName)
+            }
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -178,6 +215,15 @@ fun IncomingImportPreviewDialog(
 
                     is IncomingIntentPayload.OpenExternalPdf -> {
                         val file = payload.file
+                        val key = file.uri.toString()
+                        val numberedName = numberedNamesByKey[key]
+                            ?: DuplicateFileDetector.buildNumberedCopyName(file.displayName, existingFileNames)
+                        val selectedChoice = if (file.isDuplicateOfFileId != null) {
+                            duplicateChoices[key] ?: DuplicateResolutionChoice.KEEP_BOTH_NUMBERED
+                        } else {
+                            DuplicateResolutionChoice.KEEP_BOTH_NUMBERED
+                        }
+
                         IncomingFileRow(file = file, isAr = isAr)
                         if (file.isDuplicateOfFileId != null) {
                             DuplicateBanner(
@@ -185,6 +231,13 @@ fun IncomingImportPreviewDialog(
                                 knownPage = file.duplicateKnownPage,
                                 isAr = isAr,
                                 onOpenExisting = { onOpenExistingDocument(file.isDuplicateOfFileId) }
+                            )
+                            DuplicateResolutionChips(
+                                choice = selectedChoice,
+                                numberedName = numberedName,
+                                isAr = isAr,
+                                includeSkip = false,
+                                onSelectChoice = { duplicateChoices[key] = it }
                             )
                         }
                         SubjectDestinationPicker(
@@ -209,20 +262,47 @@ fun IncomingImportPreviewDialog(
                                 Text(if (isAr) "فتح مؤقت" else "Open Temporarily")
                             }
                             Button(
-                                onClick = { onConfirmImportFiles(selectedSubjectId, listOf(file), false) },
+                                onClick = {
+                                    if (onResolveAndImportFiles != null) {
+                                        onResolveAndImportFiles(
+                                            selectedSubjectId,
+                                            listOf(
+                                                IncomingFileImportResolution(
+                                                    file = file,
+                                                    choice = selectedChoice,
+                                                    numberedCopyName = numberedName
+                                                )
+                                            )
+                                        )
+                                    } else {
+                                        onConfirmImportFiles(
+                                            selectedSubjectId,
+                                            listOf(file),
+                                            selectedChoice == DuplicateResolutionChoice.SKIP
+                                        )
+                                    }
+                                },
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag("incoming_confirm_import_button")
                             ) {
-                                Text(if (isAr) "استيراد للمواد" else "Import to Materials")
+                                Text(
+                                    when {
+                                        file.isDuplicateOfFileId != null && selectedChoice == DuplicateResolutionChoice.OVERWRITE_EXISTING ->
+                                            if (isAr) "استبدال المحفوظ" else "Overwrite Saved"
+                                        file.isDuplicateOfFileId != null ->
+                                            if (isAr) "إضافة نسخة مرقّمة" else "Add Numbered Copy"
+                                        else ->
+                                            if (isAr) "استيراد للمواد" else "Import to Materials"
+                                    }
+                                )
                             }
                         }
                     }
 
                     is IncomingIntentPayload.ImportFiles -> {
                         val validFiles = payload.files.filter { it.isValid }
-                        val duplicateCount = validFiles.count { it.isDuplicateOfFileId != null }
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -233,40 +313,21 @@ fun IncomingImportPreviewDialog(
                                 items = payload.files,
                                 key = { idx, file -> "import_${idx}_${file.uri}_${file.displayName}" }
                             ) { _, file ->
-                                IncomingFileRow(file = file, isAr = isAr)
-                            }
-                        }
-
-                        if (duplicateCount > 0) {
-                            Surface(
-                                shape = RoundedCornerShape(ScholarRadius.md),
-                                color = MaterialTheme.colorScheme.secondaryContainer,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { skipDuplicates = !skipDuplicates }
-                                    .heightIn(min = 48.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (skipDuplicates) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                    Text(
-                                        text = if (isAr) {
-                                            if (skipDuplicates) "تخطي الملفات المكررة ($duplicateCount) — اضغط للاستيراد أيضاً"
-                                            else "سيتم استيراد الملفات المكررة أيضاً ($duplicateCount)"
-                                        } else {
-                                            if (skipDuplicates) "Skip $duplicateCount duplicate(s) — tap to include"
-                                            else "Including $duplicateCount duplicate(s)"
-                                        },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
+                                val key = file.uri.toString()
+                                val numberedName = numberedNamesByKey[key]
+                                    ?: DuplicateFileDetector.buildNumberedCopyName(file.displayName, existingFileNames)
+                                val choice = duplicateChoices[key] ?: DuplicateResolutionChoice.KEEP_BOTH_NUMBERED
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    IncomingFileRow(file = file, isAr = isAr)
+                                    if (file.isValid && file.isDuplicateOfFileId != null) {
+                                        DuplicateResolutionChips(
+                                            choice = choice,
+                                            numberedName = numberedName,
+                                            isAr = isAr,
+                                            includeSkip = true,
+                                            onSelectChoice = { duplicateChoices[key] = it }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -278,7 +339,21 @@ fun IncomingImportPreviewDialog(
                             onSelect = { selectedSubjectId = it }
                         )
 
-                        val importable = if (skipDuplicates) validFiles.filter { it.isDuplicateOfFileId == null } else validFiles
+                        val resolutions = validFiles.map { file ->
+                            val key = file.uri.toString()
+                            val choice = if (file.isDuplicateOfFileId != null) {
+                                duplicateChoices[key] ?: DuplicateResolutionChoice.KEEP_BOTH_NUMBERED
+                            } else {
+                                DuplicateResolutionChoice.KEEP_BOTH_NUMBERED
+                            }
+                            IncomingFileImportResolution(
+                                file = file,
+                                choice = choice,
+                                numberedCopyName = numberedNamesByKey[key]
+                                    ?: DuplicateFileDetector.buildNumberedCopyName(file.displayName, existingFileNames)
+                            )
+                        }
+                        val importable = resolutions.filter { it.choice != DuplicateResolutionChoice.SKIP }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -295,7 +370,13 @@ fun IncomingImportPreviewDialog(
                                 }
                             }
                             Button(
-                                onClick = { onConfirmImportFiles(selectedSubjectId, importable, skipDuplicates) },
+                                onClick = {
+                                    if (onResolveAndImportFiles != null) {
+                                        onResolveAndImportFiles(selectedSubjectId, resolutions)
+                                    } else {
+                                        onConfirmImportFiles(selectedSubjectId, importable.map { it.file }, false)
+                                    }
+                                },
                                 enabled = importable.isNotEmpty(),
                                 modifier = Modifier
                                     .weight(1f)
@@ -570,6 +651,51 @@ private fun SubjectDestinationPicker(
                     HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DuplicateResolutionChips(
+    choice: DuplicateResolutionChoice,
+    numberedName: String,
+    isAr: Boolean,
+    includeSkip: Boolean,
+    onSelectChoice: (DuplicateResolutionChoice) -> Unit
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        FilterChip(
+            selected = choice == DuplicateResolutionChoice.OVERWRITE_EXISTING,
+            onClick = { onSelectChoice(DuplicateResolutionChoice.OVERWRITE_EXISTING) },
+            leadingIcon = { Icon(Icons.Rounded.FindReplace, contentDescription = null, modifier = Modifier.size(16.dp)) },
+            label = { Text(if (isAr) "كتابة فوق القديم" else "Overwrite existing", maxLines = 1) },
+            modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
+        )
+        FilterChip(
+            selected = choice == DuplicateResolutionChoice.KEEP_BOTH_NUMBERED,
+            onClick = { onSelectChoice(DuplicateResolutionChoice.KEEP_BOTH_NUMBERED) },
+            leadingIcon = { Icon(Icons.Rounded.AddCircleOutline, contentDescription = null, modifier = Modifier.size(16.dp)) },
+            label = {
+                Text(
+                    text = if (isAr) "نسخة جديدة ($numberedName)" else "Add new ($numberedName)",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
+        )
+        if (includeSkip) {
+            FilterChip(
+                selected = choice == DuplicateResolutionChoice.SKIP,
+                onClick = { onSelectChoice(DuplicateResolutionChoice.SKIP) },
+                leadingIcon = { Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                label = { Text(if (isAr) "تخطي" else "Skip", maxLines = 1) },
+                modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
+            )
         }
     }
 }

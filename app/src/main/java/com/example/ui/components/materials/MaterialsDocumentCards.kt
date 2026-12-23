@@ -55,11 +55,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -183,11 +191,18 @@ fun LibraryDocumentGridCard(
     onDeletePermanently: () -> Unit,
     thumbnailContent: @Composable (Modifier) -> Unit,
     healthBadgeContent: @Composable () -> Unit,
+    isBeingDragged: Boolean = false,
+    onDragStart: ((PdfFileEntity, Offset) -> Unit)? = null,
+    onDragMove: ((Offset) -> Unit)? = null,
+    onDragEnd: (() -> Unit)? = null,
+    onDragCancel: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
     val semantic = MaterialTheme.scholarColors
     val kindMeta = rememberDocumentKindMeta(doc)
+    val haptic = LocalHapticFeedback.current
+    var cardOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var showOverflow by remember { mutableStateOf(false) }
 
     val pageLabel = strings.pagesCount(doc.pageCount)
@@ -201,9 +216,29 @@ fun LibraryDocumentGridCard(
         shape = RoundedCornerShape(ScholarRadius.lg),
         border = studioHairlineBorder(0.75f),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isBeingDragged) 6.dp else 1.dp),
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer { alpha = if (isBeingDragged) 0.42f else 1f }
+            .onGloballyPositioned { coords -> cardOriginInRoot = coords.positionInRoot() }
+            .then(
+                if (!isTrashMode && onDragStart != null) {
+                    Modifier.pointerInput(doc.id) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { startOffset ->
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onDragStart.invoke(doc, cardOriginInRoot + startOffset)
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                onDragMove?.invoke(dragAmount)
+                            },
+                            onDragEnd = { onDragEnd?.invoke() },
+                            onDragCancel = { onDragCancel?.invoke() }
+                        )
+                    }
+                } else Modifier
+            )
             .clickable(enabled = !isTrashMode, onClick = onOpen)
             .testTag("library_doc_card_${doc.id}")
     ) {
@@ -447,12 +482,19 @@ fun LibraryDocumentListRow(
     onDeletePermanently: () -> Unit,
     thumbnailContent: @Composable (Modifier) -> Unit,
     healthBadgeContent: @Composable () -> Unit,
+    isBeingDragged: Boolean = false,
+    onDragStart: ((PdfFileEntity, Offset) -> Unit)? = null,
+    onDragMove: ((Offset) -> Unit)? = null,
+    onDragEnd: (() -> Unit)? = null,
+    onDragCancel: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
     val kindMeta = rememberDocumentKindMeta(doc)
     val sizeLabel = formatLibraryStorageBytes(doc.fileSizeBytes, isAr)
     val dateLabel = formatShortDocDate(doc.addedAtMillis)
+    val haptic = LocalHapticFeedback.current
+    var rowOriginInRoot by remember { mutableStateOf(Offset.Zero) }
     var showOverflow by remember { mutableStateOf(false) }
 
     Card(
@@ -461,6 +503,26 @@ fun LibraryDocumentListRow(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer { alpha = if (isBeingDragged) 0.42f else 1f }
+            .onGloballyPositioned { coords -> rowOriginInRoot = coords.positionInRoot() }
+            .then(
+                if (!isTrashMode && onDragStart != null) {
+                    Modifier.pointerInput(doc.id) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { startOffset ->
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onDragStart.invoke(doc, rowOriginInRoot + startOffset)
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                onDragMove?.invoke(dragAmount)
+                            },
+                            onDragEnd = { onDragEnd?.invoke() },
+                            onDragCancel = { onDragCancel?.invoke() }
+                        )
+                    }
+                } else Modifier
+            )
             .clickable(enabled = !isTrashMode, onClick = onOpen)
             .testTag("library_doc_card_${doc.id}")
     ) {

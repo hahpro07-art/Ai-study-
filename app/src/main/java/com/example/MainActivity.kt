@@ -1022,6 +1022,7 @@ private fun StudyAppShell(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val subjectsState by viewModel.subjectsState.collectAsStateWithLifecycle()
     val workspace by viewModel.workspace.collectAsStateWithLifecycle()
+    val libraryNavigationState by viewModel.libraryNavigationState.collectAsStateWithLifecycle()
     val backgroundTasks by viewModel.backgroundTasks.collectAsStateWithLifecycle()
 
     var activeNavTab by rememberSaveable { mutableStateOf(AppNavTab.LIBRARY) }
@@ -1036,6 +1037,12 @@ private fun StudyAppShell(
     var pendingUploadSubjectId by remember { mutableStateOf<String?>(null) }
     var pendingImageSubjectId by remember { mutableStateOf<String?>(null) }
     var pendingReplaceTarget by remember { mutableStateOf<PdfFileEntity?>(null) }
+    var pendingImportReview by remember {
+        mutableStateOf<com.example.ui.components.materials.PendingImportReviewState?>(null)
+    }
+    var pendingImageImportReview by remember {
+        mutableStateOf<com.example.ui.components.materials.PendingImageImportReviewState?>(null)
+    }
     var incomingPreviewPayload by remember {
         mutableStateOf<com.example.domain.ecosystem.IncomingIntentPayload?>(null)
     }
@@ -1241,24 +1248,37 @@ private fun StudyAppShell(
     val multiPdfPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
-        if (uris.isNotEmpty()) {
-            val sid = pendingUploadSubjectId
-                ?: workspace.activeSubjectId
-                ?: com.example.data.local.UNFILED_SUBJECT_ID
-            viewModel.ingestPdfsForSubject(sid, uris)
-        }
+        val initialSid = pendingUploadSubjectId
+            ?: workspace.activeSubjectId
+            ?: com.example.data.local.UNFILED_SUBJECT_ID
         pendingUploadSubjectId = null
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                val prepared = viewModel.inspectUrisForImport(context, uris)
+                if (prepared.isNotEmpty()) {
+                    pendingImportReview = com.example.ui.components.materials.PendingImportReviewState(
+                        preparedFiles = prepared,
+                        initialSubjectId = initialSid
+                    )
+                }
+            }
+        }
     }
 
     // Zero-permission Android Photo Picker (strictly Google Play compliant — NO READ_MEDIA_IMAGES!)
     val multiImagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 20)
     ) { uris ->
-        val sid = pendingImageSubjectId ?: workspace.activeSubjectId
-        if (uris.isNotEmpty()) {
-            viewModel.importImagesAsPdf(context = context, subjectId = sid, uris = uris, openImmediately = true)
-        }
+        val initialSid = pendingImageSubjectId
+            ?: workspace.activeSubjectId
+            ?: com.example.data.local.UNFILED_SUBJECT_ID
         pendingImageSubjectId = null
+        if (uris.isNotEmpty()) {
+            pendingImageImportReview = com.example.ui.components.materials.PendingImageImportReviewState(
+                uris = uris,
+                initialSubjectId = initialSid
+            )
+        }
     }
 
     // Zero-permission SAF Single-Document Replacement Picker
@@ -1650,6 +1670,13 @@ private fun StudyAppShell(
                             AppNavTab.LIBRARY -> {
                                 val globalSearchResults by viewModel.globalSearchResults.collectAsStateWithLifecycle()
                                 val isGlobalSearching by viewModel.isGlobalSearching.collectAsStateWithLifecycle()
+                                val savedFilterMode = remember(libraryNavigationState.filterModeName) {
+                                    runCatching {
+                                        com.example.ui.components.materials.LibraryFilterMode.valueOf(
+                                            libraryNavigationState.filterModeName
+                                        )
+                                    }.getOrNull()
+                                }
                                 com.example.ui.components.MaterialsLibraryScreen(
                                     strings = strings,
                                     language = prefs.language,
@@ -1738,6 +1765,12 @@ private fun StudyAppShell(
                                     onOpenGlobalSearchResult = { hit ->
                                         viewModel.clearGlobalUnifiedSearch()
                                         viewModel.openSubjectAtCitation(hit.subjectId, hit.fileId, hit.pageNumber)
+                                    },
+                                    initialFilterMode = savedFilterMode,
+                                    initialSelectedFolderId = libraryNavigationState.selectedFolderId,
+                                    hasExplicitNavigationSelection = libraryNavigationState.hasExplicitSelection,
+                                    onNavigationStateChanged = { mode, folderId ->
+                                        viewModel.updateLibraryNavigationState(mode.name, folderId)
                                     }
                                 )
                             }
@@ -1860,11 +1893,47 @@ private fun StudyAppShell(
         }
     }
 
+    pendingImportReview?.let { review ->
+        com.example.ui.components.materials.ImportDestinationAndConflictDialog(
+            reviewState = review,
+            subjects = subjects,
+            language = prefs.language,
+            onCreateSubjectClick = { showCreateSubjectDialog = true },
+            onDismiss = { pendingImportReview = null },
+            onConfirm = { targetSubjectId, resolvedFiles ->
+                pendingImportReview = null
+                viewModel.executePreparedImports(targetSubjectId, resolvedFiles)
+                viewModel.refreshEcosystemWidgetsAndShortcuts()
+            }
+        )
+    }
+
+    pendingImageImportReview?.let { imageReview ->
+        com.example.ui.components.materials.ImportImagesDestinationDialog(
+            reviewState = imageReview,
+            subjects = subjects,
+            language = prefs.language,
+            onCreateSubjectClick = { showCreateSubjectDialog = true },
+            onDismiss = { pendingImageImportReview = null },
+            onConfirm = { targetSubjectId, imageUris ->
+                pendingImageImportReview = null
+                viewModel.importImagesAsPdf(
+                    context = context,
+                    subjectId = targetSubjectId,
+                    uris = imageUris,
+                    openImmediately = true
+                )
+                viewModel.refreshEcosystemWidgetsAndShortcuts()
+            }
+        )
+    }
+
     incomingPreviewPayload?.let { payload ->
         com.example.ui.ecosystem.IncomingImportPreviewDialog(
             payload = payload,
             subjects = subjects,
             language = prefs.language,
+            existingFileNames = allActiveDocsForIncoming.map { it.displayName },
             onDismiss = { incomingPreviewPayload = null },
             onConfirmImportFiles = { subjectId, files, skipDuplicates ->
                 val uris = files
@@ -1875,6 +1944,27 @@ private fun StudyAppShell(
                     viewModel.refreshEcosystemWidgetsAndShortcuts()
                 }
                 incomingPreviewPayload = null
+            },
+            onResolveAndImportFiles = { subjectId, resolutions ->
+                val prepared = resolutions.map { res ->
+                    val existingDup = res.file.isDuplicateOfFileId?.let { dupId ->
+                        allActiveDocsForIncoming.firstOrNull { it.id == dupId }
+                    }
+                    com.example.domain.pdf.PreparedImportFile(
+                        uri = res.file.uri,
+                        displayName = res.file.displayName,
+                        sizeBytes = res.file.sizeBytes,
+                        contentHash = res.file.contentHash,
+                        existingDuplicate = existingDup,
+                        suggestedNumberedName = res.numberedCopyName,
+                        choice = res.choice
+                    )
+                }
+                incomingPreviewPayload = null
+                if (prepared.isNotEmpty()) {
+                    viewModel.executePreparedImports(subjectId, prepared)
+                    viewModel.refreshEcosystemWidgetsAndShortcuts()
+                }
             },
             onOpenPdfTemporarily = { meta ->
                 incomingPreviewPayload = null
@@ -2072,7 +2162,16 @@ private fun StudyAppShell(
             onConfirm = { title, desc, colorIdx, iconKey ->
                 showCreateSubjectDialog = false
                 viewModel.createSubject(title, desc, colorIdx, iconKey) { createdId ->
-                    viewModel.openSubject(createdId)
+                    val hasPendingImport = pendingImportReview != null || pendingImageImportReview != null
+                    if (pendingImportReview != null) {
+                        pendingImportReview = pendingImportReview?.copy(initialSubjectId = createdId)
+                    }
+                    if (pendingImageImportReview != null) {
+                        pendingImageImportReview = pendingImageImportReview?.copy(initialSubjectId = createdId)
+                    }
+                    if (!hasPendingImport) {
+                        viewModel.openSubject(createdId)
+                    }
                 }
             }
         )

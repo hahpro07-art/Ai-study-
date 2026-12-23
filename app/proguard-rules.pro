@@ -18,7 +18,15 @@
 -keep class com.example.data.backup.** { *; }
 -keep class com.example.data.update.UpdateManifest { *; }
 -keep class com.example.domain.pdf.** { *; }
+-keep class com.example.domain.office.** { *; }
 -keep class com.example.domain.intelligence.** { *; }
+
+# Keep Chromium WebView @JavascriptInterface bridges used by WPS-grade Office viewers
+-keepattributes JavascriptInterface
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class com.example.ui.components.office.** { *; }
 
 # Firebase Firestore / Auth / App Check / reCAPTCHA Enterprise / AI Logic (reflection & serialization safety)
 -keepattributes *Annotation*

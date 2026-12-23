@@ -86,6 +86,8 @@ class PdfIngestionEngine(
         language: AppLanguage,
         selectedModel: GeminiModelOption = GeminiModelOption.GEMINI_3_8_FLASH,
         replaceFileId: String? = null,
+        allowDuplicateCopy: Boolean = false,
+        overrideDisplayNamesByUri: Map<String, String> = emptyMap(),
         onProgress: (IngestionProgress) -> Unit
     ): IngestionSummary {
         val uniqueUris = uris.distinctBy { it.toString() }
@@ -120,12 +122,16 @@ class PdfIngestionEngine(
                     )
                 )
 
-                val copied = storageManager.copyPdfFromUri(uri, existingFileId = replaceFileId)
+                val copied = storageManager.copyPdfFromUri(
+                    uri = uri,
+                    existingFileId = replaceFileId,
+                    overrideDisplayName = overrideDisplayNamesByUri[uri.toString()]
+                )
                 displayName = copied.displayName
                 val fileHash = ContentHashUtil.sha256File(copied.localFile)
 
-                // Fast deduplication by SHA-256 contentHash (with legacy displayName+size fallback)
-                if (replaceFileId == null) {
+                // Fast deduplication by SHA-256 contentHash (skipped when user explicitly chose Keep Numbered Copy)
+                if (replaceFileId == null && !allowDuplicateCopy) {
                     val alreadyIngested = existingFiles.firstOrNull {
                         it.status == "READY" &&
                             File(it.localPath).exists() &&

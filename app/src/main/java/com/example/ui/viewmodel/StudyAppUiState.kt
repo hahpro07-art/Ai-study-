@@ -49,6 +49,30 @@ sealed interface DataUiState<out T> {
     data class Error(val message: String) : DataUiState<Nothing>
 }
 
+data class LibraryNavigationState(
+    val filterModeName: String = "FOLDER",
+    val selectedFolderId: String? = null,
+    val hasExplicitSelection: Boolean = false
+)
+
+fun resolveLibraryNavigationState(
+    subjectIds: Set<String>,
+    current: LibraryNavigationState
+): LibraryNavigationState {
+    if (current.filterModeName != "FOLDER") {
+        return current
+    }
+    if (subjectIds.isEmpty()) {
+        return current.copy(filterModeName = "UNFILED", selectedFolderId = null)
+    }
+    val chosen = current.selectedFolderId
+    return if (chosen != null && chosen in subjectIds) {
+        current
+    } else {
+        current.copy(selectedFolderId = subjectIds.first())
+    }
+}
+
 data class ActiveQuizUiState(
     val quiz: GeneratedQuiz? = null,
     val subjectId: String? = null,

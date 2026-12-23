@@ -64,6 +64,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
+import com.example.data.local.UNFILED_SUBJECT_ID
+import com.example.data.remote.StudySubject
 import com.example.domain.pdf.NotebookPaperColor
 import com.example.domain.pdf.NotebookPaperTemplate
 import com.example.ui.theme.ScholarRadius
@@ -269,6 +271,9 @@ fun CreationPlusDropdownMenu(
 fun NewNotebookCreatorDialog(
     isWhiteboard: Boolean,
     language: AppLanguage,
+    subjects: List<StudySubject> = emptyList(),
+    initialSubjectId: String? = null,
+    onSelectTargetSubject: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirm: (title: String, template: NotebookPaperTemplate, color: NotebookPaperColor, pageCount: Int) -> Unit
 ) {
@@ -286,6 +291,9 @@ fun NewNotebookCreatorDialog(
         mutableStateOf(if (isWhiteboard) NotebookPaperColor.WHITE else NotebookPaperColor.WARM_CREAM)
     }
     var pageCount by rememberSaveable { mutableIntStateOf(if (isWhiteboard) 1 else 6) }
+    var selectedTargetSubjectId by rememberSaveable(initialSubjectId) {
+        mutableStateOf(initialSubjectId?.takeIf { it.isNotBlank() } ?: UNFILED_SUBJECT_ID)
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -458,6 +466,15 @@ fun NewNotebookCreatorDialog(
                     }
                 }
 
+                if (onSelectTargetSubject != null && subjects.isNotEmpty()) {
+                    SubjectDestinationChipSelector(
+                        subjects = subjects,
+                        selectedSubjectId = selectedTargetSubjectId,
+                        language = language,
+                        onSelectSubject = { selectedTargetSubjectId = it }
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -472,6 +489,7 @@ fun NewNotebookCreatorDialog(
                     }
                     Button(
                         onClick = {
+                            onSelectTargetSubject?.invoke(selectedTargetSubjectId)
                             onConfirm(
                                 title.trim().ifBlank { defaultTitle },
                                 selectedTemplate,
@@ -493,6 +511,58 @@ fun NewNotebookCreatorDialog(
             }
         }
     }
+}
+
+@Composable
+fun QuickNoteSubjectDestinationDialog(
+    subjects: List<StudySubject>,
+    initialSubjectId: String,
+    language: AppLanguage,
+    onCreateSubjectClick: (() -> Unit)? = null,
+    onDismiss: () -> Unit,
+    onConfirm: (targetSubjectId: String) -> Unit
+) {
+    val isAr = language == AppLanguage.AR
+    var selectedSubjectId by rememberSaveable(initialSubjectId) {
+        val valid = initialSubjectId == UNFILED_SUBJECT_ID || subjects.any { it.id == initialSubjectId }
+        mutableStateOf(if (valid) initialSubjectId else UNFILED_SUBJECT_ID)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (isAr) "اختر المادة للملاحظة السريعة" else "Choose Subject for Quick Note",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            SubjectDestinationChipSelector(
+                subjects = subjects,
+                selectedSubjectId = selectedSubjectId,
+                language = language,
+                onSelectSubject = { selectedSubjectId = it },
+                onCreateSubjectClick = onCreateSubjectClick
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(selectedSubjectId) },
+                modifier = Modifier
+                    .heightIn(min = ScholarSizes.minTouchTarget)
+                    .testTag("quick_note_confirm_subject_button")
+            ) {
+                Text(if (isAr) "إنشاء وفتح" else "Create & Open")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
+            ) {
+                Text(if (isAr) "إلغاء" else "Cancel")
+            }
+        }
+    )
 }
 
 @Composable

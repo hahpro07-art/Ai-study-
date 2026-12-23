@@ -63,8 +63,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.AppLanguage
 import com.example.core.StudyStrings
 import com.example.data.local.PdfFileEntity
+import com.example.data.local.UNFILED_SUBJECT_ID
 import com.example.data.remote.StudySubject
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.ScholarRadius
@@ -258,6 +262,8 @@ fun MaterialsFolderSidebar(
     onCollapseSidebar: (() -> Unit)? = null,
     onOpenSolver: (() -> Unit)? = null,
     onOpenSettings: (() -> Unit)? = null,
+    hoveredDropTargetId: String? = null,
+    onRegisterDropZone: ((String, Rect) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -309,14 +315,21 @@ fun MaterialsFolderSidebar(
             }
 
             // Unfiled bucket (PDFs not assigned to a subject yet)
+            val isUnfiledDropHovered = hoveredDropTargetId == UNFILED_SUBJECT_ID
             SidebarFilterRow(
                 icon = Icons.Rounded.BookmarkBorder,
                 label = if (isAr) "غير موزع" else "Unfiled",
                 count = unfiledCount,
                 selected = filterMode == LibraryFilterMode.UNFILED,
+                isDropHovered = isUnfiledDropHovered,
                 accentColor = MaterialTheme.colorScheme.primary,
                 onClick = onSelectUnfiled,
-                testTag = "sidebar_unfiled"
+                testTag = "sidebar_unfiled",
+                modifier = if (onRegisterDropZone != null) {
+                    Modifier.onGloballyPositioned { coords ->
+                        onRegisterDropZone("sidebar:$UNFILED_SUBJECT_ID", coords.boundsInRoot())
+                    }
+                } else Modifier
             )
 
             // Trash bucket
@@ -367,15 +380,26 @@ fun MaterialsFolderSidebar(
                 items(subjects, key = { it.id }) { subject ->
                     val folderColor = subjectFolderColor(subject.colorIndex)
                     val isSelected = filterMode == LibraryFilterMode.FOLDER && selectedFolderId == subject.id
+                    val isDropHovered = hoveredDropTargetId == subject.id
                     val count = docsPerSubject[subject.id] ?: 0
                     var showMenu by remember { mutableStateOf(false) }
 
                     Surface(
                         shape = RoundedCornerShape(ScholarRadius.md),
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                        color = when {
+                            isDropHovered -> MaterialTheme.colorScheme.primaryContainer
+                            isSelected -> MaterialTheme.colorScheme.primary
+                            else -> Color.Transparent
+                        },
+                        border = if (isDropHovered) {
+                            BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                        } else null,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = ScholarSizes.minTouchTarget)
+                            .onGloballyPositioned { coords ->
+                                onRegisterDropZone?.invoke("sidebar:${subject.id}", coords.boundsInRoot())
+                            }
                             .clip(RoundedCornerShape(ScholarRadius.md))
                             .clickable { onSelectFolder(subject.id) }
                             .testTag("sidebar_folder_${subject.id}")
@@ -570,12 +594,19 @@ private fun SidebarFilterRow(
     selected: Boolean,
     onClick: () -> Unit,
     testTag: String,
-    accentColor: Color = MaterialTheme.colorScheme.primary
+    accentColor: Color = MaterialTheme.colorScheme.primary,
+    isDropHovered: Boolean = false,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(ScholarRadius.md),
-        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-        modifier = Modifier
+        color = when {
+            isDropHovered -> MaterialTheme.colorScheme.primaryContainer
+            selected -> MaterialTheme.colorScheme.primary
+            else -> Color.Transparent
+        },
+        border = if (isDropHovered) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+        modifier = modifier
             .fillMaxWidth()
             .heightIn(min = ScholarSizes.minTouchTarget)
             .clip(RoundedCornerShape(ScholarRadius.md))
@@ -644,6 +675,8 @@ fun MaterialsPhoneScopeAndFoldersBar(
     onSelectTrash: () -> Unit,
     onSelectFolder: (String) -> Unit,
     onCreateFolder: () -> Unit,
+    hoveredDropTargetId: String? = null,
+    onRegisterDropZone: ((String, Rect) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isAr = language == AppLanguage.AR
@@ -661,7 +694,11 @@ fun MaterialsPhoneScopeAndFoldersBar(
                 selected = filterMode == LibraryFilterMode.UNFILED,
                 onClick = onSelectUnfiled,
                 shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
-                modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
+                modifier = Modifier
+                    .heightIn(min = ScholarSizes.minTouchTarget)
+                    .onGloballyPositioned { coords ->
+                        onRegisterDropZone?.invoke("phone:$UNFILED_SUBJECT_ID", coords.boundsInRoot())
+                    }
             ) {
                 Text(
                     text = if (isAr) "غير موزع ($unfiledCount)" else "Unfiled ($unfiledCount)",
@@ -706,9 +743,10 @@ fun MaterialsPhoneScopeAndFoldersBar(
                 subjects.forEach { subject ->
                     val folderColor = subjectFolderColor(subject.colorIndex)
                     val isSel = filterMode == LibraryFilterMode.FOLDER && selectedFolderId == subject.id
+                    val isDropHovered = hoveredDropTargetId == subject.id
                     val count = docsPerSubject[subject.id] ?: 0
                     FilterChip(
-                        selected = isSel,
+                        selected = isSel || isDropHovered,
                         onClick = { onSelectFolder(subject.id) },
                         leadingIcon = {
                             Box(
@@ -719,7 +757,11 @@ fun MaterialsPhoneScopeAndFoldersBar(
                             )
                         },
                         label = { Text("${subject.title} ($count)", maxLines = 1) },
-                        modifier = Modifier.heightIn(min = ScholarSizes.minTouchTarget)
+                        modifier = Modifier
+                            .heightIn(min = ScholarSizes.minTouchTarget)
+                            .onGloballyPositioned { coords ->
+                                onRegisterDropZone?.invoke("phone:${subject.id}", coords.boundsInRoot())
+                            }
                     )
                 }
                 OutlinedButton(

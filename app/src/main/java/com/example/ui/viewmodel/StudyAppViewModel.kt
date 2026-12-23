@@ -110,6 +110,9 @@ import com.example.domain.ai.TaskBudgetProfile
 import com.example.domain.pdf.ActiveSourceHighlight
 import com.example.domain.pdf.CustomPenPreset
 import com.example.domain.pdf.DocumentFormat
+import com.example.domain.pdf.DuplicateFileDetector
+import com.example.domain.pdf.DuplicateResolutionChoice
+import com.example.domain.pdf.IngestionSummary
 import com.example.domain.pdf.MaterialPipelineStage
 import com.example.domain.pdf.MaterialPipelineState
 import com.example.domain.pdf.MultiFormatDocumentExtractor
@@ -124,6 +127,7 @@ import com.example.domain.pdf.PdfPageAnnotation
 import com.example.domain.pdf.PdfPageRenderer
 import com.example.domain.pdf.PdfSourceNavigator
 import com.example.domain.pdf.PenToolSettings
+import com.example.domain.pdf.PreparedImportFile
 import com.example.domain.rag.EvidenceSufficiency
 import com.example.domain.rag.PdfSourceAnchor
 import com.example.domain.rag.QueryUnderstandingEngine
@@ -299,6 +303,20 @@ class StudyAppViewModel(
 
     private val _workspace = MutableStateFlow(WorkspaceUiState())
     val workspace: StateFlow<WorkspaceUiState> = _workspace.asStateFlow()
+
+    private val _libraryNavigationState = MutableStateFlow(LibraryNavigationState())
+    val libraryNavigationState: StateFlow<LibraryNavigationState> = _libraryNavigationState.asStateFlow()
+
+    fun updateLibraryNavigationState(
+        filterModeName: String,
+        selectedFolderId: String?
+    ) {
+        _libraryNavigationState.value = LibraryNavigationState(
+            filterModeName = filterModeName,
+            selectedFolderId = selectedFolderId,
+            hasExplicitSelection = true
+        )
+    }
 
     // CRITICAL PERFORMANCE GUARD: distinctUntilChanged() prevents every _workspace mutation
     // (page scroll, AI state, source highlight, etc.) from cancelling & restarting all 7 DB/Firestore flows!
@@ -1177,215 +1195,314 @@ class StudyAppViewModel(
     }
 
     // --- PDF FILE MANAGEMENT ---
+    suspend fun inspectUrisForImport(
+        context: Context,
+        uris: List<Uri>
+    ): List<PreparedImportFile> {
+        val activeFiles = localDao.getAllActivePdfFilesSnapshot()
+        return DuplicateFileDetector.inspectImportUris(
+            context = context.applicationContext,
+            uris = uris,
+            allActiveFiles = activeFiles
+        )
+    }
+
+    fun executePreparedImports(
+        targetSubjectId: String,
+        items: List<PreparedImportFile>
+    ) {
+        val actionable = items.filter { it.choice != DuplicateResolutionChoice.SKIP }
+        if (actionable.isEmpty()) return
+
+        viewModelScope.launch {
+            val resolvedSubjectId = ensureTargetSubjectId(targetSubjectId)
+            val reqKey = "ingest:$resolvedSubjectId"
+            if (!requestCoordinator.tryAcquire(reqKey)) return@launch
+            try {
+                // 1. Process explicit overwrites first (replacing exact target document ID)
+                val overwrites = actionable.filter {
+                    it.choice == DuplicateResolutionChoice.OVERWRITE_EXISTING && it.existingDuplicate != null
+                }
+                for (item in overwrites) {
+                    val dup = item.existingDuplicate ?: continue
+                    if (dup.subjectId != resolvedSubjectId) {
+                        val targetFiles = localDao.getPdfFiles(resolvedSubjectId)
+                        val nextOrder = (targetFiles.maxOfOrNull { it.sortOrder } ?: -1) + 1
+                        localDao.movePdfFileToSubject(dup.id, resolvedSubjectId, nextOrder)
+                        localDao.movePdfPagesToSubject(dup.id, resolvedSubjectId)
+                        localDao.movePdfChunksToSubject(dup.id, resolvedSubjectId)
+                        localDao.movePdfAnnotationsToSubject(dup.id, resolvedSubjectId)
+                        localDao.movePdfReadingPositionToSubject(dup.id, resolvedSubjectId)
+                        if (dup.subjectId != com.example.data.local.UNFILED_SUBJECT_ID && dup.subjectId.isNotBlank()) {
+                            runCatching { cloudRepo.invalidateSubjectAnalysisCache(dup.subjectId) }
+                            val remaining = localDao.getPdfFiles(dup.subjectId)
+                            runCatching {
+                                cloudRepo.updateSubjectProgress(
+                                    subjectId = dup.subjectId,
+                                    fileCount = remaining.size,
+                                    totalPages = remaining.sumOf { it.pageCount }
+                                )
+                            }
+                        }
+                    }
+                    runIngestIntoSubjectLocked(
+                        subjectId = resolvedSubjectId,
+                        uris = listOf(item.uri),
+                        replaceFileId = dup.id,
+                        allowDuplicateCopy = true,
+                        overrideDisplayNamesByUri = emptyMap()
+                    )
+                }
+
+                // 2. Process fresh files + numbered copies (`Lecture (2).pdf`, etc.)
+                val remainingItems = actionable.filterNot {
+                    it.choice == DuplicateResolutionChoice.OVERWRITE_EXISTING && it.existingDuplicate != null
+                }
+                if (remainingItems.isNotEmpty()) {
+                    val overrideNames = remainingItems
+                        .filter { it.choice == DuplicateResolutionChoice.KEEP_BOTH_NUMBERED && it.existingDuplicate != null }
+                        .associate { it.uri.toString() to it.suggestedNumberedName }
+                    runIngestIntoSubjectLocked(
+                        subjectId = resolvedSubjectId,
+                        uris = remainingItems.map { it.uri },
+                        replaceFileId = null,
+                        allowDuplicateCopy = true,
+                        overrideDisplayNamesByUri = overrideNames
+                    )
+                }
+            } finally {
+                requestCoordinator.release(reqKey)
+                _workspace.update { it.copy(ingestionProgress = null) }
+            }
+        }
+    }
+
     fun ingestPdfsForSubject(
         subjectId: String,
         uris: List<Uri>,
-        replaceFileId: String? = null
+        replaceFileId: String? = null,
+        allowDuplicateCopy: Boolean = false,
+        overrideDisplayNamesByUri: Map<String, String> = emptyMap()
     ) {
         if (uris.isEmpty()) return
         val reqKey = "ingest:$subjectId"
         if (!requestCoordinator.tryAcquire(reqKey)) return
         pdfIngestionJob = viewModelScope.launch {
             try {
-                val lang = preferences.value.language
-                val selectedModel = preferences.value.selectedModel
-                val online = networkMonitor.isCurrentlyOnline()
-                val previousFileBeforeReplace = replaceFileId
-                    ?.takeIf { it.isNotBlank() }
-                    ?.let { localDao.getPdfFileById(it) }
-                val summary = ingestionEngine.ingestPdfs(
+                runIngestIntoSubjectLocked(
                     subjectId = subjectId,
                     uris = uris,
-                    isOnline = online,
-                    language = lang,
-                    selectedModel = selectedModel,
                     replaceFileId = replaceFileId,
-                    onProgress = { progress ->
-                        _workspace.update { it.copy(ingestionProgress = progress) }
-                    }
+                    allowDuplicateCopy = allowDuplicateCopy,
+                    overrideDisplayNamesByUri = overrideDisplayNamesByUri
                 )
-
-                val allFiles = localDao.getPdfFiles(subjectId)
-                val allPages = localDao.getPagesForSubject(subjectId)
-                if (summary.succeededCount > 0) {
-                    if (previousFileBeforeReplace != null && !replaceFileId.isNullOrBlank()) {
-                        val updatedFile = allFiles.firstOrNull { it.id == replaceFileId }
-                            ?: localDao.getPdfFileById(replaceFileId)
-                        if (updatedFile != null) {
-                            val transition = DocumentVersionTransition(
-                                documentId = replaceFileId,
-                                subjectId = subjectId,
-                                previousFingerprint = previousFileBeforeReplace.contentHash,
-                                newFingerprint = updatedFile.contentHash,
-                                previousFileName = previousFileBeforeReplace.displayName,
-                                newFileName = updatedFile.displayName
-                            )
-                            val lifecycle = knowledgeLifecycleManager
-                            if (lifecycle != null) {
-                                lifecycle.purgeStaleDerivedKnowledgeAfterReplacement(transition)
-                            } else if (transition.contentChanged) {
-                                cloudRepo.deleteChunkEmbeddingsForDocument(replaceFileId)
-                                cloudRepo.deleteDocumentAiMemory(replaceFileId)
-                                docIntelligenceDao?.deleteDocumentIntelligenceAtomically(replaceFileId)
-                            }
-                        }
-                    }
-                    cloudRepo.invalidateSubjectAnalysisCache(subjectId)
-                    val updatedHash = ContentHashUtil.computeMaterialHash(allFiles, allPages, scopeFileId = null)
-                    val existingMemory = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
-                    val refreshedMemory = SubjectMemoryEngine.mergeFromModeResult(
-                        existing = existingMemory,
-                        subjectId = subjectId,
-                        materialHash = updatedHash,
-                        modeKey = "INGESTION",
-                        resultContent = "",
-                        pages = allPages
-                    )
-                    cloudRepo.saveSubjectMemory(refreshedMemory.toEntity())
-                }
-
-                val totalPages = allFiles.sumOf { it.pageCount }
-                val currentSubject = currentSubjectsList().firstOrNull { it.id == subjectId }
-                if (subjectId != com.example.data.local.UNFILED_SUBJECT_ID) {
-                    val progressPct = computeSubjectProgress(
-                        files = allFiles,
-                        existingPct = currentSubject?.progressPercent ?: 0
-                    )
-                    cloudRepo.updateSubjectProgress(
-                        subjectId = subjectId,
-                        fileCount = allFiles.size,
-                        totalPages = totalPages,
-                        progressPercent = progressPct
-                    )
-                    if (summary.succeededCount > 0 && currentSubject != null) {
-                        val detail = if (lang == AppLanguage.AR) {
-                            "تم رفع ومعالجة ${summary.succeededCount} ملف دراسي (${summary.totalPagesAdded} صفحة)"
-                        } else {
-                            "Uploaded & indexed ${summary.succeededCount} study file(s) (${summary.totalPagesAdded} pages)"
-                        }
-                        cloudRepo.recordActivity(subjectId, currentSubject.title, "UPLOAD", detail)
-                    }
-                }
-                if (summary.succeededCount > 0) {
-                    onLocalDataMutated()
-                }
-
-                var uploadedTargetId: String? = null
-                if (_workspace.value.activeSubjectId == subjectId) {
-                    val targetFile = if (replaceFileId != null) {
-                        allFiles.firstOrNull { it.id == replaceFileId }
-                    } else {
-                        allFiles.lastOrNull()
-                    }
-                    if (targetFile != null) {
-                        uploadedTargetId = targetFile.id
-                        selectPdfFile(targetFile.id, 1)
-                    }
-                }
-
-                val failNotice = if (summary.failedFiles.isNotEmpty()) {
-                    summary.failedFiles.joinToString("\n") { (name, reason) ->
-                        val readable = when {
-                            reason.contains("PASSWORD_PROTECTED") ->
-                                if (lang == AppLanguage.AR) "محمي بكلمة مرور" else "Password-protected"
-                            else ->
-                                if (lang == AppLanguage.AR) "ملف تالف أو غير صالح" else "Corrupted or unreadable"
-                        }
-                        "$name: $readable"
-                    }
-                } else null
-
-                val ocrNotice = summary.ocrFailure?.let { err ->
-                    formatDetailedError(
-                        err,
-                        fallbackAr = "تم استيراد الملف بنجاح، لكن تعذّر تشغيل OCR التلقائي للصفحات المصوّرة.",
-                        fallbackEn = "File imported, but automatic Vision OCR could not process scanned pages."
-                    )
-                }
-                val combinedNotice = listOfNotNull(failNotice, ocrNotice)
-                    .filter { it.isNotBlank() }
-                    .joinToString("\n\n")
-                    .ifBlank { null }
-
-                refreshExtractionReport(subjectId)
-                if (summary.succeededCount > 0) {
-                    refreshDocumentIntelligenceStructure(subjectId, forceRebuild = true)
-                }
-                _workspace.update {
-                    it.copy(
-                        ingestionProgress = null,
-                        statusBannerMessage = combinedNotice
-                    )
-                }
-                // Automatically queue/launch full-document OCR + Knowledge Map indexing in background
-                // right after upload — even if the user navigated away or is temporarily offline
-                // (WorkManager waits cleanly for network and resumes from saved checkpoints).
-                if (summary.succeededCount > 0) {
-                    val autoTargetFile = if (replaceFileId != null) {
-                        allFiles.firstOrNull { it.id == replaceFileId }
-                    } else {
-                        allFiles.lastOrNull()
-                    }
-                    if (autoTargetFile != null) {
-                        val bgCtx = appContext
-                        if (!online) {
-                            docIntelligenceDao?.upsertProcessingJob(
-                                com.example.data.local.DocumentProcessingJobEntity(
-                                    documentId = autoTargetFile.id,
-                                    subjectId = subjectId,
-                                    documentName = autoTargetFile.displayName,
-                                    documentFingerprint = autoTargetFile.contentHash,
-                                    currentStage = com.example.data.local.PageProcessingStage.REGISTERED,
-                                    status = "PENDING",
-                                    totalPages = autoTargetFile.pageCount.coerceAtLeast(1),
-                                    completedPages = 0
-                                )
-                            )
-                        }
-                        if (bgCtx != null) {
-                            val payload = org.json.JSONObject().apply {
-                                put("languageCode", lang.code)
-                                put("modelId", selectedModel.modelId)
-                                put("forceRebuild", replaceFileId != null)
-                            }
-                            com.example.domain.background.BackgroundTaskCoordinator.enqueueOrAttachTask(
-                                context = bgCtx,
-                                request = com.example.domain.background.BackgroundTaskRequest(
-                                    ownerUserId = backgroundOwnerUserId,
-                                    taskType = com.example.data.local.BackgroundTaskType.KNOWLEDGE_MAP_INDEX,
-                                    subjectId = subjectId,
-                                    documentId = autoTargetFile.id,
-                                    documentName = autoTargetFile.displayName,
-                                    scopeKey = if (replaceFileId != null) "rebuild" else "resume",
-                                    titleAr = "تحليل وفهرسة: ${autoTargetFile.displayName}",
-                                    titleEn = "Analyze & index: ${autoTargetFile.displayName}",
-                                    initialStageAr = if (online) {
-                                        "جارٍ بدء التحليل والفهرسة تلقائياً في الخلفية..."
-                                    } else {
-                                        "قيد الانتظار — سيبدأ التحليل تلقائياً عند توفر الاتصال..."
-                                    },
-                                    initialStageEn = if (online) {
-                                        "Starting automatic analysis & indexing in background..."
-                                    } else {
-                                        "Waiting — analysis will start automatically when online..."
-                                    },
-                                    payloadJson = payload.toString(),
-                                    totalItems = autoTargetFile.pageCount.coerceAtLeast(1),
-                                    requiresNetwork = true
-                                ),
-                                language = lang
-                            )
-                        } else if (online && _workspace.value.activeSubjectId == subjectId) {
-                            buildOrResumeDocumentKnowledgeMap(
-                                pdfFileId = uploadedTargetId ?: autoTargetFile.id,
-                                forceRebuild = replaceFileId != null
-                            )
-                        }
-                    }
-                }
             } finally {
                 requestCoordinator.release(reqKey)
                 _workspace.update { it.copy(ingestionProgress = null) }
+            }
+        }
+    }
+
+    private suspend fun runIngestIntoSubjectLocked(
+        subjectId: String,
+        uris: List<Uri>,
+        replaceFileId: String?,
+        allowDuplicateCopy: Boolean,
+        overrideDisplayNamesByUri: Map<String, String>
+    ) {
+        val lang = preferences.value.language
+        val selectedModel = preferences.value.selectedModel
+        val online = networkMonitor.isCurrentlyOnline()
+        val previousFileBeforeReplace = replaceFileId
+            ?.takeIf { it.isNotBlank() }
+            ?.let { localDao.getPdfFileById(it) }
+        val summary: IngestionSummary = ingestionEngine.ingestPdfs(
+            subjectId = subjectId,
+            uris = uris,
+            isOnline = online,
+            language = lang,
+            selectedModel = selectedModel,
+            replaceFileId = replaceFileId,
+            allowDuplicateCopy = allowDuplicateCopy,
+            overrideDisplayNamesByUri = overrideDisplayNamesByUri,
+            onProgress = { progress ->
+                _workspace.update { it.copy(ingestionProgress = progress) }
+            }
+        )
+
+        val allFiles = localDao.getPdfFiles(subjectId)
+        val allPages = localDao.getPagesForSubject(subjectId)
+        if (summary.succeededCount > 0) {
+            if (previousFileBeforeReplace != null && !replaceFileId.isNullOrBlank()) {
+                val updatedFile = allFiles.firstOrNull { it.id == replaceFileId }
+                    ?: localDao.getPdfFileById(replaceFileId)
+                if (updatedFile != null) {
+                    val transition = DocumentVersionTransition(
+                        documentId = replaceFileId,
+                        subjectId = subjectId,
+                        previousFingerprint = previousFileBeforeReplace.contentHash,
+                        newFingerprint = updatedFile.contentHash,
+                        previousFileName = previousFileBeforeReplace.displayName,
+                        newFileName = updatedFile.displayName
+                    )
+                    val lifecycle = knowledgeLifecycleManager
+                    if (lifecycle != null) {
+                        lifecycle.purgeStaleDerivedKnowledgeAfterReplacement(transition)
+                    } else if (transition.contentChanged) {
+                        cloudRepo.deleteChunkEmbeddingsForDocument(replaceFileId)
+                        cloudRepo.deleteDocumentAiMemory(replaceFileId)
+                        docIntelligenceDao?.deleteDocumentIntelligenceAtomically(replaceFileId)
+                    }
+                }
+            }
+            cloudRepo.invalidateSubjectAnalysisCache(subjectId)
+            val updatedHash = ContentHashUtil.computeMaterialHash(allFiles, allPages, scopeFileId = null)
+            val existingMemory = SubjectMemoryData.fromEntity(cloudRepo.getSubjectMemory(subjectId))
+            val refreshedMemory = SubjectMemoryEngine.mergeFromModeResult(
+                existing = existingMemory,
+                subjectId = subjectId,
+                materialHash = updatedHash,
+                modeKey = "INGESTION",
+                resultContent = "",
+                pages = allPages
+            )
+            cloudRepo.saveSubjectMemory(refreshedMemory.toEntity())
+        }
+
+        val totalPages = allFiles.sumOf { it.pageCount }
+        val currentSubject = currentSubjectsList().firstOrNull { it.id == subjectId }
+        if (subjectId != com.example.data.local.UNFILED_SUBJECT_ID) {
+            val progressPct = computeSubjectProgress(
+                files = allFiles,
+                existingPct = currentSubject?.progressPercent ?: 0
+            )
+            cloudRepo.updateSubjectProgress(
+                subjectId = subjectId,
+                fileCount = allFiles.size,
+                totalPages = totalPages,
+                progressPercent = progressPct
+            )
+            if (summary.succeededCount > 0 && currentSubject != null) {
+                val detail = if (lang == AppLanguage.AR) {
+                    "تم رفع ومعالجة ${summary.succeededCount} ملف دراسي (${summary.totalPagesAdded} صفحة)"
+                } else {
+                    "Uploaded & indexed ${summary.succeededCount} study file(s) (${summary.totalPagesAdded} pages)"
+                }
+                cloudRepo.recordActivity(subjectId, currentSubject.title, "UPLOAD", detail)
+            }
+        }
+        if (summary.succeededCount > 0) {
+            onLocalDataMutated()
+        }
+
+        var uploadedTargetId: String? = null
+        if (_workspace.value.activeSubjectId == subjectId) {
+            val targetFile = if (replaceFileId != null) {
+                allFiles.firstOrNull { it.id == replaceFileId }
+            } else {
+                allFiles.lastOrNull()
+            }
+            if (targetFile != null) {
+                uploadedTargetId = targetFile.id
+                selectPdfFile(targetFile.id, 1)
+            }
+        }
+
+        val failNotice = if (summary.failedFiles.isNotEmpty()) {
+            summary.failedFiles.joinToString("\n") { (name, reason) ->
+                val readable = when {
+                    reason.contains("PASSWORD_PROTECTED") ->
+                        if (lang == AppLanguage.AR) "محمي بكلمة مرور" else "Password-protected"
+                    else ->
+                        if (lang == AppLanguage.AR) "ملف تالف أو غير صالح" else "Corrupted or unreadable"
+                }
+                "$name: $readable"
+            }
+        } else null
+
+        val ocrNotice = summary.ocrFailure?.let { err ->
+            formatDetailedError(
+                err,
+                fallbackAr = "تم استيراد الملف بنجاح، لكن تعذّر تشغيل OCR التلقائي للصفحات المصوّرة.",
+                fallbackEn = "File imported, but automatic Vision OCR could not process scanned pages."
+            )
+        }
+        val combinedNotice = listOfNotNull(failNotice, ocrNotice)
+            .filter { it.isNotBlank() }
+            .joinToString("\n\n")
+            .ifBlank { null }
+
+        refreshExtractionReport(subjectId)
+        if (summary.succeededCount > 0) {
+            refreshDocumentIntelligenceStructure(subjectId, forceRebuild = true)
+        }
+        _workspace.update {
+            it.copy(
+                ingestionProgress = null,
+                statusBannerMessage = combinedNotice
+            )
+        }
+        if (summary.succeededCount > 0) {
+            val autoTargetFile = if (replaceFileId != null) {
+                allFiles.firstOrNull { it.id == replaceFileId }
+            } else {
+                allFiles.lastOrNull()
+            }
+            if (autoTargetFile != null) {
+                val bgCtx = appContext
+                if (!online) {
+                    docIntelligenceDao?.upsertProcessingJob(
+                        com.example.data.local.DocumentProcessingJobEntity(
+                            documentId = autoTargetFile.id,
+                            subjectId = subjectId,
+                            documentName = autoTargetFile.displayName,
+                            documentFingerprint = autoTargetFile.contentHash,
+                            currentStage = com.example.data.local.PageProcessingStage.REGISTERED,
+                            status = "PENDING",
+                            totalPages = autoTargetFile.pageCount.coerceAtLeast(1),
+                            completedPages = 0
+                        )
+                    )
+                }
+                if (bgCtx != null) {
+                    val payload = org.json.JSONObject().apply {
+                        put("languageCode", lang.code)
+                        put("modelId", selectedModel.modelId)
+                        put("forceRebuild", replaceFileId != null)
+                    }
+                    com.example.domain.background.BackgroundTaskCoordinator.enqueueOrAttachTask(
+                        context = bgCtx,
+                        request = com.example.domain.background.BackgroundTaskRequest(
+                            ownerUserId = backgroundOwnerUserId,
+                            taskType = com.example.data.local.BackgroundTaskType.KNOWLEDGE_MAP_INDEX,
+                            subjectId = subjectId,
+                            documentId = autoTargetFile.id,
+                            documentName = autoTargetFile.displayName,
+                            scopeKey = if (replaceFileId != null) "rebuild" else "resume",
+                            titleAr = "تحليل وفهرسة: ${autoTargetFile.displayName}",
+                            titleEn = "Analyze & index: ${autoTargetFile.displayName}",
+                            initialStageAr = if (online) {
+                                "جارٍ بدء التحليل والفهرسة تلقائياً في الخلفية..."
+                            } else {
+                                "قيد الانتظار — سيبدأ التحليل تلقائياً عند توفر الاتصال..."
+                            },
+                            initialStageEn = if (online) {
+                                "Starting automatic analysis & indexing in background..."
+                            } else {
+                                "Waiting — analysis will start automatically when online..."
+                            },
+                            payloadJson = payload.toString(),
+                            totalItems = autoTargetFile.pageCount.coerceAtLeast(1),
+                            requiresNetwork = true
+                        ),
+                        language = lang
+                    )
+                } else if (online && _workspace.value.activeSubjectId == subjectId) {
+                    buildOrResumeDocumentKnowledgeMap(
+                        pdfFileId = uploadedTargetId ?: autoTargetFile.id,
+                        forceRebuild = replaceFileId != null
+                    )
+                }
             }
         }
     }

@@ -248,7 +248,8 @@ sealed interface DocxBlock {
     ) : DocxBlock
 
     data class Table(
-        val rows: List<List<DocxTableCell>>
+        val rows: List<List<DocxTableCell>>,
+        val columnWeights: List<Float> = emptyList()
     ) : DocxBlock
 
     data class PageBreak(
@@ -276,7 +277,13 @@ data class DocxDocument(
     val blocks: List<DocxBlock> = emptyList(),
     val warningMessage: String? = null,
     val headers: List<String> = emptyList(),
-    val footers: List<String> = emptyList()
+    val footers: List<String> = emptyList(),
+    val pageWidthPt: Float = 595f,
+    val pageHeightPt: Float = 842f,
+    val marginTopPt: Float = 54f,
+    val marginRightPt: Float = 54f,
+    val marginBottomPt: Float = 54f,
+    val marginLeftPt: Float = 54f
 ) {
     val outline: List<DocxOutlineItem>
         get() = blocks.mapIndexedNotNull { idx, block ->

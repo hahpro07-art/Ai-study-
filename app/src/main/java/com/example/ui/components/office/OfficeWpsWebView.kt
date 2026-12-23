@@ -1,0 +1,169 @@
+package com.example.ui.components.office
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.viewinterop.AndroidView
+import java.io.ByteArrayInputStream
+
+internal fun isRobolectricRuntime(): Boolean =
+    Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+
+internal class OfficeWpsJsBridge(
+    private val onCellSelectedCallback: (Int, Int) -> Unit,
+    private val onSearchResultsCallback: (Int, Int) -> Unit
+) {
+    @JavascriptInterface
+    fun onCellSelected(row: Int, col: Int) {
+        onCellSelectedCallback(row, col)
+    }
+
+    @JavascriptInterface
+    fun onSearchResults(total: Int, currentOneBased: Int) {
+        onSearchResultsCallback(total, currentOneBased)
+    }
+}
+
+/**
+ * Sandboxed air-gapped Chromium WebView surface used as the default WPS-Office-grade
+ * layout engine for DOCX, PPTX, and XLSX documents.
+ * Supports pinch-to-zoom, pan, in-document JS search highlighting, outline/slide jump,
+ * Excel cell tap callbacks, and safe external hyperlink dispatch.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+internal fun OfficeWpsWebView(
+    htmlContent: String,
+    htmlKey: String,
+    jsCommand: String? = null,
+    jsCommandNonce: Long = 0L,
+    onCellSelected: (row: Int, col: Int) -> Unit = { _, _ -> },
+    onSearchResults: (total: Int, currentOneBased: Int) -> Unit = { _, _ -> },
+    testTagName: String = "office_wps_webview",
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val latestCellSelected by rememberUpdatedState(onCellSelected)
+    val latestSearchResults by rememberUpdatedState(onSearchResults)
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var lastLoadedKey by remember { mutableStateOf<String?>(null) }
+
+    val jsBridge = remember {
+        OfficeWpsJsBridge(
+            onCellSelectedCallback = { r, c ->
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    latestCellSelected(r, c)
+                }
+            },
+            onSearchResultsCallback = { total, cur ->
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    latestSearchResults(total, cur)
+                }
+            }
+        )
+    }
+
+    LaunchedEffect(jsCommandNonce, jsCommand, webViewRef) {
+        val wv = webViewRef
+        val cmd = jsCommand
+        if (wv != null && !cmd.isNullOrBlank()) {
+            wv.evaluateJavascript(cmd, null)
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef?.let { wv ->
+                wv.removeJavascriptInterface("OfficeBridge")
+                wv.stopLoading()
+                wv.destroy()
+            }
+            webViewRef = null
+        }
+    }
+
+    AndroidView(
+        factory = { ctx ->
+            WebView(ctx).apply {
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = false
+                    allowFileAccess = false
+                    allowContentAccess = false
+                    builtInZoomControls = true
+                    displayZoomControls = false
+                    useWideViewPort = true
+                    loadWithOverviewMode = true
+                    setSupportZoom(true)
+                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    cacheMode = WebSettings.LOAD_NO_CACHE
+                }
+                isHorizontalScrollBarEnabled = true
+                isVerticalScrollBarEnabled = true
+                addJavascriptInterface(jsBridge, "OfficeBridge")
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?,
+                        request: WebResourceRequest?
+                    ): Boolean {
+                        val url = request?.url?.toString().orEmpty()
+                        if (url.startsWith("http://", ignoreCase = true) ||
+                            url.startsWith("https://", ignoreCase = true) ||
+                            url.startsWith("mailto:", ignoreCase = true)
+                        ) {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                )
+                            }
+                            return true
+                        }
+                        return true
+                    }
+
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest?
+                    ): WebResourceResponse? {
+                        val scheme = request?.url?.scheme?.lowercase().orEmpty()
+                        return if (scheme == "http" || scheme == "https") {
+                            WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                        } else {
+                            null
+                        }
+                    }
+                }
+                loadDataWithBaseURL("https://offline.scholarai.local/", htmlContent, "text/html", "utf-8", null)
+                lastLoadedKey = htmlKey
+                webViewRef = this
+            }
+        },
+        update = { wv ->
+            if (lastLoadedKey != htmlKey) {
+                wv.loadDataWithBaseURL("https://offline.scholarai.local/", htmlContent, "text/html", "utf-8", null)
+                lastLoadedKey = htmlKey
+            }
+        },
+        modifier = modifier.testTag(testTagName)
+    )
+}

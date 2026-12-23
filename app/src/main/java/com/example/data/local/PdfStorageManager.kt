@@ -27,10 +27,12 @@ class PdfStorageManager(private val context: Context) {
 
     suspend fun copyPdfFromUri(
         uri: Uri,
-        existingFileId: String? = null
+        existingFileId: String? = null,
+        overrideDisplayName: String? = null
     ): CopiedPdfInfo = withContext(Dispatchers.IO) {
         val mimeType = runCatching { context.contentResolver.getType(uri) }.getOrNull()
-        val rawName = resolveRawDisplayName(uri)
+        val rawName = overrideDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: resolveRawDisplayName(uri)
         val format = DocumentFormat.detect(rawName, mimeType)
         val displayName = normalizeDisplayName(rawName, format)
         val fileId = sanitizeFileId(existingFileId)
